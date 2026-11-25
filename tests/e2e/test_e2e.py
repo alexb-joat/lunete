@@ -243,6 +243,18 @@ class Dashboard:
         pg.keyboard.press(" ")  # Space opens a tile's details, as Enter does
         pg.wait_for_function("() => /details/i.test(document.querySelector('#nav [aria-selected=\"true\"]').id)", timeout=10000)
 
+    def test_tour_first_step_names_every_view_in_the_nav(self):
+        pg = self.page
+        pg.wait_for_selector(".tour-cloud", timeout=10000)
+        self.assertEqual(pg.text_content("#tour-title"), "Views")
+        text = pg.text_content("#tour-text").lower()
+        views = pg.evaluate("[...document.querySelectorAll('#nav [role=\"tab\"]')].map(t => t.getAttribute('aria-label'))")
+        self.assertIn("Study", views)  # a Study tab is in the nav by default, so the tour has to name it
+        missing = [v for v in views if v.lower() not in text]  # "the live map" names Live
+        self.assertEqual(missing, [], f"the tour's first step does not name: {missing}. It says: {text!r}")
+        order = [text.index(v.lower()) for v in views]
+        self.assertEqual(order, sorted(order), "the tour names the views in the nav's order")
+
     def test_tour_shows_each_control_once_and_esc_ends_it(self):
         pg = self.page
         pg.wait_for_selector(".tour-cloud", timeout=10000)

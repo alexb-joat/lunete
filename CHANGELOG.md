@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Details draws the "Local models for this computer" panel when a hand-edited `hardware.json` has no `budget`: it leaves out the usable-memory line and the rule instead of failing.
+- The tour's first step names Study and Terminal with the other views in the nav.
 
 ## 0.5.0 (2026-11-24)
 
