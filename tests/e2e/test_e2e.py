@@ -44,7 +44,7 @@ class Dashboard:
         from playwright.sync_api import sync_playwright
         cls.tmp = Path(tempfile.mkdtemp(prefix="lunete-e2e-"))
         cls.home, cls.project, cls.log = cls.tmp / "home", cls.tmp / "project", cls.tmp / "decisions.jsonl"
-        data = cls.home / ".lunete"
+        data = cls.data = cls.home / ".lunete"
         data.mkdir(parents=True)
         cls.project.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=cls.project, check=True)
@@ -64,9 +64,9 @@ class Dashboard:
         # the page's keys (the keyboard test would then press "2" into nothing).
         (data / "settings.json").write_text(json.dumps({"version": 1, "setup_done": True}))
         cls.port = free_port()
-        env = {**os.environ, "HOME": str(cls.home), "USERPROFILE": str(cls.home), "LUNETE_HOME": str(data),
-               "CLAUDE_CONFIG_DIR": str(cls.home / ".claude"),
-               "PYTHONPATH": str(ROOT)}
+        env = cls.env = {**os.environ, "HOME": str(cls.home), "USERPROFILE": str(cls.home), "LUNETE_HOME": str(data),
+                         "CLAUDE_CONFIG_DIR": str(cls.home / ".claude"),
+                         "PYTHONPATH": str(ROOT)}
         cls.server = subprocess.Popen(
             [sys.executable, "-m", "lunete", "watch", str(cls.project), "--no-open", "--port", str(cls.port),
              "--interval", "0.2", "--trioditis-log", str(cls.log)],
@@ -104,7 +104,7 @@ class Dashboard:
     # ------------------------------------------------------------- per test
 
     def setUp(self):
-        self.errors, self.offsite = [], []
+        self.errors, self.offsite, self.expected_errors = [], [], []
         self.page = self.browser.new_page(viewport={"width": 1360, "height": 900})
         self.page.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
         self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
@@ -121,6 +121,8 @@ class Dashboard:
 
     def tearDown(self):
         self.page.close()
+        # A test may name the one console message it provokes on purpose (a refused request); anything else still fails.
+        self.errors = [e for e in self.errors if not any(want in e for want in self.expected_errors)]
         self.assertEqual(self.errors, [], "console errors or CSP violations")
         self.assertEqual(self.offsite, [], "requests that left the dashboard's own origin")
 
@@ -130,6 +132,48 @@ class Dashboard:
     def trioditis(self, **record) -> None:
         with self.log.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"route": "quick", "failed_attempts": [], "reasons": [], **record}) + "\n")
+
+    # ------------------------------------------------------------- Study (personal: only a paired browser reads or writes it)
+
+    def pair(self, view: str = "") -> None:
+        """Pair this page the way `lunete pair` does (a one-time code from the data folder, accepted by the page), then
+        start it again, on `view` if one is named. The page's boot ends with showTab(), which writes `arcade.tab`: clearing
+        it first and waiting for it after the reload means the page has finished starting, so nothing a test does next is
+        undone by the last step of the boot."""
+        from lunete.auth import issue_pair_code
+        self.page.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.data))
+        self.page.evaluate("localStorage.removeItem('arcade.tab')")
+        if view:
+            self.page.goto(f"{self.url}#{view}")
+        self.page.reload()
+        self.page.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
+
+    def study_cli(self, *args: str) -> str:
+        """`python -m lunete study ...` on this test's own LUNETE_HOME: the documented way to add a line or a session."""
+        r = subprocess.run([sys.executable, "-m", "lunete", "study", *args], env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def open_study(self) -> None:
+        """Pair, and start on the Study view (the page's own #study link)."""
+        self.pair("study")
+        self.page.wait_for_selector("#study-line")
+
+    def tab_to(self, element_id: str, limit: int = 10) -> None:
+        """Press Tab until the element has focus; fail with the stops it passed if it takes more than `limit`."""
+        stops = []
+        for _ in range(limit):
+            self.page.keyboard.press("Tab")
+            stops.append(self.page.evaluate("document.activeElement.id || document.activeElement.tagName"))
+            if stops[-1] == element_id:
+                return
+        self.fail(f"Tab never reached #{element_id}: {stops}")
+
+    def card(self, line: str):
+        return self.page.locator(f'article.study-card[aria-label="{line}"]')
+
+    def entries(self, line: str):
+        return self.page.locator("li.study-entry", has=self.page.locator(".chip", has_text=line))
 
     # ------------------------------------------------------------- tests
 
@@ -305,6 +349,135 @@ class Dashboard:
                            "/details/i.test(b.textContent + (b.title || '') + (b.getAttribute('aria-label') || '')))?.click()")
         self.page.wait_for_function("() => /by tool/i.test(document.body.innerText)", timeout=15000)
         self.shows("batch-job")
+
+    # ------------------------------------------------------------- Study
+
+    def test_study_logs_a_session_from_the_keyboard(self):
+        self.study_cli("add-line", "Keys", "--week", "1h")
+        self.pair()
+        pg = self.page
+        selected = "() => document.querySelector('#nav [aria-selected=\"true\"]').id"
+        pg.focus("#" + pg.evaluate(selected))
+        for _ in range(8):  # the arrows move through the views until Study opens
+            if pg.evaluate(selected) == "tab-study":
+                break
+            pg.keyboard.press("ArrowRight")
+        self.assertEqual(pg.evaluate(selected), "tab-study")
+        pg.wait_for_selector("#study-line")
+        self.tab_to("study-line")  # the page leaves focus on the Study tab: the header's buttons come before the form
+        pg.select_option("#study-line", label="Keys")
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-line")  # the picker keeps focus after a change
+        self.tab_to("study-time")
+        pg.keyboard.type("25m")
+        self.tab_to("study-note")  # past the day, already today (a date field has several stops in Firefox)
+        pg.keyboard.type("podcast on a walk")
+        pg.keyboard.press("Enter")
+        self.shows("Logged 25 min on Keys.")
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-time")  # ready for the next one
+        self.assertEqual(pg.input_value("#study-time"), "")
+        bar = self.card("Keys").locator('[role="progressbar"]')
+        self.assertEqual((bar.get_attribute("aria-valuenow"), bar.get_attribute("aria-valuemax")), ("25", "60"))
+        self.assertEqual(self.card("Keys").locator(".study-big b").text_content(), "25 min")
+        self.assertRegex(self.card("Keys").locator(".study-weeks").get_attribute("aria-label"), r"25 min$")  # this week's bar, the last
+        row = self.entries("Keys")
+        self.assertEqual(row.count(), 1)
+        self.assertEqual((row.locator(".m").text_content(), row.locator(".note").text_content()), ("25 min", "podcast on a walk"))
+        self.assertIn("Keys: 25 of 60 min", self.study_cli("list"))  # the command line sees the same session
+
+    def test_study_delete_can_be_undone(self):
+        self.study_cli("add-line", "Undo", "--week", "1h")
+        self.study_cli("log", "Undo", "25m", "--note", "to be deleted")
+        self.open_study()
+        bar = self.card("Undo").locator('[role="progressbar"]')
+        self.assertEqual(bar.get_attribute("aria-valuenow"), "25")
+        self.assertEqual(self.entries("Undo").count(), 1)
+        self.entries("Undo").get_by_role("button", name="Delete").click()
+        toast = self.page.locator(".study-toast")
+        toast.wait_for()
+        self.assertIn("Deleted 25 min on Undo.", toast.text_content())
+        self.assertEqual(self.entries("Undo").count(), 0)
+        self.assertEqual(bar.get_attribute("aria-valuenow"), "0")
+        self.assertEqual(self.card("Undo").locator(".study-big b").text_content(), "0 min")
+        toast.get_by_role("button", name="Undo").click()
+        self.shows("Undone.")
+        self.assertEqual(self.entries("Undo").count(), 1)
+        self.assertEqual(self.entries("Undo").locator(".note").text_content(), "to be deleted")
+        self.assertEqual(bar.get_attribute("aria-valuenow"), "25")
+        self.assertEqual(self.card("Undo").locator(".study-big b").text_content(), "25 min")
+        self.assertIn("Undo: 25 of 60 min", self.study_cli("list"))  # restored in the store, not only on the page
+
+    def test_study_csv_has_a_header_and_the_entry(self):
+        self.study_cli("add-line", "Csv", "--week", "1h")
+        self.study_cli("log", "Csv", "25m", "--note", "for the file")
+        self.open_study()
+        self.expected_errors.append("401")  # the unpaired request below is meant to be refused; the browser may log that
+        got = self.page.evaluate("""async () => {
+            const own = await fetch('/api/study.csv', { cache: 'no-store', headers: { 'X-Hlidskjalv-Key': OWNER.key } });
+            const bare = await fetch('/api/study.csv', { cache: 'no-store' });
+            return { status: own.status, type: own.headers.get('content-type'), text: await own.text(), bare: bare.status };
+        }""")
+        self.assertEqual(got["status"], 200)
+        self.assertTrue(got["type"].startswith("text/csv"), got["type"])
+        lines = got["text"].strip().splitlines()
+        self.assertGreaterEqual(len(lines), 2, got["text"])
+        row = next(ln for ln in lines[1:] if "Csv" in ln)  # lines[0] is the header row
+        self.assertIn("25", row)
+        self.assertIn("for the file", row)
+        self.assertNotIn("Csv", lines[0])
+        self.assertEqual(got["bare"], 401, "the CSV is personal: a browser that is not paired gets nothing")
+        with self.page.expect_download() as dl:  # the button saves the same file
+            self.page.get_by_role("button", name="Download CSV").click()
+        self.assertRegex(dl.value.suggested_filename, r"^lunete-study-\d{4}-\d{2}-\d{2}\.csv$")
+        self.shows("CSV downloaded")
+
+    def test_study_says_what_is_wrong_with_a_time_and_logs_nothing(self):
+        self.study_cli("add-line", "Typo", "--week", "1h")
+        self.open_study()
+        pg = self.page
+        pg.select_option("#study-line", label="Typo")
+        self.expected_errors.append("400")  # the server refuses the time; the browser may note the 400 in its console
+        pg.fill("#study-time", "abc")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector("#study-status.bad")
+        self.assertNotEqual(pg.text_content("#study-status").strip(), "")
+        self.assertEqual(self.entries("Typo").count(), 0)
+        self.assertEqual(self.card("Typo").locator(".study-big b").text_content(), "0 min")
+        self.assertEqual(pg.input_value("#study-time"), "abc", "what was typed stays, so it can be fixed")
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-time")  # focus stays in the form
+        self.assertIn("Typo: 0 of 60 min", self.study_cli("list"))
+        pg.fill("#study-time", "10m")  # fixing it works
+        pg.keyboard.press("Enter")
+        self.shows("Logged 10 min on Typo.")
+        self.assertFalse(pg.evaluate("document.querySelector('#study-status').classList.contains('bad')"))
+
+    def test_study_fits_a_phone_in_light_and_dark(self):
+        self.study_cli("add-line", "Phone", "--week", "5h", "--piece", "Distributions=3-5h")
+        words = ("slow reading of one long chapter with every new word written out twice " * 3)[:200]
+        pasted = "https://example.org/" + "a" * 180  # the worst case: 200 characters with no space to break at
+        self.study_cli("log", "Phone", "45m", "--note", words)
+        self.study_cli("log", "Phone", "10m", "--note", pasted)
+        pg = self.page
+        pg.set_viewport_size({"width": 390, "height": 844})
+        self.open_study()
+        backgrounds = {}
+        for scheme in ("light", "dark"):
+            pg.emulate_media(color_scheme=scheme)
+            self.entries("Phone").first.wait_for()
+            self.assertTrue(pg.evaluate(f"matchMedia('(prefers-color-scheme: {scheme})').matches"))
+            if backgrounds:  # the page follows the browser's scheme a moment after it changes
+                pg.wait_for_function("was => getComputedStyle(document.body).backgroundColor !== was", arg=backgrounds["light"], timeout=5000)
+            backgrounds[scheme] = pg.evaluate("getComputedStyle(document.body).backgroundColor")
+            fit = pg.evaluate("({scroll: document.documentElement.scrollWidth, inner: innerWidth})")
+            self.assertLessEqual(fit["scroll"], fit["inner"], f"{scheme}: the page scrolls sideways at 390 px")
+            notes = self.entries("Phone").locator(".note")
+            self.assertEqual(notes.count(), 2)
+            for i in range(2):  # both 200 characters long
+                note = notes.nth(i).evaluate("""n => { const r = n.getBoundingClientRect();
+                    return {right: r.right, height: r.height, font: parseFloat(getComputedStyle(n).fontSize), text: n.textContent.length}; }""")
+                self.assertEqual(note["text"], 200)
+                self.assertLessEqual(note["right"], fit["inner"], f"{scheme}: a note runs past the screen edge")
+                self.assertGreater(note["height"], 2.5 * note["font"], f"{scheme}: a 200-character note should wrap onto several lines")
+        self.assertNotEqual(backgrounds["light"], backgrounds["dark"], "both schemes looked the same, so one was not tested")
 
 
 class FirefoxTest(Dashboard, unittest.TestCase):
