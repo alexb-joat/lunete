@@ -350,6 +350,25 @@ class Dashboard:
         self.page.wait_for_function("() => /by tool/i.test(document.body.innerText)", timeout=15000)
         self.shows("batch-job")
 
+    def open_details(self) -> None:
+        self.page.evaluate("[...document.querySelectorAll('#nav button')].find(b => /details/i.test(b.getAttribute('aria-label')))?.click()")
+
+    def test_details_shows_the_hardware_panel_without_a_budget(self):
+        # Trioditis always writes `budget`; a report edited by hand may not have it.
+        report = self.data / "hardware.json"
+        report.write_text(json.dumps({"generated_at": time.time(), "installed": [], "suggestions": [],
+                                      "hardware": {"cpu": "Test CPU", "ram_total": 16e9, "gpus": []}}))
+        self.addCleanup(report.unlink)
+        self.page.reload()
+        self.page.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        self.open_details()
+        panel = self.page.locator("section.dpanel", has_text="Local models for this computer")
+        panel.wait_for(timeout=15000)  # the panel's title (its heading is upper-cased by the page's style, so look at the element)
+        self.assertIn("Test CPU", panel.text_content())
+        self.assertIn("checked", panel.text_content())  # what the report does say is still shown
+        self.assertNotIn("usable for a model", panel.text_content())  # the part that needs the budget is left out
+        self.assertEqual(panel.locator("dt", has_text="Rule").count(), 0)
+
     # ------------------------------------------------------------- Study
 
     def test_study_logs_a_session_from_the_keyboard(self):

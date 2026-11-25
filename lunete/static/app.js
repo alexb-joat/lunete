@@ -1088,10 +1088,11 @@ function hardwarePanel(hw) {
   if (!hw || !hw.available) return panel("Local models for this computer", "No report yet",
     h("p", { class: "muted", style: "margin:0", text: "Trioditis writes a hardware report to ~/.lunete/hardware.json when it starts. Or run: python -m trioditis hardware" }));
   const H = hw.hardware || {}, gpu = (H.gpus || [])[0];
-  const age = hw.generated_at ? ` · checked ${ago(hw.generated_at)}` : "";
-  return panel("Local models for this computer", `~${hw.budget.gb} GB usable for a model${age}`,
+  const B = hw.budget || {};  // Trioditis always writes it; a report edited by hand may not
+  const age = hw.generated_at ? `checked ${ago(hw.generated_at)}` : "";
+  return panel("Local models for this computer", [B.gb != null && `~${B.gb} GB usable for a model`, age].filter(Boolean).join(" · "),
     kv([["Computer", H.cpu || "?", `${H.ram_total ? (H.ram_total / 1e9).toFixed(1) + " GB RAM" : ""}${gpu ? " · " + gpu.name + (gpu.shared ? " (shares RAM)" : "") : ""}`],
-      ["Rule", hw.budget.rule]]),
+      B.rule && ["Rule", B.rule]]),
     (hw.installed || []).length ? h("div", { class: "tablewrap" }, h("table", { class: "dt" },
       h("thead", {}, h("tr", {}, h("th", { text: "Installed" }), h("th", { class: "n", text: "Size" }), h("th", { class: "n", text: "Needs" }), h("th", { text: "Fits" }))),
       h("tbody", {}, ...hw.installed.map(m => h("tr", {}, h("td", { text: m.name }), h("td", { class: "n", text: m.size_gb + " GB" }), h("td", { class: "n", text: "~" + m.need_gb + " GB" }),
