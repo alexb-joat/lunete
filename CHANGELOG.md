@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-11-23)
+## 0.5.0 (2026-11-24)
 
 **Study: what you're learning, against a weekly target**
 - A **Study** tab next to Learn. Log a session in a few seconds: the line, the time (`25m`, `1h30m`), the day, a note; a 0–10 score on lines with check dates, the piece it went to on lines with pieces, and an optional link. Enter saves.
