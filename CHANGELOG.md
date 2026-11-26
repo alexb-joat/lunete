@@ -6,7 +6,6 @@
 - **Switches ask first:** starting or stopping a service shows what else it touches, then Turn off / Keep on; the result is read back from `systemctl`. Lunete's own unit and system units (Ollama) are locked. A change needs a paired browser (and a fresh code if you use an authenticator app), and leaves a line in Alerts, marked as expected.
 - **Nodes › Ninshubur:** `Open ›` on Ninshubur's card frames `ninshubur serve` under Lunete's header and nav, with a plain empty state when it isn't running. The address is the `nodes.ninshubur_url` setting (default `http://127.0.0.1:8790/`, this computer only); Lunete's CSP gains a `frame-src` for that one origin.
 - **Lunete now reads local ports:** the Nodes tab sends HTTP requests to `127.0.0.1` and `localhost` and runs `systemctl --user show`, and nothing else; no outbound connection is added.
-- **Fixed:** a change refused for a missing second-factor code (password, sign-in links, root toggle) no longer went ahead anyway: the refusal was sent, but the change still ran.
 - **Worktrees in the Live log:** AI steps and commands of Claude Code sessions working in the folder's git worktrees under `.claude/worktrees/` (background agents, `claude --worktree`) now show up, each labeled with its worktree, for example **worktree kit-picker**. Before, only sessions in the folder itself did.
 - **Details shows the worktree:** an AI step or command from a worktree has a Worktree row in Details.
 - **Usage counts worktree sessions:** Details → Claude Code usage includes the sessions of the folder's worktrees; the Claude plan estimate counts each turn once, as before.
@@ -14,6 +13,10 @@
 - **The map leaves worktrees out:** `.claude/worktrees/` holds full copies of the project, so the live map skips it; on a generated 3,000-file test project, one worktree used to push 1,001 of the project's own files past the 5,000-file cap. Their sessions still show in the Live log.
 - Details draws the "Local models for this computer" panel when a hand-edited `hardware.json` has no `budget`: it leaves out the usable-memory line and the rule instead of failing.
 - The tour's first step names Study and Terminal with the other views in the nav.
+
+## 0.5.1 (2026-11-27)
+
+- **Fixed:** with an authenticator app switched on, a change refused for a missing second-factor code (the password, sign-in links, turning sync on or off, the root toggle) went ahead anyway: the refusal was sent, but the change still ran. It now stops at the refusal. The change still needed a paired browser, so only the second check failed, not the first. Upgrade if you use a second factor.
 
 ## 0.5.0 (2026-11-24)
 
