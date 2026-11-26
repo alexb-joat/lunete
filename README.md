@@ -32,8 +32,9 @@
 | **Study** | Log the time you give what you're learning and see this week against your target, with scores and course pieces; it stays on your computer |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Alerts** | Things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
+| **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |
 
-Made for people who are new to coding and work with an AI helper in VS Code. Lunete only **watches**: it never changes your files. A real terminal inside the page is there if you want it (`--terminal`).
+Made for people who are new to coding and work with an AI helper in VS Code. Lunete only **watches**: it never changes your files. The one thing it can do besides is start or stop a background service you switch on the Nodes tab, after a preview. A real terminal inside the page is there if you want it (`--terminal`).
 
 ## Start in 2 minutes
 
@@ -49,6 +50,7 @@ On Windows: `py -3 -m lunete watch C:\Users\you\projects\my-app`. Your browser o
 ## Privacy
 
 - **Local only:** it listens on `127.0.0.1` and makes no outbound connection unless you set one up.
+- **Nodes looks at this computer only:** to see what is running it asks `systemctl --user` (Linux, read only) and sends HTTP requests to a few ports on `127.0.0.1` and `localhost`; nothing it reads there leaves your computer.
 - **File contents never leave:** only names and line counts; secret-looking files aren't read and secrets in commands are masked.
 - **Read-only:** it never runs anything from your project; Git runs with hooks off.
 
@@ -62,7 +64,7 @@ On Windows: `py -3 -m lunete watch C:\Users\you\projects\my-app`. Your browser o
 
 ## More
 
-[Guide](docs/guide.md) (Study, AI steps and cost, alerts, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
+[Guide](docs/guide.md) (Study, AI steps and cost, alerts, Nodes, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
 
 [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 

@@ -24,6 +24,12 @@ server of its own and no accounts. The design assumes:
 - **Pairing.** A browser pairs with a one-time link (needs your user account on this computer) or a password (salted
   hash, rate limited, optional authenticator-app code and recovery codes) or an optional GitHub/Google device-flow
   sign-in. The owner key and password are readable only by you (`0600`).
+- **The Nodes tab starts and stops services, and asks this computer what is running.** It runs `systemctl --user show` to read, and
+  `systemctl --user start` or `stop` only for a switch you confirm. The unit names come from a fixed list inside Lunete and the
+  request carries ids, never a unit name; the command runs without a shell. A switch is a change, so it needs a paired browser, the
+  page's own `Origin` and, when one is set up, a fresh authenticator-app code, and it leaves a line in Alerts, marked expected. Lunete's own unit and
+  system units are locked. It reads local pages by HTTP to `127.0.0.1` and `localhost` only (one second; a redirect is not followed), and
+  the page it frames is allowed by the CSP `frame-src` for the configured Ninshubur address alone.
 - **File contents never leave a module.** Only names and line counts become events. Files that look secret (`.env`,
   keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
   credentials before they are shown or saved. Git runs with hooks and fsmonitor switched off.

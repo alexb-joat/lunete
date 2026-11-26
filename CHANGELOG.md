@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Nodes tab:** the programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama; Public web, Claude Code and Cloud models drawn outside) as circles, Ninshubur larger in the middle. Click or press Enter on a circle and it opens in place into a card with its services, their state and a switch each; the lines between them say what travels and, on hover or focus, where Lunete found each link. Open all / Fold all, Esc folds, and a stacked list on a narrow screen. See [Nodes](docs/guide.md#nodes) in the guide.
+- **Switches ask first:** starting or stopping a service shows what else it touches, then Turn off / Keep on; the result is read back from `systemctl`. Lunete's own unit and system units (Ollama) are locked. A change needs a paired browser (and a fresh code if you use an authenticator app), and leaves a line in Alerts, marked as expected.
+- **Nodes › Ninshubur:** `Open ›` on Ninshubur's card frames `ninshubur serve` under Lunete's header and nav, with a plain empty state when it isn't running. The address is the `nodes.ninshubur_url` setting (default `http://127.0.0.1:8790/`, this computer only); Lunete's CSP gains a `frame-src` for that one origin.
+- **Lunete now reads local ports:** the Nodes tab sends HTTP requests to `127.0.0.1` and `localhost` and runs `systemctl --user show`, and nothing else; no outbound connection is added.
+- **Fixed:** a change refused for a missing second-factor code (password, sign-in links, root toggle) no longer went ahead anyway: the refusal was sent, but the change still ran.
 - **Worktrees in the Live log:** AI steps and commands of Claude Code sessions working in the folder's git worktrees under `.claude/worktrees/` (background agents, `claude --worktree`) now show up, each labeled with its worktree, for example **worktree kit-picker**. Before, only sessions in the folder itself did.
 - **Details shows the worktree:** an AI step or command from a worktree has a Worktree row in Details.
 - **Usage counts worktree sessions:** Details → Claude Code usage includes the sessions of the folder's worktrees; the Claude plan estimate counts each turn once, as before.

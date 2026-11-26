@@ -4,7 +4,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [← Back to the README](../README.md)
 
-[The views](#the-views) · [Study](#study) · [AI steps and cost](#ai-steps-and-cost) · [Alerts](#alerts) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
+[The views](#the-views) · [Study](#study) · [AI steps and cost](#ai-steps-and-cost) · [Alerts](#alerts) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
 ---
 
@@ -19,6 +19,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Alerts** | Things you didn't do yourself (see [Alerts](#alerts)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
+| **Nodes** | The programs working with Lunete on this computer as circles, what travels between them, and a switch for each service you may start or stop (see [Nodes](#nodes)) |
 
 Hover over anything for an explanation. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
@@ -114,6 +115,29 @@ The **Alerts** view (bell icon) collects things you didn't do yourself, most sev
 | **sudo and logins** | `sudo`, `su`, `pkexec` and `doas` use and failures, SSH logins and new login sessions, from the system journal (Linux, for members of the `adm` or `systemd-journal` group). |
 
 Alerts are kept in `~/.lunete/alerts.jsonl` (readable only by you), so they survive restarts. Mark them seen one by one or all at once. Pick the view (grouped by severity, the default; timeline; compact), filter and search; in Settings → Watching → Alerts switch sources on or off, choose from which severity a pop-up appears, and turn on browser notifications, a sound, or your own colour per severity. Secrets in commands and file changes are masked before they're shown or saved.
+
+## Nodes
+
+The Nodes tab shows the programs that work with Lunete on this computer, and what travels between them. Each program is a **node**: a circle with its name and its state. Ninshubur is the larger circle in the middle; Euboulia, Lunete, Trioditis and Ollama sit around it; Public web, Claude Code and Cloud models are drawn dashed because they are outside this computer. The picture is not fixed: a node appears only when Lunete finds it here (its service exists, or its port answers with data), and a line appears only when both of its ends do. Lunete's own node is always there.
+
+**States.** A circle shows its state as a shape and a word, never colour alone: a dot is *on*, a square *stopped*, a triangle *needs a look* (a service failed, is restarting, or is running but its port doesn't answer) and a ring *can't see* (Lunete can't tell, for example the browser extension, which lives in your browser).
+
+**Open a circle** (click it, or press Enter or Space on it) and it opens in place into a card: its services with their state, a switch for each, a few numbers where Lunete can read them, and `Open ›` where the node has a page of its own. Esc or a second click folds it back. Several can be open at once; **Open all** and **Fold all** do every node, and the page remembers which were open. On a narrow screen (under 1,120 px) the circles become a list that opens downward, with each link written as a sentence under its node.
+
+**The lines.** An arrow shows which way something travels; a dashed line is by hand, only when you ask. Hover over or focus a line's label to see where Lunete found the link, in which program's code or settings. A link Lunete can't find in code or configuration is not drawn.
+
+**How Lunete sees what is running.**
+- *Services (Linux):* it asks `systemctl --user show` (read only) about a short fixed list of units: the ones for Lunete, Trioditis, Ninshubur and Euboulia, and Ollama's system service. On Windows and macOS, or where there is no user systemd, the page says "can't see services on this system" and has no switches; nodes whose ports answer still appear.
+- *Ports:* it sends an HTTP request to `127.0.0.1` and counts the port as up only when the answer has data. A bare connection proves nothing, so it isn't used.
+- Each read has a one-second limit, is reused for a few seconds, and never holds up the page. Where a value can't be read, the card says so in words instead of showing a number.
+
+**Switches.** A switch starts or stops one service with `systemctl --user start` or `stop`. It always asks first: the question says what stops and what else it touches (from the lines above), and nothing happens until you press **Turn off** (or **Turn on**). **Keep on** (or **Keep off**), or Esc, closes the question and changes nothing. Afterwards Lunete reads the unit back and tells you what systemd says now, not what it hoped for.
+- A change needs a paired browser and a request from the page itself, like [restarting Lunete](#make-it-yours); if you set up an authenticator-app code, the confirming press asks for a fresh one.
+- Every switch leaves a line in [Alerts](#alerts), marked as expected (it is your own change, so it raises no notification and doesn't count as unread), so there is a record of what you did.
+- The unit comes from Lunete's own list of nodes, never from the request, so a switch can't start anything else.
+- **Locked switches** are drawn dashed with the reason beside them: Lunete's own service (turning it off would close this page) and system services such as Ollama (they need `sudo`, which Lunete doesn't use).
+
+**Nodes › Ninshubur.** `Open ›` on Ninshubur's card shows Ninshubur's own page inside Lunete's frame, under Lunete's header and nav; its `Nodes ›` link brings you back with the same circles open. Start that page with `ninshubur serve` (it listens on `127.0.0.1:8790`). If Lunete can't reach it, the view says so and shows the command instead of an empty frame. If the page runs on another port, set `nodes.ninshubur_url` in `~/.lunete/settings.json` (`http://127.0.0.1:<port>/` or `localhost`; anything else is ignored).
 
 ## Your terminal commands
 
