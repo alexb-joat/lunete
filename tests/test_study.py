@@ -303,7 +303,7 @@ class SavedLayouts(unittest.TestCase):
         path.write_text(json.dumps({"version": 1, "layout": {"views": old, "default_view": "alerts"}}))
         views = Settings(path).data["layout"]["views"]
         self.assertEqual(sorted(views), sorted(VIEWS))
-        self.assertEqual(views[:5], ["alerts", "live", "replay", "learn", "study"])  # after Learn; the owner's order kept
+        self.assertEqual([v for v in views if v != "nodes"][:5], ["alerts", "live", "replay", "learn", "study"])  # after Learn; the owner's order kept
         self.assertEqual(Settings(path).data["layout"]["default_view"], "alerts")
 
 

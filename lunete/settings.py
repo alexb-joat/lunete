@@ -20,7 +20,7 @@ from .auth import write_private
 VERSION = 1
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
-VIEWS = ["live", "replay", "learn", "study", "details", "terminal", "alerts"]  # study: new in 0.5
+VIEWS = ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"]  # study: new in 0.5, nodes: new in 0.7
 SEVERITIES = ["info", "medium", "high", "critical"]
 
 # Leaf specs: (kind, default, *args). Dicts nest.
@@ -85,6 +85,10 @@ SCHEMA: dict = {
         # Folder names (anywhere in the tree) the file watcher leaves out, on top of its built-in list
         # (.git, node_modules, .venv, build…). For projects with more than 5,000 files.
         "skip_dirs": ("names", [], 50),
+    },
+    "nodes": {
+        # Where `ninshubur serve` listens, if not on this default (http://127.0.0.1:8790/). This computer only.
+        "ninshubur_url": ("local_url", None),
     },
     "security": {
         # A paired browser stays paired this long after its last request (sliding).
@@ -157,6 +161,11 @@ def _leaf(spec: tuple, value, where: str):
         if isinstance(value, list) and len(value) <= spec[2] and all(isinstance(v, str) and NAME.match(v) and v not in (".", "..") for v in value):
             return list(dict.fromkeys(value))
         raise SettingsError(f"{where}: must be a list of up to {spec[2]} folder names (no slashes)")
+    elif kind == "local_url":
+        from .nodes import clean_url
+        if value is None or value == "" or (isinstance(value, str) and clean_url(value)):
+            return clean_url(value) if value else None
+        raise SettingsError(f"{where}: must be an address on this computer like http://127.0.0.1:8790/, or empty")
     elif kind == "path":
         if value is None or (isinstance(value, str) and 0 < len(value) <= 1000 and "\0" not in value):
             return value

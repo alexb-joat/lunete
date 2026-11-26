@@ -15,6 +15,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import threading
 import time
 from collections import deque
@@ -27,6 +28,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .auth import Owner, write_private
+from .nodes import NodeError, Nodes, origin_of
 from .settings import Settings, SettingsError
 from .sso import SsoError
 from .sync import SyncError
@@ -38,7 +40,7 @@ MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("app.js", "learn.js", "study.js", "tour.js")
+SCRIPTS = ("app.js", "learn.js", "study.js", "nodes.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 
@@ -57,7 +59,7 @@ ICONS = {"/icon.svg": ("image/svg+xml", ICON_SVG.encode()), "/mask.svg": ("image
          "/icon-32.png": ("image/png", ICON_PNG_32), "/icon-180.png": ("image/png", ICON_PNG_180)}
 
 
-def csp(port: int) -> str:
+def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
     # script-src 'self': the page's scripts are files under static/, so an injected inline script or handler
@@ -65,7 +67,8 @@ def csp(port: int) -> str:
     return ("default-src 'none'; script-src 'self'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             f"font-src https://fonts.gstatic.com; connect-src 'self' {ws}; img-src 'self' data:; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            + (f"frame-src {frame_origin}; " if frame_origin else "")
+            + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def private_file(path: Path):
@@ -257,7 +260,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 study_home: Path | None = None):
+                 study_home: Path | None = None, nodes: Nodes | None = None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -281,7 +284,16 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
     # *.localhost resolves to loopback in Chrome, Edge and Firefox without any setup.
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"{NICE_HOST}:{port}", f"{OLD_NICE_HOST}:{port}"}
     allowed_origins = {"http://" + h for h in allowed_hosts}
-    policy = csp(port)
+    if nodes is None:
+        nodes = Nodes(port, lambda: settings.data["nodes"]["ninshubur_url"] if settings is not None else None)
+    if nodes.log is None:
+        def _log_switch(severity: str, title: str, detail: str):  # a switch is something you did; it still leaves a line
+            if alerts:
+                alerts.alerter.raise_(severity, "security", title, detail, fingerprint="nodes-" + secrets.token_hex(6), expected=True)
+        nodes.log = _log_switch
+
+    def policy() -> str:  # the framed Ninshubur page's origin may change in Settings, so it is read per response
+        return csp(port, origin_of(nodes.ninshubur_url()))
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "lunete"
@@ -298,7 +310,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Content-Security-Policy", policy)
+            self.send_header("Content-Security-Policy", policy())
             if length is not None:
                 self.send_header("Content-Length", str(length))
             self.end_headers()
@@ -326,6 +338,22 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     "origin-" + str(origin)[:60])
             self._json({"error": "forbidden origin"}, HTTPStatus.FORBIDDEN)
             return True
+
+        def _nodes_switch(self, body, step_up_needed):
+            """Two calls: without `token`, a preview of what the switch touches; with it, the switch itself.
+            Ids only: the unit comes from the registry, never from the request."""
+            ids = [body.get(k) for k in ("node", "service", "action")]
+            if not all(isinstance(i, str) and len(i) <= 60 for i in ids):
+                return self._json({"error": "send node, service and action as text"}, HTTPStatus.BAD_REQUEST)
+            token = body.get("token")
+            try:
+                if token is None:
+                    return self._json(nodes.preview(*ids))
+                if (r := step_up_needed()) is not None:  # the confirming call is the one that changes something
+                    return r
+                return self._json(nodes.switch(*ids, token))
+            except NodeError as e:
+                return self._json({"error": str(e)}, e.status)
 
         def _study_store(self):
             """The personal store for the paired owner, or None after answering why not."""
@@ -420,6 +448,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._stream(int(after))
             elif url.path == "/api/sessions":
                 self._json(list_sessions(sessions))
+            elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
+                self._json(nodes.state())
             elif url.path in ICONS:
                 ctype, data = ICONS[url.path]
                 self._headers(200, ctype, len(data))
@@ -536,7 +566,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if path not in ("/api/pair", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",
                             "/api/autostart", "/api/alerts/ack", "/api/2fa/begin", "/api/2fa/confirm", "/api/2fa/disable",
                             "/api/2fa/verify", "/api/sync/setup", "/api/sync/now", "/api/sync/off", "/api/progress",
-                            "/api/sso/start", "/api/sso/configure", "/api/sso/unlink", "/api/sso/info", "/api/study") or owner is None:
+                            "/api/sso/start", "/api/sso/configure", "/api/sso/unlink", "/api/sso/info", "/api/study",
+                            "/api/nodes/switch") or owner is None:
                 return self._json({"error": "read-only"}, HTTPStatus.METHOD_NOT_ALLOWED)
             if self._foreign_origin("change Lunete"):
                 return
@@ -731,6 +762,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     return self._json({"acks": alerts.acks.add(ids)})
                 except OSError:
                     return self._json({"error": "couldn't save"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            if path == "/api/nodes/switch":
+                return self._nodes_switch(body, step_up_needed)
             if path == "/api/autostart":  # owner-only: it includes recent log lines
                 return self._json(autostart_status())
             if path == "/api/restart":
@@ -750,10 +783,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          study_home: Path | None = None) -> ThreadingHTTPServer:
+          study_home: Path | None = None, nodes: Nodes | None = None) -> ThreadingHTTPServer:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = ThreadingHTTPServer(("127.0.0.1", port),
-                                make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer, sso, study_home))
+                                make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer, sso, study_home, nodes))
     httpd.daemon_threads = True
     return httpd

@@ -316,7 +316,7 @@ class Nodes:
         self._systemctl, self._http_get, self._clock = systemctl, http_get, clock
         self._system = system if system is not None else platform.system()
         self._ttl = ttl
-        self._log = log
+        self.log = log
         self._lock = threading.Lock()
         self._cache: _Read | None = None
         self._busy = False
@@ -554,8 +554,8 @@ class Nodes:
         wanted = ON if action == "start" else STOPPED
         got = after["state"] if after else UNKNOWN
         ok = rc == 0 and (got == wanted or (action == "stop" and got in (STOPPED,)))
-        if self._log:
-            self._log("info" if ok else "medium", f"{s.unit} turned {'on' if action == 'start' else 'off'} from the Nodes page",
+        if self.log:
+            self.log("info" if ok else "medium", f"{s.unit} turned {'on' if action == 'start' else 'off'} from the Nodes page",
                       ("It now reads " + (after["detail"] if after else "unknown") + ".") if ok
                       else f"systemctl {action} returned {rc}; the unit now reads {after['detail'] if after else 'unknown'}.")
         self.state(force=True)
