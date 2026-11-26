@@ -1,4 +1,4 @@
-"""Claude Code sessions working in the watched folder's git worktrees.
+"""Claude Code sessions working in the watched folder's git worktrees: the Live log and the usage report.
 
 Background agents and `claude --worktree` sessions work in <root>/.claude/worktrees/<name>
 and write their transcripts to that worktree's own folder under ~/.claude/projects, not the
@@ -9,10 +9,12 @@ and a dot in it, as real folders do.
 import json
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from lunete.sources import ClaudeCodeWatcher, claude_code_project_dir
+from lunete.usage import ClaudeUsage
 
 
 def turn(msg_id: str, model: str = "claude-opus-5-5", out_tokens: int = 40) -> str:
@@ -161,6 +163,70 @@ class WorktreeTranscriptsTest(unittest.TestCase):
         w = self.watcher()
         append(self.worktree(name) / "s1.jsonl", turn("msg_1"))
         self.assertEqual([e["worktree"] for e in w.poll()], ["w" * 60])
+
+
+class WorktreeUsageTest(unittest.TestCase):
+    """Details → Claude Code usage (per project) and the account-wide plan windows."""
+
+    NOW = 1_800_000_000.0
+
+    def setUp(self):
+        base = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        self.root = base / "Work Arcade" / "my.app"
+        (self.root / ".claude" / "worktrees" / "kit-picker").mkdir(parents=True)
+        self.claude_home = base / "claude-home"
+        self.watcher = ClaudeCodeWatcher(self.root, self.claude_home)
+        self.own = claude_code_project_dir(self.root, self.claude_home)
+        self.wt = self.watcher.worktrees()["kit-picker"]
+
+    def stamped(self, msg_id: str, ago_h: float, out: int, cached: int = 100) -> str:
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.NOW - ago_h * 3600))
+        return json.dumps({"type": "assistant", "timestamp": ts, "message": {
+            "id": msg_id, "model": "claude-opus-5-5", "content": [{"type": "text"}],
+            "usage": {"input_tokens": 10, "cache_read_input_tokens": cached, "output_tokens": out}}}) + "\n"
+
+    def write_both(self) -> None:
+        append(self.own / "own-session.jsonl", self.stamped("m1", 2, 30), self.stamped("m2", 1.5, 20))
+        append(self.wt / "bg-session.jsonl", self.stamped("m3", 1, 7, cached=500))
+        append(self.wt / "bg-session" / "subagents" / "agent-a.jsonl", self.stamped("m4", 0.5, 3))
+
+    def usage(self) -> ClaudeUsage:
+        return ClaudeUsage(self.watcher.dir, worktrees=self.watcher.worktrees)
+
+    def test_the_project_report_lists_the_worktree_session_labelled(self):
+        self.write_both()
+        rows = {s["id"]: s for s in self.usage().report()["sessions"]}
+        self.assertEqual(set(rows), {"own-session", "bg-session"})
+        self.assertNotIn("worktree", rows["own-session"])
+        self.assertEqual(rows["bg-session"]["worktree"], "kit-picker")
+        self.assertEqual((rows["bg-session"]["turns"], rows["bg-session"]["subagent_turns"]), (2, 1))
+
+    def test_totals_are_the_sum_of_the_project_and_its_worktrees(self):
+        self.write_both()
+        both = self.usage().report()["sessions"]
+        own_only = ClaudeUsage(self.watcher.dir).report()["sessions"]  # as before this change
+        self.assertEqual([s["id"] for s in own_only], ["own-session"])
+        for k, want in (("turns", 4), ("out", 30 + 20 + 7 + 3), ("in", 110 + 110 + 510 + 110)):
+            self.assertEqual(sum(s[k] for s in both), want, k)
+        self.assertEqual(sum(s["turns"] for s in both) - own_only[0]["turns"], 2)
+
+    def test_a_report_with_only_worktree_sessions_is_available(self):
+        append(self.wt / "bg-session.jsonl", self.stamped("m3", 1, 7))
+        report = self.usage().report()
+        self.assertTrue(report["available"])
+        self.assertEqual([s.get("worktree") for s in report["sessions"]], ["kit-picker"])
+
+    def test_plan_windows_count_a_worktrees_turns_once(self):
+        self.write_both()
+        plan = ClaudeUsage(self.watcher.dir, all_projects=True)
+        self.assertIsNone(plan.worktrees)
+        w = plan.windows(now=self.NOW)
+        self.assertEqual(w["session"]["turns"], 4)  # 2 own + 1 worktree + 1 worktree subagent, none twice
+        self.assertEqual(w["session"]["out"], 60)
+        # the same with a worktrees callable passed: account-wide scope ignores it
+        again = ClaudeUsage(self.watcher.dir, all_projects=True, worktrees=self.watcher.worktrees).windows(now=self.NOW)
+        self.assertEqual(again["session"]["turns"], 4)
 
 
 if __name__ == "__main__":

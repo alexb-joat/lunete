@@ -200,7 +200,7 @@ def watch(args, argv: list[str]) -> None:
     shell = term.Terminal(root, owner, lambda sev, title, detail, fp: alerter.raise_(sev, "refused_access", title, detail, fingerprint=fp),
                           lambda sev, source, title, detail, fp, expected: alerter.raise_(sev, source, title, detail, fingerprint=fp, expected=expected),
                           lambda: bool(settings.data["features"]["terminal_root"])) if meta["terminal"] else None
-    usage_ctx = UsageContext(home, ClaudeUsage(claude_code.dir) if claude_code else None)
+    usage_ctx = UsageContext(home, ClaudeUsage(claude_code.dir, worktrees=claude_code.worktrees) if claude_code else None)
     if usage_ctx.claude:
         usage_ctx.claude.plan = ClaudeUsage(claude_code.dir, all_projects=True)  # account-wide windows, cached separately
     syncer = Syncer(home, settings, progress, alerter)  # settings, XP and Learn progress between your computers (opt-in)

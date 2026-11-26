@@ -141,10 +141,13 @@ def hardware(home: Path) -> dict:
 class ClaudeUsage:
     """Per-session token use from Claude Code's transcripts, re-parsed only when a file changes."""
 
-    def __init__(self, watcher_dir: Path, all_projects: bool = False):
+    def __init__(self, watcher_dir: Path, all_projects: bool = False, worktrees=None):
         self.dir = watcher_dir
         # Plan windows are per account, not per project: for them, read every project's transcripts.
         self.scope = watcher_dir.parent if all_projects else watcher_dir
+        # Per project only: a callable giving {worktree name: its transcript folder} for the project's
+        # worktrees on disk (ClaudeCodeWatcher.worktrees). Account-wide, every folder is read already.
+        self.worktrees = None if all_projects else worktrees
         self._cache: dict[Path, tuple[tuple[int, int], dict]] = {}
 
     def _parse(self, p: Path) -> dict:
@@ -188,13 +191,22 @@ class ClaudeUsage:
                         s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, u.get("output_tokens") or 0))
         return s
 
+    def _folders(self) -> list[tuple[Path, str | None]]:
+        """Each transcript folder in scope, with its worktree name (None: the project itself)."""
+        found = [(self.scope, None)]
+        if self.worktrees is not None:
+            found += [(d, name) for name, d in self.worktrees().items()]
+        return [(d, name) for d, name in found if d.is_dir()]
+
     def _parts(self) -> list[tuple[Path, dict]]:
         """(file, parsed) for every transcript, parsing only files that changed."""
-        if not self.scope.is_dir():
-            return []
+        return [(p, part) for p, part, _ in self._sources()]
+
+    def _sources(self) -> list[tuple[Path, dict, str | None]]:
+        """(file, parsed, worktree) for every transcript, parsing only files that changed."""
         out = []
         pats = ("*.jsonl", "*/subagents/*.jsonl") if self.scope == self.dir else ("*/*.jsonl", "*/*/subagents/*.jsonl")
-        for p in (q for pat in pats for q in self.scope.glob(pat)):
+        for p, worktree in ((q, name) for d, name in self._folders() for pat in pats for q in d.glob(pat)):
             try:
                 st = p.stat()
             except OSError:
@@ -207,7 +219,7 @@ class ClaudeUsage:
                 except OSError:
                     continue
                 self._cache[p] = hit
-            out.append((p, hit[1]))
+            out.append((p, hit[1], worktree))
         return out
 
     def windows(self, now: float | None = None, session_h: float = 5.0, week_d: float = 7.0,
@@ -243,14 +255,18 @@ class ClaudeUsage:
         return out
 
     def report(self) -> dict:
-        if not self.dir.is_dir():
+        if not self._folders():
             return {"available": False, "sessions": []}
-        sessions: dict[str, dict] = {}
-        for p, part in self._parts():
+        sessions: dict[tuple[str | None, str], dict] = {}
+        for p, part, worktree in self._sources():
             sub = p.parent.name == "subagents"
             sid = (p.parent.parent.name if sub else p.stem)[:80]
-            s = sessions.setdefault(sid, {"id": sid, "turns": 0, "in": 0, "cached": 0, "out": 0, "peak": 0,
-                                          "models": Counter(), "commands": 0, "subagent_turns": 0, "first": None, "last": None})
+            s = sessions.get((worktree, sid))
+            if s is None:
+                s = sessions[(worktree, sid)] = {"id": sid, "turns": 0, "in": 0, "cached": 0, "out": 0, "peak": 0, "models": Counter(),
+                                                 "commands": 0, "subagent_turns": 0, "first": None, "last": None}
+                if worktree:
+                    s["worktree"] = worktree[:60]
             for k in ("turns", "in", "cached", "out", "commands"):
                 s[k] += part[k]
             s["peak"] = max(s["peak"], part["peak"])
