@@ -372,13 +372,13 @@ function labelAt(pts) {  // the middle of the longest straight piece, and whethe
   let best = null;
   for (let i = 0; i < pts.length - 1; i++) {
     const [a, b] = [pts[i], pts[i + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (!best || l > best.l) best = { l, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, flat: Math.abs(b[1] - a[1]) < Math.abs(b[0] - a[0]) };
+    if (!best || l > best.l) best = { l, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, flat: Math.abs(b[1] - a[1]) < Math.abs(b[0] - a[0]), seg: [a, b] };
   }
   return best;
 }
 function paintLabels(lab) {
   const have = new Map([...N.labels.children].map(el => [el.dataset.id, el]));
-  const keep = new Set();
+  const keep = new Set(), placed = [];
   for (const [k, at] of lab) {
     keep.add(k.id);
     let el = have.get(k.id);
@@ -391,8 +391,40 @@ function paintLabels(lab) {
     el.classList.toggle("flat", at.flat); const short = at.flat && at.l < 120; el.classList.toggle("above", short && !at.below); el.classList.toggle("below", short && at.below);  // on a short line the label sits above it, so the arrowhead shows
     el.style.left = at.x + "px"; el.style.top = at.y + "px";
     el.style.maxWidth = (at.flat ? Math.max(64, at.l - 10) : 150) + "px";  // a label wraps rather than reach over the cards at either end
+    placed.push({ el, at, x: at.x, y: at.y });
   }
   for (const [id, el] of have) if (!keep.has(id)) el.remove();
+  spread(placed);
+}
+// Two lines that run close together (both into Trioditis, say) would put their labels on top of each other. Each pair that
+// touches is pulled apart by the smallest slide of one label along its own line, staying clear of the line's ends; only when
+// neither can slide far enough does one step off its line, sideways.
+function spread(items) {
+  const s = N.labels.getBoundingClientRect(), gap = 4, end = 10;
+  const box = it => { const r = it.el.getBoundingClientRect(); return { l: r.left - s.left, t: r.top - s.top, r: r.right - s.left, b: r.bottom - s.top }; };
+  const hit = (a, c) => a.l < c.r + gap && c.l < a.r + gap && a.t < c.b + gap && c.t < a.b + gap;
+  const bx = items.map(box);
+  for (let pass = 0; pass < 12; pass++) {
+    let moved = false;
+    for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+      if (!hit(bx[i], bx[j])) continue;
+      const tries = [];
+      for (const [me, o] of [[i, j], [j, i]]) {
+        const it = items[me], a = bx[me], c = bx[o], [p, q] = it.at.seg, ax = it.at.flat ? 0 : 1;
+        const half = ax ? (a.b - a.t) / 2 : (a.r - a.l) / 2, lo = Math.min(p[ax], q[ax]) + half + end, hi = Math.max(p[ax], q[ax]) - half - end;
+        const moves = ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r];
+        for (const d of moves) { const v = (ax ? it.y : it.x) + d; if (v >= lo && v <= hi) tries.push({ me, d, ax, cost: Math.abs(d) }); }
+      }
+      if (!tries.length) {  // off the line: the later label steps across it, whichever way is shorter
+        const it = items[j], a = bx[j], c = bx[i], ax = it.at.flat ? 1 : 0;
+        for (const d of ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r]) tries.push({ me: j, d, ax, cost: Math.abs(d) + 1000 });
+      }
+      const t = tries.sort((m, n) => m.cost - n.cost)[0], it = items[t.me];
+      if (t.ax) { it.y += t.d; it.el.style.top = it.y + "px"; } else { it.x += t.d; it.el.style.left = it.x + "px"; }
+      bx[t.me] = box(it); moved = true;
+    }
+    if (!moved) break;
+  }
 }
 function paintSentences() {
   const d = N.data, name = id => (d.nodes.find(n => n.id === id) || {}).name || id;

@@ -194,6 +194,35 @@ class NodesPage:
             self.assertTrue(any(want in s.split() for s in shapes), f"no {want} mark on the map: {shapes}")
         self.assertEqual(self.page.locator(".nd").count(), 8)
 
+    def test_no_two_line_labels_cover_each_other_at_any_width_the_map_is_drawn(self):
+        # From the circles layout's narrowest width (LIST_BELOW in nodes.js) up to a wide desktop, with circles and with every card open
+        overlaps = """() => {
+            const boxes = [...document.querySelectorAll('.ln-label')].map(el => { const r = el.getBoundingClientRect();
+                return { t: el.textContent, l: r.left, t0: r.top, r: r.right, b: r.bottom }; });
+            const out = [];
+            for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i], c = boxes[j];
+                if (a.l < c.r && c.l < a.r && a.t0 < c.b && c.t0 < a.b) out.push(`"${a.t}" and "${c.t}"`);
+            }
+            return out;
+        }"""
+        self.open_nodes()
+        gutter = 1360 - self.page.evaluate("document.querySelector('.nodes-stage').clientWidth")  # the page's padding around the map
+        narrowest = 1120 + gutter
+        for width in (narrowest, narrowest + 40, 1240 + gutter, 1280, 1366, 1440, 1600, 1920):
+            self.page.set_viewport_size({"width": width, "height": 800})
+            self.settle()
+            self.assertFalse(self.page.evaluate("document.querySelector('.nodes-stage').classList.contains('list')"), f"{width} px is a map width")
+            self.assertEqual(self.page.locator(".ln-label").count(), 9, width)
+            self.assertEqual(self.page.evaluate(overlaps), [], f"labels that cover each other at {width} px with circles")
+        for width in (narrowest, 1280, 1920):
+            self.page.set_viewport_size({"width": width, "height": 800})
+            self.page.get_by_role("button", name="Open all").click()
+            self.settle()
+            self.assertEqual(self.page.evaluate(overlaps), [], f"labels that cover each other at {width} px with every card open")
+            self.page.get_by_role("button", name="Fold all").click()
+            self.settle()
+
     def test_a_label_shows_where_its_link_was_found(self):
         self.open_nodes()
         label = self.page.locator('.ln-label[data-id="trioditis-lunete"]')
