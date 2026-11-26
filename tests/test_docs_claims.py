@@ -1,4 +1,5 @@
-"""The numbers, names and commands the README, the guide and the changelog state, pinned to the code.
+"""The numbers, names and commands the README, the guide, the pairing and security pages and the changelog state,
+pinned to the code.
 
 If a doc says "5,000 files" or "six steps" and the code changes, this fails with the claim's own words. Where a number
 lives in JavaScript, one regex reads it from the source; if the pattern stops matching, the test says which claim it
@@ -12,14 +13,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lunete import ENV_NAMES, autostart, personal, sources, study
+from lunete import ENV_NAMES, auth, autostart, cost_alerts, personal, poller, server, settings, sources, study, sync, terminal
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 GUIDE = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+PAIRING = (ROOT / "docs" / "pairing-and-sync.md").read_text(encoding="utf-8")
+SECURITY = (ROOT / "docs" / "security.md").read_text(encoding="utf-8")
+POLICY = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+CONTRIBUTING = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 STATIC = ROOT / "lunete" / "static"
-WORDS = {"four": 4, "five": 5, "six": 6}
+WORDS = {"a": 1, "one": 1, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
 
 
 def entry_050():
@@ -191,6 +196,256 @@ class CommandsTest(unittest.TestCase):
         listing = self.lunete("study", "list").stdout
         self.assertIn("Spanish: 25 of 360 min", listing)  # logged 25m, then the target changed to 6h
         self.assertIn("Statistics course", listing)
+
+    def test_every_lunete_command_the_guide_and_security_pages_show_exists(self):
+        # guide, pairing-and-sync.md, security.md, SECURITY.md: each `python3 -m lunete SUB [CHOICE | CHOICE] [--flag]`
+        # names a subcommand, its choices and its flags as `--help` lists them (lunete/__main__.py, the argparse tree).
+        helps = {}
+
+        def help_of(*words):
+            if words not in helps:
+                out = self.lunete(*words, "--help")
+                self.assertEqual(out.returncode, 0, f"`lunete {' '.join(words)} --help`: {out.stderr}")
+                helps[words] = out.stdout
+            return helps[words]
+
+        def choices(*words):
+            m = re.search(r"\{([a-z0-9,-]+)\}", help_of(*words))
+            return m.group(1).split(",") if m else []
+
+        seen = 0
+        for doc, text in (("guide", GUIDE), ("pairing", PAIRING), ("security", SECURITY), ("SECURITY.md", POLICY)):
+            for line in re.findall(r"python3 -m lunete ([^`\n]*)", text):
+                words = line.split("#")[0].split()
+                claim = f"{doc}: python3 -m lunete {' '.join(words)}"
+                if words[0].startswith("--"):
+                    self.assertIn(words[0], help_of(), claim)
+                    seen += 1
+                    continue
+                self.assertIn(words[0], choices(), claim)
+                sub = (words[0],)
+                options = choices(*sub)
+                if options and len(words) > 1:
+                    named = [w for w in words[1:] if not w.startswith("-")][:1] + [w for i, w in enumerate(words) if i > 1 and words[i - 1] == "|"]
+                    for w in named:
+                        self.assertIn(w, options, claim)
+                    if words[1] in options and re.search(r"\{[a-z0-9,-]+\}\s+\.\.\.", help_of(*sub)):  # a nested parser (study, graph)
+                        sub = (words[0], words[1])
+                for flag in (w.split("=")[0] for w in words if w.startswith("--")):
+                    self.assertIn(flag, help_of(*sub), claim)
+                seen += 1
+        self.assertGreaterEqual(seen, 20)
+
+
+class PairingAndSyncNumbersTest(unittest.TestCase):
+    """docs/pairing-and-sync.md: the session, password, second-factor, link and sync numbers."""
+
+    @staticmethod
+    def n(word):
+        return int(word) if word.isdigit() else WORDS[word]
+
+    def test_session_and_password_lock(self):
+        # "4 hours by default" -- auth.py SESSION_TTL_S and settings.py security.session_minutes
+        hours = self.n(find(r"Settings → Pairing, (\w+) hours by default", PAIRING, "pairing: a session lasts N hours").group(1))
+        self.assertEqual(auth.SESSION_TTL_S, hours * 3600)
+        self.assertEqual(settings.SCHEMA["security"]["session_minutes"][1], hours * 60)
+        # "five wrong tries in ten minutes lock it for a minute" -- auth.py PASSWORD_TRIES, PASSWORD_WINDOW_S, PASSWORD_LOCK_S
+        tries, window, lock = find(r"(\w+) wrong tries in (\w+) minutes lock it for (\w+) minute", PAIRING, "pairing: the password lock-out").groups()
+        self.assertEqual((auth.PASSWORD_TRIES, auth.PASSWORD_WINDOW_S, auth.PASSWORD_LOCK_S), (self.n(tries), self.n(window) * 60, self.n(lock) * 60))
+
+    def test_second_factor_and_one_time_link(self):
+        # "the eight recovery codes" -- auth.py RECOVERY_CODES; "a *fresh* code (within ten minutes)" -- STEP_UP_S
+        self.assertEqual(auth.RECOVERY_CODES, self.n(find(r"save the (\w+) recovery codes", PAIRING, "pairing: N recovery codes").group(1)))
+        self.assertEqual(auth.STEP_UP_S, 60 * self.n(find(r"a \*fresh\* code \(within (\w+) minutes\)", PAIRING, "pairing: a fresh code").group(1)))
+        # "Links work **once** and expire after 10 minutes" -- auth.py PAIR_TTL_S
+        self.assertEqual(auth.PAIR_TTL_S, 60 * self.n(find(r"expire after (\w+) minutes", PAIRING, "pairing: a link expires").group(1)))
+
+    def test_sync_timing_and_what_stays_local(self):
+        # "pulls every five minutes" -- sync.py PULL_EVERY_S
+        self.assertEqual(sync.PULL_EVERY_S, 60 * self.n(find(r"pulls every (\w+) minutes", PAIRING, "sync: pulls every N minutes").group(1)))
+        # "Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local" -- sync.py MACHINE_ONLY
+        said = find(r"Machine-specific settings \(([^)]+)\) stay local", PAIRING, "sync: the settings that stay local").group(1).split(", ")
+        self.assertEqual(len(said), len(sync.MACHINE_ONLY))
+        self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",)})
+        # "Study sessions, pairing, passwords, second-factor secrets, sessions, alerts and activity never travel":
+        # the copy holds the settings, each computer's XP and the Learn levels, nothing else -- sync.py Syncer
+        src = (ROOT / "lunete" / "sync.py").read_text(encoding="utf-8")
+        payload = find(r'return \{"settings": _strip\(self\.settings\.data\), "devices": devices, "academy": dict\(self\.progress\.academy\)\}',
+                       src, "sync: what the copy holds")
+        self.assertTrue(payload)
+
+    def test_the_files_the_docs_name_are_the_files_the_code_uses(self):
+        # every ~/.lunete/NAME in the guide, pairing, security pages and SECURITY.md is a name the code reads or writes
+        code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "lunete").glob("*.py"))
+        named = set()
+        for text in (GUIDE, PAIRING, SECURITY, POLICY):
+            named |= set(re.findall(r"~/\.lunete/([\w./-]+[\w])", text))
+        self.assertGreaterEqual(len(named), 15)
+        for path in sorted(named):
+            self.assertIn(f'"{path.split("/")[-1]}"', code, f"the docs name ~/.lunete/{path}, and no file in lunete/ uses that name")
+
+
+class GuideNumbersTest(unittest.TestCase):
+    """docs/guide.md outside Study: terminal, alerts, settings and autostart."""
+
+    n = staticmethod(PairingAndSyncNumbersTest.n)
+
+    def test_terminal_shells_and_root(self):
+        # "At most four shells at a time" -- terminal.py MAX_SESSIONS
+        self.assertEqual(terminal.MAX_SESSIONS, self.n(find(r"At most (\w+) shells at a time", GUIDE, "guide: at most N shells").group(1)))
+        # "the kernel's no-new-privileges flag"; "started through your user service manager (`systemd-run --user --pty`)";
+        # security.md: "a small single-threaded stub, not `preexec_fn`. The flag travels on the command line, never the environment."
+        src = (ROOT / "lunete" / "terminal.py").read_text(encoding="utf-8")
+        find(r"systemd-run --user --pty", GUIDE, "guide: the sandboxed path")
+        find(r'"--pty"', src, "terminal.py starts the shell with systemd-run --user --pty")
+        find(r'_ptyexec\.py"\)\), "--nnp" if set_nnp else "--"', src, "security: the no-new-privileges flag travels on the command line")
+        self.assertNotIn("preexec_fn=", src)
+        find(r"PR_SET_NO_NEW_PRIVS = 38", (ROOT / "lunete" / "_ptyexec.py").read_text(encoding="utf-8"), "guide: the no-new-privileges flag")
+
+    def test_alert_thresholds_and_sources(self):
+        # "A spending cap ... 75% used or reached" -- cost_alerts.py WARN_AT
+        self.assertEqual(round(cost_alerts.WARN_AT * 100), int(find(r"(\d+)% used or reached", GUIDE, "guide: the spend alert threshold").group(1)))
+        # "`sudo`, `su`, `pkexec` and `doas` use and failures ... the `adm` or `systemd-journal` group" -- alerts.py SystemLogWatcher
+        row = find(r"\*\*sudo and logins\*\* \| ([^\n]+)", GUIDE, "guide: the sudo and logins row").group(1)
+        programs = re.findall(r"`([a-z]+)`", row.split(" use and failures")[0])
+        self.assertEqual(len(programs), 4, row)
+        idents = {m for m in re.findall(r'"SYSLOG_IDENTIFIER=([\w-]+)"', (ROOT / "lunete" / "alerts.py").read_text(encoding="utf-8"))}
+        self.assertLessEqual(set(programs), idents, "a program the guide names is not in the journal match list")
+        self.assertIn("the adm or systemd-journal group", (ROOT / "lunete" / "alerts.py").read_text(encoding="utf-8"))
+        self.assertIn("the `adm` or `systemd-journal` group", row)
+
+    def test_every_persistence_place_the_guide_lists_is_watched(self):
+        # the Persistence changes row -- alerts.py persistence targets
+        row = find(r"\*\*Persistence changes\*\* \| ([^\n]+)", GUIDE, "guide: the persistence row").group(1)
+        src = (ROOT / "lunete" / "alerts.py").read_text(encoding="utf-8")
+        places = {
+            "systemd user units": r'Target\("Login services \(systemd user units\)"', "launchd agents": r'home / "Library" / "LaunchAgents"',
+            "`~/.config/autostart`": r'cfg / "autostart"', "`environment.d`": r'Target\("Login environment \(environment\.d\)"',
+            "the Windows Startup folder": r'Target\("Startup folder"', "Run keys for you and for every user": r'Target\("Run keys for every user',
+            "Scheduled Tasks": r"def windows_tasks\(", "`crontab`": r'Target\("Scheduled jobs \(crontab\)"',
+            "`/etc/crontab`": r'Path\("/etc/crontab"\)', "`/etc/cron.d`": r'Path\("/etc/cron\.d"\)', "`/etc/systemd/system`": r'Path\("/etc/systemd/system"\)',
+            "`/Library/LaunchAgents`": r'Path\("/Library/LaunchAgents"\)', "`/Library/LaunchDaemons`": r'Path\("/Library/LaunchDaemons"\)',
+            "`.bashrc`": r'"\.bashrc"', "`.zshrc`": r'"\.zshrc"', "SSH `authorized_keys`": r'home / "\.ssh" / "authorized_keys"',
+            "`~/.ssh/config` (`ProxyCommand`, `LocalCommand`)": r'home / "\.ssh" / "config"', "`~/.gitconfig`": r'home / "\.gitconfig"',
+            "`~/.config/git/config`": r'cfg / "git" / "config"', "`.git/config`": r'root / "\.git" / "config"',
+            "hooksPath, fsmonitor, sshCommand": r"hooksPath, fsmonitor, sshCommand", "Git hooks": r'root / "\.git" / "hooks"',
+        }
+        for said, pattern in places.items():
+            self.assertIn(said, row, "the test's list of persistence places no longer matches the guide")
+            find(pattern, src, f"guide: Lunete watches {said}")
+
+    def test_settings_counts(self):
+        look, layout = settings.SCHEMA["look"], settings.SCHEMA["layout"]
+        # "seven palettes" -- settings.py look.palette, app.js PALETTES
+        palettes = self.n(find(r"(\w+) palettes", GUIDE, "guide: N palettes").group(1))
+        self.assertEqual(len(look["palette"][2]), palettes)
+        block = find(r"^const PALETTES = \{[^\n]*\n(.*?)^\};", js("app.js"), "the PALETTES table in app.js").group(1)
+        self.assertEqual(len(re.findall(r"^  \w+: \{ name:", block, re.M)), palettes)
+        # "fourteen fonts" -- settings.py look.font, app.js FONTS
+        fonts = self.n(find(r"(\w+) fonts;", GUIDE, "guide: N fonts").group(1))
+        self.assertEqual(len(look["font"][2]), fonts)
+        block = find(r"^const FONTS = \{[^\n]*\n(.*?)^\};", js("app.js"), "the FONTS table in app.js").group(1)
+        self.assertEqual(len(re.findall(r"^  \w+: \{ name:", block, re.M)), fonts)
+        # "at the top, bottom, left or right" -- layout.nav_position
+        self.assertEqual(layout["nav_position"][2], re.split(r", | or ", find(r"at the (top, bottom, left or right)", GUIDE, "guide: nav positions").group(1)))
+        # "(grouped by severity, the default; timeline; compact)" -- alerts.view
+        view = settings.SCHEMA["alerts"]["view"]
+        self.assertEqual((view[1], view[2]), ("grouped", ["grouped", "timeline", "compact"]))
+        find(r"\(grouped by severity, the default; timeline; compact\)", GUIDE, "guide: the alert views")
+        # "hasn't answered for 30 seconds shows a "stalled" pill" -- poller.py STALL_S
+        self.assertEqual(poller.STALL_S, int(find(r"hasn't answered for (\d+) seconds", GUIDE, "guide: stalled after N seconds").group(1)))
+        # "the last seven days of earlier sessions (up to 3000 events)" -- server.py HISTORY_DAYS, HISTORY_EVENTS
+        days, events = find(r"the last (\w+) days of earlier sessions \(up to (\d+) events\)", GUIDE, "guide: what the live map starts with").groups()
+        self.assertEqual((server.HISTORY_DAYS, server.HISTORY_EVENTS), (self.n(days), int(events)))
+
+    def test_autostart_unit_is_hardened_as_the_guide_says(self):
+        # "files only you can read (`UMask=0077`), no privilege gain ... (`NoNewPrivileges`...), a 2 GB memory cap, and a restart
+        # after crashes but not after you stop it" ... "starts with `--no-open`" -- autostart.py HARDENING and the command line
+        line = find(r"Linux: a systemd \*user\* unit[^\n]+", GUIDE, "guide: the Linux login item").group(0)
+        self.assertIn("`UMask=0077`", line)
+        self.assertIn("UMask=0077", autostart.HARDENING)
+        self.assertIn("`NoNewPrivileges`", line)
+        self.assertIn("NoNewPrivileges=true", autostart.HARDENING)
+        gb = find(r"a (\d+) GB memory cap", line, "guide: the memory cap").group(1)
+        self.assertIn(f"MemoryMax={gb}G", autostart.HARDENING)
+        self.assertIn("a restart after crashes but not after you stop it", line)
+        self.assertIn("Restart=on-failure", autostart.HARDENING)
+        find(r"starts with `--no-open`", GUIDE, "guide: the login item opens no browser")
+        find(r'"watch", str\(folder\), "--no-open"', (ROOT / "lunete" / "autostart.py").read_text(encoding="utf-8"), "autostart's command line")
+
+
+class SecurityPageTest(unittest.TestCase):
+    """docs/security.md and SECURITY.md: hosts, CSP, outbound connections, secrets, CI."""
+
+    def test_the_csp_is_as_the_security_page_says(self):
+        # "the CSP is `script-src 'self'` without `'unsafe-inline'`" ... "Styles still allow inline" -- server.py csp()
+        find(r"the CSP is `script-src 'self'` without `'unsafe-inline'`", SECURITY, "security: the script CSP")
+        find(r"Styles still allow inline", SECURITY, "security: inline styles")
+        policy = dict(part.strip().split(" ", 1) for part in server.csp(8788).split(";"))
+        self.assertEqual(policy["script-src"], "'self'")
+        self.assertIn("'unsafe-inline'", policy["style-src"])
+
+    def test_the_host_names_the_server_accepts(self):
+        # "a `Host` of this computer (`127.0.0.1`, `localhost` or `lunete.localhost` with the port)" -- server.py allowed_hosts
+        said = re.findall(r"`([^`]+)`", find(r"a `Host` of this computer \(([^)]+)\)", SECURITY, "security: the accepted host names").group(1))
+        src = (ROOT / "lunete" / "server.py").read_text(encoding="utf-8")
+        line = find(r"^    allowed_hosts = \{([^\n]+)\}", src, "server.py allowed_hosts").group(1)
+        names = {server.NICE_HOST if n == "{NICE_HOST}" else server.OLD_NICE_HOST if n == "{OLD_NICE_HOST}" else n
+                 for n in re.findall(r'f"([^"]+):\{port\}"', line)}
+        self.assertEqual(names - {server.OLD_NICE_HOST}, set(said))  # the 0.4 name is accepted for one release, unadvertised
+        find(r'ThreadingHTTPServer\(\("127\.0\.0\.1", port\)', src, "security: it binds 127.0.0.1 only")
+
+    def test_every_outbound_host_is_in_the_table(self):
+        # "These are the only connections the page or program can make" -- the hosts in sync.py, sso.py and the CSP
+        table = find(r"^## Outbound connections\n(.*?)^## ", SECURITY, "security: the outbound table").group(1)
+        listed = set(re.findall(r"`([a-z0-9.-]+\.[a-z]{2,})`", table))
+        reach = set(re.findall(r"https://([a-z0-9.-]+)", server.csp(8788)))
+        reach |= set(re.findall(r"https://([a-z0-9.-]+)", (ROOT / "lunete" / "sync.py").read_text(encoding="utf-8")))
+        self.assertEqual(reach - listed, set(), "a host the code reaches is missing from security.md's outbound table")
+        sign_in = set(re.findall(r"https://([a-z0-9.-]+)", (ROOT / "lunete" / "sso.py").read_text(encoding="utf-8")))
+        self.assertTrue(sign_in and all(h.endswith(("github.com", "googleapis.com")) for h in sign_in), sign_in)
+        self.assertIn("| GitHub or Google sign-in |", table)
+
+    def test_secret_looking_files_are_not_read_and_git_runs_without_hooks(self):
+        # "Files that look secret (`.env`, keys, `*secret*`, `*credential*`…) are not even read" -- sources.py SENSITIVE
+        for name in (".env", "deploy.key", "id_ed25519", "my_secret.txt", "aws_credentials.json"):
+            self.assertTrue(sources.SENSITIVE.search(name), name)
+        self.assertFalse(sources.SENSITIVE.search("main.py"))
+        # "Git runs with hooks and fsmonitor switched off" -- sources.py GitWatcher SAFE
+        find(r'"core\.fsmonitor=false", "-c", "core\.hooksPath=" \+ os\.devnull', (ROOT / "lunete" / "sources.py").read_text(encoding="utf-8"),
+             "security: git runs without hooks and fsmonitor")
+
+    def test_vendored_files(self):
+        # "vendors four files from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator)" -- server.py VENDOR
+        files = WORDS[find(r"vendors (\w+) files\s+from (\w+) packages", SECURITY, "security: the vendored files").group(1)]
+        self.assertEqual(len(server.VENDOR), files)
+
+    def test_passkeys_are_not_built(self):
+        # "Passkeys (WebAuthn) ... Not built" -- nothing in lunete/ calls the WebAuthn API
+        find(r"\*\*Passkeys \(WebAuthn\)\.\*\*.*?Not built", SECURITY, "security: passkeys are not built")
+        for p in [*(ROOT / "lunete").glob("*.py"), *STATIC.glob("*.js")]:
+            self.assertNotRegex(p.read_text(encoding="utf-8"), r"(?i)webauthn|navigator\.credentials|PublicKeyCredential", p.name)
+
+    def test_the_data_folder_is_private(self):
+        # security.md and SECURITY.md: "the program sets `0700`" -- __main__.py data_home()
+        for text in (SECURITY, POLICY):
+            find(r"the program sets `0700`", text, "the data folder is 0700")
+        find(r"os\.chmod\(home, 0o700\)", (ROOT / "lunete" / "__main__.py").read_text(encoding="utf-8"), "data_home() sets 0700")
+
+    def test_ci_is_pinned_read_only_and_keeps_no_credentials(self):
+        # "Workflows are read-only except for the jobs that must write ... Actions are pinned to commit SHAs, nothing persists credentials"
+        find(r"Workflows are read-only except for the jobs that must write", SECURITY, "security: CI permissions")
+        writes = set()
+        for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            top = find(r"^permissions:(.*?)^\S", text, f"{wf.name}: top-level permissions").group(1)
+            self.assertRegex(top.strip(), r"^(\{\}|contents: read)$", f"{wf.name}: the default token is read-only")
+            for uses in re.findall(r"uses: (\S+)", text):
+                self.assertRegex(uses, r"@[0-9a-f]{40}$", f"{wf.name}: {uses} is not pinned to a commit SHA")
+            checkouts = len(re.findall(r"uses: actions/checkout@", text))
+            self.assertEqual(len(re.findall(r"persist-credentials: false", text)), checkouts, f"{wf.name}: a checkout keeps its credentials")
+            writes |= {(wf.name, k) for k in re.findall(r"^\s+([\w-]+): write", text, re.M)}
+        self.assertEqual(writes, {("codeql.yml", "security-events"), ("release.yml", "contents"), ("release.yml", "id-token")})
 
 
 if __name__ == "__main__":
