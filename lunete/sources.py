@@ -442,29 +442,47 @@ class ClaudeCodeWatcher:
     instead (including its subagents' transcripts) and reports each finished
     assistant turn: model and token counts only. Prompt and response text are
     never read into an event.
+
+    A session working in a git worktree under <root>/.claude/worktrees/<name>
+    (background agents, `claude --worktree`) writes to that worktree's own
+    transcript folder; those are tailed too, and their events carry
+    "worktree": "<name>". Only worktrees that exist on disk are read, so a
+    removed one, or another project whose folder name starts the same, never is.
     """
 
     MAX_SEEN = 20_000
 
     def __init__(self, root: Path, claude_home: Path | None = None):
         self.root = root
+        self.claude_home = claude_home
         self.dir = claude_code_project_dir(root, claude_home)
+        self.worktrees_dir = root / ".claude" / "worktrees"
         self.tails: dict[Path, Tail] = {}
         self.seen: dict[str, None] = {}  # insertion-ordered, so trimming drops the oldest
         self.alerter = None  # set by watch(): risky commands the AI runs become alerts (risks.py)
-        for p in self._transcripts():
+        for p, _ in self._transcripts():
             self.tails[p] = Tail(p)  # skip transcript history predating this watch
 
     def available(self) -> bool:
-        return self.dir.is_dir()
+        return self.dir.is_dir() or any(d.is_dir() for d in self.worktrees().values())
 
-    def _transcripts(self) -> list[Path]:
-        if not self.dir.is_dir():
-            return []
+    def worktrees(self) -> dict[str, Path]:
+        """Each worktree on disk under <root>/.claude/worktrees (one scandir), with its transcript folder."""
+        try:
+            with os.scandir(self.worktrees_dir) as it:
+                names = sorted(e.name for e in it if e.is_dir())
+        except OSError:  # no worktrees folder (the usual case), or it can't be read
+            return {}
+        return {n: claude_code_project_dir(self.worktrees_dir / n, self.claude_home) for n in names}
+
+    def _transcripts(self) -> list[tuple[Path, str | None]]:
+        """Every transcript to tail, with the worktree it belongs to (None: the root's own)."""
+        folders = [(self.dir, None), *((d, n) for n, d in self.worktrees().items())]
         # <session>.jsonl, plus <session>/subagents/*.jsonl for agents it starts
-        return sorted([*self.dir.glob("*.jsonl"), *self.dir.glob("*/subagents/*.jsonl")])
+        return sorted(((p, name) for d, name in folders if d.is_dir()
+                       for p in [*d.glob("*.jsonl"), *d.glob("*/subagents/*.jsonl")]), key=lambda t: t[0])
 
-    def _events(self, line: str, subagent: bool) -> list[dict]:
+    def _events(self, line: str, subagent: bool, worktree: str | None = None) -> list[dict]:
         if '"assistant"' not in line:  # cheap pre-filter: most lines are tool results
             return []
         try:
@@ -473,12 +491,14 @@ class ClaudeCodeWatcher:
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
-        out = [self._command(b, r.get("cwd"), subagent) for b in (r.get("message") or {}).get("content") or []
+        out = [self._command(b, r.get("cwd"), subagent, worktree) for b in (r.get("message") or {}).get("content") or []
                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash"]
         turn = self._event(r, subagent)
+        if turn and worktree:
+            turn["worktree"] = worktree[:60]
         return [e for e in [turn, *out] if e]
 
-    def _command(self, block: dict, cwd, subagent: bool) -> dict | None:
+    def _command(self, block: dict, cwd, subagent: bool, worktree: str | None = None) -> dict | None:
         """A shell command the AI ran (its Bash tool). Masked like typed commands; never its output."""
         bid, inp = block.get("id"), block.get("input") or {}
         cmd = inp.get("command")
@@ -496,6 +516,8 @@ class ClaudeCodeWatcher:
         ev = {"type": "command", "cmd": redact(cmd, 1000), "cwd": where[:300], "actor": "ai",
               "agent": "Claude Code" + (" (subagent)" if subagent else ""),
               "why": redact(str(inp.get("description") or ""), 200) or None}
+        if worktree:
+            ev["worktree"] = worktree[:60]
         self._risk_alert(bid, cmd, ev)
         return ev
 
@@ -509,7 +531,8 @@ class ClaudeCodeWatcher:
             return
         self.alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
                             ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
-                            fingerprint="ai-cmd-" + str(tool_id)[:80], data={"cwd": ev["cwd"], "why": ev["why"]})
+                            fingerprint="ai-cmd-" + str(tool_id)[:80],
+                            data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {})})
 
     def _event(self, r: dict, subagent: bool) -> dict | None:
         msg = r.get("message") or {}
@@ -545,12 +568,16 @@ class ClaudeCodeWatcher:
 
     def poll(self) -> list[dict]:
         events = []
-        for p in self._transcripts():
+        current = self._transcripts()
+        live = {p for p, _ in current}
+        for gone in [p for p in self.tails if p not in live]:
+            del self.tails[gone]  # its worktree was removed (or the file deleted): stop tailing it
+        for p, worktree in current:
             if p not in self.tails:
                 t = Tail(p)
                 t.offset = 0  # a transcript that started after we began watching: read it all
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
             for line in self.tails[p].lines():
-                events.extend(self._events(line, sub))
+                events.extend(self._events(line, sub, worktree))
         return events
