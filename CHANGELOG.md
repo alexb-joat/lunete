@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Worktrees in the Live log:** AI steps and commands of Claude Code sessions working in the folder's git worktrees under `.claude/worktrees/` (background agents, `claude --worktree`) now show up, each labeled with its worktree, for example **worktree kit-picker**. Before, only sessions in the folder itself did.
+- **Details shows the worktree:** an AI step or command from a worktree has a Worktree row in Details.
+- **Usage counts worktree sessions:** Details → Claude Code usage includes the sessions of the folder's worktrees; the Claude plan estimate counts each turn once, as before.
+- **A risky command an agent runs in a worktree** raises the same alert as one in the folder itself.
+
 ## 0.5.0 (2026-11-24)
 
 **Study: what you're learning, against a weekly target**

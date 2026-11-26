@@ -1,4 +1,4 @@
-"""The numbers, names and commands the README, the guide and the 0.5.0 changelog entry state, pinned to the code.
+"""The numbers, names and commands the README, the guide and the changelog state, pinned to the code.
 
 If a doc says "5,000 files" or "six steps" and the code changes, this fails with the claim's own words. Where a number
 lives in JavaScript, one regex reads it from the source; if the pattern stops matching, the test says which claim it
@@ -120,6 +120,16 @@ class NamesTest(unittest.TestCase):
         path = "~/.lunete/" + personal.FILE.as_posix()
         for name, text in (("guide", GUIDE), ("changelog", entry_050())):
             self.assertIn(path, text, name)
+
+    def test_worktree_sessions_are_read_where_the_docs_say(self):
+        # README Known limits, guide and the Unreleased changelog entry: the folder's worktrees under `.claude/worktrees/`
+        root = Path(tempfile.mkdtemp()).resolve()
+        claimed = "`" + sources.ClaudeCodeWatcher(root).worktrees_dir.relative_to(root).as_posix() + "/`"
+        unreleased = find(r"^## Unreleased\n.*?(?=^## )", CHANGELOG, "the Unreleased changelog entry").group(0)
+        for name, text in (("README", README), ("guide", GUIDE), ("changelog", unreleased)):
+            self.assertIn(claimed, text, name)
+        self.assertIn("worktree kit-picker", GUIDE)  # the label the guide quotes is the one the page draws
+        find(r'"worktree " \+ short', js("app.js"), "steps are labeled 'worktree <name>'")
 
     def test_csv_columns(self):
         # GUIDE: "its day, line, minutes, score, piece, note and link" -- lunete/study.py csv_text
