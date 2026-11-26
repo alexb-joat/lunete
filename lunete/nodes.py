@@ -159,7 +159,9 @@ LINKS: tuple[Link, ...] = (
          "Trioditis sends requests the router keeps local to Ollama and reads the answer back.",
          "both", "trioditis: config.example.yaml, trioditis/router.py, trioditis/hardware.py"),
     Link("claude-code-trioditis", "claude-code", "trioditis", "chats via the gate",
-         "Claude Code talks to Trioditis when started with its base-URL setting (`claude-t`); plain `claude` is unaffected.",
+         "Claude Code talks to Trioditis wherever `ANTHROPIC_BASE_URL` points at it: `claude-t` sets it for one session; "
+         "an `env` entry in `~/.claude/settings.json` or VS Code's `claudeCode.environmentVariables` sets it for every "
+         "session that reads it.",
          "auto", "trioditis: scripts/claude-t, docs/claude-code.md, trioditis/gate.py"),
     Link("trioditis-cloud", "trioditis", "cloud", "routed calls",
          "Trioditis forwards calls it routes away from local models to the cloud providers in its config.",

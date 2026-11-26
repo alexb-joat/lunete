@@ -158,7 +158,8 @@ function paintNode(n) {
   e.root.dataset.state = n.state;
   // The state is a mark (shape and colour) and always a word: dot = on, square = stopped, triangle = needs a look, ring = can't see.
   e.toggle.replaceChildren(h("span", { class: "disc", "aria-hidden": "true" }, h("span", { class: "mk " + n.state })),
-    h("span", { class: "nt" }, h("span", { class: "nm", text: n.name }), n.role ? h("span", { class: "rl", text: n.role }) : null),
+    // The space keeps name and role apart in the button's accessible name ("Trioditis LLM router", not "TrioditisLLM router").
+    h("span", { class: "nt" }, h("span", { class: "nm", text: n.name }), n.role ? " " : null, n.role ? h("span", { class: "rl", text: n.role }) : null),
     h("span", { class: "state" }, h("span", { class: "mk " + n.state, "aria-hidden": "true" }), n.outside ? "outside" : WORD[n.state]));
   e.body.setAttribute("aria-label", n.name + " details");
   e.openA.hidden = !n.page;
@@ -384,7 +385,7 @@ function paintLabels(lab) {
     if (!el) {
       const from = N.data.nodes.find(n => n.id === k.from).name, to = N.data.nodes.find(n => n.id === k.to).name;
       el = h("button", { type: "button", class: "ln-label", "data-id": k.id, "aria-label": `${k.label}: ${from} to ${to}. ${k.detail} Found in ${k.found_in}.`,
-        tip: { title: `${k.label}: ${from} → ${to}`, body: `${k.detail}${k.style === "hand" ? " By hand, when you ask." : ""}\nFound in ${k.found_in}` }, text: k.label });
+        tip: { title: `${k.label}: ${from} → ${to}`, body: [`${k.detail}${k.style === "hand" ? " By hand, when you ask." : ""}`, `Found in ${k.found_in}`] }, text: k.label });
       N.labels.append(el);
     }
     el.classList.toggle("flat", at.flat); const short = at.flat && at.l < 120; el.classList.toggle("above", short && !at.below); el.classList.toggle("below", short && at.below);  // on a short line the label sits above it, so the arrowhead shows

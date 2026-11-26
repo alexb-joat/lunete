@@ -217,6 +217,8 @@ class NodesPage:
         self.settle()
         self.assertTrue(self.is_open("trioditis"))
         self.assertTrue(body.is_visible())
+        # a screen reader hears name and role as separate words, not "TrioditisLLM router"
+        self.assertIn('button "Trioditis LLM router', self.toggle("trioditis").aria_snapshot())
         text = body.inner_text()
         self.assertIn("trioditis.service", text)
         self.assertIn("trioditis-refit.timer", text)
