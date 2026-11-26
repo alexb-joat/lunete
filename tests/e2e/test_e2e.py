@@ -207,6 +207,49 @@ class Dashboard:
         (d / f"session-{self.engine}.jsonl").write_text(json.dumps(rec) + "\n")
         self.shows("Claude Code ran a risky command")
 
+    def claude_turn(self, folder: Path, session: str, msg_id: str, model: str, bash: str | None = None) -> None:
+        """One finished Claude Code turn in the transcript folder of `folder` (the project or one of its worktrees)."""
+        from lunete.sources import claude_code_project_dir
+        d = claude_code_project_dir(folder.resolve(), self.home / ".claude")
+        d.mkdir(parents=True, exist_ok=True)
+        content = [{"type": "text"}] + ([{"type": "tool_use", "id": "toolu-" + msg_id, "name": "Bash",
+                                          "input": {"command": bash}}] if bash else [])
+        rec = {"type": "assistant", "cwd": str(folder), "message": {"id": msg_id, "model": model, "content": content,
+                                                                    "usage": {"input_tokens": 10, "output_tokens": 5}}}
+        with (d / f"{session}.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+
+    def test_a_worktree_step_is_labelled_in_the_log_and_in_details(self):
+        name = f"wt-<b>&{self.engine}"  # markup in a folder name must show as text
+        wt = self.project / ".claude" / "worktrees" / name
+        wt.mkdir(parents=True)
+        model = f"claude-wt-{self.engine}"
+        self.claude_turn(wt, "bg-session", f"m-wt-{self.engine}", model, bash=f"echo built-{self.engine}")
+        step = self.page.locator("article.entry", has_text=model)
+        step.wait_for(timeout=15000)
+        self.assertEqual(step.locator(".chip.wt").inner_text(), "worktree " + name)
+        cmd = self.page.locator("article.entry", has_text=f"echo built-{self.engine}")
+        self.assertEqual(cmd.locator(".chip.wt").inner_text(), "worktree " + name)
+        self.assertEqual(self.page.locator(".chip.wt b").count(), 0)  # the name was not read as markup
+        step.click()
+        panel = self.page.locator("#details-main .dpanel", has_text="Raw event")
+        panel.wait_for(timeout=10000)
+        self.assertEqual(panel.locator(".chip.wt").inner_text(), "worktree " + name)
+        row = panel.locator("dt", has_text="Worktree").locator("xpath=following-sibling::dd[1]")
+        self.assertTrue(row.inner_text().startswith(name), row.inner_text())
+
+    def test_a_step_in_the_folder_itself_has_no_worktree_label(self):
+        model = f"claude-root-{self.engine}"
+        self.claude_turn(self.project, "own-session", f"m-root-{self.engine}", model)
+        step = self.page.locator("article.entry", has_text=model)
+        step.wait_for(timeout=15000)
+        self.assertEqual(step.locator(".chip.wt").count(), 0)
+        step.click()
+        panel = self.page.locator("#details-main .dpanel", has_text="Raw event")
+        panel.wait_for(timeout=10000)
+        self.assertEqual(panel.locator(".chip.wt").count(), 0)
+        self.assertEqual(panel.locator("dt", has_text="Worktree").count(), 0)
+
     def test_a_reset_shows_as_a_move_not_a_save_point(self):
         def git(*args):
             subprocess.run(["git", "-C", str(self.project), "-c", "user.email=e2e@example.com", "-c", "user.name=E2E",

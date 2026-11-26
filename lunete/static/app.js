@@ -376,7 +376,13 @@ function eventView(ev) {
     }
   }
   if (info && info.kind === "secret") chips.push(h("span", { class: "chip bad", tip: { title: "Secret file", body: info.what, tone: "danger" } }, icon("shield"), "secret"));
+  if (ev.worktree) chips.push(worktreeChip(ev.worktree));
   return { title, sub, extra, chips, where, tone, info, folder };
+}
+/* A Claude Code session working in <folder>/.claude/worktrees/<name> (a background agent, `claude --worktree`). */
+function worktreeChip(name) {
+  const short = name.length > 32 ? name.slice(0, 31) + "…" : name;
+  return h("span", { class: "chip wt", "data-worktree": name, tip: { title: "Worktree", body: `A Claude Code session working in the worktree ${name}, not in this folder itself.`, where: `.claude/worktrees/${name}` } }, "worktree " + short);
 }
 
 /* =========================================================== world state */
@@ -899,6 +905,7 @@ function eventPanel(ev, src) {
   const v = eventView(ev), c = EV[ev.type] || EV.command, rows = [], extra = [];
   rows.push(["When", when(ev.ts), ago(ev.ts)]);
   if (ev.path) { const info = fileInfo(ev.path); rows.push(["File", ev.path, `${info.title}${info.what ? ": " + info.what : ""}`]); }
+  if (ev.worktree) rows.push(["Worktree", ev.worktree, `A Claude Code session working in .claude/worktrees/${ev.worktree}, not in this folder itself.`]);
   switch (ev.type) {
     case "file_created": case "file_changed": case "file_deleted":
       if (ev.lines != null) rows.push(["Lines now", ev.lines]);
