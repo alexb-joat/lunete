@@ -139,6 +139,17 @@ class FileWatcherTest(unittest.TestCase):
         self.assertIn("data/x.csv", [f["path"] for f in FileWatcher(self.tmp).snapshot()])
         self.assertNotIn("data/x.csv", [f["path"] for f in FileWatcher(self.tmp, skip_dirs={"data"}).snapshot()])
 
+    def test_claude_worktrees_are_left_out_of_the_map(self):
+        """Claude Code's worktrees are whole copies of the project: mapping them would crowd the
+        folder's own files out past the cap. Only that one path is skipped, not every folder named so."""
+        (self.tmp / ".claude" / "worktrees" / "run-1").mkdir(parents=True)
+        (self.tmp / ".claude" / "worktrees" / "run-1" / "a.py").write_text("copy\n")
+        (self.tmp / ".claude" / "settings.json").write_text("{}\n")
+        (self.tmp / "docs" / "worktrees").mkdir(parents=True)
+        (self.tmp / "docs" / "worktrees" / "how.md").write_text("mine\n")
+        paths = {f["path"] for f in FileWatcher(self.tmp).snapshot()}
+        self.assertEqual(paths, {"a.py", ".claude/settings.json", "docs/worktrees/how.md"})
+
     @unittest.skipIf(os.name == "nt", "symlinks need admin rights on Windows")
     def test_symlinks_are_ignored(self):
         outside = Path(tempfile.mkdtemp()) / "x.txt"

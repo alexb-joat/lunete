@@ -6,6 +6,7 @@
 - **Details shows the worktree:** an AI step or command from a worktree has a Worktree row in Details.
 - **Usage counts worktree sessions:** Details → Claude Code usage includes the sessions of the folder's worktrees; the Claude plan estimate counts each turn once, as before.
 - **A risky command an agent runs in a worktree** raises the same alert as one in the folder itself.
+- **The map leaves worktrees out:** `.claude/worktrees/` holds full copies of the project, so the live map skips it; on a generated 3,000-file test project, one worktree used to push 1,001 of the project's own files past the 5,000-file cap. Their sessions still show in the Live log.
 
 ## 0.5.0 (2026-11-24)
 

@@ -89,8 +89,14 @@ class FileWatcher:
         found: dict[str, tuple[int, int]] = {}
         total = 0
         self.truncated = False
+        worktrees_parent = os.path.join(self.root, ".claude")
         for dirpath, dirnames, filenames in os.walk(self.root):  # never follows symlinks
             dirnames[:] = sorted(d for d in dirnames if d not in self.skip_dirs)
+            if dirpath == worktrees_parent and "worktrees" in dirnames:
+                # <root>/.claude/worktrees holds full copies of the project (Claude Code's git
+                # worktrees); mapping them would push the folder's own files past MAX_FILES.
+                # Their sessions still reach the Live log through ClaudeCodeWatcher.
+                dirnames.remove("worktrees")
             for name in sorted(filenames):
                 if SKIP_FILE.search(name):
                     continue
