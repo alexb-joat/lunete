@@ -110,7 +110,9 @@ class NodesPage:
         self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
 
     def tearDown(self):
+        errors = list(self.errors)  # what the page said while the test ran: closing it cuts a poll short, and WebKit words that as an error
         self.page.close()
+        self.errors = errors
         self.errors = [e for e in self.errors if not any(want in e for want in self.expected_errors)]
         self.assertEqual(self.errors, [], "console errors or CSP violations")
         self.assertEqual(self.offsite, [], "requests that left the dashboard's own origin")
@@ -133,6 +135,7 @@ class NodesPage:
             pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.fx["home"]))
         pg.evaluate("localStorage.removeItem('arcade.tab'); localStorage.removeItem('arcade.nodes.open')")
         pg.goto(f"{self.fx['url']}#{hash}")
+        pg.wait_for_selector(".nd .nd-toggle, .nodes-down, iframe.nodes-frame")  # the first read has answered, so the reload doesn't cut it off
         pg.reload()
         pg.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
         if hash == "nodes":
