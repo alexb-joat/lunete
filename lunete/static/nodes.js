@@ -220,6 +220,7 @@ async function askSwitch(n, s, action, btn) {
 function paintPreview(id) {
   const e = N.els[id], pv = N.prev[id];
   e.prev.replaceChildren();
+  e.root.classList.toggle("confirming", !!pv);  // on the map the question takes the place of the service list, so the card doesn't grow into the lines and labels around it
   if (pv) {
     const p = pv.p;
     e.prev.append(h("div", { class: "preview" },

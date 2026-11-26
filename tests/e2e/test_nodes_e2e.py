@@ -316,9 +316,44 @@ class NodesPage:
         self.assertEqual(self.changes(), before, "Keep on changes nothing")
         self.assertEqual(switch.get_attribute("aria-checked"), "true")
         self.assertEqual(self.page.evaluate("document.activeElement.dataset.key"), "trioditis/trioditis-service", "focus goes back to the switch")
-        # a second press on the switch while its question is open closes the question (open-close duality)
+        # on the map the question takes the place of the service list, so the card doesn't grow into the lines and labels around it
         switch.click()
         preview.wait_for()
+        self.assertFalse(switch.is_visible(), "the question stands where the switch was until it is answered")
+        self.page.keyboard.press("Escape")
+        preview.wait_for(state="detached")
+        self.assertTrue(switch.is_visible(), "and the switch is back")
+        self.assertEqual(self.changes(), before)
+
+    def test_a_question_on_the_map_covers_no_other_circle_and_no_line_label(self):
+        self.open_nodes()
+        for node_id, key in (("trioditis", "trioditis/trioditis-service"), ("ninshubur", "ninshubur/ninshubur-service")):
+            self.toggle(node_id).click()
+            self.settle()
+            self.node(node_id).locator(f'.sw[data-key="{key}"]').click()
+            self.node(node_id).locator(".preview").wait_for()
+            self.settle()
+            hits = self.page.evaluate("""id => {
+                const rect = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); };
+                const [l, t, r, b] = rect(document.querySelector(`.nd[data-id="${id}"]`));
+                // 2 px of give: a label's box may touch an edge
+                const over = ([a, c, d, e]) => a < r - 2 && d > l + 2 && c < b - 2 && e > t + 2;
+                return [...document.querySelectorAll('.nd, .ln-label')].filter(el => el.dataset.id !== id).filter(el => over(rect(el)))
+                    .map(el => `${el.dataset.id || el.textContent} [${rect(el)}] vs card [${l},${t},${r},${b}]`);
+            }""", node_id)
+            self.assertEqual(hits, [], f"{node_id}'s open question covers these")
+            self.node(node_id).get_by_role("button", name="Keep on").click()
+            self.toggle(node_id).click()
+            self.settle()
+
+    def test_in_the_phone_list_the_switch_stays_and_a_second_press_closes_the_question(self):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        switch = self.pair_and_switch("trioditis", "trioditis/trioditis-service")
+        before = self.changes()
+        switch.click()
+        preview = self.node("trioditis").locator(".preview")
+        preview.wait_for()
+        self.assertTrue(switch.is_visible(), "in the list there is room: the switch and the question show together")
         switch.click()
         preview.wait_for(state="detached")
         self.assertEqual(self.changes(), before)
@@ -451,6 +486,7 @@ class NodesPage:
         self.page.wait_for_selector("iframe.nodes-frame")
         self.assertEqual(self.page.evaluate("location.hash"), "#nodes/ninshubur")
         self.assertFalse(self.page.locator(".nodes-stage").count(), "the circles make way for the page")
+        self.assertFalse(self.page.locator("#nodes-intro").is_visible(), "the map's heading and Open all button make way for the page too")
         self.assertTrue(self.page.locator("nav#nav, #nav").first.is_visible(), "Lunete's own header and nav stay")
         src = self.page.locator("iframe.nodes-frame").get_attribute("src")
         self.assertTrue(src.startswith(self.up["ninshubur"]), src)
@@ -464,6 +500,7 @@ class NodesPage:
         self.page.wait_for_selector(".nodes-stage .nd")
         self.settle()
         self.assertEqual(self.page.evaluate("location.hash"), "#nodes")
+        self.assertTrue(self.page.locator("#nodes-intro").is_visible(), "the map's heading is back")
         self.assertTrue(self.is_open("ninshubur") and self.is_open("euboulia"), "the same circles are open as before")
         self.assertFalse(self.is_open("trioditis"))
 
@@ -493,6 +530,7 @@ class NodesPage:
         self.assertIn("Ninshubur's page isn't running", text)
         self.assertIn("ninshubur serve", text)
         self.assertEqual(self.page.locator("iframe").count(), 0, "an empty state, not a broken frame")
+        self.assertFalse(self.page.locator("#nodes-intro").is_visible(), "the map's heading and Open all button are not shown over an empty state")
         self.page.get_by_role("link", name="‹ Back to Nodes").click()
         self.page.wait_for_selector(".nodes-stage .nd")
         self.assertEqual(self.page.evaluate("location.hash"), "#nodes")

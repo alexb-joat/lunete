@@ -605,6 +605,7 @@ code { font: calc(12.5px * var(--fz))/1.45 var(--mono); overflow-wrap: anywhere;
 #view-nodes .nodes-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 #view-nodes .nodes-sentences { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; padding: 0; list-style: none; }
 #view-nodes .nodes-sentences[hidden] { display: none; }
+#nodes-intro[hidden] { display: none; }  /* .intro's display:flex would otherwise win over the hidden attribute, and the map's heading would sit above Ninshubur's page */
 #view-nodes .nodes-stamp { font: calc(12px * var(--fz)) var(--mono); }
 #view-nodes .l-auto { stroke: var(--accent); }
 #view-nodes .l-hand, #view-nodes .l-both { stroke: var(--muted); }
@@ -671,6 +672,7 @@ code { font: calc(12.5px * var(--fz))/1.45 var(--mono); overflow-wrap: anywhere;
 #view-nodes .sw.static { cursor: default; padding: 0 6px 0 0; min-height: 0; }
 #view-nodes .preview { border: 1px dashed var(--accent); border-radius: calc(var(--r) * 0.6); padding: 8px 10px; margin-top: 8px; font-size: calc(13px * var(--fz)); background: var(--surface); }
 #view-nodes .preview p { margin: 0; }
+#view-nodes .nodes-stage:not(.list) .nd.confirming .nd-svc, #view-nodes .nodes-stage:not(.list) .nd.confirming .nd-num { display: none; }
 #view-nodes .preview code { font-size: inherit; }
 #view-nodes .pv-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 #view-nodes .btn.danger { border: 2px solid var(--danger); color: var(--danger); background: var(--surface); }
