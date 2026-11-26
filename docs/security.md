@@ -15,7 +15,7 @@ server of its own and no accounts. The design assumes:
   *and* an `Origin` of the page itself; the terminal's WebSocket checks the same. Refusals are logged as Alerts.
 - **Injected script is the main browser risk**, since a paired browser keeps a session key in localStorage. The page's
   script is a served file and the CSP is `script-src 'self'` without `'unsafe-inline'`, so an injected inline
-  script or handler does not run. Styles still allow inline for now (a known gap, tracked).
+  script or handler does not run. Styles still allow inline for now (a known gap, listed under [Scope and limits](#scope-and-limits)).
 - **The terminal is a shell as you.** It is off unless started with `--terminal` or switched on in Settings, needs a
   paired browser, and on Linux starts with no-new-privileges so `sudo` cannot elevate unless you switch on
   "Root in the terminal" (which needs a password, is refused while passwordless sudo works, asks for a fresh
@@ -28,13 +28,14 @@ server of its own and no accounts. The design assumes:
   keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
   credentials before they are shown or saved. Git runs with hooks and fsmonitor switched off.
 - **Outbound connections are opt-in** and listed under [Outbound connections](#outbound-connections). A default install makes none.
-- **Dependencies.** The Python side uses the standard library only. The browser side vendors three files
-  (xterm.js, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum
+- **Dependencies.** The Python side uses the standard library only. The browser side vendors four files
+  from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum
   manifest by a unit test (`static/vendor/SHA256SUMS`).
 - **Autostart.** Nothing starts at login unless you run `autostart enable` yourself; the Linux unit runs as you with
   `NoNewPrivileges`, `UMask=0077` and a memory cap.
-- **Compromised CI.** Workflows are read-only, actions are pinned to commit SHAs, nothing persists credentials, and
-  CodeQL and dependency review run on every pull request.
+- **Compromised CI.** Workflows are read-only except for the jobs that must write: CodeQL uploads its results, and
+  the release jobs create the release (and would publish to PyPI, which is off). Actions are pinned to commit SHAs,
+  nothing persists credentials, and CodeQL and dependency review run on every pull request.
 
 ## Outbound connections
 
@@ -43,7 +44,7 @@ There is no server of its own and no telemetry. These are the only connections t
 | Connection | When | What leaves your computer |
 |---|---|---|
 | Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) | Only when you pick one of the Google fonts in Settings, or press "Preview every font" | The font's name; Google sees your IP address, as with any web request |
-| GitHub Gist (`api.github.com`) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, XP and Learn progress, encrypted on your computer first |
+| GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, XP and Learn progress, encrypted on your computer first |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
 
 ## Scope and limits

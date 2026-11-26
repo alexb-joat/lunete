@@ -130,7 +130,7 @@ if (!(Test-Path $PROFILE)) { New-Item -Force $PROFILE | Out-Null }
 py -3 -m lunete hook powershell | Add-Content $PROFILE
 ```
 
-Open a new terminal afterwards. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out. Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
+Open a new terminal afterwards. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
 
 ## Terminal in the page
 

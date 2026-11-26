@@ -286,6 +286,18 @@ class Dashboard:
         pg.keyboard.press(" ")  # Space opens a tile's details, as Enter does
         pg.wait_for_function("() => /details/i.test(document.querySelector('#nav [aria-selected=\"true\"]').id)", timeout=10000)
 
+    def test_tour_first_step_names_every_view_in_the_nav(self):
+        pg = self.page
+        pg.wait_for_selector(".tour-cloud", timeout=10000)
+        self.assertEqual(pg.text_content("#tour-title"), "Views")
+        text = pg.text_content("#tour-text").lower()
+        views = pg.evaluate("[...document.querySelectorAll('#nav [role=\"tab\"]')].map(t => t.getAttribute('aria-label'))")
+        self.assertIn("Study", views)  # a Study tab is in the nav by default, so the tour has to name it
+        missing = [v for v in views if v.lower() not in text]  # "the live map" names Live
+        self.assertEqual(missing, [], f"the tour's first step does not name: {missing}. It says: {text!r}")
+        order = [text.index(v.lower()) for v in views]
+        self.assertEqual(order, sorted(order), "the tour names the views in the nav's order")
+
     def test_tour_shows_each_control_once_and_esc_ends_it(self):
         pg = self.page
         pg.wait_for_selector(".tour-cloud", timeout=10000)
@@ -392,6 +404,25 @@ class Dashboard:
                            "/details/i.test(b.textContent + (b.title || '') + (b.getAttribute('aria-label') || '')))?.click()")
         self.page.wait_for_function("() => /by tool/i.test(document.body.innerText)", timeout=15000)
         self.shows("batch-job")
+
+    def open_details(self) -> None:
+        self.page.evaluate("[...document.querySelectorAll('#nav button')].find(b => /details/i.test(b.getAttribute('aria-label')))?.click()")
+
+    def test_details_shows_the_hardware_panel_without_a_budget(self):
+        # Trioditis always writes `budget`; a report edited by hand may not have it.
+        report = self.data / "hardware.json"
+        report.write_text(json.dumps({"generated_at": time.time(), "installed": [], "suggestions": [],
+                                      "hardware": {"cpu": "Test CPU", "ram_total": 16e9, "gpus": []}}))
+        self.addCleanup(report.unlink)
+        self.page.reload()
+        self.page.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        self.open_details()
+        panel = self.page.locator("section.dpanel", has_text="Local models for this computer")
+        panel.wait_for(timeout=15000)  # the panel's title (its heading is upper-cased by the page's style, so look at the element)
+        self.assertIn("Test CPU", panel.text_content())
+        self.assertIn("checked", panel.text_content())  # what the report does say is still shown
+        self.assertNotIn("usable for a model", panel.text_content())  # the part that needs the budget is left out
+        self.assertEqual(panel.locator("dt", has_text="Rule").count(), 0)
 
     # ------------------------------------------------------------- Study
 
@@ -521,6 +552,229 @@ class Dashboard:
                 self.assertLessEqual(note["right"], fit["inner"], f"{scheme}: a note runs past the screen edge")
                 self.assertGreater(note["height"], 2.5 * note["font"], f"{scheme}: a 200-character note should wrap onto several lines")
         self.assertNotEqual(backgrounds["light"], backgrounds["dark"], "both schemes looked the same, so one was not tested")
+
+    def study_get(self, path: str) -> str:
+        """What the paired page gets from `path` (what a person's own browser would read)."""
+        return self.page.evaluate("async p => (await fetch(p, { cache: 'no-store', headers: { 'X-Hlidskjalv-Key': OWNER.key } })).text()", path)
+
+    def test_study_edits_a_session(self):
+        self.study_cli("add-line", "Rewrite", "--week", "2h")
+        self.study_cli("log", "Rewrite", "25m", "--note", "first pass")
+        self.open_study()
+        pg = self.page
+        self.entries("Rewrite").get_by_role("button", name="Edit").click()
+        form = pg.locator("form.study-entry.editing")
+        form.wait_for()
+        self.assertEqual((form.get_by_label("Minutes").input_value(), form.get_by_label("Note").input_value()), ("25", "first pass"))
+        self.assertEqual(pg.evaluate("document.activeElement.getAttribute('aria-label')"), "Minutes")  # ready to type a new time
+        form.get_by_label("Minutes").fill("40m")
+        form.get_by_label("Note").fill("second pass")
+        form.get_by_role("button", name="Save").click()
+        self.shows("Entry saved.")
+        self.assertEqual(pg.locator("form.study-entry.editing").count(), 0)
+        row = self.entries("Rewrite")
+        self.assertEqual(row.count(), 1)
+        self.assertEqual((row.locator(".m").text_content(), row.locator(".note").text_content()), ("40 min", "second pass"))
+        bar = self.card("Rewrite").locator('[role="progressbar"]')
+        self.assertEqual((bar.get_attribute("aria-valuenow"), bar.get_attribute("aria-valuemax")), ("40", "120"))
+        self.assertEqual(self.card("Rewrite").locator(".study-big b").text_content(), "40 min")
+        self.assertRegex(self.card("Rewrite").locator(".study-weeks").get_attribute("aria-label"), r"40 min$")
+        self.assertIn("Rewrite: 40 of 120 min", self.study_cli("list"))  # the store changed, not only the page
+        # Cancel leaves the session as it was.
+        row.get_by_role("button", name="Edit").click()
+        pg.locator("form.study-entry.editing").get_by_label("Minutes").fill("5m")
+        pg.locator("form.study-entry.editing").get_by_role("button", name="Cancel").click()
+        self.assertEqual(self.entries("Rewrite").locator(".m").text_content(), "40 min")
+        self.assertIn("Rewrite: 40 of 120 min", self.study_cli("list"))
+
+    def test_study_target_change_marks_the_week_done(self):
+        self.study_cli("add-line", "Goal", "--week", "2h")
+        self.study_cli("log", "Goal", "30m")
+        self.open_study()
+        pg = self.page
+        card = self.card("Goal")
+        self.assertEqual(card.locator("header .chip").text_content(), "1 h 30 min to go")
+        self.assertEqual(card.locator("header .chip.ok").count(), 0)
+        card.get_by_role("button", name="Target 2 h a week · change").click()
+        target = card.get_by_label("Weekly target for Goal, like 6h")
+        self.assertEqual(target.input_value(), "2h")  # the form starts from the current target
+        self.assertEqual(pg.evaluate("document.activeElement.getAttribute('aria-label')"), "Weekly target for Goal, like 6h")
+        target.fill("30m")  # this week's 30 minutes already meet it
+        card.get_by_role("button", name="Save").click()
+        self.shows("Goal: 2 h → 30 min a week.")
+        self.assertIn("done for this week", card.locator("header .chip.ok").text_content())
+        bar = card.locator('[role="progressbar"]')
+        self.assertEqual((bar.get_attribute("aria-valuenow"), bar.get_attribute("aria-valuemax")), ("30", "30"))
+        self.assertEqual(card.get_by_role("button", name="Target 30 min a week · change").count(), 1)
+        self.assertIn("Goal: 30 of 30 min this week  done for this week", self.study_cli("list"))
+        # A target that is not a duration is refused, and the old one stays.
+        self.expected_errors.append("400")  # the server refuses it; the browser may note the 400 in its console
+        card.get_by_role("button", name="Target 30 min a week · change").click()
+        card.get_by_label("Weekly target for Goal, like 6h").fill("soon")
+        card.get_by_role("button", name="Save").click()
+        pg.wait_for_selector("#study-status.bad")
+        self.assertIn("write it like 6h, 90m or 1h30m", pg.text_content("#study-status"))
+        self.assertEqual(card.get_by_label("Weekly target for Goal, like 6h").input_value(), "soon", "what was typed stays, so it can be fixed")
+        card.get_by_role("button", name="Cancel").click()
+        self.assertEqual(card.get_by_role("button", name="Target 30 min a week · change").count(), 1)
+        self.assertIn("Goal: 30 of 30 min", self.study_cli("list"))
+
+    def test_study_score_shows_in_the_chart_and_eleven_is_refused(self):
+        today = time.strftime("%Y-%m-%d")
+        check = time.strftime("%Y-%m-%d", time.localtime(time.time() + 14 * 86400))
+        yesterday = time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+        self.study_cli("add-line", "Scores", "--week", "1h", "--check", check)
+        self.study_cli("log", "Scores", "10m", "--score", "9", "--day", yesterday)
+        self.study_cli("add-line", "Plain", "--week", "1h")  # no check dates, no scores: no score field
+        self.open_study()
+        pg = self.page
+        pg.select_option("#study-line", label="Plain")
+        self.assertEqual(pg.locator("#study-score").count(), 0)
+        self.assertEqual(self.card("Plain").locator("svg.study-scores").count(), 0)
+        pg.select_option("#study-line", label="Scores")
+        pg.wait_for_selector("#study-score")
+        self.assertEqual(pg.get_attribute("#study-score", "max"), "10")
+        pg.fill("#study-time", "20m")
+        pg.fill("#study-score", "7")
+        pg.keyboard.press("Enter")
+        self.shows("Logged 20 min on Scores.")
+        card = self.card("Scores")
+        self.assertEqual(self.entries("Scores").locator(".chip", has_text="/10").all_text_contents(), ["7/10", "9/10"])  # newest first
+        chart = card.locator(".study-chart")
+        self.assertEqual(chart.locator("svg.study-scores circle.dot").count(), 2)
+        self.assertEqual(chart.locator("svg.study-scores polyline.path").count(), 1)  # two scores make a line
+        self.assertEqual(chart.locator("svg.study-scores line.check").count(), 1)  # the check date, dashed
+        label = chart.locator("svg.study-scores").get_attribute("aria-label")
+        self.assertRegex(label, r"^Scores: .+ 9 of 10, .+ 7 of 10\. Checks: .+$")
+        text = chart.locator("p").text_content()
+        self.assertRegex(text, r"^Last: 7 of 10 on .+ · next check .+ \(dashed lines\)$")
+        self.assertIn(today, self.study_get("/api/study.csv"))
+        # 11 is past the field's own limit: the browser refuses to send it, and nothing is logged.
+        pg.fill("#study-time", "5m")
+        pg.fill("#study-score", "11")
+        pg.keyboard.press("Enter")
+        self.assertTrue(pg.evaluate("document.querySelector('#study-score').validity.rangeOverflow"))
+        self.assertTrue(pg.evaluate("document.querySelector('#study-score').matches(':invalid')"))
+        self.assertEqual(pg.input_value("#study-time"), "5m", "what was typed stays")
+        self.assertEqual(self.entries("Scores").count(), 2)
+        self.assertEqual(self.study_get("/api/study.csv").count(",Scores,"), 2)
+        # The server says no too, for anything that does not come through the page's field.
+        self.expected_errors.append("400")
+        refused = pg.evaluate("""async ([line, day]) => {
+            try { await OWNER.post('/api/study', { action: 'log', line, day, minutes: '5m', score: 11 }); return 'accepted'; }
+            catch (e) { return e.message; }
+        }""", [pg.input_value("#study-line"), today])
+        self.assertIn("a whole number from 0 to 10", refused)
+        self.assertEqual(self.study_get("/api/study.csv").count(",Scores,"), 2)
+
+    def test_study_piece_gets_the_minutes_and_leaves_the_picker_when_done(self):
+        self.study_cli("add-line", "Chapters", "--week", "5h", "--piece", "Reading=1-2h", "--piece", "Writing=2h")
+        self.open_study()
+        pg = self.page
+        pg.select_option("#study-line", label="Chapters")
+        pg.wait_for_selector("#study-piece")
+        options = "() => [...document.querySelectorAll('#study-piece option')].map(o => o.textContent)"
+        self.assertEqual(pg.evaluate(options), ["No piece", "Reading", "Writing"])
+        pg.fill("#study-time", "30m")
+        pg.select_option("#study-piece", label="Reading")
+        pg.keyboard.press("Enter")
+        self.shows("Logged 30 min on Chapters.")
+        pieces = self.card("Chapters").locator("ul.study-pieces")
+        self.assertEqual(pieces.get_attribute("aria-label"), "Chapters pieces")
+        reading, writing = pieces.locator("li").nth(0), pieces.locator("li").nth(1)
+        self.assertIn("Reading", reading.text_content())
+        self.assertEqual(reading.locator(".n").text_content(), "30 min of 1–2 h")  # its own minutes against its estimate
+        self.assertEqual(writing.locator(".n").text_content(), "0 min of 2 h")
+        self.assertEqual(reading.locator(".bar i").get_attribute("style").replace(" ", "").rstrip(";"), "width:25.0%")  # 30 of the high 120
+        self.assertEqual(self.card("Chapters").locator(".study-big b").text_content(), "30 min")  # and the line's own total
+        self.assertIn("[ ] Reading: 30 min logged", self.study_cli("list"))
+        self.assertRegex(self.study_get("/api/study.csv"), r"Chapters,30,,Reading,")
+        # Ticking Reading done takes it out of the picker, and keeps its minutes.
+        pieces.get_by_label("Reading done").check()
+        self.shows("Reading: done.")
+        self.assertEqual(pg.evaluate(options), ["No piece", "Writing"])
+        self.assertEqual(pieces.locator("li.done").count(), 1)
+        self.assertEqual(pieces.locator("li.done .n").text_content(), "30 min of 1–2 h")
+        self.assertIn("[x] Reading: 30 min logged", self.study_cli("list"))
+        pieces.get_by_label("Reading done").uncheck()  # open again
+        self.shows("Reading: open again.")
+        self.assertEqual(pg.evaluate(options), ["No piece", "Reading", "Writing"])
+        self.assertIn("[ ] Reading: 30 min logged", self.study_cli("list"))
+
+    def test_study_link_goes_with_the_session_into_the_csv(self):
+        self.study_cli("add-line", "Links", "--week", "1h")
+        self.open_study()
+        pg = self.page
+        pg.select_option("#study-line", label="Links")
+        self.assertEqual(pg.locator("#study-url").count(), 0)  # a link is optional: its field is not there until asked for
+        button = pg.get_by_role("button", name="Add a link")
+        self.assertEqual(button.get_attribute("aria-expanded"), "false")
+        button.click()
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-url")
+        self.assertEqual(pg.get_by_role("button", name="No link").get_attribute("aria-expanded"), "true")
+        pg.fill("#study-time", "15m")
+        pg.fill("#study-url", "https://example.org/notes?page=2")
+        pg.fill("#study-note", "article")
+        pg.keyboard.press("Enter")
+        self.shows("Logged 15 min on Links.")
+        link = self.entries("Links").locator("a.study-url")
+        self.assertEqual(link.get_attribute("href"), "https://example.org/notes?page=2")
+        self.assertEqual(link.get_attribute("rel"), "noopener noreferrer")  # the new tab cannot reach back into this one
+        self.assertEqual(link.get_attribute("target"), "_blank")
+        self.assertRegex(self.study_get("/api/study.csv"), r"\n[\d-]+,Links,15,,,article,https://example\.org/notes\?page=2\n")
+        # "No link" hides the field again and goes back to the time.
+        pg.get_by_role("button", name="No link").click()
+        self.assertEqual(pg.locator("#study-url").count(), 0)
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-time")
+        # An address that is not a web address is refused and nothing is logged.
+        self.expected_errors.append("400")
+        pg.get_by_role("button", name="Add a link").click()
+        pg.fill("#study-time", "5m")
+        pg.fill("#study-url", "ftp://example.org/x")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector("#study-status.bad")
+        self.assertIn("http://", pg.text_content("#study-status"))
+        self.assertEqual(self.entries("Links").count(), 1)
+
+    def test_study_adds_a_line_from_the_page(self):
+        self.study_cli("add-line", "Base", "--week", "1h")  # the add form below is the one for a store that has a line
+        self.open_study()
+        pg = self.page
+        self.assertEqual(pg.locator("#study-new-name").count(), 0)  # shown on request
+        pg.get_by_role("button", name="Add a study line").click()
+        self.assertEqual(pg.evaluate("document.activeElement.id"), "study-new-name")
+        pg.fill("#study-new-name", "Fresh")
+        pg.fill("#study-new-week", "90m")
+        pg.keyboard.press("Enter")
+        self.shows("Added Fresh.")
+        card = self.card("Fresh")
+        card.wait_for()
+        self.assertEqual(card.locator(".study-big").text_content(), "0 min of 1 h 30 min this week")
+        self.assertEqual(card.get_by_role("button", name="Target 1 h 30 min a week · change").count(), 1)
+        self.assertEqual(pg.evaluate("document.querySelector('#study-line').selectedOptions[0].textContent"), "Fresh")  # the picker is on it
+        self.assertEqual(pg.evaluate("JSON.parse(localStorage.getItem('arcade.study.line'))"), pg.input_value("#study-line"))  # remembered
+        self.assertEqual(pg.locator("#study-new-name").count(), 0)  # the form closes
+        self.assertIn("Fresh: 0 of 90 min", self.study_cli("list"))
+        pg.fill("#study-time", "10m")  # and a session goes to it without choosing the line again
+        pg.keyboard.press("Enter")
+        self.shows("Logged 10 min on Fresh.")
+        self.assertEqual(self.entries("Fresh").count(), 1)
+        # No time given: the line has no weekly target.
+        pg.get_by_role("button", name="Add a study line").click()
+        pg.fill("#study-new-name", "Loose")
+        pg.keyboard.press("Enter")
+        self.shows("Added Loose.")
+        self.assertEqual(self.card("Loose").get_by_role("button", name="Set a weekly target").count(), 1)
+        self.assertEqual(self.card("Loose").locator('[role="progressbar"]').count(), 0)
+        self.assertIn("Loose: 0 of 0 min", self.study_cli("list"))
+        # A name that exists is refused.
+        self.expected_errors.append("400")
+        pg.get_by_role("button", name="Add a study line").click()
+        pg.fill("#study-new-name", "fresh")
+        pg.keyboard.press("Enter")
+        pg.wait_for_selector("#study-status.bad")
+        self.assertIn("exists", pg.text_content("#study-status"))
+        self.assertEqual(pg.locator("article.study-card", has_text="Fresh").count(), 1)
 
 
 class FirefoxTest(Dashboard, unittest.TestCase):

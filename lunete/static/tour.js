@@ -7,7 +7,7 @@ const REPO = "https://github.com/alexb-joat/lunete";
 ICONS["v-help"] = '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.6c-.6.3-1 .8-1 1.5v.6"/><path d="M12 17.2v.1"/>';
 
 const TOUR = [
-  { at: () => $("#nav"), title: "Views", text: "Each icon opens a view: the live map, Replay, Learn, Details and Alerts. The number keys 1 to 9 open them too." },
+  { at: () => $("#nav"), title: "Views", text: "Each icon opens a view: the live map, Replay, Learn, Study, Details, Terminal and Alerts. The number keys 1 to 9 open them too." },
   { view: "live", at: () => $("#world-slot .map"), title: "The live map", text: "Every folder is a group and every file a tile. A tile glows when you or your AI helper change it; click it for the whole story." },
   { view: "live", at: () => $("#world-slot .log"), title: "Activity", text: "Every edit, command, save point and AI step lands here, newest first. Hover over an entry to see what it means." },
   { at: () => $("#tab-alerts"), title: "Alerts", text: "Things you didn't do yourself: a risky command an AI ran, a startup file that changed, a refused request. The number counts the ones you haven't seen." },
