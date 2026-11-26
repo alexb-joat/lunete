@@ -385,8 +385,16 @@ class Nodes:
             return None
         if not isinstance(data, dict):
             return None
-        return {k: data[k] for k in ("new_suggestions", "bytes_today", "bytes_cap")
-                if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool) and data[k] >= 0}
+        # Only these three values are read, from where `ninshubur serve` puts them: totals.suggestions.new, and budgets.bytes
+        # (what the last 24 hours fetched, and the daily cap). Anything that is missing or isn't a plain count is left out.
+        def count(*path):
+            at = data
+            for key in path:
+                at = at.get(key) if isinstance(at, dict) else None
+            return at if isinstance(at, (int, float)) and not isinstance(at, bool) and at >= 0 else None
+        found = {"new_suggestions": count("totals", "suggestions", "new"), "bytes_24h": count("budgets", "bytes", "used"),
+                 "bytes_cap": count("budgets", "bytes", "cap")}
+        return {k: v for k, v in found.items() if v is not None}
 
     def _latest(self, force: bool) -> tuple[_Read, bool]:
         """(a read of the machine, whether it is older than the cache time). The first read waits;
@@ -488,9 +496,9 @@ class Nodes:
         s, out = read.ninshubur_state, []
         if "new_suggestions" in s:
             out.append({"label": "new suggestions", "value": f"{int(s['new_suggestions'])}"})
-        if "bytes_today" in s:
-            used = f"{s['bytes_today'] / 1_000_000:.1f}"
-            out.append({"label": "fetched today", "value": f"{used} of {s['bytes_cap'] / 1_000_000:g} MB" if "bytes_cap" in s else f"{used} MB"})
+        if "bytes_24h" in s:
+            used = f"{s['bytes_24h'] / 1_000_000:.1f}"
+            out.append({"label": "fetched in the last 24 hours", "value": f"{used} of {s['bytes_cap'] / 1_000_000:g} MB" if "bytes_cap" in s else f"{used} MB"})
         return out
 
     # -- switches

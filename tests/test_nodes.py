@@ -263,12 +263,13 @@ class NinshuburTests(unittest.TestCase):
 
     def test_numbers_come_from_the_two_fields_only(self):
         http = {self.URL + "/healthz": (200, b'{"ok": true, "name": "ninshubur"}'),
-                self.URL + "/api/state": (200, json.dumps({"new_suggestions": 3, "bytes_today": 12_500_000, "bytes_cap": 50_000_000,
-                                                            "secret": "x"}).encode())}
+                self.URL + "/api/state": (200, json.dumps({"totals": {"suggestions": {"new": 3, "held": 9}, "items_held": 4},
+                                                            "budgets": {"bytes": {"used": 12_500_000, "cap": 50_000_000},
+                                                                        "llm_usd": {"used": 1, "cap": 2}}, "secret": "x"}).encode())}
         n, _, _ = make({"ninshubur.service": ACTIVE}, http)
         s = n.state()
         nums = {x["label"]: x["value"] for x in by_id(s, "ninshubur")["numbers"]}
-        self.assertEqual(nums, {"new suggestions": "3", "fetched today": "12.5 of 50 MB"})
+        self.assertEqual(nums, {"new suggestions": "3", "fetched in the last 24 hours": "12.5 of 50 MB"})
         self.assertNotIn("secret", json.dumps(s))
         self.assertTrue(s["ninshubur"]["up"])
 
@@ -278,9 +279,20 @@ class NinshuburTests(unittest.TestCase):
         self.assertEqual(by_id(n.state(), "ninshubur")["numbers"], [])
 
     def test_bad_values_show_nothing(self):
-        http = {self.URL + "/healthz": (200, b"{}"), self.URL + "/api/state": (200, b'{"new_suggestions": "many", "bytes_today": -4, "bytes_cap": true}')}
+        bad = b'{"totals": {"suggestions": {"new": "many"}}, "budgets": {"bytes": {"used": -4, "cap": true}}}'
+        http = {self.URL + "/healthz": (200, b"{}"), self.URL + "/api/state": (200, bad)}
         n, _, _ = make({"ninshubur.service": ACTIVE}, http)
         self.assertEqual(by_id(n.state(), "ninshubur")["numbers"], [])
+
+    def test_a_database_that_could_not_be_read_shows_nothing(self):  # the real page sends null for totals and budgets then
+        http = {self.URL + "/healthz": (200, b"{}"), self.URL + "/api/state": (200, b'{"totals": null, "budgets": null, "sources": null}')}
+        n, _, _ = make({"ninshubur.service": ACTIVE}, http)
+        self.assertEqual(by_id(n.state(), "ninshubur")["numbers"], [])
+
+    def test_a_cap_that_is_not_set_leaves_just_the_amount(self):
+        http = {self.URL + "/healthz": (200, b"{}"), self.URL + "/api/state": (200, b'{"budgets": {"bytes": {"used": 3000000, "cap": null}}}')}
+        n, _, _ = make({"ninshubur.service": ACTIVE}, http)
+        self.assertEqual({x["label"]: x["value"] for x in by_id(n.state(), "ninshubur")["numbers"]}, {"fetched in the last 24 hours": "3.0 MB"})
 
     def test_state_is_not_read_when_the_page_is_down(self):
         n, _, h = make({"ninshubur.service": ACTIVE})

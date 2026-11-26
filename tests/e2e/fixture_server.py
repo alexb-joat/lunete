@@ -27,7 +27,8 @@ from lunete.server import AlertsContext, Hub, serve
 from lunete.settings import Settings
 from tests.test_nodes import ACTIVE, FAILED, TIMER, FakeSystem
 
-STATE = {"new_suggestions": 177, "bytes_today": 22_700_000, "bytes_cap": 200_000_000}
+# the same places `ninshubur serve` puts them in /api/state
+STATE = {"totals": {"suggestions": {"new": 177, "held": 2}}, "budgets": {"bytes": {"used": 22_700_000, "cap": 200_000_000}}}
 
 
 class LoggedSystem(FakeSystem):
