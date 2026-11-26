@@ -2232,7 +2232,7 @@ if (store.get("hint-x", false)) $("#hint").hidden = true;
 $("#hint-x").addEventListener("click", () => { $("#hint").hidden = true; store.set("hint-x", true); });
 decode();
 applyPrefs();  // last-known settings first, so the page doesn't flash
-const startTab = (/^#(live|replay|learn|study|details|terminal|alerts)(\/[a-z]+)?$/.exec(location.hash) || [])[1] || null;
+const startTab = (/^#(live|replay|learn|study|details|terminal|alerts|nodes)(\/[a-z]+)?$/.exec(location.hash) || [])[1] || null;
 boot().then(async () => {
   await loadPrefs(); await loadAlerts();
   showTab(startTab || PREFS.layout.default_view);
