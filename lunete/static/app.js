@@ -1181,7 +1181,7 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   async logout() { try { await this.post("/api/logout"); } catch {} this.forget(); },
   async post(path, body) {
     const r = await fetch(path, { method: "POST", cache: "no-store",
-      headers: { "Content-Type": "application/json", ...(this.key ? { "X-Hlidskjalv-Key": this.key } : {}) },
+      headers: { "Content-Type": "application/json", ...(this.key ? { "X-Lunete-Key": this.key } : {}) },
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
     if (r.status === 401) this.forget();

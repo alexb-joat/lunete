@@ -49,6 +49,16 @@ FONTS = {name + ".woff2": "font/woff2" for name in ("golos-text", "fira-code", "
 
 NICE_HOST = "lunete.localhost"
 OLD_NICE_HOST = "hlidskjalv.localhost"  # the 0.4 address, accepted for one release so bookmarks keep working
+KEY_HEADER = "X-Lunete-Key"  # the pairing session the page sends with every change
+OLD_KEY_HEADER = "X-Hlidskjalv-Key"  # what a page from Lunete 0.5 or older sends, accepted for one release
+
+
+def session_key(headers) -> str | None:
+    """The session a request carries. The new header wins when both come with a value: each request
+    is one guess, never two, and a page only ever sends one of them."""
+    return headers.get(KEY_HEADER) or headers.get(OLD_KEY_HEADER)
+
+
 # The logo, Earthshine, as icons: the files in static/brand/, drawn from the design board's `shine`. SVG for Chrome,
 # Edge and Firefox, light or dark with the system; PNG for Safari (no SVG favicons) and for iOS home screens; a
 # one-colour SVG for Safari's pinned tabs. The PNGs were rendered from the same drawing. Read once at start.
@@ -478,7 +488,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 except SsoError as e:
                     refused("info", "A provider sign-in couldn't start", str(e), "sso-start")
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
-            given = self.headers.get("X-Hlidskjalv-Key")
+            given = session_key(self.headers)
             if not owner.check(given):
                 if given:
                     refused("medium", "A request with an ended or wrong session was refused",

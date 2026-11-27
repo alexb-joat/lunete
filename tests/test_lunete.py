@@ -953,13 +953,14 @@ class WriteApiTest(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
 
-    def post(self, path, body, key=None, origin=None, ctype="application/json", host=None):
+    def post(self, path, body, key=None, origin=None, ctype="application/json", host=None, extra=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         headers = {"Host": host or f"127.0.0.1:{self.port}", "Origin": origin or f"http://127.0.0.1:{self.port}",
                    "Content-Type": ctype, "Content-Length": str(len(data))}
         if key:
-            headers["X-Hlidskjalv-Key"] = key
+            headers["X-Lunete-Key"] = key
+        headers.update(extra or {})
         c.request("POST", path, body=data, headers=headers)
         r = c.getresponse()
         out = (r.status, json.loads(r.read() or b"{}"))
@@ -979,6 +980,17 @@ class WriteApiTest(unittest.TestCase):
         status, body = self.post("/api/settings", {"change": {"layout": {"nav_position": "diagonal"}}}, key=key)
         self.assertEqual(status, 400)
         self.assertIn("layout.nav_position", body["error"])
+
+    def test_session_header_new_old_both_and_none(self):
+        """The page sends X-Lunete-Key; a page from 0.5 still sends X-Hlidskjalv-Key and keeps working
+        for one release. With both, the new one decides: one request is one guess, never two."""
+        key = self.post("/api/pair", {"code": self.owner.launch_code()})[1]["token"]
+        self.assertEqual(self.post("/api/ping", {}, extra={"X-Lunete-Key": key})[0], 200)
+        self.assertEqual(self.post("/api/ping", {}, extra={"X-Hlidskjalv-Key": key})[0], 200)
+        self.assertEqual(self.post("/api/ping", {})[0], 401)
+        self.assertEqual(self.post("/api/ping", {}, extra={"X-Lunete-Key": key, "X-Hlidskjalv-Key": "wrong"})[0], 200)
+        self.assertEqual(self.post("/api/ping", {}, extra={"X-Lunete-Key": "wrong", "X-Hlidskjalv-Key": key})[0], 401)
+        self.assertEqual(self.post("/api/ping", {}, extra={"X-Lunete-Key": "", "X-Hlidskjalv-Key": key})[0], 200)
 
     def test_password_pairing_logout_and_change(self):
         self.assertEqual(self.post("/api/pair", {"password": "nothing set"})[0], 403)
@@ -1169,7 +1181,7 @@ class AutostartTest(unittest.TestCase):
             c.request("POST", "/api/autostart", body=b"{}", headers=hdr)
             r = c.getresponse(); r.read()
             self.assertEqual(r.status, 401)
-            c.request("POST", "/api/autostart", body=b"{}", headers={**hdr, "X-Hlidskjalv-Key": owner.start_session()})
+            c.request("POST", "/api/autostart", body=b"{}", headers={**hdr, "X-Lunete-Key": owner.start_session()})
             r = c.getresponse()
             self.assertEqual(r.status, 200)
             self.assertIn("policy", json.loads(r.read()))
@@ -1421,7 +1433,7 @@ class AlertsTest(unittest.TestCase):
             body = json.dumps({"ids": [uid]}).encode()
             c.request("POST", "/api/alerts/ack", body=body, headers={**ok, "Content-Length": str(len(body))})
             self.assertEqual(c.getresponse().status, 401)
-            c.request("POST", "/api/alerts/ack", body=body, headers={**ok, "Content-Length": str(len(body)), "X-Hlidskjalv-Key": owner.start_session()})
+            c.request("POST", "/api/alerts/ack", body=body, headers={**ok, "Content-Length": str(len(body)), "X-Lunete-Key": owner.start_session()})
             r = c.getresponse()
             self.assertEqual(json.loads(r.read())["acks"], [uid])
             c.close()
@@ -2169,7 +2181,7 @@ class SyncTest(unittest.TestCase):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
                 data = json.dumps(body).encode()
                 c.request("POST", path, body=data, headers={"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}",
-                                                           "Content-Type": "application/json", "Content-Length": str(len(data)), "X-Hlidskjalv-Key": key})
+                                                           "Content-Type": "application/json", "Content-Length": str(len(data)), "X-Lunete-Key": key})
                 r = c.getresponse(); out = (r.status, json.loads(r.read() or b"{}")); c.close(); return out
             def get(path):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -2305,7 +2317,7 @@ class SsoTest(unittest.TestCase):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
                 data = json.dumps(body).encode()
                 hdr = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json", "Content-Length": str(len(data))}
-                if key: hdr["X-Hlidskjalv-Key"] = key
+                if key: hdr["X-Lunete-Key"] = key
                 c.request("POST", path, body=data, headers=hdr); r = c.getresponse(); out = (r.status, json.loads(r.read() or b"{}")); c.close(); return out
             def get(path):
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)

@@ -117,7 +117,12 @@ class NameTest(unittest.TestCase):
         from lunete import autostart, sync
         self.assertEqual(sync.BLOB_NAME, "hlidskjalv-sync.json")
         self.assertEqual((autostart.UNIT, autostart.LABEL, autostart.TASK), ("hlidskjalv.service", "io.github.hlidskjalv.watch", "Hlidskjalv"))
-        self.assertIn('"X-Hlidskjalv-Key"', (ROOT / "lunete" / "static" / "app.js").read_text(encoding="utf-8"))
+
+    def test_the_page_sends_the_new_session_header_only(self):
+        """The server takes the old header for one release (WriteApiTest); the page itself moved on."""
+        self.assertIn('"X-Lunete-Key"', (ROOT / "lunete" / "static" / "app.js").read_text(encoding="utf-8"))
+        for path in sorted((ROOT / "lunete" / "static").rglob("*.js")):
+            self.assertNotIn("X-Hlidskjalv-Key", path.read_text(encoding="utf-8"), path.name)
 
 
     def test_old_local_address_still_allowed(self):

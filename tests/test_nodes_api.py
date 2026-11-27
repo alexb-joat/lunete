@@ -50,7 +50,7 @@ class NodesApiTest(unittest.TestCase):
             if origin:
                 headers["Origin"] = origin if isinstance(origin, str) else f"http://127.0.0.1:{self.port}"
         if key:
-            headers["X-Hlidskjalv-Key"] = key
+            headers["X-Lunete-Key"] = key
         c.request(method, path, body=data, headers=headers)
         r = c.getresponse()
         raw = r.read()
