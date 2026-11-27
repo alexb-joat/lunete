@@ -23,12 +23,15 @@ class CostWatcher:
     def __init__(self, home: Path, alerter, every_s: float = CHECK_EVERY_S):
         self.home, self.alerter, self.every = home, alerter, every_s
         self._next = 0.0
+        self._where = "~/.trioditis"
 
     def poll(self) -> list[dict]:
         if time.monotonic() < self._next or not self.alerter.enabled("cost"):
             return []
         self._next = time.monotonic() + self.every
-        b = u.budget(u.trioditis_home(self.home))
+        folder = u.trioditis_home(self.home)
+        self._where = u.shown_path(folder)  # what the messages name: where the files really are
+        b = u.budget(folder)
         if not b.get("available"):
             return []
         day = time.strftime("%Y-%m-%d")
@@ -43,7 +46,7 @@ class CostWatcher:
         if n and getattr(self, "_unpriced_day", None) != day:
             self._unpriced_day = day
             self.alerter.raise_("info", "cost", f"{n} cloud call{'s' if n != 1 else ''} today without a price",
-                                "Those models aren't in ~/.lunete/prices.json, so they count as $0 toward the caps (unless "
+                                f"Those models aren't in {Path(self._where, 'prices.json')}, so they count as $0 toward the caps (unless "
                                 "assume_unpriced_usd is set in budget.json). Add their prices to see real spend.",
                                 fingerprint=f"unpriced-{day}", expected=True)
         for lim in b.get("limits") or []:
@@ -62,7 +65,7 @@ class CostWatcher:
             self.alerter.raise_("high", "cost", f"{label} reached ({u_money(spent)} of {u_money(cap)})",
                                 (f"Cloud calls through {provider} are skipped until the {period} ends; " if provider
                                  else f"Cloud calls are skipped until the {period} ends; ")
-                                + "local models answer instead. Raise the cap in ~/.lunete/budget.json if that's not what you want.",
+                                + f"local models answer instead. Raise the cap in {Path(self._where, 'budget.json')} if that's not what you want.",
                                 fingerprint=f"cap-{label}-{stamp}-full", data={"spent": spent, "cap": cap, "provider": provider})
         elif share >= WARN_AT:
             self.alerter.raise_("medium", "cost", f"{label}: {int(share * 100)}% used ({u_money(spent)} of {u_money(cap)})",

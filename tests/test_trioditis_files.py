@@ -511,6 +511,28 @@ class TrioditisOwnFolderTest(unittest.TestCase):
         CostWatcher(self.lunete, Alerter(got.append), every_s=0).poll()
         self.assertTrue(any(e["title"].startswith("Daily cap: 90%") for e in got), [e["title"] for e in got])
 
+    def test_cost_alerts_name_the_folder_the_files_are_in(self):
+        from lunete.cost_alerts import CostWatcher
+        (self.home / ".trioditis" / "budget.json").write_text(json.dumps({"daily_usd": 0.5}), encoding="utf-8")
+        got = []
+        CostWatcher(self.lunete, Alerter(got.append), every_s=0).poll()
+        (full,) = [e for e in got if e["title"].startswith("Daily cap reached")]
+        self.assertIn(f"Raise the cap in {Path('~', '.trioditis', 'budget.json')} ", full["detail"])
+        # an install that hasn't migrated is told about the file it really has
+        shutil.rmtree(self.home / ".trioditis")
+        (self.lunete / "budget.json").write_text(json.dumps({"daily_usd": 0.5}), encoding="utf-8")
+        con = sqlite3.connect(self.lunete / "metrics.db")
+        try:
+            con.executescript(METRICS_SCHEMA)
+            con.execute("INSERT INTO calls (ts, route, model, local, status, cost) VALUES (?, 'code', 'big-cloud', 0, 200, NULL)", (self.now,))
+            con.commit()
+        finally:
+            con.close()
+        got.clear()
+        CostWatcher(self.lunete, Alerter(got.append), every_s=0).poll()
+        (unpriced,) = [e for e in got if "without a price" in e["title"]]
+        self.assertIn(f"aren't in {Path('~', '.lunete', 'prices.json')},", unpriced["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

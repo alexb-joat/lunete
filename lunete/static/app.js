@@ -359,17 +359,17 @@ function eventView(ev) {
       const answered = ev.model !== "none";
       if (answered) chips.push(ev.local ? h("span", { class: "chip ok", tip: { title: "Local model", body: "Ran on your computer: free and private." } }, "local · free")
         : ev.subscription ? h("span", { class: "chip", tip: { title: "Subscription", body: "Ran through Claude Code on your subscription: a flat plan, not billed per token, so there's no per-call cost to show." } }, "subscription")
-        : h("span", { class: "chip ai", tip: { title: "Cloud model", body: "Ran at a provider and is billed per token.", why: ev.cost == null ? "Add prices in ~/.lunete/prices.json to see the cost." : null } }, "cloud · " + money(ev.cost)));
+        : h("span", { class: "chip ai", tip: { title: "Cloud model", body: "Ran at a provider and is billed per token.", why: ev.cost == null ? "Add prices in " + tri("prices.json") + " to see the cost." : null } }, "cloud · " + money(ev.cost)));
       if (ev.tokens_in != null) chips.push(h("span", { class: "chip", tip: { title: "Tokens", body: `${ev.tokens_in} in (your request and context), ${ev.tokens_out} out (the answer). A token is about ¾ of a word.`, why: ev.tokens_cached ? `${fmt(ev.tokens_cached)} of the input was cached context: re-read from earlier turns, cheaper and faster than new input.` : null } }, fmt(ev.tokens_in), icon("arrow", "to"), `${fmt(ev.tokens_out)} tokens`));
       if (ev.client) chips.push(h("span", { class: "chip", tip: { title: "Sent by", body: `The program that made this request: ${ev.client}. Trioditis reads the name from the request's X-Trioditis-Client or User-Agent header; programs built on a shared library show that library's name.` } }, ev.client));
       const blocked = (ev.attempts || []).filter(a => a.error === "budget_blocked");
       const failure = aiFailure(ev, blocked);
-      if (blocked.length && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Budget guard", body: `Your spending cap was reached (${blocked[0].reason || "budget"}), so Trioditis skipped ${blocked.map(a => a.model).join(", ")} and used a free local model instead.`, where: "Caps: ~/.lunete/budget.json" } }, "budget", icon("arrow", "to"), "local"));
+      if (blocked.length && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Budget guard", body: `Your spending cap was reached (${blocked[0].reason || "budget"}), so Trioditis skipped ${blocked.map(a => a.model).join(", ")} and used a free local model instead.`, where: "Caps: " + tri("budget.json") } }, "budget", icon("arrow", "to"), "local"));
       if (ev.sensitive && ev.sensitive.length) chips.push(h("span", { class: "chip ok", tip: { title: "Kept private", body: `Trioditis spotted: ${ev.sensitive.join(", ")}. It kept this request on a local model so it never left your computer.` } }, icon("lock"), "kept local"));
       const otherFails = (ev.fallbacks || 0) - blocked.length;
       if (otherFails > 0 && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Fallback", body: `${otherFails} model(s) were busy or down, so Trioditis tried the next one.` } }, `${otherFails} fallback`));
       if (failure === "rate_limited") { const w = retryWait(ev); chips.push(h("span", { class: "chip warn", tip: { title: "Rate-limited", body: "Every model Trioditis tried said \"too many requests\". The program that asked was told when to try again, instead of getting an error it would retry at once.", why: w != null ? `The provider asked for a pause of ${w} s.` : null } }, w != null ? `rate-limited · retry in ${w} s` : "rate-limited")); tone = "danger"; }
-      else if (failure === "budget_exceeded") { chips.push(h("span", { class: "chip bad", tip: { title: "Over budget", body: "The spending cap was reached and this route has no local model to fall back to, so the request was refused instead of billed.", where: "Caps: ~/.lunete/budget.json" } }, "over budget")); tone = "danger"; }
+      else if (failure === "budget_exceeded") { chips.push(h("span", { class: "chip bad", tip: { title: "Over budget", body: "The spending cap was reached and this route has no local model to fall back to, so the request was refused instead of billed.", where: "Caps: " + tri("budget.json") } }, "over budget")); tone = "danger"; }
       else if (failure === "refused") { chips.push(h("span", { class: "chip bad", tip: { title: "Refused by Trioditis", body: "Trioditis turned this request down itself, before asking any model, so nothing was billed.", why: (ev.reasons || []).slice(-1)[0] || null } }, "refused" + (ev.status ? " " + ev.status : ""))); tone = "danger"; }
       else if (failure === "stream_broken") { chips.push(h("span", { class: "chip bad", tip: { title: "Answer broke off", body: `${ev.model} started answering, then the stream ended before the answer was complete. The program that asked got part of an answer.` } }, "broke off")); tone = "danger"; }
       else if (ev.status && ev.status >= 400) { chips.push(h("span", { class: "chip bad" }, "failed " + ev.status)); tone = "danger"; }
@@ -441,7 +441,7 @@ function makeWorldView(slot, src) {
       statBox("AI steps", s.ai, { title: "AI steps", body: `${s.local} local (free, private), ${s.ai - s.local - s.sub} cloud (per token)${s.sub ? `, ${s.sub} on a subscription (Claude Code)` : ""}.` },
         h("div", { class: "ratio" }, h("i", { style: `width:${share}%` }))),
       statBox("tokens", fmt(s.tokens), { title: "Tokens", body: "Total words-ish sent to and received from models." }),
-      statBox("spend", s.costKnown ? money(s.cost) : "–", { title: "Spend", body: s.costKnown ? "Estimated from your prices file. Local models count as $0." : "Add model prices in ~/.lunete/prices.json to see spend." }),
+      statBox("spend", s.costKnown ? money(s.cost) : "–", { title: "Spend", body: s.costKnown ? "Estimated from your prices file. Local models count as $0." : "Add model prices in " + tri("prices.json") + " to see spend." }),
     );
   }
   /* Only the files created, edited or deleted this session, the newest change first, with full names: what a glance
@@ -648,11 +648,15 @@ async function fetchState() {
   }
 }
 let BOOT = null;
+/* Trioditis's folder as the server found it (~/.trioditis since Trioditis 0.9.1, ~/.lunete before), for the tips that name its files. */
+let TRI = "~/.trioditis";
+const tri = name => TRI + "/" + name;
 async function boot() {
   try {
     const state = await fetchState();
     if (!state) throw new Error();
     BOOT = (state.snapshot && state.snapshot.boot) || null;
+    if (state.snapshot && state.snapshot.trioditis_home) TRI = state.snapshot.trioditis_home;
     HEALTH = state.sources || {};
     await OWNER.init();
     setMode("live");
@@ -822,10 +826,10 @@ function efficiencyTips(sum) {
   for (const r of routes.filter(r => r.cloud).sort((a, b) => b.cost - a.cost).slice(0, 3))
     tips.push(["warn", `Route ${r.route}: ${r.cloud} cloud call${r.cloud === 1 ? "" : "s"}${r.cost ? ` (${money(r.cost)})` : ""}, ${r.local} local.`,
       "If routine prompts land here, list a local model first for this route; Trioditis falls back to the cloud model if it fails. See which local models fit your computer:", "python -m trioditis hardware"]);
-  if (t.unpriced) tips.push(["warn", `${t.unpriced} cloud call${t.unpriced === 1 ? " has" : "s have"} no price, so spend and the budget guard can't count ${t.unpriced === 1 ? "it" : "them"}.`, "Add each cloud model's price per million tokens:", "~/.lunete/prices.json"]);
+  if (t.unpriced) tips.push(["warn", `${t.unpriced} cloud call${t.unpriced === 1 ? " has" : "s have"} no price, so spend and the budget guard can't count ${t.unpriced === 1 ? "it" : "them"}.`, "Add each cloud model's price per million tokens:", tri("prices.json")]);
   if (t.rateLimited) tips.push(["warn", `${t.rateLimited} request${t.rateLimited === 1 ? " was" : "s were"} rate-limited by every model tried.`,
     "The program that asked was told how long to wait (Retry-After). If it happens often, add a second provider or a local model to that route, or send fewer requests at once."]);
-  if (t.blocked) tips.push(["ok", `The budget guard kept ${t.blocked} call${t.blocked === 1 ? "" : "s"} off paid models.`, "Caps live in a small file; edits apply immediately:", "~/.lunete/budget.json"]);
+  if (t.blocked) tips.push(["ok", `The budget guard kept ${t.blocked} call${t.blocked === 1 ? "" : "s"} off paid models.`, "Caps live in a small file; edits apply immediately:", tri("budget.json")]);
   if (t.sub && t.subIn) tips.push(["ai", `Claude Code: ${Math.round((t.subCached / t.subIn) * 100)}% of its input was cached context (${fmt(t.subCached)} of ${fmt(t.subIn)} tokens).`,
     "Each turn re-reads the whole conversation. Starting a fresh session (or /clear) for a new task keeps that context, and your plan's usage, small."]);
   return tips;
@@ -916,12 +920,12 @@ function eventPanel(ev, src) {
         answered && ["Tokens in", ev.tokens_in != null ? ev.tokens_in.toLocaleString() : "not reported", "Your request plus all the context sent with it."],
         ev.tokens_cached != null && ["of which cached", ev.tokens_cached.toLocaleString(), "Context re-read from earlier turns: cheaper and faster than new input."],
         answered && ["Tokens out", ev.tokens_out != null ? ev.tokens_out.toLocaleString() : "not reported", "The answer. Output tokens usually cost several times more than input."],
-        !answered ? ["Cost", "$0", "No model answered, so nothing was billed."] : ["Cost", ev.local ? "$0" : sub ? "included in plan" : ev.cost != null ? money(ev.cost) : "unknown", !ev.local && !sub && ev.cost == null ? "Add this model's prices to ~/.lunete/prices.json." : null],
+        !answered ? ["Cost", "$0", "No model answered, so nothing was billed."] : ["Cost", ev.local ? "$0" : sub ? "included in plan" : ev.cost != null ? money(ev.cost) : "unknown", !ev.local && !sub && ev.cost == null ? "Add this model's prices to " + tri("prices.json") + "." : null],
         ev.sensitive && ev.sensitive.length && ["Kept private", ev.sensitive.join(", "), "Trioditis spotted private data and kept this request on a local model."]);
       if (ev.reasons && ev.reasons.length) extra.push(h("div", { class: "eyebrow", text: failure === "refused" ? "Why it was refused" : "Why this model" }), h("ul", { class: "dlist" }, ...ev.reasons.map(r => h("li", { class: "ai", text: r }))));
       else if (!sub) extra.push(h("p", { class: "muted", text: "Trioditis's reasons for this choice show here for steps logged by a current Trioditis." }));
       if (ev.attempts && ev.attempts.length) extra.push(h("div", { class: "eyebrow", text: "Tried first" }), h("ul", { class: "dlist" }, ...ev.attempts.map(a =>
-        a.error === "budget_blocked" ? h("li", { class: "warn" }, `${a.model}: skipped, over budget`, h("small", { text: (a.reason || "") + ". Caps: ~/.lunete/budget.json" }))
+        a.error === "budget_blocked" ? h("li", { class: "warn" }, `${a.model}: skipped, over budget`, h("small", { text: (a.reason || "") + ". Caps: " + tri("budget.json") }))
         : a.status ? h("li", { class: "bad" }, `${a.model}: answered ${a.status}`, h("small", { text: a.status === 429 ? "Rate-limited: too many requests." + (a.retry_after != null ? ` Asked to wait ${a.retry_after} s.` : "") : a.status >= 500 ? "The provider had a problem." : "Not usable for this request." }))
         : h("li", { class: "bad" }, `${a.model}: couldn't connect`, h("small", { text: a.error || "" })))));
       if (failure === "budget_exceeded") extra.push(h("p", { class: "warn", text: "Refused rather than billed: the route has no local model to fall back to. Add one, or raise the cap." }));
@@ -963,7 +967,7 @@ function modelPanel(model, src) {
   return panel("Model", model,
     kv([["Runs on", billingOf(m)], ["Calls", m.calls, m.failed ? `${m.failed} failed` : null], ["Routes", [...m.routes].join(", ")],
       ["Tokens", `${fmt(m.tin)} in · ${fmt(m.tout)} out`, m.cached ? `${fmt(m.cached)} of the input was cached context` : null],
-      ["Cost", m.local ? "$0" : m.sub ? "included in plan" : m.priced ? money(m.cost) : "unknown", !m.local && !m.sub && m.priced < m.calls ? "Some calls have no price in ~/.lunete/prices.json." : null],
+      ["Cost", m.local ? "$0" : m.sub ? "included in plan" : m.priced ? money(m.cost) : "unknown", !m.local && !m.sub && m.priced < m.calls ? "Some calls have no price in " + tri("prices.json") + "." : null],
       m.latN && ["Average time", (m.lat / m.latN / 1000).toFixed(2) + " s"]]),
     h("div", { class: "eyebrow", text: "Calls" }), relatedList(evs, src));
 }
@@ -1030,14 +1034,14 @@ function meter(label, value, cap, period, balance) {
 }
 function budgetPanel(b) {
   if (!b || !b.available) return panel("Spending caps", "Not connected",
-    h("p", { class: "muted", style: "margin:0", text: "Trioditis keeps a call history and daily and monthly caps in ~/.lunete. Start Trioditis (v0.2 or newer) to see them here." }));
+    h("p", { class: "muted", style: "margin:0", text: `Trioditis keeps a call history and daily and monthly caps in ${TRI}. Start Trioditis (v0.2 or newer) to see them here.` }));
   const ct = b.calls_today || { total: 0, local: 0 };
   return panel("Spending caps", `${money(b.today)} today · ${money(b.month)} this month`,
     meter("Today", b.today, b.caps.daily_usd, "today"), meter("This month", b.month, b.caps.monthly_usd, "this month"),
     h("p", { class: "muted", style: "margin:0", text: `${ct.total} Trioditis call${ct.total === 1 ? "" : "s"} today, ${ct.local} on free local models.${b.caps_file ? "" : " Caps are the defaults ($1/day, $15/month)."}` }),
     b.unpriced_today ? h("ul", { class: "dlist" }, h("li", { class: "warn" }, `${b.unpriced_today} cloud call${b.unpriced_today === 1 ? "" : "s"} today had no price, so the caps can't count ${b.unpriced_today === 1 ? "it" : "them"}.`,
-      h("small", { text: `Add ${b.unpriced_models.join(", ") || "those models"} to ~/.lunete/prices.json.` }))) : null,
-    h("div", { class: "cmd", text: "~/.lunete/budget.json  {\"daily_usd\": 1.0, \"monthly_usd\": 15.0}" }));
+      h("small", { text: `Add ${b.unpriced_models.join(", ") || "those models"} to ${tri("prices.json")}.` }))) : null,
+    h("div", { class: "cmd", text: tri("budget.json") + "  {\"daily_usd\": 1.0, \"monthly_usd\": 15.0}" }));
 }
 function toolsPanel(b) {
   if (!b || !b.available || !b.by_client) return null;  // a Trioditis older than 0.4 doesn't record the tool
@@ -1054,7 +1058,7 @@ function toolsPanel(b) {
 }
 function hardwarePanel(hw) {
   if (!hw || !hw.available) return panel("Local models for this computer", "No report yet",
-    h("p", { class: "muted", style: "margin:0", text: "Trioditis writes a hardware report to ~/.lunete/hardware.json when it starts. Or run: python -m trioditis hardware" }));
+    h("p", { class: "muted", style: "margin:0", text: "Trioditis writes a hardware report to " + tri("hardware.json") + " when it starts. Or run: python -m trioditis hardware" }));
   const H = hw.hardware || {}, gpu = (H.gpus || [])[0];
   const B = hw.budget || {};  // Trioditis always writes it; a report edited by hand may not
   const age = hw.generated_at ? `checked ${ago(hw.generated_at)}` : "";
@@ -1124,7 +1128,7 @@ function providersPanel(b, acct) {
     if (sp.caps.monthly_usd != null) rows.push(meter("This month", sp.month, sp.caps.monthly_usd, "this month"));
     if (sp.caps.daily_usd != null) rows.push(meter("Today", sp.today, sp.caps.daily_usd, "today"));
     if (sp.caps.monthly_usd == null && sp.caps.daily_usd == null)
-      rows.push(kv([["Spend", `${money(sp.month)} this month · ${money(sp.today)} today`, `${sp.calls_month} call${sp.calls_month === 1 ? "" : "s"} this month, counted by Trioditis. No cap of its own: add one in ~/.lunete/budget.json under "providers".`]]));
+      rows.push(kv([["Spend", `${money(sp.month)} this month · ${money(sp.today)} today`, `${sp.calls_month} call${sp.calls_month === 1 ? "" : "s"} this month, counted by Trioditis. No cap of its own: add one in ${tri("budget.json")} under "providers".`]]));
     if (a && !a.error) {
       if (a.limit != null && a.remaining != null) rows.push(meter(a.label || "Account", a.used, a.limit, a.period === "prepaid" ? "of what you bought" : "this " + a.period, a.kind === "credits"));
       else rows.push(kv([[a.label || "Account", `${money(a.used)} used` + (a.period === "month" ? " this month" : ""), a.note || null]]));

@@ -28,6 +28,7 @@
 - **Usage counts worktree sessions:** Details → Claude Code usage includes the sessions of the folder's worktrees; the Claude plan estimate counts each turn once, as before.
 - **A risky command an agent runs in a worktree** raises the same alert as one in the folder itself.
 - **The map leaves worktrees out:** `.claude/worktrees/` holds full copies of the project, so the live map skips it; on a generated 3,000-file test project, one worktree used to push 1,001 of the project's own files past the 5,000-file cap. Their sessions still show in the Live log.
+- **Trioditis's own folder:** spend, caps, provider accounts, the hardware report and model prices are read from where Trioditis 0.9.1 keeps them: `$TRIODITIS_HOME`, else `~/.trioditis`, else `~/.lunete` for an install that hasn't run `trioditis migrate`. Until now Lunete read them through the links `trioditis migrate` left in `~/.lunete`, and would have shown nothing once those links go. Alerts, `lunete status` and the page's tips name the folder the files are really in. Lunete's own files stay in `~/.lunete`.
 - Details draws the "Local models for this computer" panel when a hand-edited `hardware.json` has no `budget`: it leaves out the usable-memory line and the rule instead of failing.
 - The tour's first step names every view on the bar, Terminal included.
 

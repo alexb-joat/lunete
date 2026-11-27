@@ -1,4 +1,4 @@
 {
-  "_note": "Copy to ~/.lunete/prices.json. Prices in US dollars per 1 million tokens, copied from each provider's pricing page. Keys are Trioditis model names (from config.yaml). Local models are always $0.",
+  "_note": "Copy to Trioditis's folder: ~/.trioditis/prices.json (~/.lunete/prices.json before Trioditis 0.9.1). Prices in US dollars per 1 million tokens, copied from each provider's pricing page. Keys are Trioditis model names (from config.yaml). Local models are always $0.",
   "my-cloud-model": { "input": 0, "output": 0 }
 }

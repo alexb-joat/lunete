@@ -23,7 +23,7 @@ from .settings import Settings
 from .sources import ClaudeCodeWatcher, CommandWatcher, FileWatcher, GitWatcher, TrioditisWatcher, load_prices
 from .sso import PROVIDERS, Sso, SsoError
 from .sync import Syncer, start_worker
-from .usage import ClaudeUsage, trioditis_home
+from .usage import ClaudeUsage, shown_path, trioditis_home
 
 HOOKS = {
     "bash": r'''
@@ -170,6 +170,8 @@ def watch(args, argv: list[str]) -> None:
         "git": git.available(), "branch": git.branch,
         "commands_hook": (home / "commands.log").exists(),
         "trioditis": bool(sb_path and sb_path.exists()),
+        # the folder the page's tips name for prices.json and budget.json, with / on every system
+        "trioditis_home": Path(shown_path(trioditis_home(home))).as_posix(),
         "claude_code": bool(claude_code and claude_code.available()),
         "terminal": bool((args.terminal or prefs["features"]["terminal"]) and term.supported()),
         "truncated": files.truncated, "files_total": files.total, "version": __version__,

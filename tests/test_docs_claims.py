@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lunete import ENV_NAMES, auth, autostart, cost_alerts, personal, poller, server, settings, sources, sync, terminal
+from lunete import ENV_NAMES, auth, autostart, cost_alerts, personal, poller, server, settings, sources, sync, terminal, usage
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -237,9 +237,24 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         named = set()
         for text in (GUIDE, PAIRING, SECURITY, POLICY):
             named |= set(re.findall(r"~/\.lunete/([\w./-]+[\w])", text))
-        self.assertGreaterEqual(len(named), 15)
+        self.assertGreaterEqual(len(named), 12)  # Lunete's own files; Trioditis's are checked below
         for path in sorted(named):
             self.assertIn(f'"{path.split("/")[-1]}"', code, f"the docs name ~/.lunete/{path}, and no file in lunete/ uses that name")
+        self.assertFalse(named & set(usage.TRIODITIS_FILES), "Trioditis's files are in Trioditis's folder, not ~/.lunete")
+
+    def test_the_guide_names_trioditis_files_and_folder_the_way_the_code_finds_them(self):
+        # guide: "Lunete reads Trioditis's files (`prices.json`, ...) from Trioditis's own folder ...:
+        # `$TRIODITIS_HOME` if set, else `~/.trioditis` if it exists, else `~/.lunete` while it still holds them ..., else `~/.trioditis`"
+        # -- usage.py TRIODITIS_FILES and trioditis_home()
+        files = find(r"Lunete reads Trioditis's files \(([^)]*)\)", GUIDE, "guide: the list of Trioditis's files").group(1)
+        self.assertEqual(sorted(re.findall(r"`([\w.]+)`", files)), sorted(usage.TRIODITIS_FILES))
+        find(r"`\$TRIODITIS_HOME` if set, else `~/\.trioditis` if it exists, else `~/\.lunete` while it still holds them", GUIDE,
+             "guide: the order Lunete looks for Trioditis's folder")
+        src = (ROOT / "lunete" / "usage.py").read_text(encoding="utf-8")
+        order = [src.index(s) for s in ('os.environ.get("TRIODITIS_HOME")', "if own.exists()", "for name in TRIODITIS_FILES", "return own\n\n")]
+        self.assertEqual(order, sorted(order), "usage.trioditis_home checks in the order the guide gives")
+        for name in re.findall(r"~/\.trioditis/([\w.]+[\w])", GUIDE + README + SECURITY + POLICY):
+            self.assertIn(name, usage.TRIODITIS_FILES)
 
 
 class GuideNumbersTest(unittest.TestCase):

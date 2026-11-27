@@ -1,9 +1,12 @@
 """Cost and usage, for the Details view. All read-only, metadata only.
 
+Trioditis's files are in its own folder, found by trioditis_home(): ~/.trioditis
+(or $TRIODITIS_HOME) since Trioditis 0.9.1, Lunete's ~/.lunete before that.
+
 - budget(): today's and this month's cloud spend against the caps, per provider
-  and (Trioditis 0.4+) per calling tool, from Trioditis's ~/.lunete/metrics.db
-  (opened read-only) and budget.json.
-- hardware(): Trioditis's local-model report, ~/.lunete/hardware.json.
+  and (Trioditis 0.4+) per calling tool, from Trioditis's metrics.db (opened
+  read-only) and budget.json.
+- hardware(): Trioditis's local-model report, hardware.json.
 - claude_usage(): per Claude Code session for this project: turns, tokens
   in / cached / out, the biggest context of any one turn, models, and how
   many shell commands the AI ran. Never prompt or response text.
@@ -12,7 +15,7 @@
   7-day one), estimated from the transcripts. Anthropic doesn't publish how
   the caps are counted, so this is usage, not a percentage of the cap.
 - accounts(): what each provider reports about your account, written by
-  Trioditis to ~/.lunete/accounts.json (see trioditis/accounts.py).
+  Trioditis to accounts.json (see trioditis/accounts.py).
 """
 
 from __future__ import annotations
