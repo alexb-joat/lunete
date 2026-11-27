@@ -134,10 +134,11 @@ class NamesTest(unittest.TestCase):
             lunete.env("HOME")
         self.assertEqual(err.getvalue(), quoted + "\n")
 
-    def test_autostart_keeps_the_0_4_names(self):
-        # CHANGELOG: hlidskjalv.service, io.github.hlidskjalv.watch, the Hlidskjalv scheduled task -- lunete/autostart.py
+    def test_050_kept_the_0_4_login_item_names(self):
+        # History. CHANGELOG 0.5.0: hlidskjalv.service, io.github.hlidskjalv.watch, the Hlidskjalv scheduled task
+        # -- lunete/autostart.py OLD_UNIT, OLD_LABEL, OLD_TASK (the names `autostart enable` now moves away from)
         line = find(r"the login item Autostart installed \(([^)]+)\)", entry_050(), "changelog: the names the login item keeps").group(1)
-        self.assertEqual(re.findall(r"`([^`]+)`", line), [autostart.UNIT, autostart.LABEL, autostart.TASK])
+        self.assertEqual(re.findall(r"`([^`]+)`", line), [autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
 
     def test_the_old_study_store_is_where_the_docs_say(self):
         # guide/changelog: ~/.lunete/graph/personal.db, where Study kept its sessions and `graph check` still looks -- lunete/personal.py FILE

@@ -35,6 +35,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from .autostart import MOVE as LUNETE_MOVE
+from .autostart import OLD_UNIT as LUNETE_OLD_UNIT
 from .autostart import UNIT as LUNETE_UNIT
 from .programs import which
 
@@ -98,6 +100,9 @@ def lunete_services(port: int) -> tuple[Service, ...]:
     return (
         Service("lunete-unit", LUNETE_UNIT, unit=LUNETE_UNIT,
                 locked="off closes this page", note="starts Lunete at login"),
+        # Lunete 0.5's name for the same login item: shown only while it is still installed.
+        Service("lunete-unit-old", LUNETE_OLD_UNIT, unit=LUNETE_OLD_UNIT, locked="off closes this page",
+                note=f"starts Lunete at login, under its 0.5 name; {LUNETE_MOVE} moves it"),
         Service("lunete-page", f"127.0.0.1:{port}", port=port, path="/api/sessions", note="this page"),
     )
 

@@ -19,15 +19,23 @@ import platform
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from . import env
 from .programs import which
 
-UNIT = "hlidskjalv.service"
-LABEL = "io.github.hlidskjalv.watch"
-TASK = "Hlidskjalv"
+UNIT = "lunete.service"
+LABEL = "io.github.lunete.watch"
+TASK = "Lunete"
+# What Lunete 0.5 and earlier installed. Status finds these, `enable` moves them to the names above
+# and `disable` removes both. To be dropped in a later release.
+OLD_UNIT = "hlidskjalv.service"
+OLD_LABEL = "io.github.hlidskjalv.watch"
+OLD_TASK = "Hlidskjalv"
+MOVE = "python3 -m lunete autostart enable"  # with no folder: moves the old item, keeping its folder and port
+_now, _sleep = time.time, time.sleep  # replaced in tests
 PKG_PARENT = str(Path(__file__).resolve().parent.parent)  # works without `pip install`
 
 # Trioditis's own installers (in its repo, deploy/*) use these names.
@@ -125,12 +133,59 @@ def render_task_script(folder: Path, port: int) -> str:
             f"Start-ScheduledTask -TaskName {_ps_quote(TASK)}")
 
 
-def unit_path() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user" / UNIT
+def unit_path(unit: str = UNIT) -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user" / unit
 
 
-def plist_path() -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+def plist_path(label: str = LABEL) -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def _port_of(args: list[str]) -> int | None:
+    for i, a in enumerate(args[:-1]):
+        if a == "--port" and args[i + 1].isdigit():
+            return int(args[i + 1])
+    return None
+
+
+def old_item() -> dict | None:
+    """The login item Lunete 0.5 installed under its old name, if it is still there:
+    {"name", "file", "folder", "port"}; folder and port are None when they can't be read.
+    Reads files only (one PowerShell query on Windows); changes nothing."""
+    sysname = system()
+    if sysname == "linux":
+        f = unit_path(OLD_UNIT)
+        if not f.is_file():
+            return None
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        folder = next((ln[len("WorkingDirectory="):] for ln in lines if ln.startswith("WorkingDirectory=")), None)
+        exec_line = next((ln[len("ExecStart="):] for ln in lines if ln.startswith("ExecStart=")), "")
+        try:
+            port = _port_of(shlex.split(exec_line))
+        except ValueError:
+            port = None
+        return {"name": OLD_UNIT, "file": str(f), "folder": folder or None, "port": port}
+    if sysname == "darwin":
+        import plistlib
+        f = plist_path(OLD_LABEL)
+        if not f.is_file():
+            return None
+        try:
+            d = plistlib.loads(f.read_bytes())
+        except (plistlib.InvalidFileException, ValueError, OSError):
+            d = {}
+        args = [str(a) for a in d.get("ProgramArguments") or []]
+        return {"name": OLD_LABEL, "file": str(f), "folder": d.get("WorkingDirectory") or None, "port": _port_of(args)}
+    if sysname == "windows":
+        script = (f"$t = Get-ScheduledTask -TaskName {_ps_quote(OLD_TASK)} -ErrorAction SilentlyContinue; "
+                  "if ($t) { 'folder=' + $t.Actions[0].WorkingDirectory; 'args=' + $t.Actions[0].Arguments }")
+        code, txt = _run("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+        found = dict(ln.strip().split("=", 1) for ln in txt.splitlines() if "=" in ln) if code == 0 else {}
+        if "folder" not in found:
+            return None
+        return {"name": OLD_TASK, "file": None, "folder": found["folder"] or None,
+                "port": _port_of(found.get("args", "").split())}
+    return None
 
 
 def _run(*args: str, timeout: float = 15) -> tuple[int, str]:
@@ -256,18 +311,42 @@ def _task_status(name: str, state: str) -> dict:
             "active": state == "Running", "state": state, "stop": f"Stop-ScheduledTask -TaskName '{name}'"}
 
 
+def _with_old(new: dict, old: dict | None) -> dict:
+    """Lunete's entry when the 0.5 item may still be installed: the old item itself when it is the only
+    one (its state, file and logs are what runs), the new one otherwise; either way it says so and
+    names the one command that moves it."""
+    if not old or not old.get("installed"):
+        return new
+    this = new if new.get("installed") else old
+    this["old"] = {k: old.get(k) for k in ("name", "file", "enabled", "active")}
+    this["move"] = MOVE
+    if this is old:
+        this["note"] = (f"Installed by Lunete 0.5 under its old name, {old['name']}. It keeps working. "
+                        f"To move it to {new['name']}, keeping its folder and port, run {MOVE} in a terminal "
+                        "outside Lunete's page (the move restarts Lunete). Add --dry-run to see each step first.")
+    else:
+        this["note"] = (f"The 0.5 login item {old['name']} is still installed next to {new['name']}. "
+                        f"{MOVE} removes it once {new['name']} is running. Add --dry-run to see each step first.")
+    return this
+
+
 def status(home: Path, logs: int = 50) -> dict:
     """What starts at login, for both apps. Never changes anything."""
     sysname = system()
     if sysname == "linux":
-        this = _systemd_status(UNIT, unit_path(), logs)
+        old = unit_path(OLD_UNIT)
+        this = _with_old(_systemd_status(UNIT, unit_path(), logs),
+                         _systemd_status(OLD_UNIT, old, logs) if old.is_file() else None)
         sb = _systemd_status(TRIODITIS["linux"], unit_path().with_name(TRIODITIS["linux"]), logs)
     elif sysname == "darwin":
-        this = _launchd_status(LABEL, plist_path(), home / "lunete.log", logs)
+        old = plist_path(OLD_LABEL)
+        this = _with_old(_launchd_status(LABEL, plist_path(), home / "lunete.log", logs),
+                         _launchd_status(OLD_LABEL, old, home / "lunete.log", logs) if old.is_file() else None)
         sb = _launchd_status(TRIODITIS["darwin"], plist_path().with_name(TRIODITIS["darwin"] + ".plist"), None, logs)
     elif sysname == "windows":
-        states = _task_states([TASK, TRIODITIS["windows"]])
-        this, sb = _task_status(TASK, states[0]), _task_status(TRIODITIS["windows"], states[1])
+        states = _task_states([TASK, OLD_TASK, TRIODITIS["windows"]])
+        this = _with_old(_task_status(TASK, states[0]), _task_status(OLD_TASK, states[1]))
+        sb = _task_status(TRIODITIS["windows"], states[2])
     else:
         return {"system": sysname, "services": []}
     this.update(app="Lunete", what="Watches one project folder and serves this page on 127.0.0.1",
@@ -294,6 +373,10 @@ def format_status(st: dict) -> str:
             out.append(f"  since: {s['since']}")
         if s.get("file"):
             out.append(f"  file:  {s['file']}")
+        if s.get("note"):
+            out.append(f"  note:  {s['note']}")
+        if s.get("move"):
+            out.append(f"  move:  {s['move']}")
         out.append(f"  remove: {s['remove']}")
     out += ["", *("- " + p for p in st.get("policy", []))]
     return "\n".join(out)

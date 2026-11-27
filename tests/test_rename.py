@@ -185,11 +185,13 @@ class NameTest(unittest.TestCase):
         self.assertIn("$env:LUNETE_HOME", M.HOOKS["powershell"])
 
     def test_kept_wire_ids(self):
-        """Renaming these would orphan installed units (moving them is a change on the machine, not in the code).
-        The session header, the browser's keys and the sync file moved, each with a fallback for one release."""
+        """The session header, the browser's keys, the sync file and the login item moved, each with a
+        fallback for one release: an installed 0.5 login item is found and moved by `autostart enable`."""
         from lunete import autostart, sync
         self.assertEqual(sync.OLD_BLOB_NAME, "hlidskjalv-sync.json")
-        self.assertEqual((autostart.UNIT, autostart.LABEL, autostart.TASK), ("hlidskjalv.service", "io.github.hlidskjalv.watch", "Hlidskjalv"))
+        self.assertEqual((autostart.UNIT, autostart.LABEL, autostart.TASK), ("lunete.service", "io.github.lunete.watch", "Lunete"))
+        self.assertEqual((autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK),
+                         ("hlidskjalv.service", "io.github.hlidskjalv.watch", "Hlidskjalv"))
 
     def test_the_page_sends_the_new_session_header_only(self):
         """The server takes the old header for one release (WriteApiTest); the page itself moved on."""

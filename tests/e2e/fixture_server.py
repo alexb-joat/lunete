@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> None:
         return answers.get(url)
 
     system = LoggedSystem({"ninshubur.service": ACTIVE, "ninshubur-explorer.timer": FAILED, "euboulia-catalog.timer": TIMER,
-                           "trioditis.service": ACTIVE, "trioditis-refit.timer": TIMER, "hlidskjalv.service": ACTIVE,
+                           "trioditis.service": ACTIVE, "trioditis-refit.timer": TIMER, "lunete.service": ACTIVE,
                            "ollama.service": ACTIVE}, home / "systemctl-changes.log")
     owner = Owner(home)
     settings = Settings(home / "settings.json")
