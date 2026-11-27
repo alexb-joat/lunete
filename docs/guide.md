@@ -159,6 +159,7 @@ Optional. Nothing starts at login unless you run the command yourself.
 
 ```bash
 python3 -m lunete autostart enable ~/projects/my-app   # watch this folder from now on
+python3 -m lunete autostart enable --dry-run ~/projects/my-app   # each step and the file it writes; changes nothing
 python3 -m lunete autostart status                     # what starts, how, since when
 python3 -m lunete autostart disable                    # remove it again
 python3 -m lunete password                             # then pair any browser by typing it (Settings > Pairing)
@@ -167,7 +168,8 @@ python3 -m lunete password                             # then pair any browser b
 **Autostart policy.** What it does, exactly:
 
 - Nothing starts at login unless you ran `autostart enable` yourself. Only that command line installs or removes the login item; the page can show it (Settings → This computer: the command, its safety settings, since when it runs, its recent log) but never changes it.
-- Linux: a systemd *user* unit, `~/.config/systemd/user/hlidskjalv.service` (the 0.4 name, kept so a login item installed before keeps working). No root. It runs as you with: files only you can read (`UMask=0077`), no privilege gain for it or anything it starts (`NoNewPrivileges`, so `sudo` doesn't work in the in-page terminal), a 2 GB memory cap, and a restart after crashes but not after you stop it. macOS: a launchd agent in `~/Library/LaunchAgents`. Windows: a hidden Scheduled Task for your user, no admin rights.
+- Linux: a systemd *user* unit, `~/.config/systemd/user/lunete.service`. No root. It runs as you with: files only you can read (`UMask=0077`), no privilege gain for it or anything it starts (`NoNewPrivileges`, so `sudo` doesn't work in the in-page terminal), a 2 GB memory cap, and a restart after crashes but not after you stop it. macOS: a launchd agent, `~/Library/LaunchAgents/io.github.lunete.watch.plist`. Windows: a hidden Scheduled Task named `Lunete` for your user, no admin rights.
 - It uses your system Python (Lunete needs nothing else), listens on `127.0.0.1` only, and starts with `--no-open`: no browser pops up at login.
 - The in-page terminal stays off at login unless you switched it on in Settings.
-- Logs: `journalctl --user -u hlidskjalv -f` (Linux), `~/.lunete/lunete.log` (macOS).
+- Logs: `journalctl --user -u lunete -f` (Linux), `~/.lunete/lunete.log` (macOS).
+- **A login item from Lunete 0.5** (`hlidskjalv.service`, `io.github.hlidskjalv.watch`, the `Hlidskjalv` scheduled task) keeps working. Settings → This computer and `autostart status` show it as it is, with the one command that moves it to the new name, keeping its folder and port: `python3 -m lunete autostart enable` (no folder needed; add `--dry-run` to see each step first). It writes the new item, stops the old one, which holds the port, but keeps it installed, starts the new one and waits until Lunete answers; only then does it remove the old one. If the new one doesn't come up, it is taken out again, the old one is started again, and the command says so. Run it in a terminal outside Lunete's page: the move restarts Lunete, which would end the in-page terminal, so it refuses there. Alerts file the change as Lunete's own. `autostart disable` removes both names.

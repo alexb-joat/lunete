@@ -140,6 +140,23 @@ class NamesTest(unittest.TestCase):
         line = find(r"the login item Autostart installed \(([^)]+)\)", entry_050(), "changelog: the names the login item keeps").group(1)
         self.assertEqual(re.findall(r"`([^`]+)`", line), [autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
 
+    def test_unreleased_login_item_names_and_the_move(self):
+        # CHANGELOG Unreleased: installs lunete.service, io.github.lunete.watch, the Lunete task; one 0.5 installed
+        # (hlidskjalv.service, ...) is moved by `python3 -m lunete autostart enable` -- lunete/autostart.py
+        line = find(r"^- \*\*Login item:\*\* (.*)$", unreleased(), "changelog: the login item's names").group(1)
+        names = re.findall(r"`([^`]+)`", line)
+        self.assertEqual(names[:7], ["autostart enable", autostart.UNIT, autostart.LABEL, autostart.TASK,
+                                     autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
+        self.assertIn(f"moves it, keeping its folder and port: `{autostart.MOVE}`", line)
+        # guide: the unit path, the logs command, the 0.5 names and the same move command
+        self.assertIn(f"`~/.config/systemd/user/{autostart.UNIT}`", GUIDE)
+        self.assertIn(f"`~/Library/LaunchAgents/{autostart.LABEL}.plist`", GUIDE)
+        self.assertIn(f"a hidden Scheduled Task named `{autostart.TASK}`", GUIDE)
+        self.assertIn(f"`journalctl --user -u {autostart.UNIT.removesuffix('.service')} -f`", GUIDE)
+        old = find(r"^- \*\*A login item from Lunete 0\.5\*\* \(([^)]+)\)(.*)$", GUIDE, "guide: the 0.5 login item")
+        self.assertEqual(re.findall(r"`([^`]+)`", old.group(1)), [autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
+        self.assertIn(f"`{autostart.MOVE}` (no folder needed", old.group(2))
+
     def test_the_old_study_store_is_where_the_docs_say(self):
         # guide/changelog: ~/.lunete/graph/personal.db, where Study kept its sessions and `graph check` still looks -- lunete/personal.py FILE
         path = "~/.lunete/" + personal.FILE.as_posix()
