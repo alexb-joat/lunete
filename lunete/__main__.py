@@ -512,8 +512,11 @@ def main(argv: list[str] | None = None) -> None:
 
     a = sub.add_parser("autostart", help="start Lunete at login: enable <folder> | disable | status")
     a.add_argument("action", choices=["enable", "disable", "status"])
-    a.add_argument("folder", nargs="?", help="project folder to watch (for enable)")
-    a.add_argument("--port", type=int, default=int(env("PORT") or "8788"))
+    a.add_argument("folder", nargs="?", help="project folder to watch (for enable; with a Lunete 0.5 login item "
+                                              "installed, its folder is the default)")
+    a.add_argument("--port", type=int, default=None,
+                   help="default: the 0.5 login item's port when one is installed, else $LUNETE_PORT or 8788")
+    a.add_argument("--dry-run", action="store_true", help="say what enable or disable would do; change nothing")
 
     h = sub.add_parser("hook", help="print the shell snippet that records terminal commands")
     h.add_argument("shell", choices=sorted(HOOKS))
@@ -545,14 +548,21 @@ def main(argv: list[str] | None = None) -> None:
         from . import autostart
         home = data_home()
         if args.action == "enable":
-            if not args.folder:
+            old = autostart.old_item()  # Lunete 0.5's login item: enable moves it, keeping its folder and port
+            given = args.folder or (old or {}).get("folder")
+            if not given:
                 sys.exit("Which folder? python3 -m lunete autostart enable ~/projects/my-app")
-            folder = Path(args.folder).expanduser().resolve()
+            folder = Path(given).expanduser().resolve()
             check_folder(folder)
-            print(autostart.enable(folder, args.port, home))
-            print("Pair a browser: python3 -m lunete pair --open")
+            port = args.port or (old or {}).get("port") or int(env("PORT") or "8788")
+            try:
+                print(autostart.enable(folder, port, home, dry_run=args.dry_run))
+            except autostart.AutostartError as e:
+                sys.exit(str(e))
+            if not args.dry_run and not old:  # a moved item keeps the browsers already paired
+                print("Pair a browser: python3 -m lunete pair --open")
         elif args.action == "disable":
-            print(autostart.disable())
+            print(autostart.disable(dry_run=args.dry_run))
         else:
             print(autostart.format_status(autostart.status(home)))
     elif args.cmd == "hook":

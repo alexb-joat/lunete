@@ -2,8 +2,11 @@
 
 Every system command goes through a fake: these tests never run systemctl, launchctl or PowerShell."""
 
+import contextlib
+import io
 import json
 import os
+import re
 import shlex
 import tempfile
 import unittest
@@ -29,7 +32,7 @@ class FakeSystemd:
     in `home` as Lunete does once it is listening."""
 
     def __init__(self, home: Path, units: dict | None = None, broken: tuple = ()):
-        self.home, self.broken, self.calls, self.pid = home, set(broken), [], 100
+        self.home, self.broken, self.calls, self.seen, self.pid = home, set(broken), [], [], 100
         self.units = {name: {"enabled": False, "active": False, "pid": 0, **st} for name, st in (units or {}).items()}
 
     def unit(self, name):
@@ -54,8 +57,24 @@ class FakeSystemd:
         u.update(active=True, failed=False, pid=self.pid)
         (self.home / "server.json").write_text(json.dumps({"port": port, "pid": self.pid, "started": a._now()}))
 
+    def story(self) -> list[str]:
+        """The changes and checks, in order, as `enable --dry-run` names them; repeats folded."""
+        out = []
+        for args, new_file in self.seen:
+            verb = args[2] if args[0] == "systemctl" else ""
+            name = next((x for x in args[3:] if not x.startswith("-")), "")
+            step = {"enable": "enable", "stop": "stop", "restart": "start", "start": "start", "disable": "remove"}.get(verb)
+            if verb == "daemon-reload" and new_file and not any(x.startswith("write") for x in out):
+                step, name = "write", a.UNIT
+            elif verb == "show" and "ActiveState,SubState,MainPID" in args and name == a.UNIT:  # not the read before
+                step = "check"
+            if step and (not out or out[-1] != f"{step} {name}"):
+                out.append(f"{step} {name}")
+        return out
+
     def __call__(self, *args, timeout=15):
         self.calls.append(args)
+        self.seen.append((args, a.unit_path().is_file()))
         if args[0] == "journalctl":
             return 0, "log line"
         if args[:2] != ("systemctl", "--user"):
@@ -100,9 +119,13 @@ class Scratch(unittest.TestCase):
         self.home.mkdir()
         self.folder = self.dir / "my project"
         self.folder.mkdir()
-        for p in (mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.dir / "config")}),
+        self.clock = [1_000_000.0]  # a.time: _sleep moves it on, so a wait that never succeeds ends at once
+        env = {"XDG_CONFIG_HOME": str(self.dir / "config"), "LUNETE_HOME": str(self.home),
+               "LUNETE_TERMINAL": "", "HLIDSKJALV_TERMINAL": ""}
+        for p in (mock.patch.dict(os.environ, env),
                   mock.patch.object(a, "system", lambda: "linux"),
-                  mock.patch.object(a, "_sleep", lambda s: None)):
+                  mock.patch.object(a, "_now", lambda: self.clock[0]),
+                  mock.patch.object(a, "_sleep", lambda s: self.clock.__setitem__(0, self.clock[0] + s))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -222,6 +245,166 @@ class StatusTest(Scratch):
         self.install_old(port=8790)
         self.assertEqual(a.old_item(), {"name": "hlidskjalv.service", "file": str(a.unit_path(a.OLD_UNIT)),
                                         "folder": str(self.folder), "port": 8790})
+
+
+class MoveTest(Scratch):
+    """`enable` on a computer that still has Lunete 0.5's hlidskjalv.service, running on port 8790."""
+
+    def setUp(self):
+        super().setUp()
+        self.install_old(port=8790)
+        self.sd = self.fake({a.OLD_UNIT: {"enabled": True}})
+        self.sd.start(a.OLD_UNIT)  # what runs today, and holds port 8790
+        self.before = a.unit_path(a.OLD_UNIT).read_text()
+
+    def test_dry_run_lists_every_step_in_order_and_changes_nothing(self):
+        out = a.enable(self.folder, 8790, self.home, dry_run=True)
+        steps = [ln.split()[1] for ln in out.splitlines() if ln[:2] in ("1.", "2.", "3.", "4.", "5.", "6.")]
+        self.assertEqual(steps, ["write", "enable", "stop", "start", "check", "remove"])
+        self.assertIn("from hlidskjalv.service (Lunete 0.5's name) to lunete.service", out)
+        self.assertIn(f"    WorkingDirectory={self.folder}", out)  # the unit it would write, shown whole
+        self.assertIn("--port 8790", out)
+        self.assertFalse(a.unit_path().exists())
+        self.assertEqual(a.unit_path(a.OLD_UNIT).read_text(), self.before)
+        self.assertFalse((self.home / "expected.json").exists())
+        self.assertTrue(all(c[2] == "show" for c in self.sd.calls), self.sd.calls)  # reads only
+        self.assertTrue(self.sd.units[a.OLD_UNIT]["active"])
+
+    def test_the_old_one_goes_only_after_the_new_one_answers(self):
+        out = a.enable(self.folder, 8790, self.home)
+        # The old unit holds the port, so it is stopped (still installed) right before the new one starts;
+        # it is removed only after the check passes.
+        self.assertEqual(self.sd.story(), ["write lunete.service", "enable lunete.service", "stop hlidskjalv.service",
+                                           "start lunete.service", "check lunete.service", "remove hlidskjalv.service"])
+        new, old = self.sd.units[a.UNIT], self.sd.units[a.OLD_UNIT]
+        self.assertTrue(new["enabled"] and new["active"])
+        self.assertFalse(old["enabled"] or old["active"])
+        self.assertFalse(a.unit_path(a.OLD_UNIT).exists())
+        self.assertIn("--port 8790", a.unit_path().read_text())
+        self.assertIn("moved: hlidskjalv.service -> lunete.service, running on port 8790", out)
+        self.assertEqual(json.loads((self.home / "server.json").read_text())["pid"], new["pid"])
+
+    def test_a_new_unit_that_does_not_come_up_leaves_the_old_one_running(self):
+        self.sd.broken.add(a.UNIT)
+        with self.assertRaises(a.AutostartError) as e:
+            a.enable(self.folder, 8790, self.home)
+        msg = str(e.exception)
+        self.assertIn("Not moved: lunete.service didn't come up", msg)
+        self.assertIn("hlidskjalv.service still starts at login and was started again", msg)
+        self.assertIn("journalctl --user -u lunete.service", msg)
+        self.assertEqual(a.unit_path(a.OLD_UNIT).read_text(), self.before)
+        self.assertTrue(self.sd.units[a.OLD_UNIT]["enabled"] and self.sd.units[a.OLD_UNIT]["active"])
+        self.assertFalse(a.unit_path().exists())  # the new one is taken out again, so login stays as it was
+        self.assertFalse(self.sd.units[a.UNIT]["enabled"])
+        self.assertNotIn("remove hlidskjalv.service", self.sd.story())
+
+    def test_a_new_unit_that_runs_but_never_answers_is_also_undone(self):
+        real_start = self.sd.start
+
+        def silent(name):  # running, but Lunete never writes server.json (stuck before it listens)
+            real_start(name)
+            if name == a.UNIT:
+                (self.home / "server.json").unlink()
+        self.sd.start = silent
+        with self.assertRaises(a.AutostartError) as e:
+            a.enable(self.folder, 8790, self.home)
+        self.assertIn("not answering on port 8790", str(e.exception))
+        self.assertTrue(a.unit_path(a.OLD_UNIT).exists() and self.sd.units[a.OLD_UNIT]["active"])
+        self.assertFalse(a.unit_path().exists())
+
+    def test_refused_from_the_in_page_terminal(self):
+        with mock.patch.dict(os.environ, {"LUNETE_TERMINAL": "1"}), self.assertRaises(a.AutostartError) as e:
+            a.enable(self.folder, 8790, self.home)
+        self.assertIn("this terminal runs inside Lunete's page", str(e.exception))
+        self.assertFalse(a.unit_path().exists())
+        self.assertTrue(all(c[2] == "show" for c in self.sd.calls))
+
+    def test_disable_removes_both_names(self):
+        self.install_new()
+        self.sd.units[a.UNIT] = {"enabled": True, "active": False, "pid": 0}
+        dry = a.disable(dry_run=True)
+        self.assertIn("1. remove  lunete.service", dry)
+        self.assertIn("2. remove  hlidskjalv.service", dry)
+        self.assertTrue(a.unit_path().exists() and a.unit_path(a.OLD_UNIT).exists())
+        self.assertEqual(a.disable(), "off: nothing starts at login any more")
+        self.assertFalse(a.unit_path().exists() or a.unit_path(a.OLD_UNIT).exists())
+        for name in ("lunete.service", "hlidskjalv.service"):
+            self.assertIn(("systemctl", "--user", "disable", "--now", name), self.sd.calls)
+
+    def run_cli(self, *argv):
+        from lunete import __main__ as M
+        out, code = io.StringIO(), 0
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                M.main(list(argv))
+            except SystemExit as e:
+                code = e.code or 0
+        return code, out.getvalue()
+
+    def test_the_cli_moves_with_no_folder_keeping_folder_and_port(self):
+        code, out = self.run_cli("autostart", "enable", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn(f"WorkingDirectory={self.folder}", out)
+        self.assertIn("--port 8790", out)
+        self.assertNotIn("Pair a browser", out)
+        self.assertFalse(a.unit_path().exists())
+        code, out = self.run_cli("autostart", "enable")
+        self.assertEqual(code, 0, out)
+        self.assertIn("moved: hlidskjalv.service -> lunete.service, running on port 8790", out)
+        self.assertNotIn("Pair a browser", out)  # the browsers already paired carry on
+
+    def test_the_cli_exits_non_zero_when_the_move_is_undone(self):
+        self.sd.broken.add(a.UNIT)
+        code, _ = self.run_cli("autostart", "enable")
+        self.assertIn("Not moved: lunete.service didn't come up", str(code))
+
+
+class FakePowerShell:
+    """Scheduled Tasks for the Windows move: registered, started, stopped, unregistered, read."""
+
+    def __init__(self, home: Path, tasks: dict):
+        self.home, self.tasks, self.story, self.pid = home, dict(tasks), [], 0
+
+    def __call__(self, *args, timeout=15):
+        cmd = args[-1]
+        if cmd.startswith("foreach"):  # _task_states
+            names = re.findall(r"'([^']+)'", cmd.split(")) {")[0])
+            return 0, "\r\n".join(self.tasks.get(n, "not installed") for n in names)
+        if "Get-ScheduledTask -TaskName 'Hlidskjalv'" in cmd:  # old_item
+            found = "Hlidskjalv" in self.tasks
+            return 0, "folder=C:\\p\r\nargs=-m lunete watch C:\\p --no-open --port 8790" if found else ""
+        restart = "Start-ScheduledTask" in cmd
+        for verb, step in (("Register-ScheduledTask", "write"), ("Stop-ScheduledTask", "stop"),
+                           ("Start-ScheduledTask", "start"), ("Unregister-ScheduledTask", "remove")):
+            for name in re.findall(verb + r" -TaskName '([^']+)'", cmd):
+                if step == "stop" and restart:
+                    continue  # the stop inside a restart
+                self.story.append(f"{step} {name}")
+                if step in ("write", "stop") and (step == "write" or name in self.tasks):
+                    self.tasks[name] = "Ready"
+                elif step == "start":
+                    if any(s == "Running" for n, s in self.tasks.items() if n != name):
+                        return 1, "port in use"
+                    self.pid += 1
+                    self.tasks[name] = "Running"
+                    (self.home / "server.json").write_text(json.dumps({"port": 8790, "pid": self.pid, "started": a._now()}))
+                elif step == "remove":
+                    self.tasks.pop(name, None)
+        return 0, ""
+
+
+class WindowsMoveTest(Scratch):
+    def test_same_order_with_scheduled_tasks(self):
+        ps = FakePowerShell(self.home, {"Hlidskjalv": "Running"})
+        with mock.patch.object(a, "system", lambda: "windows"), mock.patch.object(a, "_run", ps):
+            self.assertEqual(a.old_item(), {"name": "Hlidskjalv", "file": None, "folder": "C:\\p", "port": 8790})
+            dry = a.enable(self.folder, 8790, self.home, dry_run=True)
+            self.assertEqual(ps.story, [])
+            self.assertNotIn("Start-ScheduledTask -TaskName 'Lunete'", dry.split("PowerShell:")[1])  # registered, not started
+            out = a.enable(self.folder, 8790, self.home)
+        self.assertEqual(ps.story, ["write Lunete", "stop Hlidskjalv", "start Lunete", "remove Hlidskjalv"])
+        self.assertEqual(ps.tasks, {"Lunete": "Running"})
+        self.assertIn("moved: Hlidskjalv -> Lunete", out)
 
 
 class NodesPageTest(unittest.TestCase):

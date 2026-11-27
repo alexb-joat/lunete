@@ -8,6 +8,11 @@ policy (status) but never edits your login items.
 - macOS: a launchd agent in ~/Library/LaunchAgents.
 - Windows: a hidden Scheduled Task for the current user (no admin rights).
 
+A login item Lunete 0.5 installed under its old names (OLD_* below) is shown by `status` and moved by
+`enable`: the new item is written, the old one stopped (it holds the port) but kept, the new one started
+and checked, and only then is the old one removed; if the new one doesn't answer, the old one comes back.
+`--dry-run` lists those steps and changes nothing.
+
 The terminal's on/off comes from Settings, not from this file. Under the
 Linux unit, NoNewPrivileges means `sudo` doesn't work in the in-page terminal.
 """
@@ -119,7 +124,7 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
-def render_task_script(folder: Path, port: int) -> str:
+def render_task_script(folder: Path, port: int, start: bool = True) -> str:
     cmd = command(folder, port)
     args = subprocess.list2cmdline(cmd[1:])
     return (f"$env:PYTHONPATH = {_ps_quote(PKG_PARENT)}; $a = New-ScheduledTaskAction -Execute {_ps_quote(cmd[0])} -Argument {_ps_quote(args)} "
@@ -129,8 +134,8 @@ def render_task_script(folder: Path, port: int) -> str:
             "-RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero); "
             "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited; "
             f"Register-ScheduledTask -TaskName {_ps_quote(TASK)} -Action $a -Trigger $t -Settings $s "
-            "-Principal $p -Force | Out-Null; "
-            f"Start-ScheduledTask -TaskName {_ps_quote(TASK)}")
+            "-Principal $p -Force | Out-Null"
+            + (f"; Start-ScheduledTask -TaskName {_ps_quote(TASK)}" if start else ""))
 
 
 def unit_path(unit: str = UNIT) -> Path:
@@ -200,56 +205,291 @@ def _run(*args: str, timeout: float = 15) -> tuple[int, str]:
         return 1, str(e)
 
 
-def enable(folder: Path, port: int, home: Path) -> str:
-    sysname = system()
-    if sysname == "linux":
+CHECK_S = 20.0  # how long a move waits for the new login item to answer before putting the old one back
+
+
+class AutostartError(Exception):
+    """A change `enable` refused or undid; the message says what is installed now and what to do."""
+
+
+class _Systemd:
+    """A systemd user unit, by name."""
+
+    def __init__(self, name: str):
+        self.name, self.file = name, unit_path(name)
+        self.where, self.logs = str(self.file), f"journalctl --user -u {name} -n 50 --no-pager"
+
+    def installed(self) -> bool:
+        return self.file.is_file()
+
+    def write(self, home: Path, text: str) -> tuple[int, str]:
         from .alerts import remember_expected
-        p, text = unit_path(), render_unit(folder, port)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        remember_expected(home, p, text.encode())  # our own login item: not a foreign one
-        p.write_text(text, encoding="utf-8")
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        remember_expected(home, self.file, text.encode())  # our own login item: not a foreign one
+        self.file.write_text(text, encoding="utf-8")
+        return _run("systemctl", "--user", "daemon-reload")
+
+    def enable(self) -> tuple[int, str]:
+        return _run("systemctl", "--user", "enable", self.name)
+
+    def start(self) -> tuple[int, str]:
+        return _run("systemctl", "--user", "restart", self.name)  # restart: also right if it already runs
+
+    def stop(self) -> tuple[int, str]:
+        return _run("systemctl", "--user", "stop", self.name)
+
+    def running(self) -> tuple[bool, str, int | None]:
+        code, txt = _run("systemctl", "--user", "show", self.name, "-p", "ActiveState,SubState,MainPID")
+        props = dict(ln.split("=", 1) for ln in txt.splitlines() if "=" in ln) if code == 0 else {}
+        active, sub = props.get("ActiveState", "?"), props.get("SubState", "?")
+        return active == "active" and sub == "running", f"{active} ({sub})", int(props.get("MainPID") or 0) or None
+
+    def remove(self, home: Path) -> tuple[int, str]:
+        code, out = _run("systemctl", "--user", "disable", "--now", self.name)
+        self.file.unlink(missing_ok=True)
         _run("systemctl", "--user", "daemon-reload")
-        code, out = _run("systemctl", "--user", "enable", "--now", UNIT)
-        return out if code else f"on: starts at login. Unit: {p}\nlogs: journalctl --user -u {UNIT} -f"
-    if sysname == "darwin":
+        return code, out
+
+    def say(self, verb: str) -> str:
+        return {"enable": f"systemctl --user enable {self.name}", "start": f"systemctl --user restart {self.name}",
+                "stop": f"systemctl --user stop {self.name}",
+                "remove": f"systemctl --user disable --now {self.name}; delete {self.file}"}[verb]
+
+
+class _Launchd:
+    """A launchd agent in ~/Library/LaunchAgents, by label. Its plist being there is what starts it at login."""
+
+    def __init__(self, label: str, log: Path):
+        self.name, self.file, self.log = label, plist_path(label), log
+        self.where, self.logs = str(self.file), str(log)
+        self.domain = f"gui/{os.getuid()}" if hasattr(os, "getuid") else "gui/0"
+
+    def installed(self) -> bool:
+        return self.file.is_file()
+
+    def write(self, home: Path, text: str) -> tuple[int, str]:
         from .alerts import remember_expected
-        p, log = plist_path(), home / "lunete.log"
-        text = render_plist(folder, port, log)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        remember_expected(home, p, text.encode())
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        remember_expected(home, self.file, text.encode())
         old = os.umask(0o077)
         try:
-            p.write_text(text, encoding="utf-8")
+            self.file.write_text(text, encoding="utf-8")
         finally:
             os.umask(old)
-        domain = f"gui/{os.getuid()}"
-        _run("launchctl", "bootout", f"{domain}/{LABEL}")
-        code, out = _run("launchctl", "bootstrap", domain, str(p))
-        return out if code else f"on: starts at login. Agent: {p}\nlogs: {log}"
-    if sysname == "windows":
-        code, out = _run("powershell", "-NoProfile", "-NonInteractive", "-Command", render_task_script(folder, port))
-        if code:
-            return out
-        from .alerts import remember_expected, windows_tasks
-        mine = windows_tasks().get("schtasks:\\" + TASK)  # read back what Windows recorded for our own task
-        if mine is not None:
-            remember_expected(home, "schtasks:\\" + TASK, mine)
-        return f"on: starts at logon (Scheduled Task '{TASK}')"
-    return f"autostart isn't supported on {sysname}"
+        return 0, ""
+
+    enable = None  # the plist in LaunchAgents is what starts it at login
+
+    def start(self) -> tuple[int, str]:
+        _run("launchctl", "bootout", f"{self.domain}/{self.name}")  # not loaded: an error that changes nothing
+        return _run("launchctl", "bootstrap", self.domain, str(self.file))
+
+    def stop(self) -> tuple[int, str]:
+        return _run("launchctl", "bootout", f"{self.domain}/{self.name}")
+
+    def running(self) -> tuple[bool, str, int | None]:
+        code, txt = _run("launchctl", "print", f"{self.domain}/{self.name}")
+        state = next((ln.split("=", 1)[1].strip() for ln in txt.splitlines() if ln.strip().startswith("state =")), "not loaded")
+        pid = next((ln.split("=", 1)[1].strip() for ln in txt.splitlines() if ln.strip().startswith("pid =")), "")
+        return code == 0 and state == "running", state, int(pid) if pid.isdigit() else None
+
+    def remove(self, home: Path) -> tuple[int, str]:
+        self.stop()
+        self.file.unlink(missing_ok=True)
+        return 0, ""
+
+    def say(self, verb: str) -> str:
+        return {"start": f"launchctl bootstrap {self.domain} {self.file}", "stop": f"launchctl bootout {self.domain}/{self.name}",
+                "remove": f"launchctl bootout {self.domain}/{self.name}; delete {self.file}"}[verb]
 
 
-def disable() -> str:
-    sysname = system()
+class _Task:
+    """A Scheduled Task of the current user, by name. Registered with a logon trigger: that is the login item."""
+
+    def __init__(self, name: str, script: str = ""):
+        self.name, self.script, self.file = name, script, None
+        self.where, self.logs = f"Scheduled Task '{name}'", "Task Scheduler > Task Scheduler Library > " + name
+
+    def _ps(self, command: str) -> tuple[int, str]:
+        return _run("powershell", "-NoProfile", "-NonInteractive", "-Command", command)
+
+    def installed(self) -> bool:
+        return _task_states([self.name])[0] != NOT_INSTALLED
+
+    def write(self, home: Path, text: str) -> tuple[int, str]:
+        code, out = self._ps(text)
+        if code == 0:
+            from .alerts import remember_expected, windows_tasks
+            mine = windows_tasks().get("schtasks:\\" + self.name)  # read back what Windows recorded for our own task
+            if mine is not None:
+                remember_expected(home, "schtasks:\\" + self.name, mine)
+        return code, out
+
+    enable = None  # registering it with a logon trigger is what starts it at login
+
+    def start(self) -> tuple[int, str]:
+        q = _ps_quote(self.name)
+        return self._ps(f"Stop-ScheduledTask -TaskName {q} -ErrorAction SilentlyContinue; Start-ScheduledTask -TaskName {q}")
+
+    def stop(self) -> tuple[int, str]:
+        return self._ps(f"Stop-ScheduledTask -TaskName {_ps_quote(self.name)}")
+
+    def running(self) -> tuple[bool, str, int | None]:
+        state = _task_states([self.name])[0]
+        return state == "Running", state, None
+
+    def remove(self, home: Path) -> tuple[int, str]:
+        return self._ps(f"Unregister-ScheduledTask -TaskName {_ps_quote(self.name)} -Confirm:$false -ErrorAction SilentlyContinue")
+
+    def say(self, verb: str) -> str:
+        return {"start": f"Start-ScheduledTask -TaskName '{self.name}'", "stop": f"Stop-ScheduledTask -TaskName '{self.name}'",
+                "remove": f"Unregister-ScheduledTask -TaskName '{self.name}'"}[verb]
+
+
+def _items(sysname: str, home: Path) -> tuple:
+    """(new, old) login items for this system, or None where autostart isn't supported."""
     if sysname == "linux":
-        _run("systemctl", "--user", "disable", "--now", UNIT)
-        unit_path().unlink(missing_ok=True)
-        _run("systemctl", "--user", "daemon-reload")
-    elif sysname == "darwin":
-        _run("launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}")
-        plist_path().unlink(missing_ok=True)
-    elif sysname == "windows":
-        _run("powershell", "-NoProfile", "-NonInteractive", "-Command",
-             f"Unregister-ScheduledTask -TaskName {_ps_quote(TASK)} -Confirm:$false -ErrorAction SilentlyContinue")
+        return _Systemd(UNIT), _Systemd(OLD_UNIT)
+    if sysname == "darwin":
+        return _Launchd(LABEL, home / "lunete.log"), _Launchd(OLD_LABEL, home / "lunete.log")
+    if sysname == "windows":
+        return _Task(TASK), _Task(OLD_TASK)
+    return None
+
+
+def _render(sysname: str, folder: Path, port: int, home: Path, start: bool = True) -> str:
+    if sysname == "linux":
+        return render_unit(folder, port)
+    if sysname == "darwin":
+        return render_plist(folder, port, home / "lunete.log")
+    return render_task_script(folder, port, start=start)
+
+
+def _serving(home: Path, port: int, since: float, pid: int | None) -> bool:
+    """Lunete writes server.json once it listens: this one, if it is newer than the start and names our port
+    (and the process the system started, where the system says which)."""
+    import json
+    try:
+        st = json.loads((home / "server.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return (isinstance(st, dict) and st.get("port") == port and float(st.get("started") or 0) >= since
+            and (pid is None or st.get("pid") == pid))
+
+
+def _wait_running(item, home: Path, port: int, since: float) -> tuple[bool, str]:
+    deadline = _now() + CHECK_S
+    while True:
+        ok, state, pid = item.running()
+        if ok and _serving(home, port, since, pid):
+            return True, state
+        if _now() >= deadline:
+            return False, f"{state}, not answering on port {port}" if ok else state
+        _sleep(0.5)
+
+
+def _in_page_terminal() -> bool:
+    """The in-page terminal is a child of the Lunete it belongs to: restarting Lunete ends it."""
+    return bool(os.environ.get("LUNETE_TERMINAL") or os.environ.get("HLIDSKJALV_TERMINAL"))
+
+
+def move_plan(new, old, port: int) -> list[str]:
+    """What a move does, in order: the lines `enable --dry-run` prints."""
+    steps = [f"write   {new.where}" + ("" if new.file else " (registered, not started yet)")]
+    if new.enable:
+        steps.append(f"enable  {new.name}, so it starts at login   ({new.say('enable')})")
+    steps += [f"stop    {old.name}, which runs Lunete on port {port} now; it stays installed until the check passes   ({old.say('stop')})",
+              f"start   {new.name}   ({new.say('start')})",
+              f"check   {new.name} is running and Lunete answers on port {port} (waits up to {CHECK_S:.0f} s)",
+              f"remove  {old.name}   ({old.say('remove')})"]
+    return [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+
+
+def enable(folder: Path, port: int, home: Path, dry_run: bool = False) -> str:
+    """Install the login item; if Lunete 0.5's is still there, move it: the old one is removed only once the
+    new one is running, and put back if it doesn't come up. `dry_run`: say what would happen, change nothing."""
+    sysname = system()
+    items = _items(sysname, home)
+    if not items:
+        return f"autostart isn't supported on {sysname}"
+    new, old = items
+    if old.installed():
+        return _move(sysname, new, old, folder, port, home, dry_run)
+    text = _render(sysname, folder, port, home)
+    if dry_run:
+        return "\n".join([f"Dry run: nothing is changed. Without --dry-run, this installs {new.name}:",
+                          f"1. write   {new.where}", f"2. start   {new.name}, now and at every login", "",
+                          f"{new.where}:" if new.file else "PowerShell:", _indent(text)])
+    if sysname == "linux":
+        new.write(home, text)
+        code, out = _run("systemctl", "--user", "enable", "--now", UNIT)
+        return out if code else f"on: starts at login. Unit: {new.file}\nlogs: journalctl --user -u {UNIT} -f"
+    if sysname == "darwin":
+        new.write(home, text)
+        code, out = new.start()
+        return out if code else f"on: starts at login. Agent: {new.file}\nlogs: {new.log}"
+    code, out = new.write(home, text)
+    return out if code else f"on: starts at logon (Scheduled Task '{TASK}')"
+
+
+def _indent(text: str) -> str:
+    return "\n".join("    " + ln for ln in text.rstrip("\n").splitlines())
+
+
+def _move(sysname: str, new, old, folder: Path, port: int, home: Path, dry_run: bool) -> str:
+    text = _render(sysname, folder, port, home, start=False)
+    plan = move_plan(new, old, port)
+    if dry_run:
+        return "\n".join([f"Dry run: nothing is changed. Without --dry-run, this moves Lunete's login item "
+                          f"from {old.name} (Lunete 0.5's name) to {new.name}:", *plan,
+                          f"If {new.name} isn't running at the check, it is removed again and {old.name} is started "
+                          "again, as it was.", "", f"{new.where}:" if new.file else "PowerShell:", _indent(text)])
+    if _in_page_terminal():
+        raise AutostartError(
+            f"Not moved: this terminal runs inside Lunete's page, and the move restarts Lunete, which would end this "
+            f"terminal halfway. {old.name} is unchanged. Run the same command in a terminal outside Lunete "
+            "(add --dry-run here to see each step first).")
+    was_running = old.running()[0]
+    try:
+        code, out = new.write(home, text)
+    except OSError as e:
+        code, out = 1, str(e)
+    if code == 0 and new.enable:
+        code, out = new.enable()
+    if code:
+        new.remove(home)
+        raise AutostartError(f"Not moved: couldn't install {new.name} ({out}). {old.name} is unchanged.")
+    old.stop()
+    since = _now()
+    code, out = new.start()
+    ok, state = _wait_running(new, home, port, since) if code == 0 else (False, out or "didn't start")
+    if not ok:
+        new.remove(home)
+        back = ""
+        if was_running:
+            bcode, bout = old.start()
+            back = " and was started again" if bcode == 0 else f", but didn't start again ({bout}); start it with: {old.say('start')}"
+        raise AutostartError(f"Not moved: {new.name} didn't come up ({state.rstrip('.')}). It is removed again; "
+                             f"{old.name} still starts at login{back}. To see why {new.name} failed: {new.logs}")
+    code, out = old.remove(home)
+    done = f"moved: {old.name} -> {new.name}, running on port {port} for {folder}."
+    if code:
+        return f"{done}\nBut {old.name} couldn't be removed ({out}). Remove it with: {old.say('remove')}"
+    return done + (f"\nUnit: {new.file}\nlogs: journalctl --user -u {new.name} -f" if sysname == "linux"
+                   else f"\nAgent: {new.file}\nlogs: {new.log}" if sysname == "darwin" else "")
+
+
+def disable(dry_run: bool = False) -> str:
+    """Remove the login item under both names, Lunete's and 0.5's."""
+    sysname = system()
+    items = _items(sysname, Path.home())
+    if not items:
+        return "off: nothing starts at login any more"
+    if dry_run:
+        return "\n".join(["Dry run: nothing is changed. Without --dry-run, this removes both names:",
+                          *(f"{i}. remove  {it.name}   ({it.say('remove')})" for i, it in enumerate(items, 1))])
+    for it in items:
+        it.remove(Path.home())
     return "off: nothing starts at login any more"
 
 
