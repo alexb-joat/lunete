@@ -248,6 +248,12 @@ class StatusTest(Scratch):
             s = self.lunete(a.status(self.home))
         self.assertEqual((s["name"], s["installed"]), ("io.github.hlidskjalv.watch", True))
         self.assertIn("to io.github.lunete.watch", s["note"])
+        with mock.patch.object(a, "system", lambda: "darwin"), mock.patch.object(Path, "home", lambda: home):
+            self.assertEqual(a.old_item()["folder"], None)  # found, though its plist says nothing
+            plist = a.render_plist(PurePosixPath("/Users/me/my app"), 8790, PurePosixPath("/tmp/log"))
+            (agents / "io.github.hlidskjalv.watch.plist").write_text(plist)
+            self.assertEqual({k: a.old_item()[k] for k in ("name", "folder", "port")},
+                             {"name": "io.github.hlidskjalv.watch", "folder": "/Users/me/my app", "port": 8790})
 
     def test_old_item_reads_folder_and_port(self):
         self.install_old(port=8790)

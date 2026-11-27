@@ -179,7 +179,8 @@ def old_item() -> dict | None:
             d = plistlib.loads(f.read_bytes())
         except (plistlib.InvalidFileException, ValueError, OSError):
             d = {}
-        args = [str(a) for a in d.get("ProgramArguments") or []]
+        d = d if isinstance(d, dict) else {}  # an empty <plist/> reads as None
+        args =[str(a) for a in d.get("ProgramArguments") or []]
         return {"name": OLD_LABEL, "file": str(f), "folder": d.get("WorkingDirectory") or None, "port": _port_of(args)}
     if sysname == "windows":
         script = (f"$t = Get-ScheduledTask -TaskName {_ps_quote(OLD_TASK)} -ErrorAction SilentlyContinue; "
