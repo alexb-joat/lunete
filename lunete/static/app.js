@@ -16,9 +16,26 @@ function h(tag, props, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
   return el;
 }
+/* This browser's own settings, as lunete.* keys. Lunete 0.5 and older kept them as arcade.* keys: on the
+   first start after the upgrade each of those is copied once, unless a lunete.* twin already exists, so
+   the pairing session, the look and the open tab carry over. The old keys stay for one release, so going
+   back to 0.5 finds its settings where it left them. (first-paint.js, which runs before this, reads the
+   look under either name.) */
+const STORE = "lunete.", STORE_MOVED = STORE + "moved-from-arcade";
+(function copyOldSettings() {
+  try {
+    if (localStorage.getItem(STORE_MOVED)) return;
+    const old = "arcade.";  // the only place in app.js the old prefix is named
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(old) && localStorage.getItem(STORE + k.slice(old.length)) == null)
+        localStorage.setItem(STORE + k.slice(old.length), localStorage.getItem(k));
+    }
+    localStorage.setItem(STORE_MOVED, "1");
+  } catch {}  // storage off (private mode, a policy): nothing to carry over
+})();
 const store = {
-  get(k, d) { try { const v = localStorage.getItem("arcade." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("arcade." + k, JSON.stringify(v)); } catch {} },
+  get(k, d) { try { const v = localStorage.getItem(STORE + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(STORE + k, JSON.stringify(v)); } catch {} },
 };
 const fmt = n => n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
 const money = v => v == null ? "–" : v === 0 ? "$0" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(2);

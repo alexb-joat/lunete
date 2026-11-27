@@ -107,7 +107,7 @@ class NodesPage:
         self.page.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
         self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         self.page.on("request", lambda r: r.url.startswith((self.fx["url"].rstrip("/"), "data:", "blob:", *self.allowed)) or self.offsite.append(r.url))
-        self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+        self.page.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
 
     def tearDown(self):
         errors = list(self.errors)  # what the page said while the test ran: closing it cuts a poll short, and WebKit words that as an error
@@ -132,11 +132,11 @@ class NodesPage:
         close_first_visit(pg)  # this fixture's settings.json has no setup_done
         if paired:
             pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.fx["home"]))
-        pg.evaluate("localStorage.removeItem('arcade.tab'); localStorage.removeItem('arcade.nodes.open')")
+        pg.evaluate("localStorage.removeItem('lunete.tab'); localStorage.removeItem('lunete.nodes.open')")
         pg.goto(f"{self.fx['url']}#{hash}")
         pg.wait_for_selector(".nd .nd-toggle, .nodes-down, iframe.nodes-frame")  # the first read has answered, so the reload doesn't cut it off
         pg.reload()
-        pg.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
+        pg.wait_for_function("() => localStorage.getItem('lunete.tab') !== null", timeout=15000)
         if hash == "nodes":
             pg.wait_for_selector(".nd .nd-toggle")
             self.settle()
@@ -479,7 +479,7 @@ class NodesPage:
             self.toggle("trioditis").click()  # a second click folds it again
             self.settle()
             self.assertFalse(self.node("trioditis").locator(".nd-body").is_visible())
-            self.page.evaluate("localStorage.removeItem('arcade.nodes.open')")
+            self.page.evaluate("localStorage.removeItem('lunete.nodes.open')")
 
     def test_both_themes_draw_the_page_and_the_state_marks_differ_by_shape(self):
         backgrounds = {}

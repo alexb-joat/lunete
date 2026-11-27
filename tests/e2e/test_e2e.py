@@ -151,7 +151,7 @@ class Dashboard:
         origin = self.url.rstrip("/")
         self.page.on("request", lambda r: r.url.startswith((origin, "data:", "blob:")) or self.offsite.append(r.url))
         if "tour" not in self._testMethodName:  # the starting tour covers the page; other tests start after it
-            self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+            self.page.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
         self.page.goto(self.url)
         self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         if not self.first_visit:
@@ -175,16 +175,16 @@ class Dashboard:
 
     def pair(self, view: str = "") -> None:
         """Pair this page the way `lunete pair` does (a one-time code from the data folder, accepted by the page), then
-        start it again, on `view` if one is named. The page's boot ends with showTab(), which writes `arcade.tab`: clearing
+        start it again, on `view` if one is named. The page's boot ends with showTab(), which writes `lunete.tab`: clearing
         it first and waiting for it after the reload means the page has finished starting, so nothing a test does next is
         undone by the last step of the boot."""
         from lunete.auth import issue_pair_code
         self.page.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.data))
-        self.page.evaluate("localStorage.removeItem('arcade.tab')")
+        self.page.evaluate("localStorage.removeItem('lunete.tab')")
         if view:
             self.page.goto(f"{self.url}#{view}")
         self.page.reload()
-        self.page.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
+        self.page.wait_for_function("() => localStorage.getItem('lunete.tab') !== null", timeout=15000)
 
     def tab_to(self, element_id: str, limit: int = 10) -> None:
         """Press Tab until the element has focus; fail with the stops it passed if it takes more than `limit`."""
@@ -220,9 +220,9 @@ class Dashboard:
 
     def reload_and_first_frame(self) -> dict:
         """Reload; once the page has finished starting, return what FIRST_FRAME recorded."""
-        self.page.evaluate("localStorage.removeItem('arcade.tab')")
+        self.page.evaluate("localStorage.removeItem('lunete.tab')")
         self.page.reload()
-        self.page.wait_for_function("() => localStorage.getItem('arcade.tab') !== null && !document.documentElement.classList.contains('wait')", timeout=15000)
+        self.page.wait_for_function("() => localStorage.getItem('lunete.tab') !== null && !document.documentElement.classList.contains('wait')", timeout=15000)
         return self.page.evaluate("window.__first")
 
     def restore_look(self) -> None:
@@ -235,6 +235,57 @@ class Dashboard:
         self.assertEqual(self.page.evaluate("document.querySelectorAll('script:not([src])').length"), 0)
         self.assertTrue(self.page.evaluate("/live/i.test(document.body.innerText)"))
 
+    def test_settings_saved_by_0_5_carry_over_once_and_stay_for_going_back(self):
+        """Lunete 0.5 kept this browser's settings as arcade.* keys. The first start after the upgrade copies each one
+        that has no lunete.* twin, so the browser stays paired and keeps its look; the old keys stay."""
+        from lunete.auth import issue_pair_code
+        pg = self.browser.new_page(viewport={"width": 1360, "height": 900})  # its own storage
+        pg.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
+        pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        look = {"theme": "ledger", "mode": "dark", "contrast": False, "animations": True, "font_size": 16, "density": "comfortable"}
+        try:
+            pg.goto(self.url)
+            pg.wait_for_function("() => typeof OWNER === 'object'", timeout=15000)
+            token = pg.evaluate("async c => (await OWNER.post('/api/pair', {code: c})).token", issue_pair_code(self.data))
+            pg.evaluate("""([t, look]) => {
+                localStorage.clear();  // the browser as 0.5 left it
+                localStorage.setItem('arcade.session', JSON.stringify(t));
+                localStorage.setItem('arcade.look', JSON.stringify(look));
+                localStorage.setItem('arcade.hint-x', 'true');
+                localStorage.setItem('lunete.hint-x', 'false');  // a twin already there is newer: it stays as it is
+            }""", [token, look])
+            pg.reload()
+            pg.wait_for_function("() => OWNER.paired === true", timeout=15000)
+            self.assertEqual(pg.evaluate("OWNER.key"), token, "the pairing session carried over")
+            ls = "k => localStorage.getItem(k)"
+            self.assertEqual(pg.evaluate(ls, "lunete.hint-x"), "false")
+            self.assertIsNotNone(pg.evaluate(ls, "lunete.look"))
+            for k in ("arcade.session", "arcade.look", "arcade.hint-x"):  # still there for 0.5, for one release
+                self.assertIsNotNone(pg.evaluate(ls, k), k)
+            # Once: a key 0.5 writes after the copy (the person went back for a day) isn't copied on the next start.
+            pg.evaluate("localStorage.setItem('arcade.demoAcks', '[]')")
+            pg.reload()
+            pg.wait_for_function("() => OWNER.paired === true", timeout=15000)
+            self.assertIsNone(pg.evaluate(ls, "lunete.demoAcks"))
+        finally:
+            pg.close()
+
+    def test_the_first_frame_wears_a_look_saved_by_0_5(self):
+        # first-paint.js runs before app.js has copied arcade.* over, so on the first start after the upgrade it reads
+        # the old key itself: the page is drawn in the saved theme from its first frame, not in the default one.
+        pg = self.browser.new_page(viewport={"width": 900, "height": 700})
+        try:
+            pg.add_init_script("""if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.clear();
+                localStorage.setItem('arcade.look', JSON.stringify({theme: 'tide', mode: 'dark'})); }""")
+            pg.add_init_script("""new MutationObserver((_, obs) => { if (document.documentElement.dataset.theme) {  // the first theme put on
+                window.__first = document.documentElement.dataset.theme; obs.disconnect(); } })
+                .observe(document, { attributes: true, subtree: true, attributeFilter: ['data-theme'] });""")  # no <html> yet in WebKit
+            pg.goto(self.url)
+            pg.wait_for_function("() => window.__first !== undefined", timeout=15000)
+            self.assertEqual(pg.evaluate("window.__first"), "tide-dark")
+        finally:
+            pg.close()
+
     def test_each_family_wears_its_own_bundled_faces_loaded_from_here(self):
         # Fonts ship with Lunete: every request stays on this origin, each family's two faces are fetched from
         # /static/fonts/, and a family goes on only once its faces are loaded (so no text changes face on screen).
@@ -244,7 +295,7 @@ class Dashboard:
         pg.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
         pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         pg.on("request", lambda r: seen.append(r.url))
-        pg.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+        pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
         # How the page comes out of hiding: html.wait goes on first, and comes off once graphite's faces are in.
         pg.add_init_script("""window.__shown = []; new MutationObserver(() => { const w = document.documentElement.classList.contains('wait');
             if (w !== (window.__shown.at(-1) || [])[0]) window.__shown.push([w, ['Golos Text', 'Fira Code'].every(f => document.fonts.check(`1em "${f}"`))]); })
@@ -276,7 +327,7 @@ class Dashboard:
         pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         held = []
         pg.route("**/static/fonts/**", lambda route: held.append(route))  # never answered
-        pg.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+        pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
         start = time.monotonic()
         pg.goto(self.url, wait_until="commit")
         pg.wait_for_function("() => document.documentElement.dataset.theme === 'graphite-dark' && !document.documentElement.classList.contains('wait')",
@@ -592,9 +643,9 @@ class Dashboard:
         report.write_text(json.dumps({"generated_at": time.time(), "installed": [], "suggestions": [],
                                       "hardware": {"cpu": "Test CPU", "ram_total": 16e9, "gpus": []}}))
         self.addCleanup(report.unlink)
-        self.page.evaluate("localStorage.removeItem('arcade.tab')")  # boot ends with showTab(), which writes it again (see pair())
+        self.page.evaluate("localStorage.removeItem('lunete.tab')")  # boot ends with showTab(), which writes it again (see pair())
         self.page.reload()
-        self.page.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
+        self.page.wait_for_function("() => localStorage.getItem('lunete.tab') !== null", timeout=15000)
         self.open_details()
         panel = self.page.locator("section.dpanel", has_text="Local models for this computer")
         panel.wait_for(timeout=15000)  # the panel's title (its heading is upper-cased by the page's style, so look at the element)

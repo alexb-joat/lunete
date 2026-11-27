@@ -159,8 +159,8 @@ def main() -> None:
             pages = {}
             for scheme in ("light", "dark"):
                 pg = browser.new_page(viewport=VIEW, device_scale_factor=2, color_scheme=scheme)
-                pg.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify('done'));"
-                                   "localStorage.setItem('arcade.hint-x', 'true')")
+                pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify('done'));"
+                                   "localStorage.setItem('lunete.hint-x', 'true')")
                 pg.goto(url)
                 pg.wait_for_timeout(800)
                 pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(s.data))
