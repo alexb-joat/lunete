@@ -1506,7 +1506,7 @@ function openModal(title, body, { onClose, wide } = {}) {
 const get = (o, path) => path.split(".").reduce((a, k) => a && a[k], o);
 const changeAt = (path, value) => path.split(".").reduceRight((acc, k) => ({ [k]: acc }), value);
 function field(label, hint, control) {
-  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { text: label }), hint ? h("small", { text: hint }) : null), control);
+  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { text: label }), hint ? h("small", {}, hint) : null), control);  // hint: text, or text and nodes
 }
 function segCtl(opts, value, onPick) {
   const wrap = h("div", { class: "seg", role: "radiogroup" });
@@ -2149,7 +2149,8 @@ function syncPane(render) {
     const device = h("input", { type: "text", value: st.default_device || "", placeholder: "This computer's name", "aria-label": "Device name" });
     const whereRow = h("div", { class: "fields" });
     const paintWhere = () => fill(whereRow, kind === "folder"
-      ? field("Folder", "A folder another program keeps in sync for you. The copy is lunete-sync.json, written twice for now: hlidskjalv-sync.json is the same copy for computers still on Lunete 0.5.", path)
+      ? field("Folder", ["A folder another program keeps in sync for you. The copy is ", h("code", {}, "lunete-sync.json"),
+        ", and the same copy as ", h("code", {}, "hlidskjalv-sync.json"), " for computers still on Lunete 0.5."], path)
       : [field("GitHub token", "A fine-grained personal access token with Gists: read and write. Kept in ~/.lunete/sync.json, never synced.", token),
          field("Gist", null, gist)]);
     paintWhere();

@@ -410,6 +410,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .field { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: 6px 16px; align-items: start; }
 .field-l b { display: block; font-weight: var(--w-strong); }
 .field-l small { display: block; color: var(--muted); font-size: calc(var(--u) * 12.5); line-height: 1.35; margin-top: 2px; }
+.field-l small code { font-size: inherit; white-space: nowrap; overflow-wrap: normal; }  /* a file name never splits at its hyphen */
 @media (max-width: 640px) { .field { grid-template-columns: minmax(0, 1fr); } }
 .pwrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
 .pwrow input[type=password] { flex: 1 1 160px; min-width: 0; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; }
