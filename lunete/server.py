@@ -174,10 +174,17 @@ def read_session(folder: Path, sid: str) -> list[dict] | None:
 
 
 class UsageContext:
-    """What the cost and usage endpoints read: ~/.lunete and Claude Code's transcripts for this project."""
+    """What the cost and usage endpoints read: Trioditis's files and Claude Code's transcripts for this project.
+
+    `home` is Lunete's own folder; Trioditis's folder is looked up again on each request
+    (usage.trioditis_home), so a `trioditis migrate` while Lunete runs is followed."""
 
     def __init__(self, home: Path, claude):
         self.home, self.claude = home, claude
+
+    def trioditis(self) -> Path:
+        from .usage import trioditis_home
+        return trioditis_home(self.home)
 
 
 class AlertsContext:
@@ -329,11 +336,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 if usage is None:
                     return self._json({"available": False})
                 if url.path == "/api/budget":
-                    self._json(u.budget(usage.home))
+                    self._json(u.budget(usage.trioditis()))
                 elif url.path == "/api/accounts":
-                    self._json(u.accounts(usage.home))
+                    self._json(u.accounts(usage.trioditis()))
                 elif url.path == "/api/hardware":
-                    self._json(u.hardware(usage.home))
+                    self._json(u.hardware(usage.trioditis()))
                 else:
                     if usage.claude and settings is not None:
                         anchor = settings.data.get("usage", {}).get("week_anchor")

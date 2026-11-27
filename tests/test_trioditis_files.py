@@ -431,5 +431,86 @@ class TrioditisHomeTest(unittest.TestCase):
         self.assertEqual(shown_path(outside), str(outside))
 
 
+class TrioditisOwnFolderTest(unittest.TestCase):
+    """Trioditis 0.9.1 and later keep their files in ~/.trioditis. With all five there and none in
+    ~/.lunete, every reader still finds them: the three endpoints, `status`, cost alerts and prices."""
+
+    def setUp(self):
+        self.home = fake_home(self)
+        self.lunete = self.home / ".lunete"
+        self.lunete.mkdir()
+        tri = self.home / ".trioditis"
+        tri.mkdir()
+        self.now = time.time()
+        con = sqlite3.connect(tri / "metrics.db")
+        try:
+            con.executescript(METRICS_SCHEMA)
+            con.execute("INSERT INTO calls (ts, route, model, local, status, cost, provider, client) "
+                        "VALUES (?, 'code', 'big-cloud', 0, 200, 0.9, 'cloudco', 'ninshubur')", (self.now,))
+            con.commit()
+        finally:
+            con.close()
+        (tri / "budget.json").write_text(json.dumps({"daily_usd": 1.0, "monthly_usd": 20.0}), encoding="utf-8")
+        (tri / "prices.json").write_text(json.dumps({"big-cloud": {"input": 3, "output": 15}}), encoding="utf-8")
+        (tri / "hardware.json").write_text(json.dumps({"budget": {"gb": 7.0}, "generated_at": 1790000002.25}), encoding="utf-8")
+        (tri / "accounts.json").write_text(json.dumps({"providers": {"cloudco": {"label": "Credits", "used": 3.5, "limit": 10.0}},
+                                                       "generated_at": 1790000000.0}), encoding="utf-8")
+
+    def get(self, port: int, path: str) -> dict:
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            c.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+            r = c.getresponse()
+            self.assertEqual(r.status, 200, path)
+            return json.loads(r.read())
+        finally:
+            c.close()
+
+    def test_the_budget_accounts_and_hardware_endpoints_read_dot_trioditis(self):
+        import socket
+        import threading
+
+        from lunete.server import Hub, UsageContext, serve
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        httpd = serve(Hub("demo", [], None, {}), self.lunete, port, usage=UsageContext(self.lunete, None))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        b = self.get(port, "/api/budget")
+        self.assertTrue(b["available"] and b["caps_file"])
+        self.assertEqual((round(b["today"], 2), b["caps"]), (0.9, {"daily_usd": 1.0, "monthly_usd": 20.0}))
+        self.assertEqual(b["by_client"][0]["client"], "ninshubur")
+        self.assertEqual(self.get(port, "/api/accounts")["providers"]["cloudco"]["used"], 3.5)
+        hw = self.get(port, "/api/hardware")
+        self.assertEqual((hw["available"], hw["budget"]), (True, {"gb": 7.0}))
+        self.assertFalse(any((self.lunete / name).exists() for name in TRIODITIS_FILES))  # nothing copied or made
+
+    def test_the_price_lookup_reads_dot_trioditis(self):
+        from lunete.__main__ import trioditis_prices
+        prices = trioditis_prices(self.lunete)
+        self.assertEqual(prices, {"big-cloud": {"input": 3, "output": 15}})
+        log = scratch(self) / "decisions.jsonl"
+        log.write_text("", encoding="utf-8")
+        w = TrioditisWatcher(log, prices)
+        with log.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(decision()) + "\n")
+        (ev,) = w.poll()
+        self.assertAlmostEqual(ev["cost"], 1000 * 3 / 1e6 + 100 * 15 / 1e6)
+
+    def test_status_and_cost_alerts_read_dot_trioditis(self):
+        from lunete.__main__ import status_text
+        from lunete.cost_alerts import CostWatcher
+        with mock.patch("lunete.autostart.status", return_value={"services": []}):
+            text = status_text(self.lunete)
+        self.assertIn("Trioditis spend", text)
+        self.assertIn("cloudco: Credits", text)
+        got = []
+        CostWatcher(self.lunete, Alerter(got.append), every_s=0).poll()
+        self.assertTrue(any(e["title"].startswith("Daily cap: 90%") for e in got), [e["title"] for e in got])
+
+
 if __name__ == "__main__":
     unittest.main()

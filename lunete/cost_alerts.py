@@ -18,6 +18,8 @@ WARN_AT = 0.75
 
 
 class CostWatcher:
+    """`home` is Lunete's own folder; Trioditis's folder is looked up on each poll (usage.trioditis_home)."""
+
     def __init__(self, home: Path, alerter, every_s: float = CHECK_EVERY_S):
         self.home, self.alerter, self.every = home, alerter, every_s
         self._next = 0.0
@@ -26,7 +28,7 @@ class CostWatcher:
         if time.monotonic() < self._next or not self.alerter.enabled("cost"):
             return []
         self._next = time.monotonic() + self.every
-        b = u.budget(self.home)
+        b = u.budget(u.trioditis_home(self.home))
         if not b.get("available"):
             return []
         day = time.strftime("%Y-%m-%d")

@@ -1619,6 +1619,16 @@ class JournalRootToolsTest(unittest.TestCase):
 
 
 class CostAlertsTest(unittest.TestCase):
+    def setUp(self):
+        # Each test writes Trioditis's files into the folder it hands CostWatcher (the layout from
+        # before Trioditis 0.9.1); an empty home keeps a real ~/.trioditis from being read instead.
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {"HOME": empty, "USERPROFILE": empty})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("TRIODITIS_HOME", None)
+
     def test_caps_and_exhausted_limits_raise_once_per_period(self):
         import sqlite3
 

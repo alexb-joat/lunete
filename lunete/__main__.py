@@ -23,7 +23,7 @@ from .settings import Settings
 from .sources import ClaudeCodeWatcher, CommandWatcher, FileWatcher, GitWatcher, TrioditisWatcher, load_prices
 from .sso import PROVIDERS, Sso, SsoError
 from .sync import Syncer, start_worker
-from .usage import ClaudeUsage
+from .usage import ClaudeUsage, trioditis_home
 
 HOOKS = {
     "bash": r'''
@@ -138,6 +138,11 @@ def check_folder(folder: Path) -> None:
         sys.exit(f"Pick a project folder (not your whole home folder or drive): {folder}")
 
 
+def trioditis_prices(home: Path) -> dict:
+    """Per-model prices from Trioditis's prices.json (usage.trioditis_home); {} when there is none."""
+    return load_prices(trioditis_home(home) / "prices.json")
+
+
 def watch(args, argv: list[str]) -> None:
     root = Path(args.folder).expanduser().resolve()
     check_folder(root)
@@ -155,7 +160,7 @@ def watch(args, argv: list[str]) -> None:
     files = FileWatcher(root, skip_dirs=set(prefs["sources"]["skip_dirs"]))
     git = GitWatcher(root)
     cmds = CommandWatcher(root, home / "commands.log")
-    ai = TrioditisWatcher(sb_path, load_prices(home / "prices.json"))
+    ai = TrioditisWatcher(sb_path, trioditis_prices(home))
     claude_code = ClaudeCodeWatcher(root) if prefs["sources"]["claude_code"] else None
 
     snapshot = files.snapshot()
@@ -263,7 +268,8 @@ def status_text(home: Path) -> str:
                          f"resets in {left / 3600:.1f} h   [{fam}]")
         else:
             lines.append(f"  {label:<13} no active window")
-    b = u.budget(home)
+    trioditis = u.trioditis_home(home)
+    b = u.budget(trioditis)
     if b.get("available"):
         lines.append("Trioditis spend")
         lines.append(f"  today      {u_money(b['today']):>8} of {u_money(b['caps']['daily_usd'])}")
@@ -276,7 +282,7 @@ def status_text(home: Path) -> str:
             if lim.get("remaining") is not None:
                 lines.append(f"  {lim['provider']} {lim['name'].replace('_', ' ')}: {lim['remaining']:,} left"
                              + (f" of {lim['limit']:,}" if lim.get("limit") else ""))
-    acct = u.accounts(home)
+    acct = u.accounts(trioditis)
     for name, a in sorted((acct.get("providers") or {}).items()):
         if not a.get("error") and a.get("limit") is not None:
             lines.append(f"  {name}: {a.get('label', 'account')} {u_money(a['used'])} of {u_money(a['limit'])}")
