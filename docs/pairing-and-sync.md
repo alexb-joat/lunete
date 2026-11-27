@@ -30,4 +30,6 @@ Settings → Sync keeps your settings the same on every computer you use, withou
 - **a folder** that Dropbox, Google Drive, OneDrive, Nextcloud or Syncthing already keep in sync, or
 - **a private GitHub Gist**, with a fine-grained personal access token that has *Gists: read and write* (kept in `~/.lunete/sync.json`, readable only by you, never synced).
 
+The copy is one file, `lunete-sync.json`. Until a later release it is written twice, the second time as `hlidskjalv-sync.json`, the name Lunete 0.5 reads, so a computer not yet upgraded keeps syncing; each read takes whichever of the two was written last.
+
 Before anything leaves the computer it is encrypted with a passphrase you choose (ChaCha20-Poly1305 as in RFC 8439, key from scrypt), so the carrier only ever sees ciphertext; the same passphrase joins the other computers. Settings follow the newest copy, with an alert telling you so. Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local. Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions from an earlier version never travel. Sync pushes shortly after a change and pulls every five minutes; `python3 -m lunete sync status | now` does the same from the terminal. Nobody can recover a forgotten passphrase: the copy is then unreadable and you start afresh.

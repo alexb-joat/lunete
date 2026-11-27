@@ -33,6 +33,13 @@ def entry_050():
     return m.group(0)
 
 
+def unreleased():
+    """The Unreleased section of the changelog."""
+    m = re.search(r"^## Unreleased.*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md has no Unreleased section"
+    return m.group(0)
+
+
 def js(name):
     return (STATIC / name).read_text(encoding="utf-8")
 
@@ -89,6 +96,43 @@ class NamesTest(unittest.TestCase):
             self.assertTrue(any(n.startswith("HLIDSKJALV_") for n in ENV_NAMES[key]), key)
         for key in ("HOME", "PORT"):
             self.assertIn("ARCADE_" + key, ENV_NAMES[key])
+
+    def test_the_session_header_the_changelog_names(self):
+        # Unreleased: the page sends `X-Lunete-Key`; the server still takes `X-Hlidskjalv-Key` -- server.py, app.js
+        self.assertEqual((server.KEY_HEADER, server.OLD_KEY_HEADER), ("X-Lunete-Key", "X-Hlidskjalv-Key"))
+        for header in (server.KEY_HEADER, server.OLD_KEY_HEADER):
+            self.assertIn(f"`{header}`", unreleased())
+        self.assertIn(f'"{server.KEY_HEADER}"', js("app.js"))
+
+    def test_the_browser_keys_the_changelog_names(self):
+        # Unreleased: settings under `lunete.` keys, copied once from `arcade.` keys -- app.js STORE and copyOldSettings
+        self.assertIn("under `lunete.` keys", unreleased())
+        self.assertIn("every `arcade.` key that has no `lunete.` twin", unreleased())
+        find(r'const STORE = "lunete\."', js("app.js"), "the page keeps its settings under lunete. keys")
+        find(r'const old = "arcade\."', js("app.js"), "the page copies the arcade. keys once")
+
+    def test_the_sync_file_names_the_docs_give(self):
+        # Unreleased and the pairing page: `lunete-sync.json`, also written as `hlidskjalv-sync.json` -- sync.py
+        for name, text in (("changelog", unreleased()), ("pairing page", PAIRING)):
+            for blob in (sync.BLOB_NAME, sync.OLD_BLOB_NAME):
+                self.assertIn(f"`{blob}`", text, name)
+        self.assertIn(sync.BLOB_NAME, js("app.js"))  # Settings › Sync names the file too
+
+    def test_the_warning_the_changelog_quotes_is_the_one_printed(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        import lunete
+        quoted = find(r"for example `(lunete: warning: [^`]+)`", unreleased(), "changelog: the deprecation warning").group(1)
+        old, new = find(r"warning: (\w+) is deprecated .* rename it to (\w+)", quoted, "the names in the quoted warning").groups()
+        self.assertIn(old, ENV_NAMES["HOME"][1:]); self.assertEqual(new, ENV_NAMES["HOME"][0])
+        err = io.StringIO()
+        with mock.patch.object(lunete, "_warned", set()), mock.patch.dict(os.environ, {n: "" for n in ENV_NAMES["HOME"]}), \
+                contextlib.redirect_stderr(err):
+            os.environ[old] = "/x"
+            lunete.env("HOME")
+        self.assertEqual(err.getvalue(), quoted + "\n")
 
     def test_autostart_keeps_the_0_4_names(self):
         # CHANGELOG: hlidskjalv.service, io.github.hlidskjalv.watch, the Hlidskjalv scheduled task -- lunete/autostart.py

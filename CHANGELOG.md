@@ -32,6 +32,12 @@
 - Details draws the "Local models for this computer" panel when a hand-edited `hardware.json` has no `budget`: it leaves out the usable-memory line and the rule instead of failing.
 - The tour's first step names every view on the bar, Terminal included.
 
+**Lunete's own names on the wire, the old ones kept for one release**
+- **Pairing:** the page sends its session as `X-Lunete-Key`. The server still takes `X-Hlidskjalv-Key`, so a tab left open across the upgrade stays paired; when a request carries both, the new one decides (one request is one guess, never two).
+- **This browser's settings** (the pairing session, the look, the open tab) are kept under `lunete.` keys. The first start after the upgrade copies, once, every `arcade.` key that has no `lunete.` twin, so you stay paired; the `arcade.` keys stay, so going back to 0.5 finds them.
+- **Sync:** the copy is `lunete-sync.json`. Every push also writes it as `hlidskjalv-sync.json`, so a computer still on 0.5 keeps syncing, and each read takes whichever of the two was written last. Upgrade every computer before the release that stops writing the old name.
+- **Old names now say so:** the `HLIDSKJALV_*` and `ARCADE_*` environment variables, `python3 -m hlidskjalv` and the `hlidskjalv` command still work, and print one line the first time they're used in a run, for example `lunete: warning: HLIDSKJALV_HOME is deprecated and will be removed; rename it to LUNETE_HOME (same value)`. Shell hooks you installed before keep working as they are.
+
 ## 0.5.1 (2026-11-27)
 
 - **Fixed:** with an authenticator app switched on, a change refused for a missing second-factor code (the password, sign-in links, turning sync on or off, the root toggle) went ahead anyway: the refusal was sent, but the change still ran. It now stops at the refusal. The change still needed a paired browser, so only the second check failed, not the first. Upgrade if you use a second factor.
