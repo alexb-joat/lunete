@@ -334,14 +334,14 @@ class PersistenceWatcher:
             snap = {k: v for k, v in snap.items() if not _is_sample_hook(k)}
         return snap
 
-    def _expected(self, name: str, data: bytes) -> bool:
+    def _expected(self, name: str, data: bytes | None) -> bool:
         if not self.expected:
             return False
         try:
             known = json.loads(self.expected.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
-        return isinstance(known, dict) and known.get(name) == _sha(data)
+        return isinstance(known, dict) and known.get(name) == (_sha(data) if data is not None else REMOVED)
 
     def poll(self) -> list[dict]:
         if time.monotonic() < self._next or not self.alerter.enabled("persistence"):
@@ -385,7 +385,7 @@ class PersistenceWatcher:
             elif t.kind == "sshconfig":
                 sev = "high" if RISKY_SSH.search(detail) else "medium"
             title = f"{t.label}: {change} {Path(short).name if '/' in short or os.sep in short else short}"
-        expected = new is not None and self._expected(name, new)
+        expected = self._expected(name, new)
         self.alerter.raise_("info" if expected else sev, "persistence", title,
                             f"{short}\n{t.why}\n{detail}".strip(), fingerprint=None, expected=expected,
                             data={"path": short, "change": change, "what": t.label})
@@ -404,8 +404,12 @@ class PersistenceWatcher:
         return shown + (f"\n… {len(diff) - 40} more changed lines" if len(diff) > 40 else "")
 
 
-def remember_expected(home: Path, path: Path | str, data: bytes) -> None:
-    """Called right before Lunete writes a login item itself, so it isn't reported as foreign."""
+REMOVED = "removed"  # in expected.json: Lunete removed this login item itself
+
+
+def remember_expected(home: Path, path: Path | str, data: bytes | None) -> None:
+    """Called right before Lunete writes a login item itself (`data`, the bytes it writes) or removes one
+    (None), so the change isn't reported as foreign."""
     f = home / "expected.json"
     try:
         known = json.loads(f.read_text(encoding="utf-8"))
@@ -413,7 +417,7 @@ def remember_expected(home: Path, path: Path | str, data: bytes) -> None:
             known = {}
     except (OSError, ValueError):
         known = {}
-    known[str(path)] = _sha(data)
+    known[str(path)] = _sha(data) if data is not None else REMOVED
     write_private(f, json.dumps(known))
 
 

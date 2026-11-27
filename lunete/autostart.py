@@ -222,10 +222,15 @@ class _Systemd:
     def installed(self) -> bool:
         return self.file.is_file()
 
+    def link(self) -> Path:
+        """What `systemctl --user enable` creates: WantedBy=default.target, as a link to the unit file."""
+        return self.file.parent / "default.target.wants" / self.name
+
     def write(self, home: Path, text: str) -> tuple[int, str]:
         from .alerts import remember_expected
         self.file.parent.mkdir(parents=True, exist_ok=True)
         remember_expected(home, self.file, text.encode())  # our own login item: not a foreign one
+        remember_expected(home, self.link(), b"-> " + str(self.file).encode())  # read as the alerts watcher reads links
         self.file.write_text(text, encoding="utf-8")
         return _run("systemctl", "--user", "daemon-reload")
 
@@ -245,6 +250,10 @@ class _Systemd:
         return active == "active" and sub == "running", f"{active} ({sub})", int(props.get("MainPID") or 0) or None
 
     def remove(self, home: Path) -> tuple[int, str]:
+        from .alerts import remember_expected
+        for f in (self.file, self.link()):
+            if f.is_file() or f.is_symlink():
+                remember_expected(home, f, None)  # removed by Lunete itself: not news
         code, out = _run("systemctl", "--user", "disable", "--now", self.name)
         self.file.unlink(missing_ok=True)
         _run("systemctl", "--user", "daemon-reload")
@@ -294,6 +303,9 @@ class _Launchd:
         return code == 0 and state == "running", state, int(pid) if pid.isdigit() else None
 
     def remove(self, home: Path) -> tuple[int, str]:
+        if self.file.is_file():
+            from .alerts import remember_expected
+            remember_expected(home, self.file, None)
         self.stop()
         self.file.unlink(missing_ok=True)
         return 0, ""
@@ -339,6 +351,8 @@ class _Task:
         return state == "Running", state, None
 
     def remove(self, home: Path) -> tuple[int, str]:
+        from .alerts import remember_expected
+        remember_expected(home, "schtasks:\\" + self.name, None)
         return self._ps(f"Unregister-ScheduledTask -TaskName {_ps_quote(self.name)} -Confirm:$false -ErrorAction SilentlyContinue")
 
     def say(self, verb: str) -> str:
@@ -479,17 +493,17 @@ def _move(sysname: str, new, old, folder: Path, port: int, home: Path, dry_run: 
                    else f"\nAgent: {new.file}\nlogs: {new.log}" if sysname == "darwin" else "")
 
 
-def disable(dry_run: bool = False) -> str:
+def disable(home: Path, dry_run: bool = False) -> str:
     """Remove the login item under both names, Lunete's and 0.5's."""
     sysname = system()
-    items = _items(sysname, Path.home())
+    items = _items(sysname, home)
     if not items:
         return "off: nothing starts at login any more"
     if dry_run:
         return "\n".join(["Dry run: nothing is changed. Without --dry-run, this removes both names:",
                           *(f"{i}. remove  {it.name}   ({it.say('remove')})" for i, it in enumerate(items, 1))])
     for it in items:
-        it.remove(Path.home())
+        it.remove(home)
     return "off: nothing starts at login any more"
 
 

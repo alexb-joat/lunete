@@ -562,7 +562,7 @@ def main(argv: list[str] | None = None) -> None:
             if not args.dry_run and not old:  # a moved item keeps the browsers already paired
                 print("Pair a browser: python3 -m lunete pair --open")
         elif args.action == "disable":
-            print(autostart.disable(dry_run=args.dry_run))
+            print(autostart.disable(home, dry_run=args.dry_run))
         else:
             print(autostart.format_status(autostart.status(home)))
     elif args.cmd == "hook":

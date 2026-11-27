@@ -91,12 +91,17 @@ class FakeSystemd:
             return 0, (f"UnitFileState={'enabled' if u['enabled'] else 'disabled'}\nActiveState={state[0]}\n"
                        f"SubState={state[1]}\nMainPID={u['pid'] if u['active'] else 0}\nFragmentPath={a.unit_path(name)}")
         u = self.unit(name)
+        link = a.unit_path(name).parent / "default.target.wants" / name  # what the real one creates
         if verb == "enable":
             u["enabled"] = True
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if not link.is_symlink():
+                link.symlink_to(a.unit_path(name))
             if "--now" in args:
                 self.start(name)
         elif verb == "disable":
             u["enabled"] = False
+            link.unlink(missing_ok=True)
             if "--now" in args:
                 u.update(active=False, pid=0)
         elif verb in ("start", "restart"):
@@ -140,6 +145,9 @@ class Scratch(unittest.TestCase):
         f = a.unit_path(a.OLD_UNIT)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(old_unit_text(str(self.folder), port))
+        link = f.parent / "default.target.wants" / f.name  # 0.5 enabled it
+        link.parent.mkdir(exist_ok=True)
+        link.symlink_to(f)
 
     def install_new(self):
         f = a.unit_path()
@@ -322,11 +330,11 @@ class MoveTest(Scratch):
     def test_disable_removes_both_names(self):
         self.install_new()
         self.sd.units[a.UNIT] = {"enabled": True, "active": False, "pid": 0}
-        dry = a.disable(dry_run=True)
+        dry = a.disable(self.home, dry_run=True)
         self.assertIn("1. remove  lunete.service", dry)
         self.assertIn("2. remove  hlidskjalv.service", dry)
         self.assertTrue(a.unit_path().exists() and a.unit_path(a.OLD_UNIT).exists())
-        self.assertEqual(a.disable(), "off: nothing starts at login any more")
+        self.assertEqual(a.disable(self.home), "off: nothing starts at login any more")
         self.assertFalse(a.unit_path().exists() or a.unit_path(a.OLD_UNIT).exists())
         for name in ("lunete.service", "hlidskjalv.service"):
             self.assertIn(("systemctl", "--user", "disable", "--now", name), self.sd.calls)
@@ -357,6 +365,59 @@ class MoveTest(Scratch):
         self.sd.broken.add(a.UNIT)
         code, _ = self.run_cli("autostart", "enable")
         self.assertIn("Not moved: lunete.service didn't come up", str(code))
+
+
+class AlertsTest(Scratch):
+    """Lunete's alerts watch ~/.config/systemd/user. Moving its own login item must not look like a stranger's."""
+
+    def watcher(self):
+        from lunete.alerts import Alerter, PersistenceWatcher
+        self.got = []
+        project = self.dir / "proj"
+        project.mkdir(exist_ok=True)
+        with mock.patch("lunete.alerts._system", lambda: "linux"):
+            w = PersistenceWatcher(project, Alerter(self.got.append, None, self.dir / "alerts.jsonl"), every_s=0,
+                                   home=self.dir / "user-home", expected=self.home / "expected.json")
+        w.targets = [t for t in w.targets if t.path == self.dir / "config" / "systemd" / "user"]  # just the units
+        w.state = {id(t): w._snap(t) for t in w.targets}
+        return w
+
+    def test_moving_raises_no_unexpected_login_item_alert(self):
+        self.install_old(port=8790)
+        sd = self.fake({a.OLD_UNIT: {"enabled": True}})
+        sd.start(a.OLD_UNIT)
+        w = self.watcher()  # its baseline: the 0.5 unit and its login link
+        a.enable(self.folder, 8790, self.home)
+        w.poll()
+        changes = sorted((e["data"]["change"], Path(e["data"]["path"]).relative_to(self.dir / "config" / "systemd" / "user").as_posix())
+                         for e in self.got)
+        self.assertEqual(changes, [("added", "default.target.wants/lunete.service"), ("added", "lunete.service"),
+                                   ("removed", "default.target.wants/hlidskjalv.service"), ("removed", "hlidskjalv.service")])
+        self.assertTrue(all(e["expected"] and e["severity"] == "info" for e in self.got), self.got)
+
+    def test_the_new_lunete_sees_only_the_old_item_go_and_expects_it(self):
+        """The Lunete the new unit starts takes its baseline after the new unit is written."""
+        self.install_old(port=8790)
+        sd = self.fake({a.OLD_UNIT: {"enabled": True}})
+        sd.start(a.OLD_UNIT)
+        watchers, real_start = [], sd.start
+
+        def start(name):
+            real_start(name)
+            if name == a.UNIT:
+                watchers.append(self.watcher())
+        sd.start = start
+        a.enable(self.folder, 8790, self.home)
+        watchers[0].poll()
+        self.assertEqual(sorted(e["data"]["change"] for e in self.got), ["removed", "removed"])
+        self.assertTrue(all(e["expected"] for e in self.got))
+
+    def test_a_unit_someone_else_removes_is_still_news(self):
+        self.install_old(port=8790)
+        w = self.watcher()
+        a.unit_path(a.OLD_UNIT).unlink()
+        w.poll()
+        self.assertEqual([(e["data"]["change"], e["expected"], e["severity"]) for e in self.got], [("removed", False, "medium")])
 
 
 class FakePowerShell:
