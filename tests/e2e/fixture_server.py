@@ -6,7 +6,9 @@ Nothing here touches this machine: `systemctl` is a fake whose units live in mem
 appended to DIR/systemctl-changes.log, one command per line), and the ports Lunete would probe answer from a table. The one
 real server besides Lunete is a stub Ninshubur on --ninshubur-port: /healthz, /api/state, and a page that allows framing by
 Lunete only and draws the `Nodes ›` link back from ?parent=. With `--ninshubur down` the stub is not started, so that port
-answers nothing. Prints one JSON line when ready, then serves until it is terminated.
+answers nothing. Settings › This computer reads login items from tests/test_autostart_names.py's fake systemd too, with unit
+files under DIR/config; `--autostart old` puts Lunete 0.5's unit there, enabled and running. Prints one JSON line when ready,
+then serves until it is terminated.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -80,15 +83,33 @@ def stub_ninshubur(port: int, lunete_port: int) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", port), Stub)
 
 
+def fake_autostart(home: Path, which: str) -> None:
+    """Point lunete.autostart at a fake systemd and unit files under home/config, so status never reads this machine."""
+    from lunete import autostart
+    from tests.test_autostart_names import FakeSystemd, old_unit_text
+    os.environ["XDG_CONFIG_HOME"] = str(home / "config")
+    autostart.system = lambda: "linux"
+    (home / "autostart").mkdir(exist_ok=True)
+    fake = FakeSystemd(home / "autostart", {autostart.OLD_UNIT: {"enabled": True}} if which == "old" else {})
+    if which == "old":
+        unit = autostart.unit_path(autostart.OLD_UNIT)
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(old_unit_text(str(home / "my-app"), 8788))
+        fake.start(autostart.OLD_UNIT)
+    autostart._run = fake
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--home", required=True)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--ninshubur-port", type=int, required=True)
     ap.add_argument("--ninshubur", choices=("up", "down"), default="up")
+    ap.add_argument("--autostart", choices=("none", "old"), default="none")
     args = ap.parse_args(argv)
     home = Path(args.home)
     home.mkdir(parents=True, exist_ok=True)
+    fake_autostart(home, args.autostart)
     (home / "settings.json").write_text(json.dumps({"version": 1, "setup_done": True}))
     ns_url = f"http://127.0.0.1:{args.ninshubur_port}/"
     answers = {"http://127.0.0.1:8787/health": (200, b'{"status": "ok"}'), "http://127.0.0.1:11434/api/tags": (200, b'{"models": []}')}
