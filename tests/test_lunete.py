@@ -2310,7 +2310,7 @@ class SsoTest(unittest.TestCase):
         from lunete import sso as M
         self.M = M
         self.home = Path(tempfile.mkdtemp())
-        self.patches = [mock.patch.object(M, "POLL_MIN_S", 0.01), mock.patch.dict(os.environ, {"HLIDSKJALV_SSO_FAKE": "http://fake.test"})]
+        self.patches = [mock.patch.object(M, "POLL_MIN_S", 0.01), mock.patch.dict(os.environ, {"LUNETE_SSO_FAKE": "http://fake.test"})]
         for p in self.patches: p.start()
 
     def tearDown(self):
@@ -2365,7 +2365,7 @@ class SsoTest(unittest.TestCase):
 
     def test_only_https_providers_are_called(self):
         from lunete import sso as sso_mod
-        with mock.patch.dict(os.environ, {"HLIDSKJALV_SSO_FAKE": ""}), mock.patch.object(sso_mod.request, "urlopen") as op:
+        with mock.patch.dict(os.environ, {"LUNETE_SSO_FAKE": "", "HLIDSKJALV_SSO_FAKE": ""}), mock.patch.object(sso_mod.request, "urlopen") as op:
             for url in ("http://github.com/login/device/code", "file:///etc/passwd", "ftp://x.test/y"):
                 with self.assertRaises(sso_mod.SsoError):
                     sso_mod._call(url, {"a": "b"})

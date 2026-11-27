@@ -10,9 +10,9 @@ import re
 import sys
 import time
 import webbrowser
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from . import __version__, env
+from . import __version__, deprecated, env
 from . import terminal as term
 from .alerts import Acks, Alerter, PersistenceWatcher, SystemLogWatcher, TrioditisSecurityWatcher
 from .auth import Owner, issue_pair_code, rotate_key, write_private
@@ -472,6 +472,9 @@ def graph_cli(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # The 0.4 command, still installed by pip. PureWindowsPath splits at either slash, on any system.
+    if argv is None and PureWindowsPath(sys.argv[0]).stem.lower() == "hlidskjalv":
+        deprecated("the `hlidskjalv` command", "`lunete`", "same arguments")
     ap = argparse.ArgumentParser(prog="lunete", description="A live view of your coding workflow.")
     ap.add_argument("--version", action="version", version=__version__)
     sub = ap.add_subparsers(dest="cmd", required=True)

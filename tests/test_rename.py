@@ -1,18 +1,35 @@
 """The 0.5 rename (Hlidskjalv -> Lunete): env var order, the one-time state-folder move, the alias.
 
 Every test runs in a temp HOME; the real ~/.hlidskjalv is never touched."""
+import contextlib
+import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import lunete
 from lunete import ENV_NAMES, env
 from lunete import __main__ as M
 
 ROOT = Path(__file__).resolve().parent.parent
 ALL_NAMES = [n for names in ENV_NAMES.values() for n in names]
+OLD_NAMES = [(what, old, names[0]) for what, names in ENV_NAMES.items() for old in names[1:]]
+
+
+def fresh_warnings(test):
+    """Each test starts as a new run (no name warned yet) and keeps what goes to stderr in test.err."""
+    p = mock.patch.object(lunete, "_warned", set())
+    p.start()
+    test.addCleanup(p.stop)
+    test.err = io.StringIO()
+    r = contextlib.redirect_stderr(test.err)
+    r.__enter__()
+    test.addCleanup(r.__exit__, None, None, None)
 
 
 class EnvTest(unittest.TestCase):
@@ -20,6 +37,7 @@ class EnvTest(unittest.TestCase):
         p = mock.patch.dict(os.environ, {n: "" for n in ALL_NAMES})
         p.start()
         self.addCleanup(p.stop)
+        fresh_warnings(self)
 
     def test_newest_name_wins(self):
         os.environ.update(LUNETE_PORT="1", HLIDSKJALV_PORT="2", ARCADE_PORT="3")
@@ -37,6 +55,60 @@ class EnvTest(unittest.TestCase):
     def test_trioditis_log_keeps_its_oldest_name(self):
         os.environ["ARCADE_SWITCHBOARD_LOG"] = "/old.jsonl"
         self.assertEqual(env("TRIODITIS_LOG"), "/old.jsonl")
+
+
+class DeprecationTest(unittest.TestCase):
+    """The old names still work for one release, and say so once, worded like Trioditis 0.9.1's warning."""
+
+    def setUp(self):
+        p = mock.patch.dict(os.environ, {n: "" for n in ALL_NAMES})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_each_old_env_name_warns_once(self):
+        for what, old, new in OLD_NAMES:
+            with self.subTest(old):
+                fresh_warnings(self)
+                os.environ[old] = "/x"
+                self.assertEqual((env(what), env(what)), ("/x", "/x"))
+                os.environ[old] = ""
+                self.assertEqual(self.err.getvalue().splitlines(),
+                                 [f"lunete: warning: {old} is deprecated and will be removed; rename it to {new} (same value)"])
+
+    def test_new_env_names_never_warn(self):
+        fresh_warnings(self)
+        os.environ.update({names[0]: "/new" for names in ENV_NAMES.values()})
+        os.environ.update({old: "/old" for _, old, _ in OLD_NAMES})  # set too, but not read: the new name wins
+        for what in ENV_NAMES:
+            self.assertEqual(env(what), "/new")
+        self.assertEqual(self.err.getvalue(), "")
+
+    def test_the_hlidskjalv_command_warns_once_and_lunete_never(self):
+        for argv0, lines in (("/usr/bin/hlidskjalv", 1), ("C:\\Py\\Scripts\\hlidskjalv.exe", 1), ("/usr/bin/lunete", 0)):
+            with self.subTest(argv0):
+                fresh_warnings(self)
+                with mock.patch.object(sys, "argv", [argv0, "--version"]), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        M.main()
+                want = ["lunete: warning: the `hlidskjalv` command is deprecated and will be removed; rename it to `lunete` (same arguments)"]
+                self.assertEqual(self.err.getvalue().splitlines(), want[:lines])
+
+    def run_module(self, module, **env_vars):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("LUNETE_", "HLIDSKJALV_", "ARCADE_"))}
+        r = subprocess.run([sys.executable, "-m", module, "--version"], env={**clean, "PYTHONPATH": str(ROOT), **env_vars},
+                           capture_output=True, text=True, timeout=60, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stderr.splitlines()
+
+    def test_python_m_hlidskjalv_warns_once_and_python_m_lunete_never(self):
+        self.assertEqual(self.run_module("hlidskjalv"), ["lunete: warning: `python -m hlidskjalv` is deprecated and will be removed; "
+                                                         "rename it to `python -m lunete` (same arguments)"])
+        self.assertEqual(self.run_module("lunete"), [])
+        self.assertEqual(self.run_module("lunete", LUNETE_PORT="9000"), [])
+
+    def test_a_real_run_with_an_old_env_name_warns_once(self):
+        self.assertEqual(self.run_module("lunete", HLIDSKJALV_PORT="9000"),
+                         ["lunete: warning: HLIDSKJALV_PORT is deprecated and will be removed; rename it to LUNETE_PORT (same value)"])
 
 
 class DataHomeTest(unittest.TestCase):

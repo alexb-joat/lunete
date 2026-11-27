@@ -1,6 +1,7 @@
-import sys
-
+"""The 0.4 name. `python -m hlidskjalv` runs Lunete for this release, so login items and services
+written by 0.4 keep starting. Use `python -m lunete`; this package goes away in a later release."""
+from lunete import deprecated
 from lunete.__main__ import main
 
-print("lunete: `python -m hlidskjalv` is now `python -m lunete`; the old name works until 0.6", file=sys.stderr)
+deprecated("`python -m hlidskjalv`", "`python -m lunete`", "same arguments")
 main()
