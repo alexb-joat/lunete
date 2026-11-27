@@ -2149,7 +2149,7 @@ function syncPane(render) {
     const device = h("input", { type: "text", value: st.default_device || "", placeholder: "This computer's name", "aria-label": "Device name" });
     const whereRow = h("div", { class: "fields" });
     const paintWhere = () => fill(whereRow, kind === "folder"
-      ? field("Folder", "A folder another program keeps in sync for you. The copy is one file, hlidskjalv-sync.json.", path)
+      ? field("Folder", "A folder another program keeps in sync for you. The copy is lunete-sync.json, written twice for now: hlidskjalv-sync.json is the same copy for computers still on Lunete 0.5.", path)
       : [field("GitHub token", "A fine-grained personal access token with Gists: read and write. Kept in ~/.lunete/sync.json, never synced.", token),
          field("Gist", null, gist)]);
     paintWhere();

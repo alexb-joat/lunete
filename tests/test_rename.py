@@ -113,9 +113,10 @@ class NameTest(unittest.TestCase):
         self.assertIn("$env:LUNETE_HOME", M.HOOKS["powershell"])
 
     def test_kept_wire_ids(self):
-        """Renaming these would unpair browsers, break sync between machines or orphan installed units."""
+        """Renaming these would orphan installed units (moving them is a change on the machine, not in the code).
+        The session header, the browser's keys and the sync file moved, each with a fallback for one release."""
         from lunete import autostart, sync
-        self.assertEqual(sync.BLOB_NAME, "hlidskjalv-sync.json")
+        self.assertEqual(sync.OLD_BLOB_NAME, "hlidskjalv-sync.json")
         self.assertEqual((autostart.UNIT, autostart.LABEL, autostart.TASK), ("hlidskjalv.service", "io.github.hlidskjalv.watch", "Hlidskjalv"))
 
     def test_the_page_sends_the_new_session_header_only(self):

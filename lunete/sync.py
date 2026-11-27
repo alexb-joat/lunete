@@ -108,7 +108,10 @@ def derive_key(passphrase: str, salt: bytes) -> bytes:
 
 # ---------------------------------------------------------------- the blob
 
-BLOB_NAME = "hlidskjalv-sync.json"
+BLOB_NAME = "lunete-sync.json"
+# What Lunete 0.5 and older read and write. Every push writes the same copy under both names for one
+# release, so a computer not yet upgraded keeps syncing; a later release stops writing it.
+OLD_BLOB_NAME = "hlidskjalv-sync.json"
 FORMAT = 1
 
 
@@ -133,6 +136,16 @@ def peek(text: str) -> dict | None:
                 "updated": float(d["aad"].get("updated", 0))}
     except (ValueError, TypeError, KeyError):
         return None
+
+
+def newest(new: str | None, old: str | None) -> str | None:
+    """Of the copies under the new and the old name, the one written last. A computer still on 0.5 writes
+    only the old name, so reading the new name alone would miss its changes. A tie goes to the new name;
+    when neither is a sync copy, the new name's text is returned so the caller can say what's wrong."""
+    copies = [(h["updated"], rank, t) for rank, t in ((1, new), (0, old)) if t and (h := peek(t))]
+    if copies:
+        return max(copies, key=lambda c: c[:2])[2]
+    return new or old
 
 
 def open_blob(key: bytes, text: str) -> dict | None:
@@ -204,27 +217,33 @@ class FolderBackend:
     def __init__(self, path: str):
         self.dir = Path(path).expanduser()
         self.file = self.dir / BLOB_NAME
+        self.old_file = self.dir / OLD_BLOB_NAME
 
     def where(self) -> str:
         return str(self.file)
 
-    def read(self) -> str | None:
+    @staticmethod
+    def _read(file: Path) -> str | None:
         try:
-            return self.file.read_text(encoding="utf-8")
+            return file.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
         except OSError as e:
-            raise SyncError(f"can't read {self.file}: {e.strerror or e}") from e
+            raise SyncError(f"can't read {file}: {e.strerror or e}") from e
+
+    def read(self) -> str | None:
+        return newest(self._read(self.file), self._read(self.old_file))
 
     def write(self, text: str) -> None:
-        try:
-            if not self.dir.is_dir():
-                raise SyncError(f"{self.dir} is not a folder")
-            tmp = self.file.with_name(self.file.name + ".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, self.file)
-        except OSError as e:
-            raise SyncError(f"can't write {self.file}: {e.strerror or e}") from e
+        if not self.dir.is_dir():
+            raise SyncError(f"{self.dir} is not a folder")
+        for file in (self.file, self.old_file):  # each file is replaced whole: a reader never sees half a copy
+            try:
+                tmp = file.with_name(file.name + ".tmp")
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, file)
+            except OSError as e:
+                raise SyncError(f"can't write {file}: {e.strerror or e}") from e
 
 
 class GistBackend:
@@ -259,8 +278,11 @@ class GistBackend:
     def read(self) -> str | None:
         if not self.gist_id:
             return None
-        g = self._call("GET", f"/gists/{self.gist_id}")
-        f = (g.get("files") or {}).get(BLOB_NAME)
+        files = self._call("GET", f"/gists/{self.gist_id}").get("files") or {}
+        return newest(self._content(files.get(BLOB_NAME)), self._content(files.get(OLD_BLOB_NAME)))
+
+    @staticmethod
+    def _content(f: dict | None) -> str | None:
         if not f:
             return None
         if f.get("truncated") and f.get("raw_url"):
@@ -275,7 +297,7 @@ class GistBackend:
         return f.get("content")
 
     def write(self, text: str) -> None:
-        files = {BLOB_NAME: {"content": text}}
+        files = {name: {"content": text} for name in (BLOB_NAME, OLD_BLOB_NAME)}  # one call: both names change together
         if self.gist_id:
             self._call("PATCH", f"/gists/{self.gist_id}", {"files": files})
         else:

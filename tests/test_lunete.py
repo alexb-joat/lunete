@@ -2124,6 +2124,64 @@ class SyncTest(unittest.TestCase):
         yb.disconnect()
         self.assertFalse(yb.configured or (B / "sync.json").exists()); self.assertTrue((share / S.BLOB_NAME).exists())
 
+    def as_0_5(self):
+        """A computer still on Lunete 0.5: a carrier made under this reads and writes only hlidskjalv-sync.json."""
+        return mock.patch.object(self.S, "BLOB_NAME", self.S.OLD_BLOB_NAME)
+
+    def computer(self, device):
+        h = self.home(); s = Settings(h / "settings.json")
+        return s, self.S.Syncer(h, s, device=device)
+
+    def test_sync_file_takes_the_new_name_and_keeps_a_0_5_computer_in_step(self):
+        S = self.S
+        self.assertEqual((S.BLOB_NAME, S.OLD_BLOB_NAME), ("lunete-sync.json", "hlidskjalv-sync.json"))
+        share = Path(tempfile.mkdtemp()); new, old = share / S.BLOB_NAME, share / S.OLD_BLOB_NAME
+        sa, ya = self.computer("laptop")
+        sa.update({"look": {"mode": "dark"}})
+        st = ya.setup("folder", "correct horse battery", path=str(share))
+        self.assertEqual(st["where"], str(new))  # Settings names the new file
+        self.assertEqual(new.read_text(), old.read_text())  # writing: the same copy under both names
+        sb, yb = self.computer("old-desktop")
+        with self.as_0_5():
+            yb.setup("folder", "correct horse battery", path=str(share))  # 0.5 reads only the old name: it joins
+        self.assertEqual(sb.data["look"]["mode"], "dark")
+        sb.update({"look": {"theme": "tide"}}); yb.push()  # 0.5 writes only the old name
+        self.assertTrue(ya.pull())  # the old name is newer now, so it's the one read
+        self.assertEqual(sa.data["look"]["theme"], "tide")
+        sa.update({"look": {"density": "compact"}}); ya.push()
+        self.assertTrue(yb.pull()); self.assertEqual(sb.data["look"]["density"], "compact")  # and 0.5 sees the answer
+        self.assertEqual(new.read_text(), old.read_text())
+
+    def test_sync_file_read_from_the_old_name_alone_or_the_new_name_alone(self):
+        S = self.S
+        share = Path(tempfile.mkdtemp())
+        sb, yb = self.computer("old-desktop")
+        sb.update({"look": {"mode": "dark"}})
+        with self.as_0_5():
+            yb.setup("folder", "correct horse battery", path=str(share))
+        self.assertEqual(sorted(p.name for p in share.iterdir()), [S.OLD_BLOB_NAME])  # as 0.5 leaves a shared folder
+        sa, ya = self.computer("laptop")
+        self.assertEqual(sorted(ya.setup("folder", "correct horse battery", path=str(share))["devices"]), ["old-desktop"])
+        self.assertEqual(sa.data["look"]["mode"], "dark")
+        self.assertEqual(sorted(p.name for p in share.iterdir()), sorted([S.BLOB_NAME, S.OLD_BLOB_NAME]))
+        (share / S.OLD_BLOB_NAME).unlink()  # a later release writes only the new name
+        sc, yc = self.computer("tablet")
+        self.assertEqual(sorted(yc.setup("folder", "correct horse battery", path=str(share))["devices"]), ["laptop", "old-desktop"])
+        self.assertEqual(sc.data["look"]["mode"], "dark")
+
+    def test_newest_copy_of_the_two_names(self):
+        S = self.S
+        salt = os.urandom(16); key = S.derive_key("correct horse battery", salt)
+        early = S.seal(key, salt, "a", {})
+        late = S.seal(key, salt, "b", {}, after=S.peek(early)["updated"] + 5)
+        twin = late.replace('"b"', '"twin"')  # same time, other text: which name won is visible
+        self.assertEqual(S.newest(late, early), late)
+        self.assertEqual(S.newest(early, late), late)  # a 0.5 computer wrote the old name since
+        self.assertEqual(S.newest(late, twin), late)  # a tie goes to the new name
+        self.assertEqual(S.newest("not a copy", early), early)
+        self.assertEqual(S.newest("not a copy", None), "not a copy")  # left for setup to call out
+        self.assertIsNone(S.newest(None, None))
+
     def test_gist_carrier(self):
         S = self.S
         calls, store_ = [], {}
@@ -2155,11 +2213,19 @@ class SyncTest(unittest.TestCase):
             st = ya.setup("gist", "correct horse battery", token="ghp_x")
             self.assertEqual((st["kind"], ya.cfg["gist_id"]), ("gist", "abc123def4567890abc123def4567890"))
             self.assertIn(S.BLOB_NAME, store_); self.assertNotIn("ghp_x", store_[S.BLOB_NAME]["content"])
+            self.assertEqual(store_[S.OLD_BLOB_NAME], store_[S.BLOB_NAME])  # both names, for a computer still on 0.5
             self.assertTrue(all(a == "Bearer ghp_x" for _, _, a in calls))
             B = self.home(); sb = Settings(B / "settings.json")
             yb = S.Syncer(B, sb, device="desktop")
             joined = yb.setup("gist", "correct horse battery", token="ghp_x", gist_id="abc123def4567890abc123def4567890")
             self.assertEqual(sorted(joined["devices"]), ["laptop"])
+            writes = [m for m, _, _ in calls if m in ("POST", "PATCH")]
+            self.assertEqual(len(writes), 2)  # one call per push, both names in it
+            del store_[S.BLOB_NAME]  # a gist only 0.5 has written to
+            C = self.home(); yc = S.Syncer(C, Settings(C / "settings.json"), device="tablet")
+            joined = yc.setup("gist", "correct horse battery", token="ghp_x", gist_id="abc123def4567890abc123def4567890")
+            self.assertEqual(sorted(joined["devices"]), ["desktop", "laptop"])
+            self.assertIn(S.BLOB_NAME, store_)
         self.assertNotIn("ghp_x", (A / "settings.json").read_text() if (A / "settings.json").exists() else "")
 
     def test_sync_endpoints_and_a_copy_from_an_older_lunete(self):
