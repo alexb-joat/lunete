@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 from collections import Counter
@@ -25,6 +26,38 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_CAPS = {"daily_usd": 1.0, "monthly_usd": 15.0}  # Trioditis's defaults (trioditis_metrics/guard.py)
+
+#: The files of Trioditis's that Lunete reads. Trioditis owns them; Lunete only opens them.
+TRIODITIS_FILES = ("metrics.db", "budget.json", "prices.json", "hardware.json", "accounts.json")
+
+
+def trioditis_home(lunete_home: Path) -> Path:
+    """The folder that holds Trioditis's files, found the way Trioditis 0.9.1 finds it
+    (trioditis_metrics/home.py), without creating anything:
+
+    1. $TRIODITIS_HOME, if set;
+    2. else ~/.trioditis, if it exists;
+    3. else `lunete_home` (Lunete's own folder), if it holds any of TRIODITIS_FILES: the shared
+       layout from before Trioditis 0.9.1, kept by an install that hasn't run `trioditis migrate`;
+    4. else ~/.trioditis, where a fresh Trioditis 0.9.1 or later writes them.
+
+    $HLIDSKJALV_HOME is not read here: in Lunete it names Lunete's own folder, which
+    `lunete_home` already is. A missing file is still each reader's "not available"."""
+    given = os.environ.get("TRIODITIS_HOME")
+    if given:
+        return Path(given)
+    own = Path.home() / ".trioditis"
+    if own.exists():
+        return own
+    if any(os.path.lexists(lunete_home / name) for name in TRIODITIS_FILES):
+        return lunete_home
+    return own
+
+
+def shown_path(path: Path) -> str:
+    """`path` the way a person types it: ~/... under the home folder, else unchanged."""
+    home, name = str(Path.home()), str(path)
+    return "~" + name[len(home):] if name == home or name.startswith(home + os.sep) else name
 
 
 def _start_of_day(now: float) -> float:

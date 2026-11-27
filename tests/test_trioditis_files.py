@@ -19,16 +19,18 @@ what Lunete has to keep reading.
 """
 
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete.alerts import Alerter, TrioditisSecurityWatcher
 from lunete.sources import TrioditisWatcher
-from lunete.usage import accounts, budget, hardware
+from lunete.usage import TRIODITIS_FILES, accounts, budget, hardware, shown_path, trioditis_home
 
 TRIODITIS_COMMIT = "97d7439"
 REPO = Path(__file__).resolve().parent.parent
@@ -368,6 +370,65 @@ class HardwareFileTest(unittest.TestCase):
             with self.subTest(text=text):
                 (self.home / "hardware.json").write_text(text, encoding="utf-8")
                 self.assertEqual(hardware(self.home), {"available": False})
+
+
+def fake_home(test: unittest.TestCase, **env: str) -> Path:
+    """A scratch home folder for the rest of the test: HOME (USERPROFILE on Windows) points at it,
+    and $TRIODITIS_HOME is unset unless given."""
+    home = scratch(test)
+    values = {"HOME": str(home), "USERPROFILE": str(home), **env}
+    patcher = mock.patch.dict(os.environ, values)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+    if "TRIODITIS_HOME" not in env:
+        os.environ.pop("TRIODITIS_HOME", None)
+    return home
+
+
+class TrioditisHomeTest(unittest.TestCase):
+    """Where Lunete looks for Trioditis's files (lunete/usage.py trioditis_home), the same order as
+    Trioditis 0.9.1's trioditis_metrics/home.py."""
+
+    def setUp(self):
+        self.home = fake_home(self)
+        self.lunete = self.home / ".lunete"
+        self.lunete.mkdir()
+
+    def test_trioditis_home_set_wins_over_everything(self):
+        chosen = scratch(self) / "elsewhere"
+        (self.home / ".trioditis").mkdir()
+        (self.lunete / "metrics.db").write_bytes(b"")
+        with mock.patch.dict(os.environ, {"TRIODITIS_HOME": str(chosen)}):
+            self.assertEqual(trioditis_home(self.lunete), chosen)
+
+    def test_an_existing_dot_trioditis_wins_over_the_old_shared_folder(self):
+        (self.home / ".trioditis").mkdir()
+        (self.lunete / "budget.json").write_text("{}", encoding="utf-8")  # an old copy left behind
+        self.assertEqual(trioditis_home(self.lunete), self.home / ".trioditis")
+
+    def test_an_install_that_hasnt_migrated_is_read_from_lunetes_folder(self):
+        for name in TRIODITIS_FILES:
+            with self.subTest(name=name):
+                (self.lunete / name).write_text("{}", encoding="utf-8")
+                self.assertEqual(trioditis_home(self.lunete), self.lunete)
+                (self.lunete / name).unlink()
+
+    def test_lunetes_own_files_alone_dont_count_as_the_old_layout(self):
+        for name in ("settings.json", "commands.log", "alerts.jsonl", "owner.key"):
+            (self.lunete / name).write_text("", encoding="utf-8")
+        (self.lunete / "sessions").mkdir()
+        self.assertEqual(trioditis_home(self.lunete), self.home / ".trioditis")
+
+    def test_neither_folder_points_where_a_new_trioditis_writes_and_creates_nothing(self):
+        self.assertEqual(trioditis_home(self.lunete), self.home / ".trioditis")
+        self.assertFalse((self.home / ".trioditis").exists())
+        self.assertEqual(list(self.lunete.iterdir()), [])
+
+    def test_the_path_is_shown_from_the_home_folder(self):
+        self.assertEqual(shown_path(self.home / ".trioditis"), str(Path("~") / ".trioditis"))
+        self.assertEqual(shown_path(self.home), "~")
+        outside = Path(self.home.anchor) / "srv" / "trioditis"
+        self.assertEqual(shown_path(outside), str(outside))
 
 
 if __name__ == "__main__":
