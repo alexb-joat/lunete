@@ -398,30 +398,40 @@ function paintLabels(lab) {
 }
 // Two lines that run close together (both into Trioditis, say) would put their labels on top of each other. Each pair that
 // touches is pulled apart by the smallest slide of one label along its own line, staying clear of the line's ends; only when
-// neither can slide far enough does one step off its line, sideways.
+// neither can slide far enough does one step off its line, sideways. A label that touches a card (one grown by an open
+// question, say, or text set larger) moves off it the same way, and the card stays put.
 function spread(items) {
   const s = N.labels.getBoundingClientRect(), gap = 4, end = 10;
-  const box = it => { const r = it.el.getBoundingClientRect(); return { l: r.left - s.left, t: r.top - s.top, r: r.right - s.left, b: r.bottom - s.top }; };
+  const rel = r => ({ l: r.left - s.left, t: r.top - s.top, r: r.right - s.left, b: r.bottom - s.top });
+  const box = it => rel(it.el.getBoundingClientRect());
   const hit = (a, c) => a.l < c.r + gap && c.l < a.r + gap && a.t < c.b + gap && c.t < a.b + gap;
-  const bx = items.map(box);
+  const bx = items.map(box), cards = Object.values(N.els).map(e => rel(e.root.getBoundingClientRect()));
+  const along = (me, c) => {  // slides of label `me` along its line that clear box c
+    const it = items[me], a = bx[me], [p, q] = it.at.seg, ax = it.at.flat ? 0 : 1, out = [];
+    const half = ax ? (a.b - a.t) / 2 : (a.r - a.l) / 2, lo = Math.min(p[ax], q[ax]) + half + end, hi = Math.max(p[ax], q[ax]) - half - end;
+    for (const d of ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r]) { const v = (ax ? it.y : it.x) + d; if (v >= lo && v <= hi) out.push({ me, d, ax, cost: Math.abs(d) }); }
+    return out;
+  };
+  const across = (me, c) => {  // off the line, whichever way is shorter
+    const a = bx[me], ax = items[me].at.flat ? 1 : 0;
+    return (ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r]).map(d => ({ me, d, ax, cost: Math.abs(d) + 1000 }));
+  };
+  const move = tries => {
+    const t = tries.sort((m, n) => m.cost - n.cost)[0], it = items[t.me];
+    if (t.ax) { it.y += t.d; it.el.style.top = it.y + "px"; } else { it.x += t.d; it.el.style.left = it.x + "px"; }
+    bx[t.me] = box(it);
+  };
   for (let pass = 0; pass < 12; pass++) {
     let moved = false;
     for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
       if (!hit(bx[i], bx[j])) continue;
-      const tries = [];
-      for (const [me, o] of [[i, j], [j, i]]) {
-        const it = items[me], a = bx[me], c = bx[o], [p, q] = it.at.seg, ax = it.at.flat ? 0 : 1;
-        const half = ax ? (a.b - a.t) / 2 : (a.r - a.l) / 2, lo = Math.min(p[ax], q[ax]) + half + end, hi = Math.max(p[ax], q[ax]) - half - end;
-        const moves = ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r];
-        for (const d of moves) { const v = (ax ? it.y : it.x) + d; if (v >= lo && v <= hi) tries.push({ me, d, ax, cost: Math.abs(d) }); }
-      }
-      if (!tries.length) {  // off the line: the later label steps across it, whichever way is shorter
-        const it = items[j], a = bx[j], c = bx[i], ax = it.at.flat ? 1 : 0;
-        for (const d of ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r]) tries.push({ me: j, d, ax, cost: Math.abs(d) + 1000 });
-      }
-      const t = tries.sort((m, n) => m.cost - n.cost)[0], it = items[t.me];
-      if (t.ax) { it.y += t.d; it.el.style.top = it.y + "px"; } else { it.x += t.d; it.el.style.left = it.x + "px"; }
-      bx[t.me] = box(it); moved = true;
+      const tries = [...along(i, bx[j]), ...along(j, bx[i])];
+      move(tries.length ? tries : across(j, bx[i])); moved = true;  // the later label steps across
+    }
+    for (let i = 0; i < items.length; i++) for (const c of cards) {
+      if (!hit(bx[i], c)) continue;
+      const tries = along(i, c);
+      move(tries.length ? tries : across(i, c)); moved = true;
     }
     if (!moved) break;
   }

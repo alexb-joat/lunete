@@ -27,6 +27,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .auth import write_private
+from .settings import RETIRED_LOOK
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -178,6 +179,10 @@ def _merge_settings(local: dict, remote: dict) -> dict:
         if isinstance(src, dict) and path[-1] in src and isinstance(dst, dict):
             dst[path[-1]] = src[path[-1]]
     out.pop("version", None)
+    look = out.get("look")
+    if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes replaced
+        for k in RETIRED_LOOK:
+            look.pop(k, None)
     return out
 
 

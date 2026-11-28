@@ -22,35 +22,22 @@ COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
 VIEWS = ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"]  # study: new in 0.5, nodes: new in 0.7
 SEVERITIES = ["info", "medium", "high", "critical"]
+# The theme families (each light and dark). The page's names for them are app.js THEME_FAMILIES, which must list the
+# same ids in the same order; a test checks. palette, accent, surface, text, font, brightness, radius and background.*
+# left the schema with the six fixed themes: a saved file that still has them loads, and those keys are dropped.
+THEMES = ["graphite", "ledger", "tide"]
+RETIRED_LOOK = ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background")
 
 # Leaf specs: (kind, default, *args). Dicts nest.
 SCHEMA: dict = {
     "setup_done": ("bool", False),
     "look": {
+        "theme": ("enum", "graphite", THEMES),
         "mode": ("enum", "system", ["system", "light", "dark"]),
-        "palette": ("enum", "neutral", ["neutral", "graphite", "paper", "mint", "indigo", "rose", "amber"]),
-        "accent": ("color", None),
-        "surface": ("color", None),
-        "text": ("color", None),
-        "font": ("enum", "system", ["system", "clean", "humanist", "geometric", "rounded", "readable", "hyperlegible",
-                                    "plex", "display", "serif", "book", "slab", "mono", "code"]),
-        "font_size": ("int", 15, 12, 20),
-        "brightness": ("int", 0, -40, 40),  # percent towards white (+) or black (-), page and panels
+        "contrast": ("bool", False),  # higher contrast: muted text and control borders pushed further from the background
+        "font_size": ("int", 16, 12, 20),  # text in px; code is set at 14/16 of it
         "density": ("enum", "comfortable", ["compact", "comfortable", "spacious"]),
-        "radius": ("int", 12, 0, 24),
         "animations": ("bool", True),
-        "background": {
-            "type": ("enum", "solid", ["solid", "linear", "radial", "particles"]),
-            "colors": ("colors", [], 0, 3),
-            "angle": ("int", 135, 0, 360),
-            "particles": {
-                "density": ("int", 60, 0, 200),
-                "speed": ("float", 1.0, 0.0, 5.0),
-                "size": ("float", 2.0, 0.5, 6.0),
-                "color": ("color", None),
-                "links": ("bool", True),
-            },
-        },
     },
     "layout": {
         "nav_position": ("enum", "top", ["top", "bottom", "left", "right"]),
@@ -135,10 +122,6 @@ def _leaf(spec: tuple, value, where: str):
         if value is None or (isinstance(value, str) and COLOR.match(value)):
             return value.lower() if value else None
         raise SettingsError(f"{where}: must be a colour like #1a2b3c, or null")
-    elif kind == "colors":
-        if isinstance(value, list) and spec[2] <= len(value) <= spec[3] and all(isinstance(c, str) and COLOR.match(c) for c in value):
-            return [c.lower() for c in value]
-        raise SettingsError(f"{where}: must be a list of up to {spec[3]} colours like #1a2b3c")
     elif kind == "views":
         if isinstance(value, list) and sorted(value) == sorted(VIEWS):
             return list(value)

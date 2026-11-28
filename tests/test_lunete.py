@@ -734,10 +734,9 @@ class SettingsTest(unittest.TestCase):
 
     def test_defaults_then_partial_update_is_saved(self):
         self.assertEqual(self.s.data, defaults())
-        data, restart = self.s.update({"look": {"mode": "dark", "background": {"type": "particles"}}})
-        self.assertEqual(data["look"]["mode"], "dark")
-        self.assertEqual(data["look"]["background"]["type"], "particles")
-        self.assertEqual(data["look"]["palette"], "neutral")  # untouched fields keep their value
+        data, restart = self.s.update({"look": {"mode": "dark", "theme": "tide"}})
+        self.assertEqual((data["look"]["mode"], data["look"]["theme"]), ("dark", "tide"))
+        self.assertEqual(data["look"]["density"], "comfortable")  # untouched fields keep their value
         self.assertFalse(restart)
         self.assertEqual(Settings(self.path).data, data)
         if os.name == "posix":
@@ -746,18 +745,63 @@ class SettingsTest(unittest.TestCase):
     def test_server_options_need_restart(self):
         self.assertTrue(self.s.update({"features": {"terminal": True}})[1])
 
-    def test_brightness_and_fonts(self):
-        data, restart = self.s.update({"look": {"brightness": -20, "font": "readable"}})
-        self.assertEqual((data["look"]["brightness"], data["look"]["font"], restart), (-20, "readable", False))
+    def test_look_is_a_theme_family_a_mode_and_access_dials(self):
+        self.assertEqual(defaults()["look"], {"theme": "graphite", "mode": "system", "contrast": False, "font_size": 16,
+                                              "density": "comfortable", "animations": True})
+        data, restart = self.s.update({"look": {"theme": "ledger", "contrast": True, "font_size": 18}})
+        self.assertEqual((data["look"]["theme"], data["look"]["contrast"], data["look"]["font_size"], restart), ("ledger", True, 18, False))
+        for gone in ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background"):
+            with self.assertRaisesRegex(SettingsError, f"look.{gone}: unknown setting"):
+                self.s.update({"look": {gone: None}})
+
+    def test_a_file_saved_before_the_fixed_themes_loads_with_the_new_defaults(self):
+        # As 0.5.1 (main before the six themes) writes it: the whole schema, with an old palette, colours, a font and particles.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "look": {
+            "mode": "dark", "palette": "mint", "accent": "#ff6600", "surface": "#101820", "text": None, "font": "readable",
+            "font_size": 17, "brightness": -20, "density": "compact", "radius": 4, "animations": False,
+            "background": {"type": "particles", "colors": ["#112233", "#445566"], "angle": 90,
+                           "particles": {"density": 120, "speed": 2.5, "size": 3.0, "color": "#ffcc00", "links": False}}},
+            "layout": {"nav_position": "left"}}, indent=2))
+        s = Settings(self.path)
+        self.assertEqual(s.data["look"], {"theme": "graphite", "mode": "dark", "contrast": False, "font_size": 17,
+                                          "density": "compact", "animations": False})  # removed keys gone, kept ones kept
+        self.assertEqual((s.data["setup_done"], s.data["layout"]["nav_position"]), (True, "left"))
+        data, _ = s.update({"look": {"theme": "tide"}})  # and the next save writes a clean file
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved["look"], data["look"])
+        self.assertNotIn("palette", self.path.read_text())
+
+    def test_a_synced_copy_from_an_older_lunete_still_applies(self):
+        # Another computer on 0.5.1 pushes its whole settings, old look keys included: the rest applies, those are dropped.
+        from lunete import sync as S
+        old = defaults()
+        old["look"] = {"mode": "dark", "palette": "rose", "accent": None, "surface": None, "text": None, "font": "serif", "font_size": 15,
+                       "brightness": 10, "density": "spacious", "radius": 20, "animations": True,
+                       "background": {"type": "linear", "colors": [], "angle": 135, "particles": {}}}
+        data, _ = self.s.update(S._merge_settings(self.s.data, old))
+        self.assertEqual(data["look"], {"theme": "graphite", "mode": "dark", "contrast": False, "font_size": 15,
+                                        "density": "spacious", "animations": True})
+
+    def test_server_theme_families_match_the_page(self):
+        """settings.THEMES and app.js THEME_FAMILIES name the same families in the same order."""
+        import re
+        from importlib import resources
+
+        from lunete.settings import THEMES
+        page = resources.files("lunete").joinpath("static/app.js").read_text(encoding="utf-8")
+        fams = re.findall(r'(\w+): "', re.search(r"^const THEME_FAMILIES = \{([^}\n]*)\};", page, re.M).group(1))
+        self.assertEqual(fams, THEMES)
+        self.assertIn(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), THEMES)
+        self.assertEqual(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), defaults()["look"]["theme"])
 
     def test_rejects_bad_values_without_partial_writes(self):
         cases = [
-            {"nope": 1}, {"look": {"mode": "neon"}}, {"look": {"font_size": 99}}, {"look": {"accent": "red"}},
-            {"look": {"accent": "#12345g"}}, {"layout": {"views": ["live"]}},
+            {"nope": 1}, {"look": {"mode": "neon"}}, {"look": {"font_size": 99}}, {"look": {"accent": "#ff6600"}},
+            {"alerts": {"colors": {"info": "#12345g"}}}, {"layout": {"views": ["live"]}},
             {"layout": {"hidden": list(VIEWS)}},
-            {"look": {"animations": "yes"}}, {"look": "dark"}, {"look": {"radius": True}},
-            {"look": {"background": {"colors": ["#000000"] * 4}}},
-            {"look": {"brightness": 90}}, {"look": {"font": "papyrus"}},
+            {"look": {"animations": "yes"}}, {"look": "dark"}, {"look": {"radius": 12}},
+            {"look": {"theme": "neutral"}}, {"look": {"contrast": "high"}}, {"look": {"font_size": 21}},
+            {"look": {"background": {"type": "solid"}}}, {"look": {"palette": "mint"}},
         ]
         for bad in cases:
             with self.assertRaises(SettingsError, msg=bad):
@@ -776,7 +820,7 @@ class SettingsTest(unittest.TestCase):
         self.path.write_text(json.dumps({"look": {"mode": "dark", "font_size": 500}, "junk": 1}))
         data = Settings(self.path).data
         self.assertEqual(data["look"]["mode"], "dark")
-        self.assertEqual(data["look"]["font_size"], 15)
+        self.assertEqual(data["look"]["font_size"], 16)
         self.path.write_text("not json")
         self.assertEqual(Settings(self.path).data, defaults())
 
@@ -789,8 +833,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(json.loads(embedded), defaults())
 
     def test_merge_reports_where(self):
-        with self.assertRaisesRegex(SettingsError, "look.background.angle"):
-            merge(defaults(), {"look": {"background": {"angle": 999}}})
+        with self.assertRaisesRegex(SettingsError, "alerts.colors.high"):
+            merge(defaults(), {"alerts": {"colors": {"high": "red"}}})
 
 
 class WritePrivateTest(unittest.TestCase):
@@ -1991,13 +2035,13 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(Progress(B, B / "sessions").remote_xp, 500)  # persisted in the ledger
         self.assertTrue(ya.pull())
         self.assertEqual((pa.remote_xp, sorted(pa.academy)), (120, ["files", "git"]))
-        sb.update({"look": {"palette": "mint"}}); yb.push()
-        self.assertTrue(ya.pull()); self.assertEqual(sa.data["look"]["palette"], "mint")
+        sb.update({"look": {"theme": "ledger"}}); yb.push()
+        self.assertTrue(ya.pull()); self.assertEqual(sa.data["look"]["theme"], "ledger")
         self.assertFalse(ya.pull())  # nothing newer
-        fp = ya.fingerprint(); sa.update({"look": {"radius": 3}}); self.assertNotEqual(ya.fingerprint(), fp)
+        fp = ya.fingerprint(); sa.update({"look": {"font_size": 18}}); self.assertNotEqual(ya.fingerprint(), fp)
         ya._pushed_fp = None; ya._changed_at = time.time() - 60
         ya.tick()  # the worker pushes settled changes
-        self.assertTrue(yb.pull()); self.assertEqual(sb.data["look"]["radius"], 3)
+        self.assertTrue(yb.pull()); self.assertEqual(sb.data["look"]["font_size"], 18)
         yb.disconnect()
         self.assertFalse(yb.configured or (B / "sync.json").exists()); self.assertTrue((share / S.BLOB_NAME).exists())
         self.assertEqual(pb.remote_xp, 0)
