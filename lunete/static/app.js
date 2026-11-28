@@ -1334,7 +1334,7 @@ function termConnect(fresh) {
   term.focus();
 }
 
-/* =========================================================== settings: defaults, look, background */
+/* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
 const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"mode":"system","palette":"neutral","accent":null,"surface":null,"text":null,"font":"system","font_size":15,"brightness":0,"density":"comfortable","radius":12,"animations":true,"background":{"type":"solid","colors":[],"angle":135,"particles":{"density":60,"speed":1.0,"size":2.0,"color":null,"links":true}}},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","learn","study","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":true},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false,"colors":{"info":null,"medium":null,"high":null,"critical":null}},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -1343,125 +1343,38 @@ function deepMerge(base, change) {
   for (const [k, v] of Object.entries(change || {})) out[k] = v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" ? deepMerge(out[k], v) : clone(v);
   return out;
 }
-const PALETTES = {  // [page, surface, text, accent] per mode
-  neutral: { name: "Neutral", light: ["#f6f6f4", "#ffffff", "#1d1d1b", "#3b5bdb"], dark: ["#111112", "#1a1a1c", "#ececea", "#8ea6ff"] },
-  graphite: { name: "Graphite", light: ["#eef0f3", "#fbfcfd", "#1b2129", "#0b7285"], dark: ["#0f1318", "#171c22", "#e6ebf0", "#66d9e8"] },
-  paper: { name: "Paper", light: ["#f4efe6", "#fffcf6", "#2a241c", "#9c4221"], dark: ["#16130f", "#1e1a15", "#efe7da", "#f4a261"] },
-  mint: { name: "Mint", light: ["#eef6f2", "#fbfefc", "#14231c", "#2b8a3e"], dark: ["#0e1512", "#151d19", "#e3efe8", "#63e6be"] },
-  indigo: { name: "Indigo", light: ["#f0f0fa", "#fcfcff", "#1c1b33", "#5f3dc4"], dark: ["#111022", "#18172d", "#e9e8f7", "#b197fc"] },
-  rose: { name: "Rose", light: ["#fbf0f2", "#fffcfd", "#2d1a1f", "#c2255c"], dark: ["#170f12", "#20161a", "#f3e5e9", "#faa2c1"] },
-  amber: { name: "Amber", light: ["#fbf5e9", "#fffdf7", "#2b2210", "#a85400"], dark: ["#16120a", "#1f190f", "#f3ead8", "#ffc078"] },
-};
-const FONTS = {  // all but System are fetched from Google Fonts when picked, never before; offline, each falls back to a system font
-  system: { name: "System", stack: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' },
-  clean: { name: "Clean", stack: '"Inter", system-ui, sans-serif', google: "Inter:wght@400;600;700;800" },
-  humanist: { name: "Humanist", stack: '"Nunito Sans", system-ui, sans-serif', google: "Nunito+Sans:wght@400;600;700;800" },
-  geometric: { name: "Geometric", stack: '"Manrope", system-ui, sans-serif', google: "Manrope:wght@400;600;700;800" },
-  rounded: { name: "Rounded", stack: '"Nunito", system-ui, sans-serif', google: "Nunito:wght@400;600;700;800" },
-  readable: { name: "Readable", stack: '"Lexend", system-ui, sans-serif', google: "Lexend:wght@400;600;700" },
-  hyperlegible: { name: "Hyperlegible", stack: '"Atkinson Hyperlegible", system-ui, sans-serif', google: "Atkinson+Hyperlegible:wght@400;700" },
-  plex: { name: "Plex", stack: '"IBM Plex Sans", system-ui, sans-serif', google: "IBM+Plex+Sans:wght@400;600;700" },
-  display: { name: "Display", stack: '"Space Grotesk", system-ui, sans-serif', google: "Space+Grotesk:wght@400;600;700" },
-  serif: { name: "Serif", stack: '"Source Serif 4", Georgia, serif', google: "Source+Serif+4:wght@400;600;700" },
-  book: { name: "Book", stack: '"Lora", Georgia, serif', google: "Lora:wght@400;600;700" },
-  slab: { name: "Slab", stack: '"Roboto Slab", Georgia, serif', google: "Roboto+Slab:wght@400;600;700" },
-  mono: { name: "Mono", stack: '"JetBrains Mono", ui-monospace, monospace', google: "JetBrains+Mono:wght@400;600" },
-  code: { name: "Code", stack: '"Fira Code", ui-monospace, monospace', google: "Fira+Code:wght@400;600;700" },
-};
-/* Colour maths for the wheel and the brightness setting. */
-function shade(hex, pct) {  // pct > 0 towards white, < 0 towards black; leaves non-hex values alone
-  if (!pct || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const t = pct > 0 ? 255 : 0, k = Math.min(Math.abs(pct), 100) / 100;
-  return "#" + hexRgb(hex).map(v => Math.round(v + (t - v) * k).toString(16).padStart(2, "0")).join("");
-}
-function hexToHsv(hex) {
-  const [r, g, b] = hexRgb(hex).map(v => v / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let hue = 0;
-  if (d) { hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4; hue = (hue * 60 + 360) % 360; }
-  return [hue, max ? d / max : 0, max];
-}
-function hsvToHex(hue, sat, val) {
-  const f = n => { const k = (n + hue / 60) % 6; return Math.round((val - val * sat * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, "0"); };
-  return "#" + f(5) + f(3) + f(1);
-}
-function hexRgb(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
-function luminance(hex) {
-  return hexRgb(hex).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; })
-    .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
-}
-function contrast(a, b) { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
+/* The six themes: three families, each light and dark. The family names live here and nowhere else, so a rename is
+   one edit; the colours, type, motion and corners are the [data-theme="<family>-<mode>"] blocks in index.html. */
+const THEME_FAMILIES = { graphite: "Graphite", ledger: "Ledger", tide: "Tide" };
+const DEFAULT_FAMILY = "graphite";
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function isDark(look) { return look.mode === "dark" || (look.mode === "system" && darkQuery.matches); }
-/* The colours actually in use, after palette, mode and your own overrides. */
-function resolvedColors(look) {
-  const mode = isDark(look) ? "dark" : "light";
-  let [bg, surface, text, accent] = (PALETTES[look.palette] || PALETTES.neutral)[mode];
-  if (look.surface) { surface = look.surface; bg = look.surface; }
-  if (look.text) text = look.text;
-  if (look.accent) accent = look.accent;
-  bg = shade(bg, look.brightness); surface = shade(surface, look.brightness);
-  return { mode, bg, surface, text, accent, accentText: luminance(accent) > 0.4 ? "#111111" : "#ffffff" };
-}
-function loadFont(key) {
-  const f = FONTS[key]; if (!f || !f.google || document.getElementById("font-" + key)) return;
-  document.head.append(h("link", { id: "font-" + key, rel: "stylesheet", href: `https://fonts.googleapis.com/css2?family=${f.google}&display=swap` }));
+function themeId(look) { return `${THEME_FAMILIES[look.theme] ? look.theme : DEFAULT_FAMILY}-${isDark(look) ? "dark" : "light"}`; }
+/* The theme's own severity colours (before any Alerts > colour override), as #rrggbb for the colour fields. */
+const SEV_DEFAULT = {};
+function cssHex(color) {
+  const cv = cssHex.cv || (cssHex.cv = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }));
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#888888"; ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+  return "#" + [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, "0")).join("");
 }
 function applyLook(prefs) {
-  const look = prefs.look, root = document.documentElement, c = resolvedColors(look);
-  root.dataset.theme = c.mode;
-  for (const [k, v] of [["--bg", c.bg], ["--surface", c.surface], ["--text", c.text], ["--accent", c.accent], ["--accent-text", c.accentText]]) root.style.setProperty(k, v);
-  root.style.setProperty("--body", (FONTS[look.font] || FONTS.system).stack); loadFont(look.font);
-  root.style.setProperty("--fz", String(look.font_size / 15));
-  root.style.setProperty("--r", look.radius + "px");
+  const look = prefs.look, root = document.documentElement;
+  root.dataset.theme = themeId(look);
+  root.style.setProperty("--fz", String(look.font_size / 16));
   for (const d of ["compact", "comfortable", "spacious"]) root.classList.toggle("density-" + d, look.density === d);
   root.classList.toggle("no-anim", !look.animations);
   root.classList.toggle("no-xp", !prefs.features.xp);
-  for (const [sev, col] of Object.entries(prefs.alerts.colors || {})) root.style[col ? "setProperty" : "removeProperty"]("--sev-" + sev, col);
-  applyBackground(look, c);
+  const colors = prefs.alerts.colors || {}, probe = document.body && document.body.appendChild(h("i", { hidden: true }));
+  for (const sev of Object.keys(colors)) {
+    root.style.removeProperty("--sev-" + sev);
+    if (probe) { probe.style.color = `var(--sev-${sev})`; SEV_DEFAULT[sev] = cssHex(getComputedStyle(probe).color); }
+    if (colors[sev]) root.style.setProperty("--sev-" + sev, colors[sev]);
+  }
+  if (probe) probe.remove();
   applyLayout(prefs.layout);
 }
 darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
-
-/* Backgrounds: solid, gradients, or particles on a canvas behind everything. */
-const FX = { raf: 0, parts: [], look: null };
-function applyBackground(look, c) {
-  const bgc = look.background, body = document.body;
-  const cols = (bgc.colors.length >= 2 ? bgc.colors : bgc.colors.length === 1 ? [bgc.colors[0], c.bg]
-    : [`color-mix(in srgb, ${c.accent} 16%, ${c.bg})`, c.bg]).map(x => shade(x, look.brightness));
-  body.style.backgroundImage = bgc.type === "linear" ? `linear-gradient(${bgc.angle}deg, ${cols.join(", ")})`
-    : bgc.type === "radial" ? `radial-gradient(circle at 20% 0%, ${cols.join(", ")})` : "none";
-  FX.look = look; FX.color = bgc.particles.color || c.accent;
-  cancelAnimationFrame(FX.raf); FX.raf = 0;
-  const cv = $("#bgfx"), ctx = cv.getContext("2d");
-  if (bgc.type !== "particles") { cv.hidden = true; return; }
-  cv.hidden = false;
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
-  const n = Math.round(bgc.particles.density * (innerWidth * innerHeight) / (1280 * 800));
-  while (FX.parts.length < n) FX.parts.push({ x: Math.random(), y: Math.random(), a: Math.random() * Math.PI * 2, s: 0.4 + Math.random() * 0.8 });
-  FX.parts.length = n;
-  const still = !look.animations || matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const draw = () => {
-    const p = FX.look.background.particles, w = cv.width, hgt = cv.height, size = p.size * dpr, link = 110 * dpr;
-    ctx.clearRect(0, 0, w, hgt); ctx.fillStyle = FX.color; ctx.strokeStyle = FX.color;
-    for (const q of FX.parts) {
-      if (!still) { q.x = (q.x + Math.cos(q.a) * q.s * p.speed * 0.0004 + 1) % 1; q.y = (q.y + Math.sin(q.a) * q.s * p.speed * 0.0004 + 1) % 1; }
-      ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.arc(q.x * w, q.y * hgt, size, 0, Math.PI * 2); ctx.fill();
-    }
-    if (p.links) {
-      ctx.lineWidth = dpr * 0.6;
-      for (let i = 0; i < FX.parts.length; i++) for (let j = i + 1; j < FX.parts.length; j++) {
-        const a = FX.parts[i], b = FX.parts[j], dx = (a.x - b.x) * w, dy = (a.y - b.y) * hgt, d = Math.hypot(dx, dy);
-        if (d < link) { ctx.globalAlpha = 0.25 * (1 - d / link); ctx.beginPath(); ctx.moveTo(a.x * w, a.y * hgt); ctx.lineTo(b.x * w, b.y * hgt); ctx.stroke(); }
-      }
-    }
-    ctx.globalAlpha = 1;
-    if (!still && !document.hidden) FX.raf = requestAnimationFrame(draw);
-  };
-  draw();
-}
-addEventListener("resize", () => { if (PREFS && PREFS.look.background.type === "particles") applyBackground(PREFS.look, resolvedColors(PREFS.look)); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && PREFS && PREFS.look.background.type === "particles") applyBackground(PREFS.look, resolvedColors(PREFS.look)); });
 
 /* =========================================================== views & navigation */
 Object.assign(ICONS, {
@@ -1621,124 +1534,31 @@ function rangeCtl(min, max, step, value, fmtV, onPick) {
   const inp = h("input", { type: "range", min, max, step, value, oninput: e => { out.textContent = fmtV(+e.target.value); onPick(+e.target.value); } });
   return h("div", { class: "range" }, inp, out);
 }
-/* A colour wheel: hue around, saturation outwards, a slider for light. Drags report as "input"
-   (no re-render), the release as "change". */
-function colorWheel(hex, onPick) {
-  let [hue, sat, val] = hexToHsv(hex);
-  const dot = h("i", { class: "dot" }), shadeEl = h("i", { class: "shade" });
-  const disc = h("div", { class: "disc", tabindex: "0", role: "slider", "aria-label": "Hue and saturation: drag, or use the arrow keys" }, shadeEl, dot);
-  const light = h("input", { type: "range", min: 0, max: 100, step: 1, value: Math.round(val * 100), "aria-label": "Light" });
-  const paint = () => {
-    const r = disc.clientWidth / 2 || 84, a = hue * Math.PI / 180;
-    dot.style.left = r + Math.cos(a) * sat * r + "px"; dot.style.top = r + Math.sin(a) * sat * r + "px";
-    dot.style.background = hsvToHex(hue, sat, val); shadeEl.style.opacity = String(1 - val);
-    light.value = Math.round(val * 100); light.style.setProperty("--c", hsvToHex(hue, sat, 1));
-    disc.setAttribute("aria-valuetext", `hue ${Math.round(hue)}°, saturation ${Math.round(sat * 100)}%`);
-  };
-  const pick = (ev, final) => {
-    const b = disc.getBoundingClientRect(), r = b.width / 2, dx = ev.clientX - b.left - r, dy = ev.clientY - b.top - r;
-    hue = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360; sat = Math.min(1, Math.hypot(dx, dy) / r);
-    paint(); onPick(hsvToHex(hue, sat, val), { type: final ? "change" : "input" });
-  };
-  disc.addEventListener("pointerdown", ev => { disc.setPointerCapture(ev.pointerId); disc.dataset.drag = "1"; pick(ev, false); });
-  disc.addEventListener("pointermove", ev => { if (disc.dataset.drag) pick(ev, false); });
-  disc.addEventListener("pointerup", ev => { delete disc.dataset.drag; pick(ev, true); });
-  disc.addEventListener("pointercancel", () => { delete disc.dataset.drag; });
-  disc.addEventListener("keydown", ev => {
-    const step = ev.shiftKey ? 15 : 5;
-    if (ev.key === "ArrowLeft") hue -= step; else if (ev.key === "ArrowRight") hue += step;
-    else if (ev.key === "ArrowUp") sat = Math.min(1, sat + 0.05); else if (ev.key === "ArrowDown") sat = Math.max(0, sat - 0.05); else return;
-    ev.preventDefault(); hue = (hue + 360) % 360; paint(); onPick(hsvToHex(hue, sat, val), { type: "change" });
-  });
-  light.addEventListener("input", e => { val = +e.target.value / 100; paint(); onPick(hsvToHex(hue, sat, val), e); });
-  light.addEventListener("change", e => onPick(hsvToHex(hue, sat, val), e));
-  const el = h("div", { class: "wheel" }, disc, h("label", { class: "range" }, h("span", { class: "wlabel", text: "Light" }), light));
-  requestAnimationFrame(paint);
-  return { el, setColor(hx) { [hue, sat, val] = hexToHsv(hx); paint(); } };
-}
-const OPEN_WHEELS = new Set();  // wheels stay open across the form re-rendering after a pick
-function colorCtl(value, fallback, onPick, key) {
+/* A colour: the browser's own colour picker beside a hex field, and a button back to the theme's colour. The picker's
+   drags report as "input" (no re-render), the release as "change". */
+function colorField(value, fallback, onPick, label) {
   let hex = (value || fallback).toLowerCase();
-  const chip = h("i"), hexv = h("span", { class: "hexv" });
-  const sw = h("button", { type: "button", class: "swatchbtn", "aria-label": "Open the colour wheel" }, chip, hexv);
-  const paintSw = () => { chip.style.background = hex; hexv.textContent = hex; };
-  const hexIn = h("input", { type: "text", class: "hexin", value: hex, maxlength: 7, spellcheck: "false", "aria-label": "Hex colour",
-    onchange: e => { const v = e.target.value.trim().toLowerCase(); if (/^#[0-9a-f]{6}$/.test(v)) { hex = v; wheel.setColor(v); paintSw(); onPick(v); } else e.target.value = hex; } });
-  const wheel = colorWheel(hex, (v, e) => { hex = v; paintSw(); hexIn.value = v; onPick(v, e); });
-  const reset = h("button", { type: "button", class: "btn small", onclick: () => { hex = fallback.toLowerCase(); wheel.setColor(hex); hexIn.value = hex; paintSw(); onPick(null); } }, "Default");
-  const pop = h("div", { class: "wheelpop" }, wheel.el);
-  const show = open => { pop.hidden = !open; sw.setAttribute("aria-expanded", String(open)); if (key) OPEN_WHEELS[open ? "add" : "delete"](key); };
-  sw.addEventListener("click", () => show(pop.hidden));
-  show(!!key && OPEN_WHEELS.has(key)); paintSw();
-  return h("div", { class: "colorpick" }, h("div", { class: "colorrow" }, sw, hexIn, reset), pop);
-}
-function fontCtl(value, onPick) {
-  // Nothing is fetched from Google just for opening Settings: previews load when you ask for them,
-  // and a font loads when you pick it (applyLook). Until then each tile shows a system font.
-  const grid = h("div", { class: "fontgrid", role: "radiogroup" });
-  for (const [k, f] of Object.entries(FONTS)) {
-    const btn = h("button", { type: "button", role: "radio", "aria-pressed": String(value === k), style: `font-family:${f.stack}`,
-      onclick: () => { grid.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === btn))); onPick(k); } },
-      h("b", { text: f.name }), h("small", { text: "Quick brown fox 0123" }));
-    grid.append(btn);
-  }
-  const preview = h("button", { type: "button", class: "btn", onclick: () => { Object.keys(FONTS).forEach(loadFont); preview.remove(); } },
-    "Preview every font (fetches them from Google)");
-  return h("div", {}, grid, Object.values(FONTS).some(f => f.google) ? preview : null);
+  const pick = h("input", { type: "color", value: hex, "aria-label": label,
+    oninput: e => { hex = e.target.value; text.value = hex; onPick(hex, e); }, onchange: e => onPick(e.target.value, e) });
+  const text = h("input", { type: "text", class: "hexin", value: hex, maxlength: 7, spellcheck: "false", "aria-label": label + ", hex",
+    onchange: e => { const v = e.target.value.trim().toLowerCase(); if (/^#[0-9a-f]{6}$/.test(v)) { hex = v; pick.value = v; onPick(v); } else e.target.value = hex; } });
+  const reset = h("button", { type: "button", class: "btn small", onclick: () => { hex = fallback.toLowerCase(); pick.value = hex; text.value = hex; onPick(null); } }, "Default");
+  return h("div", { class: "colorrow" }, pick, text, reset);
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 // Changes that alter which controls are shown re-render the form; sliders and colour pickers
 // must not be replaced while you drag them.
-const STRUCTURAL = new Set(["look.mode", "look.palette", "look.background.type", "look.background.colors",
-  "layout.nav_position", "layout.views", "layout.hidden", "layout.nav_labels", "look.accent", "look.surface", "look.text"]);
+const STRUCTURAL = new Set(["look.mode", "layout.nav_position", "layout.views", "layout.hidden", "layout.nav_labels"]);
 const isDrag = e => e && e.type === "input";
 
 /* One builder per section. `draft` is what the controls read; `set(path, value)` changes it. */
 function lookSection(draft, set) {
-  const c = resolvedColors(draft.look);
-  const warns = [];
-  if (contrast(c.text, c.surface) < 4.5) warns.push(`Text on surfaces has a contrast of ${contrast(c.text, c.surface).toFixed(1)}:1; 4.5:1 or more reads comfortably.`);
-  if (contrast(c.accent, c.surface) < 3) warns.push(`The accent has a contrast of ${contrast(c.accent, c.surface).toFixed(1)}:1 on surfaces; 3:1 or more keeps buttons and focus rings visible.`);
-  const swatches = h("div", { class: "swatches" }, ...Object.entries(PALETTES).map(([k, p]) => {
-    const [bg, surf, , acc] = p[c.mode];
-    return h("button", { type: "button", class: "swatch", "aria-pressed": String(draft.look.palette === k), "aria-label": p.name, onclick: () => set("look.palette", k) },
-      h("i", { style: `background:${bg}` }, h("i", { style: `background:${surf}` }), h("i", { style: `background:${acc}` })), h("span", { text: p.name }));
-  }));
   return [
     field("Mode", "System follows your computer's light or dark setting.", segCtl([["system", "System"], ["light", "Light"], ["dark", "Dark"]], draft.look.mode, v => set("look.mode", v))),
-    field("Palette", null, swatches),
-    field("Accent colour", "Buttons, focus rings, the selected view.", colorCtl(draft.look.accent, c.accent, (v, e) => set("look.accent", v, !isDrag(e)), "accent")),
-    field("Surface colour", "Panels and the page behind them.", colorCtl(draft.look.surface, c.surface, (v, e) => set("look.surface", v, !isDrag(e)), "surface")),
-    field("Text colour", null, colorCtl(draft.look.text, c.text, (v, e) => set("look.text", v, !isDrag(e)), "text")),
-    field("Brightness", "Lightens or darkens the page and panels, whatever the colours.", rangeCtl(-40, 40, 5, draft.look.brightness, v => (v > 0 ? "+" : "") + v + "%", v => set("look.brightness", v))),
-    warns.length ? h("ul", { class: "dlist" }, ...warns.map(w => h("li", { class: "warn", text: w }))) : null,
-    field("Font", "System needs no network. Every other font is fetched from Google (fonts.googleapis.com) the first time you pick it; offline, a similar system font steps in.", fontCtl(draft.look.font, v => set("look.font", v))),
     field("Text size", null, rangeCtl(12, 20, 1, draft.look.font_size, v => v + " px", v => set("look.font_size", v))),
     field("Density", "How much room things get.", segCtl([["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]], draft.look.density, v => set("look.density", v))),
-    field("Corner rounding", null, rangeCtl(0, 24, 1, draft.look.radius, v => v + " px", v => set("look.radius", v))),
-    field("Animations", "Off also stops moving backgrounds. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
+    field("Animations", "Off stops the page's animations. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
   ];
-}
-function backgroundSection(draft, set) {
-  const b = draft.look.background, c = resolvedColors(draft.look);
-  const out = [field("Background", null, segCtl([["solid", "Solid"], ["linear", "Gradient"], ["radial", "Glow"], ["particles", "Particles"]], b.type, v => set("look.background.type", v)))];
-  if (b.type === "linear" || b.type === "radial") {
-    const cols = b.colors.length ? b.colors : [];
-    out.push(field("Gradient colours", "Up to three. None set: a soft wash of your accent.", h("div", { class: "colorrow" },
-      ...[0, 1, 2].map(i => h("input", { type: "color", value: cols[i] || (i === 0 ? c.accent : c.bg), "aria-label": `Gradient colour ${i + 1}`,
-        oninput: e => { const next = [...(cols.length ? cols : [c.accent, c.bg])]; next[i] = e.target.value; set("look.background.colors", next.slice(0, Math.max(i + 1, 2)), false); } })),
-      h("button", { type: "button", class: "btn small", onclick: () => set("look.background.colors", []) }, "Default"))));
-    if (b.type === "linear") out.push(field("Direction", null, rangeCtl(0, 360, 5, b.angle, v => v + "°", v => set("look.background.angle", v))));
-  }
-  if (b.type === "particles") {
-    const p = b.particles;
-    out.push(field("Amount", null, rangeCtl(0, 200, 5, p.density, v => String(v), v => set("look.background.particles.density", v))),
-      field("Speed", null, rangeCtl(0, 5, 0.1, p.speed, v => v.toFixed(1) + "×", v => set("look.background.particles.speed", v))),
-      field("Size", null, rangeCtl(0.5, 6, 0.5, p.size, v => v + " px", v => set("look.background.particles.size", v))),
-      field("Colour", null, colorCtl(p.color, c.accent, (v, e) => set("look.background.particles.color", v, !isDrag(e)), "particles")),
-      field("Connecting lines", null, toggleCtl(p.links, v => set("look.background.particles.links", v), "On")));
-  }
-  return out;
 }
 function layoutSection(draft, set) {
   const L = draft.layout;
@@ -1789,8 +1609,7 @@ function sourcesSection(draft, set) {
 /* =========================================================== first-start setup */
 function openSetup() {
   const draft = clone(PREFS), steps = [
-    ["Look", "Pick a mode and palette. Everything previews as you go.", lookSection],
-    ["Background", "Plain, a gradient, or slow particles.", backgroundSection],
+    ["Look", "Light, dark, or the same as your computer. Everything previews as you go.", lookSection],
     ["Layout", "Where the navigation sits and which views you want.", layoutSection],
     ["Features", null, featuresSection],
     ["Sources", "Where Lunete looks for AI steps.", sourcesSection],
@@ -1827,7 +1646,7 @@ const setSub = (title, nodes) => [h("div", { class: "eyebrow set-sub", text: tit
 function openSettings(section = "appearance") {
   section = SETTINGS_ALIASES[section] || section;
   const sections = [
-    ["appearance", "Appearance", (d, s) => [...setSub("Look", lookSection(d, s)), ...setSub("Background", backgroundSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
+    ["appearance", "Appearance", (d, s) => [...setSub("Look", lookSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
     ["watching", "Watching", (d, s) => [...setSub("Features", featuresSection(d, s)), ...setSub("Sources", sourcesSection(d, s)),
       ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Alerts", alertsSection(d, s)) : [])]],
     ["pairing", "Pairing", null], ["sync", "Sync", null], ["computer", "This computer", null],
@@ -2224,7 +2043,7 @@ function alertsSection(draft, set) {
       set("alerts.notify", v);
     }, "On")),
     field("Sound", "A short tone for pop-up alerts.", toggleCtl(draft.alerts.sound, v => set("alerts.sound", v), "On")),
-    ...Object.keys(SEV).map(k => field(`${SEV[k].label} colour`, null, colorCtl(draft.alerts.colors[k], getComputedStyle(document.documentElement).getPropertyValue(`--sev-${k}`).trim().startsWith("#") ? getComputedStyle(document.documentElement).getPropertyValue(`--sev-${k}`).trim() : "#888888", (v, e) => set(`alerts.colors.${k}`, v, !isDrag(e))))));
+    ...Object.keys(SEV).map(k => field(`${SEV[k].label} colour`, null, colorField(draft.alerts.colors[k], SEV_DEFAULT[k] || "#888888", (v, e) => set(`alerts.colors.${k}`, v, !isDrag(e)), `${SEV[k].label} colour`))));
   return out;
 }
 

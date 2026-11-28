@@ -545,7 +545,7 @@ class NodesPage:
         frame = self.page.frame_locator("iframe.nodes-frame")
         frame.locator("#theme").wait_for()
         self.assertIn("light", frame.locator("#theme").inner_text())
-        self.page.evaluate("document.documentElement.dataset.theme = 'dark'")
+        self.page.evaluate("document.documentElement.dataset.theme = 'graphite-dark'")
         self.page.wait_for_function("document.querySelector('iframe.nodes-frame').src.includes('theme=dark')")
         deadline = time.time() + 8
         while "dark" not in (self.page.frame_locator("iframe.nodes-frame").locator("#theme").text_content() or ""):

@@ -442,7 +442,7 @@ function paintSentences() {
 
 /* ------------------------------------------------------------------ Nodes › Ninshubur */
 function frameSrc(base) {
-  const parent = location.origin + location.pathname + "#nodes", theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const parent = location.origin + location.pathname + "#nodes", theme = /-dark$/.test(document.documentElement.dataset.theme || "") ? "dark" : "light";
   return `${base}?parent=${encodeURIComponent(parent)}&theme=${theme}`;
 }
 function renderPage(slot) {

@@ -337,17 +337,14 @@ class GuideNumbersTest(unittest.TestCase):
             find(pattern, src, f"guide: Lunete watches {said}")
 
     def test_settings_counts(self):
-        look, layout = settings.SCHEMA["look"], settings.SCHEMA["layout"]
-        # "seven palettes" -- settings.py look.palette, app.js PALETTES
-        palettes = self.n(find(r"(\w+) palettes", GUIDE, "guide: N palettes").group(1))
-        self.assertEqual(len(look["palette"][2]), palettes)
-        block = find(r"^const PALETTES = \{[^\n]*\n(.*?)^\};", js("app.js"), "the PALETTES table in app.js").group(1)
-        self.assertEqual(len(re.findall(r"^  \w+: \{ name:", block, re.M)), palettes)
-        # "fourteen fonts" -- settings.py look.font, app.js FONTS
-        fonts = self.n(find(r"(\w+) fonts;", GUIDE, "guide: N fonts").group(1))
-        self.assertEqual(len(look["font"][2]), fonts)
-        block = find(r"^const FONTS = \{[^\n]*\n(.*?)^\};", js("app.js"), "the FONTS table in app.js").group(1)
-        self.assertEqual(len(re.findall(r"^  \w+: \{ name:", block, re.M)), fonts)
+        layout = settings.SCHEMA["layout"]
+        # "six fixed themes, three families each in light and dark" -- app.js THEME_FAMILIES, index.html's theme blocks
+        themes, families = map(self.n, find(r"(\w+) fixed themes, (\w+) families each in light and dark", GUIDE, "guide: N themes").groups())
+        fams = re.findall(r'(\w+): "', find(r"^const THEME_FAMILIES = \{([^}\n]*)\};", js("app.js"), "THEME_FAMILIES in app.js").group(1))
+        self.assertEqual((len(fams), 2 * len(fams)), (families, themes))
+        page = (ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8")
+        blocks = re.findall(r'\[data-theme="([a-z]+-(?:light|dark))"\] \{', page)
+        self.assertEqual(sorted(blocks), sorted(f"{f}-{m}" for f in fams for m in ("light", "dark")), "one CSS block per theme")
         # "at the top, bottom, left or right" -- layout.nav_position
         self.assertEqual(layout["nav_position"][2], re.split(r", | or ", find(r"at the (top, bottom, left or right)", GUIDE, "guide: nav positions").group(1)))
         # "(grouped by severity, the default; timeline; compact)" -- alerts.view
