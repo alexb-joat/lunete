@@ -101,7 +101,7 @@ html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1m
 /* higher contrast: end */
 /* Lunete's own colours, which the board has no token for. Severities follow the status tones (high sits halfway
    between danger and warn), assets follow the accent; the other file kinds and command strings keep Lunete's
-   earlier light and dark values, the same in every family. Alerts > colours can override the severities. */
+   earlier light and dark values, the same in every family. */
 :root, [data-theme] {
   --sev-critical: var(--danger); --sev-high: color-mix(in oklab, var(--danger) 50%, var(--warn)); --sev-medium: var(--warn); --sev-info: var(--info);
   --asset: var(--accent);
@@ -525,10 +525,6 @@ details > summary { cursor: pointer; color: var(--muted); font-weight: var(--w-s
 .range { display: flex; align-items: center; gap: 10px; }
 .range input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .range output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: calc(var(--u) * 13); }
-.colorrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.hexin { font-family: var(--mono); font-size: calc(var(--um) * 12.5); }
-.field input.hexin { width: 110px; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 7px 8px; }  /* beats the full-width text-input rule */
-input[type=color] { width: 44px; height: 32px; padding: 2px; border: 1px solid var(--control); border-radius: var(--radius-s); background: var(--bg); cursor: pointer; }
 .navpick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .navpick button { border: 1px solid var(--line); background: var(--bg); border-radius: var(--radius); padding: 8px; cursor: pointer; display: grid; gap: 6px; justify-items: center; font-size: calc(var(--u) * 12.5); }
 .navpick button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }

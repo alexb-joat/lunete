@@ -1336,7 +1336,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","learn","study","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":true},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false,"colors":{"info":null,"medium":null,"high":null,"critical":null}},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","learn","study","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":true},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1351,14 +1351,6 @@ const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function isDark(look) { return look.mode === "dark" || (look.mode === "system" && darkQuery.matches); }
 const familyOf = look => THEME_FAMILIES[look.theme] ? look.theme : DEFAULT_FAMILY;
 function themeId(look) { return `${familyOf(look)}-${isDark(look) ? "dark" : "light"}`; }
-/* The theme's own severity colours (before any Alerts > colour override), as #rrggbb for the colour fields. */
-const SEV_DEFAULT = {};
-function cssHex(color) {
-  const cv = cssHex.cv || (cssHex.cv = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }));
-  const ctx = cv.getContext("2d", { willReadFrequently: true });
-  ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#888888"; ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
-  return "#" + [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, "0")).join("");
-}
 /* Faces before family: the page wears a family only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
    hides the page meanwhile; a later switch keeps the old family until the new faces are in. */
@@ -1389,13 +1381,6 @@ function applyLook(prefs) {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
     if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
-    const colors = prefs.alerts.colors || {}, probe = document.body.appendChild(h("i", { hidden: true }));
-    for (const sev of Object.keys(colors)) {
-      root.style.removeProperty("--sev-" + sev);
-      probe.style.color = `var(--sev-${sev})`; SEV_DEFAULT[sev] = cssHex(getComputedStyle(probe).color);
-      if (colors[sev]) root.style.setProperty("--sev-" + sev, colors[sev]);
-    }
-    probe.remove();
     root.classList.remove("wait");
   };
   const loading = loadFaces(id);
@@ -1561,22 +1546,9 @@ function rangeCtl(min, max, step, value, fmtV, onPick) {
   const inp = h("input", { type: "range", min, max, step, value, oninput: e => { out.textContent = fmtV(+e.target.value); onPick(+e.target.value); } });
   return h("div", { class: "range" }, inp, out);
 }
-/* A colour: the browser's own colour picker beside a hex field, and a button back to the theme's colour. The picker's
-   drags report as "input" (no re-render), the release as "change". */
-function colorField(value, fallback, onPick, label) {
-  let hex = (value || fallback).toLowerCase();
-  const pick = h("input", { type: "color", value: hex, "aria-label": label,
-    oninput: e => { hex = e.target.value; text.value = hex; onPick(hex, e); }, onchange: e => onPick(e.target.value, e) });
-  const text = h("input", { type: "text", class: "hexin", value: hex, maxlength: 7, spellcheck: "false", "aria-label": label + ", hex",
-    onchange: e => { const v = e.target.value.trim().toLowerCase(); if (/^#[0-9a-f]{6}$/.test(v)) { hex = v; pick.value = v; onPick(v); } else e.target.value = hex; } });
-  const reset = h("button", { type: "button", class: "btn small", onclick: () => { hex = fallback.toLowerCase(); pick.value = hex; text.value = hex; onPick(null); } }, "Default");
-  return h("div", { class: "colorrow" }, pick, text, reset);
-}
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
-// Changes that alter which controls are shown re-render the form; sliders and colour pickers
-// must not be replaced while you drag them.
+// Changes that alter which controls are shown re-render the form; sliders must not be replaced while you drag them.
 const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidden", "layout.nav_labels"]);
-const isDrag = e => e && e.type === "input";
 
 /* One builder per section. `draft` is what the controls read; `set(path, value)` changes it. */
 function lookSection(draft, set) {
@@ -2114,8 +2086,7 @@ function alertsSection(draft, set) {
       if (v && "Notification" in window && Notification.permission === "default") await Notification.requestPermission();
       set("alerts.notify", v);
     }, "On")),
-    field("Sound", "A short tone for pop-up alerts.", toggleCtl(draft.alerts.sound, v => set("alerts.sound", v), "On")),
-    ...Object.keys(SEV).map(k => field(`${SEV[k].label} colour`, null, colorField(draft.alerts.colors[k], SEV_DEFAULT[k] || "#888888", (v, e) => set(`alerts.colors.${k}`, v, !isDrag(e)), `${SEV[k].label} colour`))));
+    field("Sound", "A short tone for pop-up alerts.", toggleCtl(draft.alerts.sound, v => set("alerts.sound", v), "On")));
   return out;
 }
 

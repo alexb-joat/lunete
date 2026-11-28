@@ -782,6 +782,20 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(data["look"], {"theme": "graphite", "mode": "dark", "contrast": False, "font_size": 15,
                                         "density": "spacious", "animations": True})
 
+    def test_saved_and_synced_alert_colours_are_dropped(self):
+        # Alerts wear the theme's status colours now; a file or a synced copy that still sets them loads without them.
+        from lunete import sync as S
+        self.path.write_text(json.dumps({"version": 1, "alerts": {"sound": True, "colors": {"high": "#ff0000", "info": None}}}))
+        s = Settings(self.path)
+        self.assertNotIn("colors", s.data["alerts"])
+        self.assertTrue(s.data["alerts"]["sound"])
+        old = defaults(); old["alerts"] = {**old["alerts"], "toast_min": "medium", "colors": {"critical": "#00ff00"}}
+        data, _ = s.update(S._merge_settings(s.data, old))
+        self.assertEqual(data["alerts"]["toast_min"], "medium")
+        self.assertNotIn("colors", json.loads(self.path.read_text())["alerts"])
+        with self.assertRaisesRegex(SettingsError, "alerts.colors: unknown setting"):
+            s.update({"alerts": {"colors": {"high": "#123456"}}})
+
     def test_server_theme_families_match_the_page(self):
         """settings.THEMES and app.js THEME_FAMILIES name the same families in the same order."""
         import re
@@ -797,7 +811,7 @@ class SettingsTest(unittest.TestCase):
     def test_rejects_bad_values_without_partial_writes(self):
         cases = [
             {"nope": 1}, {"look": {"mode": "neon"}}, {"look": {"font_size": 99}}, {"look": {"accent": "#ff6600"}},
-            {"alerts": {"colors": {"info": "#12345g"}}}, {"layout": {"views": ["live"]}},
+            {"alerts": {"colors": {"info": "#123456"}}}, {"layout": {"views": ["live"]}},
             {"layout": {"hidden": list(VIEWS)}},
             {"look": {"animations": "yes"}}, {"look": "dark"}, {"look": {"radius": 12}},
             {"look": {"theme": "neutral"}}, {"look": {"contrast": "high"}}, {"look": {"font_size": 21}},
@@ -833,8 +847,8 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(json.loads(embedded), defaults())
 
     def test_merge_reports_where(self):
-        with self.assertRaisesRegex(SettingsError, "alerts.colors.high"):
-            merge(defaults(), {"alerts": {"colors": {"high": "red"}}})
+        with self.assertRaisesRegex(SettingsError, "alerts.toast_min"):
+            merge(defaults(), {"alerts": {"toast_min": "loud"}})
 
 
 class WritePrivateTest(unittest.TestCase):

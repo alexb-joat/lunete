@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .auth import write_private
-from .settings import RETIRED_LOOK
+from .settings import RETIRED_ALERTS, RETIRED_LOOK
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -183,6 +183,10 @@ def _merge_settings(local: dict, remote: dict) -> dict:
     if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes replaced
         for k in RETIRED_LOOK:
             look.pop(k, None)
+    alerts = out.get("alerts")
+    if isinstance(alerts, dict):  # and the colour per severity, which alerts no longer take
+        for k in RETIRED_ALERTS:
+            alerts.pop(k, None)
     return out
 
 

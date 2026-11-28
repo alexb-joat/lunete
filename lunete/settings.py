@@ -18,7 +18,6 @@ from pathlib import Path
 from .auth import write_private
 
 VERSION = 1
-COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
 VIEWS = ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"]  # study: new in 0.5, nodes: new in 0.7
 SEVERITIES = ["info", "medium", "high", "critical"]
@@ -27,6 +26,8 @@ SEVERITIES = ["info", "medium", "high", "critical"]
 # left the schema with the six fixed themes: a saved file that still has them loads, and those keys are dropped.
 THEMES = ["graphite", "ledger", "tide"]
 RETIRED_LOOK = ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background")
+# alerts.colors (a colour per severity) left too: alerts wear the theme's status colours. Dropped the same way.
+RETIRED_ALERTS = ("colors",)
 
 # Leaf specs: (kind, default, *args). Dicts nest.
 SCHEMA: dict = {
@@ -64,7 +65,6 @@ SCHEMA: dict = {
         "toast_min": ("enum", "high", SEVERITIES),
         "notify": ("bool", False),
         "sound": ("bool", False),
-        "colors": {s: ("color", None) for s in SEVERITIES},
     },
     "sources": {
         "trioditis_log": ("path", None),
@@ -118,10 +118,6 @@ def _leaf(spec: tuple, value, where: str):
         if isinstance(value, (int, float)) and not isinstance(value, bool) and spec[2] <= value <= spec[3]:
             return float(value)
         raise SettingsError(f"{where}: must be a number from {spec[2]} to {spec[3]}")
-    elif kind == "color":
-        if value is None or (isinstance(value, str) and COLOR.match(value)):
-            return value.lower() if value else None
-        raise SettingsError(f"{where}: must be a colour like #1a2b3c, or null")
     elif kind == "views":
         if isinstance(value, list) and sorted(value) == sorted(VIEWS):
             return list(value)
