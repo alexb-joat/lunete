@@ -31,7 +31,8 @@ const svgEl = (tag, attrs) => { const e = document.createElementNS("http://www.w
 const ticks = text => String(text).split(/`([^`]+)`/).map((t, i) => (i % 2 ? h("code", { text: t }) : t));  // `like this` is a unit name or a command: shown as code
 const hhmm = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-Object.assign(ICONS, { "v-nodes": '<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5.5" r="2"/><circle cx="19" cy="5.5" r="2"/><circle cx="12" cy="20" r="2"/><path d="M6.6 7l3.4 3.4M17.4 7L14 10.4M12 15v3"/>' });
+/* Each state's status mark (icons.js), beside its word: they differ by shape, not only by colour. */
+const STATE_ICONS = { on: "ok", stopped: "danger", attention: "warn", unknown: "none" };
 VIEWS.nodes = { label: "Nodes", tip: "The programs connected to Lunete: what each one is running, what travels between them, and a switch for the services you may turn on or off.", onShow };
 
 /* ------------------------------------------------------------------ loading */
@@ -127,7 +128,7 @@ function legend() {
   const ln = (cls, dash, arrow) => { const s = svgEl("svg", { width: 40, height: 12, "aria-hidden": "true" });
     s.append(svgEl("path", { d: "M2,6 H" + (arrow ? 30 : 38), class: cls, "stroke-width": 3, fill: "none", ...(dash ? { "stroke-dasharray": "7 6" } : {}) }));
     if (arrow) s.append(svgEl("path", { d: "M30,1 L38,6 L30,11 Z", class: cls + " fillit" })); return s; };
-  const mk = s => h("span", { class: "key" }, h("span", { class: "mk " + s, "aria-hidden": "true" }), " " + WORD[s]);
+  const mk = s => h("span", { class: "key" }, h("span", { class: "mk " + s, "aria-hidden": "true" }, icon(STATE_ICONS[s])), " " + WORD[s]);
   const out = svgEl("svg", { width: 40, height: 14, "aria-hidden": "true" });
   out.append(svgEl("rect", { x: 2, y: 2, width: 36, height: 10, rx: 3, fill: "none", class: "dashbox", "stroke-dasharray": "4 3" }));
   return h("div", { class: "nodes-legend" },
@@ -142,7 +143,7 @@ function parts(id) {
   if (N.els[id]) return N.els[id];
   const root = h("div", { class: "nd", "data-id": id });
   const toggle = h("button", { type: "button", class: "nd-toggle", "aria-expanded": "false", "aria-controls": "nd-body-" + id, onclick: () => { setOpen(id, !N.open.has(id)); persist(); paintHead(); layout(true); } });
-  const openA = h("a", { class: "nd-open", href: "#nodes/" + id, text: "Open ›" });
+  const openA = h("a", { class: "nd-open", href: "#nodes/" + id }, "Open", icon("arrow"));
   const body = h("div", { class: "nd-body", id: "nd-body-" + id, role: "region" });
   const svc = h("ul", { class: "nd-svc" }), nums = h("p", { class: "nd-num" }), note = h("p", { class: "nd-note" });
   const prev = h("div", { class: "nd-prev", "aria-live": "polite" });
@@ -157,10 +158,10 @@ function paintNode(n) {
   e.root.classList.toggle("hub", n.id === "ninshubur"); e.root.classList.toggle("out", !!n.outside);
   e.root.dataset.state = n.state;
   // The state is a mark (shape and colour) and always a word: dot = on, square = stopped, triangle = needs a look, ring = can't see.
-  e.toggle.replaceChildren(h("span", { class: "disc", "aria-hidden": "true" }, h("span", { class: "mk " + n.state })),
+  e.toggle.replaceChildren(h("span", { class: "disc", "aria-hidden": "true" }, h("span", { class: "mk " + n.state }, icon(STATE_ICONS[n.state]))),
     // The space keeps name and role apart in the button's accessible name ("Trioditis LLM router", not "TrioditisLLM router").
     h("span", { class: "nt" }, h("span", { class: "nm", text: n.name }), n.role ? " " : null, n.role ? h("span", { class: "rl", text: n.role }) : null),
-    h("span", { class: "state" }, h("span", { class: "mk " + n.state, "aria-hidden": "true" }), n.outside ? "outside" : WORD[n.state]));
+    h("span", { class: "state" }, h("span", { class: "mk " + n.state, "aria-hidden": "true" }, icon(STATE_ICONS[n.state])), n.outside ? "outside" : WORD[n.state]));
   e.body.setAttribute("aria-label", n.name + " details");
   e.openA.hidden = !n.page;
   e.openA.setAttribute("aria-label", "Open " + n.name + "'s page");
@@ -195,7 +196,7 @@ function serviceRow(n, s) {
   if (s.unit && s.locked) bits.push(s.locked);
   const li = h("li", {}, h("span", { class: "u", text: s.label }));
   if (s.unit) li.append(switchFor(n, s));
-  li.append(h("small", {}, h("span", { class: "st" }, h("span", { class: "mk " + s.state, "aria-hidden": "true" }), " " + WORD[s.state]), bits.filter(Boolean).flatMap(b => [" · ", ...ticks(b)])));
+  li.append(h("small", {}, h("span", { class: "st" }, h("span", { class: "mk " + s.state, "aria-hidden": "true" }, icon(STATE_ICONS[s.state])), " " + WORD[s.state]), bits.filter(Boolean).flatMap(b => [" · ", ...ticks(b)])));
   return li;
 }
 function switchFor(n, s) {
@@ -385,7 +386,7 @@ function paintLabels(lab) {
     if (!el) {
       const from = N.data.nodes.find(n => n.id === k.from).name, to = N.data.nodes.find(n => n.id === k.to).name;
       el = h("button", { type: "button", class: "ln-label", "data-id": k.id, "aria-label": `${k.label}: ${from} to ${to}. ${k.detail} Found in ${k.found_in}.`,
-        tip: { title: `${k.label}: ${from} → ${to}`, body: [`${k.detail}${k.style === "hand" ? " By hand, when you ask." : ""}`, `Found in ${k.found_in}`] }, text: k.label });
+        tip: { title: `${k.label}: ${from} to ${to}`, body: [`${k.detail}${k.style === "hand" ? " By hand, when you ask." : ""}`, `Found in ${k.found_in}`] }, text: k.label });
       N.labels.append(el);
     }
     el.classList.toggle("flat", at.flat); const short = at.flat && at.l < 120; el.classList.toggle("above", short && !at.below); el.classList.toggle("below", short && at.below);  // on a short line the label sits above it, so the arrowhead shows
@@ -416,8 +417,13 @@ function spread(items) {
     const a = bx[me], ax = items[me].at.flat ? 1 : 0;
     return (ax ? [c.b + gap - a.t, c.t - gap - a.b] : [c.r + gap - a.l, c.l - gap - a.r]).map(d => ({ me, d, ax, cost: Math.abs(d) + 1000 }));
   };
-  const move = tries => {
-    const t = tries.sort((m, n) => m.cost - n.cost)[0], it = items[t.me];
+  const clear = t => {  // the label's box after the slide touches no other label and no card
+    const a = bx[t.me], n = t.ax ? { ...a, t: a.t + t.d, b: a.b + t.d } : { ...a, l: a.l + t.d, r: a.r + t.d };
+    return bx.every((o, k) => k === t.me || !hit(n, o)) && cards.every(c => !hit(n, c));
+  };
+  const move = tries => {  // the shortest slide that lands clear, else the shortest
+    tries.sort((m, n) => m.cost - n.cost);
+    const t = tries.find(clear) || tries[0], it = items[t.me];
     if (t.ax) { it.y += t.d; it.el.style.top = it.y + "px"; } else { it.x += t.d; it.el.style.left = it.x + "px"; }
     bx[t.me] = box(it);
   };
@@ -447,10 +453,10 @@ function paintSentences() {
     const mine = d.links.filter(k => k.from === n.id || k.to === n.id);
     fill(N.els[n.id].links, ...mine.map(k => h("li", { text: sentence(k, n.id) })));
   }
-  fill(N.sentences, ...d.links.map(k => h("li", { text: `${name(k.from)} → ${name(k.to)}: ${k.label}${k.style === "hand" ? " (by hand)" : ""}.` })));
+  fill(N.sentences, ...d.links.map(k => h("li", { text: `${name(k.from)} to ${name(k.to)}: ${k.label}${k.style === "hand" ? " (by hand)" : ""}.` })));
 }
 
-/* ------------------------------------------------------------------ Nodes › Ninshubur */
+/* ------------------------------------------------------------------ Nodes, then Ninshubur's page */
 function frameSrc(base) {
   const parent = location.origin + location.pathname + "#nodes", theme = /-dark$/.test(document.documentElement.dataset.theme || "") ? "dark" : "light";
   return `${base}?parent=${encodeURIComponent(parent)}&theme=${theme}`;
@@ -469,7 +475,7 @@ function renderPage(slot) {
       h("p", { class: "muted", text: "It listens on 127.0.0.1:8790 unless you set another address (nodes.ninshubur_url in settings.json). This page checks again by itself." }),
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn primary", text: "Check again", onclick: () => load() }),
-        h("a", { class: "btn", href: "#nodes", text: "‹ Back to Nodes" }))));
+        h("a", { class: "btn", href: "#nodes" }, icon("back"), "Back to Nodes"))));
     return;
   }
   const src = frameSrc(ns.url);

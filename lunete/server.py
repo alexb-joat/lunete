@@ -40,7 +40,7 @@ MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("first-paint.js", "app.js", "learn.js", "study.js", "nodes.js", "tour.js")
+SCRIPTS = ("first-paint.js", "icons.js", "app.js", "learn.js", "study.js", "nodes.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 # The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in

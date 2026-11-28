@@ -4,7 +4,6 @@
    says what it is for; it runs once, after the first-start setup, and again from Help. */
 
 const REPO = "https://github.com/alexb-joat/lunete";
-ICONS["v-help"] = '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.6c-.6.3-1 .8-1 1.5v.6"/><path d="M12 17.2v.1"/>';
 
 const TOUR = [
   { at: () => $("#nav"), title: "Views", text: "Each icon opens a view: Live, Replay, Learn, Study, Details, Terminal, Alerts and Nodes. The number keys 1 to 9 open them too." },
@@ -131,7 +130,7 @@ function helpButton() {
     tip: { title: "Help", body: "The tour, keyboard shortcuts, what each view does, and the guide." },
     onclick: e => helpMenu ? closeHelp() : openHelp(e.currentTarget, e.detail === 0),
     onkeydown: e => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); openHelp(e.currentTarget, true); } } },
-  icon("v-help"), h("span", { class: "lbl", text: "Help" }));
+  icon("help"), h("span", { class: "lbl", text: "Help" }));
 }
 
 function openHelp(btn, focusFirst) {
@@ -190,9 +189,9 @@ function closeHelp() {
 }
 
 function showViewsHelp() {
-  const rows = [...visibleViews().map(v => [icon("v-" + v), VIEWS[v].label, VIEWS[v].tip]),
-    [icon("v-settings"), "Settings", "Appearance, what Lunete watches, pairing, sync and this computer."],
-    [icon("v-help"), "Help", "The tour, keyboard shortcuts and the guide."]];
+  const rows = [...visibleViews().map(v => [icon(VIEW_ICONS[v]), VIEWS[v].label, VIEWS[v].tip]),
+    [icon("settings"), "Settings", "Appearance, what Lunete watches, pairing, sync and this computer."],
+    [icon("help"), "Help", "The tour, keyboard shortcuts and the guide."]];
   openModal("What each view does", h("ul", { class: "viewhelp" }, ...rows.map(([ic, label, tip]) => h("li", {}, ic, h("b", { text: label }), h("span", { class: "muted", text: tip })))));
 }
 

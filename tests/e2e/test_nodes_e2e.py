@@ -490,9 +490,10 @@ class NodesPage:
             self.assertTrue(self.page.evaluate(f"matchMedia('(prefers-color-scheme: {scheme})').matches"))
             backgrounds[scheme] = self.page.evaluate("getComputedStyle(document.body).backgroundColor")
             marks = self.page.evaluate("""() => Object.fromEntries(['on', 'stopped', 'attention', 'unknown'].map(s => {
-                const m = document.querySelector('.nodes-legend .mk.' + s), c = getComputedStyle(m);
-                return [s, [c.borderRadius, c.borderTopWidth, c.borderBottomWidth, c.width, c.height].join('/')]; }))""")
-            self.assertEqual(len(set(marks.values())), 4, f"{scheme}: the four marks must differ in shape, not only colour: {marks}")
+                const svg = document.querySelector('.nodes-legend .mk.' + s + ' svg.ic');
+                return [s, svg ? [svg.innerHTML, Math.round(svg.getBoundingClientRect().width)] : null]; }))""")
+            self.assertTrue(all(m and m[1] == 16 for m in marks.values()), f"{scheme}: each state wears its 16 px status mark: {marks}")
+            self.assertEqual(len({m[0] for m in marks.values()}), 4, f"{scheme}: the four marks must differ in shape, not only colour: {marks}")
         self.assertNotEqual(backgrounds["light"], backgrounds["dark"], "both schemes looked the same, so one was not tested")
 
     def test_the_open_cards_are_remembered_when_you_come_back(self):
@@ -565,7 +566,7 @@ class NodesPage:
         self.assertIn("ninshubur serve", text)
         self.assertEqual(self.page.locator("iframe").count(), 0, "an empty state, not a broken frame")
         self.assertFalse(self.page.locator("#nodes-intro").is_visible(), "the map's heading and Open all button are not shown over an empty state")
-        self.page.get_by_role("link", name="‹ Back to Nodes").click()
+        self.page.get_by_role("link", name="Back to Nodes").click()
         self.page.wait_for_selector(".nodes-stage .nd")
         self.assertEqual(self.page.evaluate("location.hash"), "#nodes")
         # and its card on the map says the same in plain words, with no invented numbers

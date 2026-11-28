@@ -16,24 +16,6 @@ function h(tag, props, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
   return el;
 }
-const ICONS = {
-  file_created: '<path d="M12 5v14M5 12h14"/>',
-  file_changed: '<path d="M4 20l4-1 10-10-3-3L5 16l-1 4z"/>',
-  file_deleted: '<path d="M6 6l12 12M18 6L6 18"/>',
-  command: '<path d="M4 7l5 5-5 5M12 18h8"/>',
-  commit: '<circle cx="12" cy="12" r="3.5"/><path d="M2 12h6.5M15.5 12H22"/>',
-  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9c0 5-12 3-12 8"/>',
-  checkout: '<path d="M9 14l-5-5 5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/>',
-  ai_call: '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
-  shield: '<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/>',
-};
-function icon(name) {
-  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
-  s.setAttribute("stroke-width", "2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
-  s.innerHTML = ICONS[name] || ICONS.command;   // constant markup only
-  return s;
-}
 const store = {
   get(k, d) { try { const v = localStorage.getItem("arcade." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem("arcade." + k, JSON.stringify(v)); } catch {} },
@@ -55,7 +37,7 @@ const KINDS = {
 const SENSITIVE = /(^\.env($|\.)|\.pem$|\.key$|\.p12$|\.pfx$|\.keystore$|^id_(rsa|dsa|ecdsa|ed25519)|credential|secret|\.kdbx$|^\.netrc$|^\.npmrc$|^\.pypirc$)/i;
 const NAMES = {
   "readme.md": ["docs", "RD", "The project's front page", "The first thing people see on GitHub: what this is and how to use it."],
-  "license": ["docs", "©", "License", "Says what others are allowed to do with your code."],
+  "license": ["docs", "LIC", "License", "Says what others are allowed to do with your code."],
   ".gitignore": ["config", "GI", "Git's ignore list", "Files listed here never get saved to Git or GitHub. This is how .env and other secrets stay private."],
   ".gitattributes": ["config", "GA", "Git file rules", "Tells Git how to treat files, for example line endings on Windows vs Linux."],
   "requirements.txt": ["config", "RQ", "Python shopping list", "The exact libraries this project needs. pip installs from it."],
@@ -66,7 +48,7 @@ const NAMES = {
   "dockerfile": ["config", "DK", "Container recipe", "Step-by-step instructions to build a Docker container that runs the app."],
   "docker-compose.yml": ["config", "DK", "Container launcher", "Starts one or more containers with their settings."],
   "makefile": ["script", "MK", "Shortcut commands", "Named shortcuts, run with make <name>."],
-  ".env": ["secret", "🔒", "Secret settings", "Holds API keys and passwords. Never share it, never paste it into a chat, never commit it."],
+  ".env": ["secret", "", "Secret settings", "Holds API keys and passwords. Never share it, never paste it into a chat, never commit it."],
   ".env.example": ["config", "EX", "Template for .env", "Shows which settings are needed, with no real secrets. Safe to share."],
   "config.yaml": ["config", "CF", "Settings file", "Plain-text settings the program reads when it starts."],
   "config.example.yaml": ["config", "CF", "Example settings", "A safe starting point to copy into your own config."],
@@ -74,19 +56,19 @@ const NAMES = {
   "contributing.md": ["docs", "CT", "Guide for helpers", "How other people can propose changes."],
   "changelog.md": ["docs", "CL", "Change history", "What changed in each version."],
   "codeowners": ["config", "OW", "Reviewers list", "Who must approve changes to which files on GitHub."],
-  "funding.yml": ["config", "$", "Sponsor button", "Adds the Sponsor button to the GitHub page."],
+  "funding.yml": ["config", "SP", "Sponsor button", "Adds the Sponsor button to the GitHub page."],
   "__init__.py": ["code", "PY", "Package marker", "Turns a folder into a Python package that other files can import."],
   "__main__.py": ["code", "PY", "Start button", "Runs when you type python -m <package>."],
   "main.py": ["code", "PY", "Main program", "Usually where the program starts."],
   "app.py": ["code", "PY", "The app", "Usually the web app or server itself."],
-  "index.html": ["web", "</>", "Web page", "The page a browser shows first."],
+  "index.html": ["web", "HTM", "Web page", "The page a browser shows first."],
 };
 const EXTS = {
   py: ["code", "PY", "Python code"], js: ["code", "JS", "JavaScript code"], mjs: ["code", "JS", "JavaScript code"],
   ts: ["code", "TS", "TypeScript code"], tsx: ["code", "TSX", "React component (TypeScript)"], jsx: ["code", "JSX", "React component"],
   go: ["code", "GO", "Go code"], rs: ["code", "RS", "Rust code"], java: ["code", "JV", "Java code"], cs: ["code", "C#", "C# code"],
-  html: ["web", "</>", "Web page"], css: ["web", "CSS", "Styles: colors, fonts and layout"],
-  json: ["data", "{ }", "Data / settings (JSON)"], jsonl: ["data", "{ }", "Log of records, one per line"], csv: ["data", "CSV", "Table of data"],
+  html: ["web", "HTM", "Web page"], css: ["web", "CSS", "Styles: colors, fonts and layout"],
+  json: ["data", "JSON", "Data / settings (JSON)"], jsonl: ["data", "JSON", "Log of records, one per line"], csv: ["data", "CSV", "Table of data"],
   yaml: ["config", "YML", "Settings (YAML)"], yml: ["config", "YML", "Settings (YAML)"], toml: ["config", "TML", "Settings (TOML)"],
   ini: ["config", "INI", "Settings"], cfg: ["config", "CFG", "Settings"], lock: ["config", "LK", "Locked versions (generated)"],
   md: ["docs", "MD", "Notes (Markdown)"], txt: ["docs", "TXT", "Plain text"], rst: ["docs", "RST", "Docs"],
@@ -94,7 +76,7 @@ const EXTS = {
   ipynb: ["data", "NB", "Jupyter notebook"], sql: ["data", "SQL", "Database query"],
   png: ["asset", "IMG", "Image"], jpg: ["asset", "IMG", "Image"], jpeg: ["asset", "IMG", "Image"], gif: ["asset", "GIF", "Animation"],
   svg: ["asset", "SVG", "Vector image"], ico: ["asset", "ICO", "Icon"], pdf: ["asset", "PDF", "PDF document"],
-  pem: ["secret", "🔒", "Certificate or private key"], key: ["secret", "🔒", "Private key"],
+  pem: ["secret", "", "Certificate or private key"], key: ["secret", "", "Private key"],
 };
 const FOLDERS = {
   "": "The project's main folder.",
@@ -111,15 +93,16 @@ function fileInfo(path) {
   const known = NAMES[lower];
   if (known) [kind, glyph, title, what] = known;
   else if (EXTS[ext]) { [kind, glyph, title] = EXTS[ext]; what = ""; }
-  else { kind = "other"; glyph = ext ? ext.slice(0, 3).toUpperCase() : "•"; title = ext ? `.${ext} file` : "File"; what = ""; }
+  else { kind = "other"; glyph = ext ? ext.slice(0, 3).toUpperCase() : ""; title = ext ? `.${ext} file` : "File"; what = ""; }
   if (kind === "code" && (/(^|\/)tests?\//.test(path) || /(?:^test_|_test\.|\.test\.|\.spec\.)/.test(lower))) {
     kind = "test"; title = "Test"; what = "An automatic check. It runs your code and complains if something broke.";
   }
-  if (SENSITIVE.test(name)) { kind = "secret"; glyph = "🔒"; what = what || "Probably holds a password or key. Keep it out of Git, chats and screenshots."; }
+  if (SENSITIVE.test(name)) { kind = "secret"; glyph = ""; what = what || "Probably holds a password or key. Keep it out of Git, chats and screenshots."; }
   if (kind === "code" && !what) what = "Instructions the computer runs.";
   if (kind === "config" && !what) what = "Settings: change behavior without changing code.";
   if (kind === "docs" && !what) what = "Written for people, not computers.";
-  return { kind, glyph, title, what };
+  // A glyph is letters (PY, JSON); a secret file shows the lock and a file with no extension the page instead.
+  return { kind, glyph, icon: kind === "secret" ? "lock" : glyph ? null : "file", title, what };
 }
 function folderHint(dir) {
   return FOLDERS[dir] || FOLDERS[base(dir).toLowerCase()] || "A folder that groups related files.";
@@ -356,17 +339,17 @@ function eventView(ev) {
     case "branch": title = `Switched to branch ${ev.branch}`; sub = `from ${ev.previous}`; break;
     case "checkout": title = `Moved to commit ${ev.sha}`; sub = `from ${ev.previous}${ev.message ? ` · “${ev.message}”` : ""}`; where = "commit " + ev.sha; break;
     case "ai_call": {
-      title = `AI step: ${ev.route}`; sub = ev.model === "none" ? "no model answered" : `${ev.model}`; where = `route ${ev.route} → ${ev.model}`;
+      title = `AI step: ${ev.route}`; sub = ev.model === "none" ? "no model answered" : `${ev.model}`; where = `route ${ev.route} to ${ev.model}`;
       const answered = ev.model !== "none";
       if (answered) chips.push(ev.local ? h("span", { class: "chip ok", tip: { title: "Local model", body: "Ran on your computer: free and private." } }, "local · free")
         : ev.subscription ? h("span", { class: "chip", tip: { title: "Subscription", body: "Ran through Claude Code on your subscription: a flat plan, not billed per token, so there's no per-call cost to show." } }, "subscription")
         : h("span", { class: "chip ai", tip: { title: "Cloud model", body: "Ran at a provider and is billed per token.", why: ev.cost == null ? "Add prices in ~/.lunete/prices.json to see the cost." : null } }, "cloud · " + money(ev.cost)));
-      if (ev.tokens_in != null) chips.push(h("span", { class: "chip", tip: { title: "Tokens", body: `${ev.tokens_in} in (your request and context), ${ev.tokens_out} out (the answer). A token is about ¾ of a word.`, why: ev.tokens_cached ? `${fmt(ev.tokens_cached)} of the input was cached context: re-read from earlier turns, cheaper and faster than new input.` : null } }, `${fmt(ev.tokens_in)} → ${fmt(ev.tokens_out)} tokens`));
+      if (ev.tokens_in != null) chips.push(h("span", { class: "chip", tip: { title: "Tokens", body: `${ev.tokens_in} in (your request and context), ${ev.tokens_out} out (the answer). A token is about ¾ of a word.`, why: ev.tokens_cached ? `${fmt(ev.tokens_cached)} of the input was cached context: re-read from earlier turns, cheaper and faster than new input.` : null } }, fmt(ev.tokens_in), icon("arrow", "to"), `${fmt(ev.tokens_out)} tokens`));
       if (ev.client) chips.push(h("span", { class: "chip", tip: { title: "Sent by", body: `The program that made this request: ${ev.client}. Trioditis reads the name from the request's X-Trioditis-Client or User-Agent header; programs built on a shared library show that library's name.` } }, ev.client));
       const blocked = (ev.attempts || []).filter(a => a.error === "budget_blocked");
       const failure = aiFailure(ev, blocked);
-      if (blocked.length && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Budget guard", body: `Your spending cap was reached (${blocked[0].reason || "budget"}), so Trioditis skipped ${blocked.map(a => a.model).join(", ")} and used a free local model instead.`, where: "Caps: ~/.lunete/budget.json" } }, "budget → local"));
-      if (ev.sensitive && ev.sensitive.length) chips.push(h("span", { class: "chip ok", tip: { title: "Kept private", body: `Trioditis spotted: ${ev.sensitive.join(", ")}. It kept this request on a local model so it never left your computer.` } }, icon("shield"), "kept local"));
+      if (blocked.length && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Budget guard", body: `Your spending cap was reached (${blocked[0].reason || "budget"}), so Trioditis skipped ${blocked.map(a => a.model).join(", ")} and used a free local model instead.`, where: "Caps: ~/.lunete/budget.json" } }, "budget", icon("arrow", "to"), "local"));
+      if (ev.sensitive && ev.sensitive.length) chips.push(h("span", { class: "chip ok", tip: { title: "Kept private", body: `Trioditis spotted: ${ev.sensitive.join(", ")}. It kept this request on a local model so it never left your computer.` } }, icon("lock"), "kept local"));
       const otherFails = (ev.fallbacks || 0) - blocked.length;
       if (otherFails > 0 && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Fallback", body: `${otherFails} model(s) were busy or down, so Trioditis tried the next one.` } }, `${otherFails} fallback`));
       if (failure === "rate_limited") { const w = retryWait(ev); chips.push(h("span", { class: "chip warn", tip: { title: "Rate-limited", body: "Every model Trioditis tried said \"too many requests\". The program that asked was told when to try again, instead of getting an error it would retry at once.", why: w != null ? `The provider asked for a pause of ${w} s.` : null } }, w != null ? `rate-limited · retry in ${w} s` : "rate-limited")); tone = "danger"; }
@@ -375,7 +358,7 @@ function eventView(ev) {
       break;
     }
   }
-  if (info && info.kind === "secret") chips.push(h("span", { class: "chip bad", tip: { title: "Secret file", body: info.what, tone: "danger" } }, icon("shield"), "secret"));
+  if (info && info.kind === "secret") chips.push(h("span", { class: "chip bad", tip: { title: "Secret file", body: info.what, tone: "danger" } }, icon("lock"), "secret"));
   if (ev.worktree) chips.push(worktreeChip(ev.worktree));
   return { title, sub, extra, chips, where, tone, info, folder };
 }
@@ -417,7 +400,7 @@ const xpOf = ev => ev.actor === "ai" || ev.mine === false ? 0 : (XP_RULES[ev.typ
 /* =========================================================== world view */
 function makeWorldView(slot, src) {
   const ribbon = h("div", { class: "ribbon", tip: { title: "Model ribbon", body: "Shows the last AI step: which route Trioditis chose and which model answered." } },
-    h("i", { class: "beam" }), icon("ai_call"), h("span", { class: "txt muted", text: "No AI steps yet. They appear here when your helper talks to a model through Trioditis, or a Claude Code session runs in this folder." }));
+    h("i", { class: "beam" }), icon("ai"), h("span", { class: "txt muted", text: "No AI steps yet. They appear here when your helper talks to a model through Trioditis, or a Claude Code session runs in this folder." }));
   const stats = h("div", { class: "stats" });
   const changed = h("ol", { class: "cfiles" }), ccount = h("span", { class: "muted" });
   const more = h("button", { type: "button", class: "btn small cmore", hidden: true, "aria-expanded": "false", onclick: () => { showAll = !showAll; renderChanged(lastW); } });
@@ -470,7 +453,7 @@ function makeWorldView(slot, src) {
         why: f.gone ? "Deleted this session." : `${f.created ? "Created" : "Changed"} this session${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
         where: f.path,
       }) },
-      h("span", { class: "g", text: info.glyph }),
+      h("span", { class: "g" }, info.icon ? icon(info.icon) : info.glyph),
       h("span", { class: "nm" }, h("b", { text: base(f.path) }), h("small", { text: d ? d + "/" : "project root" })),
       h("span", { class: "side" }, lines, h("span", {}, state, " · ", h("time", { "data-ts": f.last, text: ago(f.last) }))));
     pickable(row, () => ({ kind: "file", path: f.path, src }));
@@ -486,11 +469,11 @@ function makeWorldView(slot, src) {
     const txt = $(".txt", ribbon); txt.classList.remove("muted");
     if (ev.model === "none") {
       const why = { rate_limited: "rate-limited", budget_exceeded: "over budget" }[ev.error] || (ev.status ? "failed " + ev.status : "failed");
-      txt.textContent = `${ev.route} → no model answered · ${why}`;
+      txt.replaceChildren(ev.route, icon("arrow", "to"), `no model answered · ${why}`);
       return;
     }
     const billing = ev.local ? "local, free" : ev.subscription ? "subscription" : "cloud" + (ev.cost != null ? ", " + money(ev.cost) : "");
-    txt.textContent = `${ev.route} → ${ev.model} · ${billing}${ev.sensitive && ev.sensitive.length ? " · kept private" : ""}`;
+    txt.replaceChildren(ev.route, icon("arrow", "to"), `${ev.model} · ${billing}${ev.sensitive && ev.sensitive.length ? " · kept private" : ""}`);
   }
   function flash(ev) {
     if (ev.type === "ai_call") {
@@ -507,7 +490,7 @@ function makeWorldView(slot, src) {
     const time = h("time", { "data-ts": ev.ts, text: ago(ev.ts) });
     const el = h("article", { class: "entry", style: `--c:${c.c}`, "data-id": ev.id,
       tip: { title: v.title, body: v.sub, why: c.why, where: v.where || null } },
-      h("div", { class: "ico" }, icon(ev.type)),
+      h("div", { class: "ico" }, icon(EVENT_ICONS[ev.type] || "command")),
       h("div", { style: "min-width:0" }, h("div", { class: "t", text: v.title }), h("div", { class: "s", text: v.sub }), v.extra, h("div", { class: "meta" }, ...v.chips, time)));
     return pickable(el, () => ({ kind: "event", ev, src }));
   }
@@ -623,10 +606,10 @@ function stalledChips() {
   return Object.entries(HEALTH).filter(([, s]) => s && s.stalled).map(([name, s]) =>
     h("span", { class: "chip no stalled", tip: { title: (SOURCE_LABELS[name] || name) + " stalled",
       body: `This source hasn't finished a check for ${Math.round(s.silent_s)} s` + (s.error ? ` (last error: ${s.error})` : s.busy ? " (a check is still running)" : "") + ". The others keep going." } },
-      "◌ " + (SOURCE_LABELS[name] || name) + " stalled"));
+      icon("warn"), (SOURCE_LABELS[name] || name) + " stalled"));
 }
 function sourceChips(snap) {
-  const chip = (ok, label, on, offTip) => h("span", { class: "chip " + (ok ? "ok" : "no"), tip: ok ? { title: label, body: on } : { title: label + " (off)", body: offTip.body, where: offTip.where } }, (ok ? "● " : "○ ") + label);
+  const chip = (ok, label, on, offTip) => h("span", { class: "chip " + (ok ? "ok" : "no"), tip: ok ? { title: label, body: on } : { title: label + " (off)", body: offTip.body, where: offTip.where } }, icon(ok ? "ok" : "none"), label);
   $("#sources").replaceChildren(
     chip(true, "Files", "Watching every file in the project folder, except build and library folders."),
     chip(snap.git, "Git", "Watching save points and branches.", { body: "This folder isn't a Git project yet. Run git init to start saving points.", where: "git init" }),
@@ -765,11 +748,14 @@ function seek(n) {
   const t = n ? rp.events[n - 1].ts - rp.snapshot.ts : 0;
   $("#rp-clock").textContent = `${n} / ${rp.events.length} · +${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 }
-function stopReplay() { clearInterval(rp.timer); rp.timer = null; $("#rp-play").textContent = "Play"; }
+/* Replay's one button says what a press does: Play with the play mark, or Pause while it plays. */
+function playLabel(playing) { $("#rp-play").replaceChildren(icon(playing ? "pause" : "play"), playing ? "Pause" : "Play"); }
+playLabel(false);
+function stopReplay() { clearInterval(rp.timer); rp.timer = null; playLabel(false); }
 $("#rp-play").addEventListener("click", () => {
   if (rp.timer) return stopReplay();
   if (rp.idx >= rp.events.length) seek(0);
-  $("#rp-play").textContent = "Pause";
+  playLabel(true);
   rp.timer = setInterval(() => { if (rp.idx >= rp.events.length) return stopReplay(); seek(rp.idx + 1); }, 1400 / rp.speed);
 });
 $("#rp-range").addEventListener("input", e => { stopReplay(); seek(+e.target.value); });
@@ -805,7 +791,7 @@ function renderBadges() {
   $("#badges").replaceChildren(...BADGES.map(([name, how, test], i) => {
     const got = test();
     if (got && !earned.has(name)) { if (badgesReady) toast(`Badge unlocked: ${name}`); earned.add(name); }
-    return h("div", { class: "badge" + (got ? " got" : ""), tip: { title: name, body: how, why: got ? "Unlocked." : null } }, h("span", { class: "medal", text: got ? "★" : String(i + 1) }), h("div", {}, h("b", { text: name }), h("div", { class: "muted", style: "font-size:12px", text: how })));
+    return h("div", { class: "badge" + (got ? " got" : ""), tip: { title: name, body: how, why: got ? "Unlocked." : null } }, h("span", { class: "medal" }, got ? icon("ok", "Unlocked") : String(i + 1)), h("div", {}, h("b", { text: name }), h("div", { class: "muted", style: "font-size:12px", text: how })));
   }));
   badgesReady = true;
 }
@@ -891,7 +877,7 @@ function timelinePanel(src) {
       if (needle && !`${v.title} ${v.sub} ${v.where} ${ev.cmd || ""} ${ev.model || ""}`.toLowerCase().includes(needle)) continue;
       const sel = detail.item && detail.item.kind === "event" && detail.item.ev === ev;
       rows.push(h("button", { type: "button", class: "trow" + (sel ? " sel" : ""), style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
-        icon(ev.type), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
+        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
     }
     list.replaceChildren(...(rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]));
   }
@@ -961,12 +947,12 @@ function eventPanel(ev, src) {
     }
   }
   return h("section", { class: "panel dpanel", style: `--c:${c.c}` },
-    h("header", {}, h("div", { class: "ico" }, icon(ev.type)), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: src === "replay" ? "Replay · event" : "Event" }), h("h2", { text: v.title }))),
+    h("header", {}, h("div", { class: "ico" }, icon(EVENT_ICONS[ev.type] || "command")), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: src === "replay" ? "Replay · event" : "Event" }), h("h2", { text: v.title }))),
     v.sub ? h("p", { class: "muted", style: "margin:0", text: v.sub }) : null,
     v.chips.length ? h("div", { class: "meta", style: "display:flex;flex-wrap:wrap;gap:6px" }, ...v.chips) : null,
     kv(rows), ...extra,
     h("p", { class: "why", style: "margin:0;color:var(--ok)", text: c.why }),
-    h("details", {}, h("summary", { text: "Raw event (exactly what Lunete recorded)" }), h("pre", { class: "raw", text: JSON.stringify(ev, null, 2) })));
+    h("details", {}, h("summary", {}, h("span", { text: "Raw event (exactly what Lunete recorded)" }), icon("chevron")), h("pre", { class: "raw", text: JSON.stringify(ev, null, 2) })));
 }
 function relatedList(evs, src, empty) {
   return evs.length ? h("ul", { class: "dlist" }, ...evs.slice(-60).reverse().map(ev => { const v = eventView(ev);
@@ -979,7 +965,7 @@ function filePanel(path, src) {
   const add = own.reduce((n, e) => n + (e.added || 0), 0), rem = own.reduce((n, e) => n + (e.removed || 0), 0);
   const lines = [...own].reverse().find(e => e.lines != null)?.lines ?? world?.files.get(path)?.lines;
   return h("section", { class: "panel dpanel k-" + info.kind },
-    h("header", {}, h("div", { class: "ico", text: info.glyph }), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
+    h("header", {}, h("div", { class: "ico" }, info.icon ? icon(info.icon) : info.glyph), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
     kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
       info.kind === "secret" && ["Careful", "Secret file", "Its contents are never read or shown. Keep it out of Git, chats and screenshots."]]),
     h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, "No changes this session."),
@@ -1097,7 +1083,7 @@ function hardwarePanel(hw) {
     (hw.suggestions || []).length ? h("ul", { class: "dlist" }, ...hw.suggestions.map(s => h("li", { class: "ok" },
       h("b", { text: `${s.route}: ${s.action === "pull" ? "download" : s.action === "too-big" ? "switch to" : "use"} ${s.model_tag}` }),
       ...(s.reasons || []).slice(0, 3).map(r => h("small", { text: r })),
-      s.yaml ? h("details", {}, h("summary", { text: "config.yaml change" }), h("pre", { class: "raw", text: s.yaml })) : null,
+      s.yaml ? h("details", {}, h("summary", {}, h("span", { text: "config.yaml change" }), icon("chevron")), h("pre", { class: "raw", text: s.yaml })) : null,
       ...(s.commands || []).map(c => h("div", { class: "cmd", text: c }))))) : h("p", { class: "muted", style: "margin:0", text: "No suggestions: every route already has a local model that fits." }));
 }
 function claudePanel(c) {
@@ -1123,7 +1109,7 @@ function claudePanel(c) {
         h("td", { class: "barcell" }, bar(s), h("span", { class: "barval", text: fmt(s.in) })),
         h("td", { class: "n", text: fmt(s.out) }), h("td", { class: "n", text: fmt(s.peak) }), h("td", { class: "n", text: s.commands })))))),
     long.length ? h("ul", { class: "dlist" }, h("li", { class: "warn" }, `${long.length} session${long.length === 1 ? "" : "s"} grew past ${fmt(limit)} tokens of context in one turn.`,
-      h("small", { text: "Start a new session (or /clear) when you switch tasks: the next turn then reads a few thousand tokens instead of the whole history. Threshold: Settings → Watching." }))) : null);
+      h("small", { text: "Start a new session (or /clear) when you switch tasks: the next turn then reads a few thousand tokens instead of the whole history. Threshold: in Settings, under Watching." }))) : null);
 }
 function usagePanels() {
   const slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"));
@@ -1196,7 +1182,7 @@ function planPanel(c) {
 /* =========================================================== owner key & settings */
 /* Reading needs nothing; every change needs the owner key, which this browser
    gets once from a one-time pairing link (#pair=...). See auth.py. */
-const PAIR_HINT = "Pair it in Settings → Pairing with your password, or run: python3 -m lunete pair --open";
+const PAIR_HINT = "Pair it in Settings, under Pairing, with your password, or run: python3 -m lunete pair --open";
 const OWNER = {  // `key` is a session token: it ends after security.session_minutes without a request
   key: store.get("session", null),
   paired: false, expires: 0, passwordSet: false, totp: false, fresh: false, system: "",
@@ -1265,7 +1251,7 @@ function renderTerminal() {
     slot.dataset.state = "off";
     return slot.replaceChildren(h("section", { class: "panel termoff" },
       h("h3", { text: mode === "demo" ? "Not available in the example" : "The terminal is switched off" }),
-      h("p", { class: "muted", style: "margin:0", text: "It's off by default because a shell in a web page can do anything you can. Switch it on in Settings → Watching, or start Lunete with --terminal (Linux and macOS; Windows experimental):" }),
+      h("p", { class: "muted", style: "margin:0", text: "It's off by default because a shell in a web page can do anything you can. Switch it on in Settings, under Watching, or start Lunete with --terminal (Linux and macOS; Windows experimental):" }),
       h("div", { class: "cmd", text: "python3 -m lunete watch ~/projects/my-app --terminal" }),
       h("ul", { class: "dlist" },
         h("li", { class: "ok" }, "Only this page can connect", h("small", { text: "Other websites and other users on this computer are refused: Lunete checks the page's origin and a secret key made fresh at every start." })),
@@ -1379,16 +1365,11 @@ function applyLook(prefs) {
 darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 
 /* =========================================================== views & navigation */
-Object.assign(ICONS, {
-  "v-live": '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
-  "v-replay": '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>',
-  "v-learn": '<path d="M2 8.5L12 4l10 4.5L12 13z"/><path d="M6 10.5V16c0 1.4 2.7 3 6 3s6-1.6 6-3v-5.5"/>',
-  "v-study": '<path d="M3 5.5c2.7-1 5.7-.8 9 1.2 3.3-2 6.3-2.2 9-1.2V19c-2.7-1-5.7-.8-9 1.2-3.3-2-6.3-2.2-9-1.2z"/><path d="M12 6.7v13.5"/>',
-  "v-details": '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6M11 8v6"/>',
-  "v-terminal": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
-  "v-alerts": '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
-  "v-settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>',
-});
+/* Each view's icon, from icons.js. Live and Alerts wear Activity and Review, their names from step 3c. */
+const VIEW_ICONS = { live: "activity", replay: "replay", learn: "learn", study: "study", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes" };
+/* Each event type's icon; anything else is drawn as a command. */
+const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
+  branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
 const VIEWS = {
   live: { label: "Live", tip: "Your project right now: files, commands, Git and AI steps as they happen." },
   replay: { label: "Replay", tip: "Watch a saved session again, step by step." },
@@ -1411,10 +1392,10 @@ function applyLayout(layout) {
       "aria-label": VIEWS[v].label, "aria-selected": String(v === currentTab), tabindex: v === currentTab ? "0" : "-1",
       "aria-haspopup": VIEWS[v].menu ? "menu" : null, "aria-expanded": VIEWS[v].menu ? "false" : null,  // a menu of its own instead of a tip (learn.js)
       tip: VIEWS[v].menu ? null : { title: VIEWS[v].label, body: VIEWS[v].tip }, onclick: () => showTab(v) },
-      icon("v-" + v), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null)),
+      icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null)),
     h("span", { class: "sep" }),
     h("button", { type: "button", id: "open-settings", "aria-label": "Settings", tip: { title: "Settings", body: "Appearance, what Lunete watches, pairing, sync and this computer." }, onclick: () => openSettings() },
-      icon("v-settings"), h("span", { class: "lbl", text: "Settings" })),
+      icon("settings"), h("span", { class: "lbl", text: "Settings" })),
     ...(typeof helpButton === "function" ? [helpButton()] : []));  // tour.js
   nav.onkeydown = navKeys;
   if (!visibleViews().includes(currentTab)) showTab(visibleViews()[0]);
@@ -1468,11 +1449,13 @@ async function savePrefs(change) {
 /* =========================================================== keyboard shortcuts */
 /* 1-9: the views in nav order; ?: this list; /: search alerts. Never while typing, in the terminal, with a
    modifier key or with a dialog open. */
-const SHORTCUTS = [["1 – 9", "Open the views, in the order of the navigation bar"], ["← → Home End", "Move between views while the view bar has focus"],
-  ["Enter or Space", "Open the details of a file, entry or chip"], ["/", "Search the alerts"], ["?", "Show these shortcuts"], ["Esc", "Close a dialog"]];
+/* Keys, then what they do. A key is its name, or the arrow drawn and named. */
+const SHORTCUTS = () => [[["1 – 9"], "Open the views, in the order of the navigation bar"],
+  [[icon("back", "Left arrow"), icon("arrow", "Right arrow"), "Home", "End"], "Move between views while the view bar has focus"],
+  [["Enter", "Space"], "Open the details of a file, entry or chip"], [["/"], "Search the alerts"], [["?"], "Show these shortcuts"], [["Esc"], "Close a dialog"]];
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
-    h("tbody", {}, ...SHORTCUTS.map(([k, what]) => h("tr", {}, h("td", {}, h("kbd", { text: k })), h("td", { text: what })))))));
+    h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what })))))));
 }
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -1506,7 +1489,7 @@ function openModal(title, body, { onClose, wide } = {}) {
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
   };
-  box.append(h("div", { class: "modal-head" }, h("h2", { text: title }), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: close }, "×")), body);
+  box.append(h("div", { class: "modal-head" }, h("h2", { text: title }), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: close }, icon("close"))), body);
   back.addEventListener("mousedown", e => { if (e.target === back) close(); });
   document.addEventListener("keydown", onKey);
   document.body.append(back);
@@ -1601,9 +1584,9 @@ function layoutSection(draft, set) {
       h("span", { class: "mini mini-" + p }, h("i")), h("span", { text: p[0].toUpperCase() + p.slice(1) }))));
   const order = h("ul", { class: "order" }, ...L.views.filter(v => VIEWS[v]).map((v, i, arr) => h("li", {},
     toggleCtl(!L.hidden.includes(v), on => set("layout.hidden", on ? L.hidden.filter(x => x !== v) : [...L.hidden, v]), ""),
-    icon("v-" + v), h("span", { text: VIEWS[v].label }),
-    h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} up`, disabled: i === 0, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i - 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, "↑"),
-    h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} down`, disabled: i === arr.length - 1, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i + 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, "↓"))));
+    icon(VIEW_ICONS[v]), h("span", { text: VIEWS[v].label }),
+    h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} up`, disabled: i === 0, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i - 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("up")),
+    h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} down`, disabled: i === arr.length - 1, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i + 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("down")))));
   return [
     field("Navigation position", null, pos),
     field("Labels", "Icons only, or icons with their names.", segCtl([[false, "Icons only"], [true, "Icons + names"]], L.nav_labels, v => set("layout.nav_labels", v === true || v === "true"))),
@@ -1617,11 +1600,11 @@ function featuresSection(draft, set) {
     field("In-page terminal", "A real shell in the project folder, for paired browsers only. Applies after a restart. Linux and macOS; Windows is experimental.", toggleCtl(draft.features.terminal, v => set("features.terminal", v), "On")),
     OWNER.system === "Linux" ? field("Root in the terminal", OWNER.passwordSet
         ? "Lets the shell in the Terminal tab use sudo, with your password as usual. Lunete itself stays sandboxed. Refused while sudo needs no password on this computer; with two-factor on, a fresh code is asked for."
-        : "Set a pairing password first (Settings → Pairing). Then the shell in the Terminal tab may use sudo.",
+        : "Set a pairing password first (in Settings, under Pairing). Then the shell in the Terminal tab may use sudo.",
       toggleCtl(draft.features.terminal_root, v => set("features.terminal_root", v), "Allow")) : null,
     OWNER.system === "Darwin" ? field("Root in the terminal", "On macOS the shell in the Terminal tab can always use sudo, with your password; there is no way to forbid it there.", h("span", { class: "chip ok", text: "always possible" })) : null,
     field("Levels and XP", "Points for real work, levels and badges.", toggleCtl(draft.features.xp, v => set("features.xp", v), "On")),
-    field("Long-context warning", "Flag Claude Code sessions where one turn carries more context than this (Details → Claude Code usage).",
+    field("Long-context warning", "Flag Claude Code sessions where one turn carries more context than this (in Details, under Claude Code usage).",
       rangeCtl(10000, 1000000, 10000, draft.usage.fresh_threshold, v => fmt(v) + " tokens", v => set("usage.fresh_threshold", v))),
     field("Weekly plan reset", "When your Claude plan's weekly window resets, as the official usage panel shows it. Other apps and machines share that window but leave no transcripts here, so Lunete can't work it out alone. Leave empty to estimate.",
       h("div", { class: "colorctl" }, h("input", { type: "datetime-local", value: (draft.usage.week_anchor || "").slice(0, 16), onchange: e => set("usage.week_anchor", e.target.value || null) }),
@@ -1728,9 +1711,9 @@ function autostartPane() {
         h("header", {}, h("b", { text: s.app }), h("span", { class: "chip " + (s.active ? "ok" : s.enabled ? "warn" : "no"), text: s.active ? "running" : s.enabled ? "on, not running" : "not set to start" })),
         h("p", { class: "muted", style: "margin:4px 0", text: s.what }),
         kv([["How", `${s.kind} ${s.name}`], s.exec && ["Runs", h("code", { text: s.exec })], s.since && ["Since", s.since], s.pid && ["Process", String(s.pid)], s.file && ["File", s.file]]),
-        s.hardening && s.hardening.length ? h("details", {}, h("summary", { text: `Safety settings (${s.hardening.length})` }),
+        s.hardening && s.hardening.length ? h("details", {}, h("summary", {}, h("span", { text: `Safety settings (${s.hardening.length})` }), icon("chevron")),
           h("ul", { class: "dlist" }, ...s.hardening.map(x => h("li", {}, h("code", { text: x.rule }), x.means ? h("small", { text: x.means }) : null)))) : null,
-        s.logs && s.logs.length ? h("details", {}, h("summary", { text: `Recent log (${s.logs.length} lines)` }), h("pre", { class: "raw", text: s.logs.join("\n") })) : null,
+        s.logs && s.logs.length ? h("details", {}, h("summary", {}, h("span", { text: `Recent log (${s.logs.length} lines)` }), icon("chevron")), h("pre", { class: "raw", text: s.logs.join("\n") })) : null,
         kv([["Stop now", h("code", { text: s.stop })], ["Start at login", h("code", { text: s.enable })], ["Remove", h("code", { text: s.remove })]]))));
   }).catch(e => box.replaceChildren(h("p", { class: "muted", text: "Couldn't load: " + e.message })));
   return [box];
@@ -1776,7 +1759,7 @@ function pairingPane(set, render) {
     OWNER.passwordSet ? twoFactor : null,
     paired ? field("Sign in with GitHub or Google", "An alternative to the password for browsers on this computer: link your account once, then sign in there to pair. Needs the internet and an OAuth app of your own.", ssoManage(render)) : null,
     mode !== "demo" ? field("Forgot your password?", "There is no reset email: Lunete has no account server. The recovery is this computer itself, because anyone who can use your user account here already owns everything in it.",
-      h("details", { class: "recover" }, h("summary", { text: "What to do" }),
+      h("details", { class: "recover" }, h("summary", {}, h("span", { text: "What to do" }), icon("chevron")),
         h("p", { class: "muted", text: "Open a terminal on this computer, in the Lunete folder, and run one of these:" }),
         h("div", { class: "cmd", text: "python3 -m lunete password" }), h("small", { class: "muted", text: "Sets a new password; the old one isn't needed." }),
         h("div", { class: "cmd", text: "python3 -m lunete pair --open" }), h("small", { class: "muted", text: "Pairs this browser once with a link; then set a new password above." }),
@@ -1949,7 +1932,8 @@ function dataPane() {
 }
 
 /* =========================================================== alerts */
-const SEV = { critical: { n: 3, label: "Critical" }, high: { n: 2, label: "High" }, medium: { n: 1, label: "Medium" }, info: { n: 0, label: "Info" } };
+const SEV = { critical: { n: 3, label: "Critical", icon: "danger" }, high: { n: 2, label: "High", icon: "danger" },
+  medium: { n: 1, label: "Medium", icon: "warn" }, info: { n: 0, label: "Info", icon: "info" } };
 const ALERT_SOURCES = {
   ai_commands: { label: "Commands the AI ran", tip: "Risky shell commands an AI agent (Claude Code) ran in this project." },
   refused_access: { label: "Refused access", tip: "Requests Lunete or Trioditis turned away: other websites, wrong keys, other host names." },
@@ -1958,7 +1942,6 @@ const ALERT_SOURCES = {
   cost: { label: "Spend and limits", tip: "A spending cap 75% used or reached, or a provider rate limit used up." },
 };
 const AL = { list: new Map(), acks: new Set(), syslog: null, filter: { q: "", source: "", min: "info" } };
-ICONS.alert = ICONS["v-alerts"];
 const RISK_SEV = { danger: "high", caution: "medium" };
 /* A risky command run by an AI agent becomes an alert; the command itself stays in the activity log.
    With a server the alert comes from it (lunete/risks.py, same table); the page makes its own only in demo mode. */
@@ -2023,7 +2006,7 @@ function alertCard(a, compact) {
   const seen = AL.acks.has(a.uid);
   const first = String(a.detail || "").split("\n")[0];
   const el = h("article", { class: `alert sev-${a.severity}${seen ? " seen" : ""}${a.expected ? " expected" : ""}`, style: `--c: var(--sev-${a.severity})` },
-    h("div", { class: "sev", text: SEV[a.severity].label }),
+    h("div", { class: "sev" }, icon(SEV[a.severity].icon), SEV[a.severity].label),
     h("div", { style: "min-width:0" },
       h("div", { class: "t", text: a.title }),
       compact ? null : h("div", { class: "s", text: first }),
@@ -2053,7 +2036,7 @@ function renderAlerts() {
     unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
   const sources = h("div", { class: "sources" }, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
     const on = PREFS.alerts[k] !== false, sys = k === "system_log" && AL.syslog && !AL.syslog.available;
-    return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings → Watching → Alerts." } }, (on && !sys ? "● " : "○ ") + s.label);
+    return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
   let body;
   if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "No alerts. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
