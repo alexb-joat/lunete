@@ -1,6 +1,18 @@
 <title>Lunete</title>
 <meta name="description" content="A game-like live map of your coding workflow.">
+<script src="/static/first-paint.js"></script>
 <style>
+/* The six faces the themes use, bundled (static/fonts/SOURCES.md has sources, licences and checksums). The page is
+   hidden (html.wait, set by first-paint.js) until app.js has loaded the current family's two faces, and a family
+   switch loads the new faces first, so text never changes face on screen. font-display: block keeps text
+   invisible rather than drawing a stand-in face while a face is still loading, for the rare load past the cap. */
+@font-face { font-family: "Golos Text"; src: url("/static/fonts/golos-text.woff2") format("woff2"); font-weight: 400 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Fira Code"; src: url("/static/fonts/fira-code.woff2") format("woff2"); font-weight: 300 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Commissioner"; src: url("/static/fonts/commissioner.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Martian Mono"; src: url("/static/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-style: normal; font-display: block; }
+@font-face { font-family: "Geologica"; src: url("/static/fonts/geologica.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("/static/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+html.wait body { opacity: 0; }
 /* Six fixed themes: three families (names in app.js THEME_FAMILIES), each light and dark. The theme is
    <html data-theme="<family>-<mode>">, set by applyLook() in app.js; before it runs, the page wears graphite-light.
    Names and values are the approved design board's, one for one: don't tune one here to make something fit. */

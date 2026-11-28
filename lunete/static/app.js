@@ -1358,21 +1358,42 @@ function cssHex(color) {
   ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = "#888888"; ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
   return "#" + [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map(v => v.toString(16).padStart(2, "0")).join("");
 }
+/* Faces before family: the page wears a family only once its two faces (the --sans and --mono its theme block in
+   index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
+   hides the page meanwhile; a later switch keeps the old family until the new faces are in. */
+function familyFaces(id) {
+  const probe = document.body.appendChild(h("i", { hidden: true, "data-theme": id })), cs = getComputedStyle(probe);
+  const faces = ["--sans", "--mono"].map(v => cs.getPropertyValue(v).split(",")[0].trim().replace(/^["']|["']$/g, ""));
+  probe.remove();
+  return faces;
+}
+function loadFaces(id) {
+  const faces = familyFaces(id);
+  if (faces.every(f => document.fonts.check(`1em "${f}"`))) return null;
+  // A face that fails falls back; one that hangs is given 1500 ms (first-paint.js's cap), so the theme still goes on.
+  return Promise.race([Promise.all(faces.map(f => document.fonts.load(`1em "${f}"`).catch(() => null))), new Promise(r => setTimeout(r, 1500))]);
+}
 function applyLook(prefs) {
-  const look = prefs.look, root = document.documentElement;
-  root.dataset.theme = themeId(look);
+  const look = prefs.look, root = document.documentElement, id = themeId(look), turn = applyLook.turn = (applyLook.turn || 0) + 1;
   root.style.setProperty("--fz", String(look.font_size / 16));
   for (const d of ["compact", "comfortable", "spacious"]) root.classList.toggle("density-" + d, look.density === d);
   root.classList.toggle("no-anim", !look.animations);
   root.classList.toggle("no-xp", !prefs.features.xp);
-  const colors = prefs.alerts.colors || {}, probe = document.body && document.body.appendChild(h("i", { hidden: true }));
-  for (const sev of Object.keys(colors)) {
-    root.style.removeProperty("--sev-" + sev);
-    if (probe) { probe.style.color = `var(--sev-${sev})`; SEV_DEFAULT[sev] = cssHex(getComputedStyle(probe).color); }
-    if (colors[sev]) root.style.setProperty("--sev-" + sev, colors[sev]);
-  }
-  if (probe) probe.remove();
   applyLayout(prefs.layout);
+  const wear = () => {
+    if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
+    root.dataset.theme = id;
+    const colors = prefs.alerts.colors || {}, probe = document.body.appendChild(h("i", { hidden: true }));
+    for (const sev of Object.keys(colors)) {
+      root.style.removeProperty("--sev-" + sev);
+      probe.style.color = `var(--sev-${sev})`; SEV_DEFAULT[sev] = cssHex(getComputedStyle(probe).color);
+      if (colors[sev]) root.style.setProperty("--sev-" + sev, colors[sev]);
+    }
+    probe.remove();
+    root.classList.remove("wait");
+  };
+  const loading = loadFaces(id);
+  if (loading) loading.then(wear); else wear();
 }
 darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 

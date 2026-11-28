@@ -181,6 +181,57 @@ class Dashboard:
         self.assertEqual(self.page.evaluate("document.querySelectorAll('script:not([src])').length"), 0)
         self.assertTrue(self.page.evaluate("/live/i.test(document.body.innerText)"))
 
+    def test_each_family_wears_its_own_bundled_faces_loaded_from_here(self):
+        # Fonts ship with Lunete: every request stays on this origin, each family's two faces are fetched from
+        # /static/fonts/, and a family goes on only once its faces are loaded (so no text changes face on screen).
+        origin, seen = self.url.rstrip("/"), []
+        self.page.close()  # a fresh browser context, so no font comes from an earlier page's cache
+        self.page = pg = self.browser.new_page(viewport={"width": 1360, "height": 900})
+        pg.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
+        pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        pg.on("request", lambda r: seen.append(r.url))
+        pg.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+        # How the page comes out of hiding: html.wait goes on first, and comes off once graphite's faces are in.
+        pg.add_init_script("""window.__shown = []; new MutationObserver(() => { const w = document.documentElement.classList.contains('wait');
+            if (w !== (window.__shown.at(-1) || [])[0]) window.__shown.push([w, ['Golos Text', 'Fira Code'].every(f => document.fonts.check(`1em "${f}"`))]); })
+            .observe(document, { attributes: true, subtree: true, attributeFilter: ['class'] });""")
+        pg.goto(self.url)
+        self.page.wait_for_function("() => !document.documentElement.classList.contains('wait')", timeout=5000)
+        faces = {"graphite": ["Golos Text", "Fira Code"], "ledger": ["Commissioner", "Martian Mono"], "tide": ["Geologica", "Geist Mono"]}
+        self.assertRegex(self.page.evaluate("document.documentElement.dataset.theme"), r"^graphite-(light|dark)$")
+        shown = self.page.evaluate("window.__shown")  # [hidden?, faces loaded?] at each change (before the @font-face rules are read, check() says yes)
+        self.assertEqual([hidden for hidden, _ in shown], [True, False], shown)
+        self.assertTrue(shown[-1][1], "graphite was shown before its faces loaded")
+        # Record, at the moment each family goes on, whether its faces were already in.
+        self.page.evaluate("""fs => { window.__worn = []; new MutationObserver(() => { const fam = document.documentElement.dataset.theme.split('-')[0];
+            window.__worn.push([fam, fs[fam].every(f => document.fonts.check(`1em "${f}"`))]); })
+            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); }""", faces)
+        for fam in ("ledger", "tide", "graphite"):
+            self.page.evaluate("fam => applyLook(deepMerge(PREFS, { look: { theme: fam } }))", fam)
+            self.page.wait_for_function("fam => document.documentElement.dataset.theme.startsWith(fam + '-')", arg=fam, timeout=5000)
+            self.assertEqual(self.page.evaluate("getComputedStyle(document.body).fontFamily.split(',')[0].replace(/[\"']/g, '').trim()"), faces[fam][0])
+        self.assertEqual(self.page.evaluate("window.__worn"), [["ledger", True], ["tide", True], ["graphite", True]])
+        fonts = sorted({u.rsplit("/", 1)[1] for u in seen if "/static/fonts/" in u})
+        self.assertEqual(fonts, ["commissioner.woff2", "fira-code.woff2", "geist-mono.woff2", "geologica.woff2", "golos-text.woff2", "martian-mono.woff2"])
+        self.assertEqual([u for u in seen if not u.startswith(origin + "/")], [], "requests that left the page's origin")
+
+    def test_a_font_that_never_arrives_does_not_keep_the_page_hidden(self):
+        # The wait has a cap: with every font request left hanging, the page and its theme still come out, in about 1.5 s.
+        self.page.close()
+        self.page = pg = self.browser.new_page(viewport={"width": 1360, "height": 900}, color_scheme="dark")
+        pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        held = []
+        pg.route("**/static/fonts/**", lambda route: held.append(route))  # never answered
+        pg.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
+        start = time.monotonic()
+        pg.goto(self.url, wait_until="commit")
+        pg.wait_for_function("() => document.documentElement.dataset.theme === 'graphite-dark' && !document.documentElement.classList.contains('wait')",
+                             timeout=5000)
+        self.assertLess(time.monotonic() - start, 4.0)
+        self.assertTrue(held, "the page asked for no font")
+        for route in held:  # let the held requests go before the page closes
+            route.abort()
+
     def test_a_new_file_appears_as_a_tile(self):
         name = f"e2e_{self.engine}.py"
         (self.project / name).write_text("print('hi')\n")
@@ -414,8 +465,9 @@ class Dashboard:
         report.write_text(json.dumps({"generated_at": time.time(), "installed": [], "suggestions": [],
                                       "hardware": {"cpu": "Test CPU", "ram_total": 16e9, "gpus": []}}))
         self.addCleanup(report.unlink)
+        self.page.evaluate("localStorage.removeItem('arcade.tab')")  # boot ends with showTab(), which writes it again (see pair())
         self.page.reload()
-        self.page.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        self.page.wait_for_function("() => localStorage.getItem('arcade.tab') !== null", timeout=15000)
         self.open_details()
         panel = self.page.locator("section.dpanel", has_text="Local models for this computer")
         panel.wait_for(timeout=15000)  # the panel's title (its heading is upper-cased by the page's style, so look at the element)

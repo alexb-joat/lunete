@@ -40,9 +40,12 @@ MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("app.js", "learn.js", "study.js", "nodes.js", "tour.js")
+SCRIPTS = ("first-paint.js", "app.js", "learn.js", "study.js", "nodes.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
+# The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in
+# static/fonts/SOURCES.md). Only these names are served; the licence files ship in the package but are not served.
+FONTS = {name + ".woff2": "font/woff2" for name in ("golos-text", "fira-code", "commissioner", "martian-mono", "geologica", "geist-mono")}
 
 
 NICE_HOST = "lunete.localhost"
@@ -63,10 +66,12 @@ def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
     # script-src 'self': the page's scripts are files under static/, so an injected inline script or handler
-    # cannot run. Styles keep 'unsafe-inline' for now (the style="" attributes the page sets).
+    # cannot run. style-src keeps 'unsafe-inline' because the page's stylesheet is the inline <style> block in
+    # static/index.html and h() in app.js (and xterm.js) set style="" attributes; moving those out would let it go.
+    # font-src 'self': the fonts are bundled (FONTS), nothing is fetched from a font service.
     return ("default-src 'none'; script-src 'self'; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            f"font-src https://fonts.gstatic.com; connect-src 'self' {ws}; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; "
+            f"font-src 'self'; connect-src 'self' {ws}; img-src 'self' data:; "
             + (f"frame-src {frame_origin}; " if frame_origin else "")
             + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -457,6 +462,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             elif url.path in scripts:
                 self._headers(200, "text/javascript; charset=utf-8", len(scripts[url.path]))
                 self.wfile.write(scripts[url.path])
+            elif url.path.startswith("/static/fonts/") and url.path[14:] in FONTS:  # an exact name from the list, so no traversal
+                data = resources.files("lunete").joinpath("static/fonts/" + url.path[14:]).read_bytes()
+                self._headers(200, FONTS[url.path[14:]], len(data))
+                self.wfile.write(data)
             elif url.path.startswith("/static/vendor/") and url.path[15:] in VENDOR:
                 data = resources.files("lunete").joinpath("static/vendor/" + url.path[15:]).read_bytes()
                 self._headers(200, VENDOR[url.path[15:]], len(data))

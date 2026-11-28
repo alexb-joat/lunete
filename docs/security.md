@@ -36,7 +36,8 @@ server of its own and no accounts. The design assumes:
 - **Outbound connections are opt-in** and listed under [Outbound connections](#outbound-connections). A default install makes none.
 - **Dependencies.** The Python side uses the standard library only. The browser side vendors four files
   from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum
-  manifest by a unit test (`static/vendor/SHA256SUMS`).
+  manifest by a unit test (`static/vendor/SHA256SUMS`). The themes' six font files ship with Lunete too (SIL Open Font License, each
+  licence beside its font), checked the same way against `static/fonts/SOURCES.md`, so the page fetches no font from another site.
 - **Autostart.** Nothing starts at login unless you run `autostart enable` yourself; the Linux unit runs as you with
   `NoNewPrivileges`, `UMask=0077` and a memory cap.
 - **Compromised CI.** Workflows are read-only except for the jobs that must write: CodeQL uploads its results, and
@@ -49,7 +50,6 @@ There is no server of its own and no telemetry. These are the only connections t
 
 | Connection | When | What leaves your computer |
 |---|---|---|
-| Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) | Only when you pick one of the Google fonts in Settings, or press "Preview every font" | The font's name; Google sees your IP address, as with any web request |
 | GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, XP and Learn progress, encrypted on your computer first |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
 

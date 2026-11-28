@@ -1573,6 +1573,33 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"Lunete", body)
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy"))
 
+    def test_fonts_are_served_from_the_allowlist_only(self):
+        """The six bundled faces come from /static/fonts/ by exact name, as font/woff2; anything else there is 404."""
+        from lunete.server import FONTS
+        self.assertEqual(len(FONTS), 6)
+        for name in FONTS:
+            status, data, r = self.get(f"/static/fonts/{name}")
+            self.assertEqual((status, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")), (200, "font/woff2", "nosniff"), name)
+            self.assertEqual(data[:4], b"wOF2", name)
+            self.assertEqual(int(r.getheader("Content-Length")), len(data))
+        for path in ("/static/fonts/golos-text-OFL.txt", "/static/fonts/SOURCES.md", "/static/fonts/", "/static/fonts/inter.woff2",
+                     "/static/fonts/GolosText[wght].woff2", "/static/fonts/../server.py", "/static/fonts/..%2fserver.py",
+                     "/static/fonts/%2e%2e/%2e%2e/server.py", "/static/fonts/../vendor/xterm.js", "/static/fonts/golos-text.woff2/",
+                     "/static/fonts//golos-text.woff2", "/static/fonts/./golos-text.woff2"):
+            self.assertEqual(self.get(path)[0], 404, path)
+        self.assertEqual(self.get("/static/fonts/golos-text.woff2", host="evil.example")[0], 403)
+
+    def test_content_security_policy_is_exact(self):
+        """Nothing from another site: fonts and styles are 'self' (no Google Fonts), scripts are our files only."""
+        from lunete.server import csp
+        ws = "ws://127.0.0.1:8788 ws://localhost:8788 ws://lunete.localhost:8788 ws://hlidskjalv.localhost:8788"
+        self.assertEqual(csp(8788), "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+                                    f"connect-src 'self' {ws}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.assertIn("; frame-src http://127.0.0.1:8790; base-uri", csp(8788, "http://127.0.0.1:8790"))
+        status, page, r = self.get("/")
+        self.assertTrue(r.getheader("Content-Security-Policy").startswith(csp(self.port).split(" base-uri")[0]))  # + the Nodes frame-src
+        self.assertNotRegex(r.getheader("Content-Security-Policy"), r"googleapis|gstatic|https:")
+
     def test_scripts_only_from_our_own_files(self):
         """script-src 'self' without 'unsafe-inline': an injected inline script or handler cannot run,
         and the page's own script is a served file, not a <script> body."""
@@ -1783,6 +1810,28 @@ class InputHardeningTest(unittest.TestCase):
         self.assertEqual(opened[1], "https://gist.githubusercontent.com/u/abc/raw/x")
 
 class VendorTest(unittest.TestCase):
+    def test_bundled_fonts_match_their_checksums(self):
+        """static/fonts holds the six served faces, each with its licence beside it, byte for byte as SOURCES.md lists them."""
+        import hashlib
+        import re
+
+        from lunete.server import FONTS
+        fonts = Path(__file__).resolve().parent.parent / "lunete" / "static" / "fonts"
+        sums = dict((name, digest) for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", (fonts / "SOURCES.md").read_text(encoding="utf-8"), re.M))
+        licences = {name.replace(".woff2", "-OFL.txt") for name in FONTS}
+        self.assertEqual(set(sums), set(FONTS) | licences)  # every served font and its licence is listed, nothing else
+        self.assertEqual({p.name for p in fonts.iterdir()}, set(sums) | {"SOURCES.md"})  # and nothing unlisted sits in the folder
+        for name, digest in sums.items():
+            self.assertEqual(hashlib.sha256((fonts / name).read_bytes()).hexdigest(), digest, name)
+        for name in licences:
+            self.assertIn("SIL OPEN FONT LICENSE Version 1.1", (fonts / name).read_text(encoding="utf-8"), name)
+        page = (fonts.parent / "index.html").read_text(encoding="utf-8")
+        used = re.findall(r'@font-face \{ font-family: "([^"]+)"; src: url\("/static/fonts/([^"]+)"\) format\("woff2"\)', page)
+        self.assertEqual(sorted(f for _, f in used), sorted(FONTS))  # each served file has one @font-face, and each @font-face a served file
+        faces = {face for face, _ in used}
+        named = set(re.findall(r'--(?:sans|mono): "([^"]+)"', page))
+        self.assertEqual(faces, named)  # the theme blocks name exactly the bundled faces
+
     def test_vendored_files_match_the_committed_checksums(self):
         """The browser files in static/vendor are copied unmodified from npm; a changed byte fails here."""
         import hashlib
