@@ -14,7 +14,8 @@
 @font-face { font-family: "Geist Mono"; src: url("/static/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
 html.wait body { opacity: 0; }
 /* Six fixed themes: three families (names in app.js THEME_FAMILIES), each light and dark. The theme is
-   <html data-theme="<family>-<mode>">, set by applyLook() in app.js; before it runs, the page wears graphite-light.
+   <html data-theme="<family>-<mode>">, put on before the first paint by first-paint.js (the look this browser showed
+   last) and then by applyLook() in app.js; with neither, the page wears graphite-light.
    Names and values are the approved design board's, one for one: don't tune one here to make something fit. */
 :root:not([data-theme]), [data-theme="graphite-light"] {
   color-scheme: light; --bg: #F4F5F7; --surface: #FFFFFF; --well: #ECEEF2; --line: #DFE2E8; --text: #262A31; --muted: #5B6370; --control: #7D8795;
@@ -522,6 +523,28 @@ input[type=color] { width: 44px; height: 32px; padding: 2px; border: 1px solid v
 .mini i { position: absolute; background: var(--accent); border-radius: 2px; }
 .mini-top i { left: 3px; right: 3px; top: 3px; height: 6px; } .mini-bottom i { left: 3px; right: 3px; bottom: 3px; height: 6px; }
 .mini-left i { left: 3px; top: 3px; bottom: 3px; width: 7px; } .mini-right i { right: 3px; top: 3px; bottom: 3px; width: 7px; }
+/* Settings > Look: one card per theme, each drawn in its own theme (its face carries data-theme), as the design
+   board's look step draws them. Three across, light above dark; in a narrow pane two across, one family a row. The
+   ring and the focus outline are the page's own (--pick, --pick-focus are read on the card, outside the face). */
+.field.wide { grid-template-columns: minmax(0, 1fr); }
+.themes-box { container-type: inline-size; min-width: 0; }
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@container (max-width: 34rem) { .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; } }
+.theme-card { --pick: var(--accent); --pick-focus: var(--focus); display: grid; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.theme-card:focus-visible { outline: none; }
+.theme-face { display: grid; gap: 2px; align-content: start; min-width: 0; padding: 10px 10px 12px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text);
+  font: var(--w-body) calc(var(--fs) * var(--fz)) / var(--lh) var(--sans); letter-spacing: var(--track); transition: border-color var(--t-micro) var(--ease), box-shadow var(--t-micro) var(--ease); }
+.theme-card:hover .theme-face { border-color: var(--text); }
+.theme-card[aria-checked="true"] .theme-face { box-shadow: 0 0 0 2px var(--pick); }
+.theme-card:focus-visible .theme-face { outline: 2px solid var(--pick-focus); outline-offset: 4px; }
+.theme-mini { position: relative; display: block; height: 64px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); overflow: hidden; }
+.theme-mini i { position: absolute; display: block; border-radius: 2px; }
+.theme-mini .tm-bar { left: 0; right: 0; top: 0; height: 14px; border-radius: 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.theme-mini .tm-pill { left: 8px; top: 22px; width: 34px; height: 9px; border-radius: var(--radius-pill); background: var(--accent); }
+.theme-mini .tm-line { left: 8px; right: 22px; top: 40px; height: 6px; background: var(--text); opacity: .75; }
+.theme-mini .tm-line.s { right: 48px; top: 52px; background: var(--muted); }
+.theme-name { font-weight: var(--w-strong); overflow-wrap: anywhere; }
+.theme-mode { color: var(--muted); overflow-wrap: anywhere; } .theme-mode span { display: inline-block; }
 .order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .order li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius); background: var(--well); }
 .order li svg { width: 18px; height: 18px; color: var(--muted); }
