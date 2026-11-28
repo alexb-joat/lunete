@@ -419,6 +419,30 @@ class IconLint(unittest.TestCase):
         self.assertEqual(tuple(round(v, 3) for v in bounds('<circle cx="12" cy="12" r="8.5"/>')), (3.5, 3.5, 20.5, 20.5))
 
 
+# Earthshine, the design board's `shine`, kept exactly: the lit crescent and the two cuts that make it three members.
+CRESCENT = "M11.96 3.64A13 13 0 1 1 11.96 28.36A12.6 12.6 0 0 0 11.96 3.64Z"
+CUTS = ("M20.46 11.99L30.86 2.62", "M20.46 20.01L30.86 29.38")
+OLD_MARK = "M9 21l4-10 3 7 2-4 5 7"  # the spark line in a blue square it replaced
+
+
+class Logo(unittest.TestCase):
+    def test_the_logo_is_earthshine_everywhere_it_is_drawn(self):
+        for rel in ("lunete/static/index.html", "lunete/static/brand/icon.svg", "lunete/static/brand/mask.svg",
+                    "docs/img/banner-light.svg", "docs/img/banner-dark.svg"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            with self.subTest(rel):
+                self.assertIn(CRESCENT, text)
+                for cut in CUTS:
+                    self.assertIn(cut, text)
+                self.assertNotIn(OLD_MARK, text)
+        self.assertNotIn(OLD_MARK, (ROOT / "lunete/server.py").read_text(encoding="utf-8"))
+
+    def test_the_png_icons_are_their_sizes(self):
+        for name, size in (("icon-32.png", 32), ("icon-180.png", 180)):
+            data = (ROOT / "lunete/static/brand" / name).read_bytes()
+            self.assertEqual((data[:8], int.from_bytes(data[16:20]), int.from_bytes(data[20:24])), (b"\x89PNG\r\n\x1a\n", size, size), name)
+
+
 if __name__ == "__main__":
     files = load(Path(sys.argv[sys.argv.index("--root") + 1]) if "--root" in sys.argv else ROOT)
     if "--plant" in sys.argv:

@@ -1021,6 +1021,7 @@ class WriteApiTest(unittest.TestCase):
             r = c.getresponse(); body = r.read()
             self.assertEqual((r.status, r.getheader("Content-Type")), (200, ctype), path)
             self.assertTrue(body.startswith(magic), path)
+            self.assertEqual(body, (Path(term.__file__).with_name("static") / "brand" / path.lstrip("/")).read_bytes(), f"{path} is the file in static/brand")
         c.close()
 
     def test_settings_are_readable(self):

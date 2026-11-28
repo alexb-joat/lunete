@@ -23,7 +23,7 @@ hlidskjalv = "lunete.__main__:main"  # the 0.4 name, kept for one release
 packages = ["lunete", "hlidskjalv"]  # hlidskjalv: the 0.4 module name, kept for one release
 
 [tool.setuptools.package-data]
-lunete = ["static/*.html", "static/*.js", "static/vendor/*", "static/fonts/*"]
+lunete = ["static/*.html", "static/*.js", "static/vendor/*", "static/fonts/*", "static/brand/*"]
 
 [tool.ruff]
 line-length = 160          # the code's own width: long lines here are messages and tables, not deep nesting
