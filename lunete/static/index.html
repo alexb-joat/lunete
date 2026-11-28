@@ -86,6 +86,19 @@ html.wait body { opacity: 0; }
 /* Reduced motion, as on the board: when Settings > Animations is off, and when the system asks for less motion. */
 html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; }
 @media (prefers-reduced-motion: reduce) { html[data-theme], html [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; } }
+/* Higher contrast (Settings > Look; <html data-contrast="more">) is computed, not picked: in each theme muted text
+   moves to 7:1 and control borders to 4.5:1 on the backgrounds the ordinary floors use, by OKLCH lightness alone
+   (same chroma and hue). tools/theme_contrast.py writes the lines between the markers from the blocks above, and
+   tests/test_theme_floors.py fails if they fall behind, so run the tool instead of editing them. The second selector
+   lets a theme card in Settings show it too. */
+/* higher contrast: begin (written by tools/theme_contrast.py, not by hand) */
+[data-contrast="more"][data-theme="graphite-light"], [data-contrast="more"] [data-theme="graphite-light"] { --muted: #48505D; --control: #646D7B; }
+[data-contrast="more"][data-theme="graphite-dark"], [data-contrast="more"] [data-theme="graphite-dark"] { --muted: #9EA6B3; --control: #8F9AA7; }
+[data-contrast="more"][data-theme="ledger-light"], [data-contrast="more"] [data-theme="ledger-light"] { --muted: #504B43; --control: #6D6557; }
+[data-contrast="more"][data-theme="ledger-dark"], [data-contrast="more"] [data-theme="ledger-dark"] { --muted: #AAA598; --control: #ADA595; }
+[data-contrast="more"][data-theme="tide-light"], [data-contrast="more"] [data-theme="tide-light"] { --muted: #405255; --control: #597072; }
+[data-contrast="more"][data-theme="tide-dark"], [data-contrast="more"] [data-theme="tide-dark"] { --muted: #97ACAF; --control: #8AA4A5; }
+/* higher contrast: end */
 /* Lunete's own colours, which the board has no token for. Severities follow the status tones (high sits halfway
    between danger and warn), assets follow the accent; the other file kinds and command strings keep Lunete's
    earlier light and dark values, the same in every family. Alerts > colours can override the severities. */

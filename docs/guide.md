@@ -174,7 +174,7 @@ The terminal display is [xterm.js](https://xtermjs.org/) (MIT), shipped unmodifi
 
 The first time you open it, a short setup asks how it should look; skip it and everything stays at sensible defaults. Change anything later in **Settings** (the gear icon):
 
-- **Look:** six fixed themes, three families each in light and dark, every one with its own colours, type, motion and corners; light, dark or follow the system; text size, density, animations (off, or your system's reduce-motion setting, keeps the page still).
+- **Look:** six fixed themes, three families each in light and dark, every one with its own colours, type, motion and corners; light, dark or follow the system; text size, density, animations (off, or your system's reduce-motion setting, keeps the page still) and higher contrast (grey text at 7:1 and the edges of controls at 4.5:1 on their backgrounds).
 - **Layout:** the icon navigation at the top, bottom, left or right, with or without names; which views to show, in what order, and which one opens first.
 - **Features and sources:** the in-page terminal, levels and XP, Trioditis's log, Claude Code, and folders to leave out of the map. Up to 5,000 files are watched (build and library folders, and Claude Code's worktree copies under `.claude/worktrees/`, are skipped already); past that the page says how many were left out, and *Skip folders* in Settings → Watching brings a big project back under the cap. Each source polls on its own thread, so a slow one (a huge folder, a sluggish system journal) never holds the others back; a source that hasn't answered for 30 seconds shows a "stalled" pill next to the source chips.
 - **Your settings:** export, import, reset, or run the setup again.

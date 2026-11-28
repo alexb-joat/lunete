@@ -343,7 +343,7 @@ class GuideNumbersTest(unittest.TestCase):
         fams = re.findall(r'(\w+): "', find(r"^const THEME_FAMILIES = \{([^}\n]*)\};", js("app.js"), "THEME_FAMILIES in app.js").group(1))
         self.assertEqual((len(fams), 2 * len(fams)), (families, themes))
         page = (ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8")
-        blocks = re.findall(r'\[data-theme="([a-z]+-(?:light|dark))"\] \{', page)
+        blocks = re.findall(r'^(?::root:not\(\[data-theme\]\), )?\[data-theme="([a-z]+-(?:light|dark))"\] \{', page, re.M)  # not the higher-contrast lines
         self.assertEqual(sorted(blocks), sorted(f"{f}-{m}" for f in fams for m in ("light", "dark")), "one CSS block per theme")
         # "at the top, bottom, left or right" -- layout.nav_position
         self.assertEqual(layout["nav_position"][2], re.split(r", | or ", find(r"at the (top, bottom, left or right)", GUIDE, "guide: nav positions").group(1)))

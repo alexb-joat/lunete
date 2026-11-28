@@ -8,7 +8,8 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
 1. **Fork** the repo and create a branch: `git switch -c fix/short-description`.
 2. **Set up:** nothing to install. The Python side is the standard library; you need Python 3.10 or newer.
 3. **Make the change** and add tests in `tests/`. The page is `lunete/static/index.html` (markup and styles) and
-   `lunete/static/app.js` (script).
+   `lunete/static/app.js` (script). If you change a theme block in `index.html`, run `python3 tools/theme_contrast.py`:
+   it rewrites the higher-contrast lines from it (`tests/test_theme_floors.py` checks every theme's contrast floors).
 4. **Check** before pushing:
    ```bash
    python3 -m unittest discover -s tests -t .

@@ -12,6 +12,7 @@ leaves the dashboard's own origin.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import socket
@@ -40,6 +41,14 @@ new MutationObserver((_, o) => { const t = document.documentElement.dataset.them
   .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-theme'] });
 document.addEventListener('DOMContentLoaded', () => { window.__first.dcl = document.documentElement.dataset.theme || null;
   window.__first.contrast = document.documentElement.dataset.contrast || null; });"""
+
+
+def theme_contrast():
+    """tools/theme_contrast.py (not a package): what higher contrast computes for each theme."""
+    spec = importlib.util.spec_from_file_location("theme_contrast", ROOT / "tools" / "theme_contrast.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def first_frame(theme_id: str, contrast: str | None = None) -> dict:
@@ -361,10 +370,18 @@ class Dashboard:
         try:
             self.open_look()
             switch = self.page.locator(".field", has_text="Higher contrast").locator("input[type=checkbox]")
+            tokens = "el => ['--muted', '--control'].map(v => getComputedStyle(el).getPropertyValue(v).trim().toUpperCase())"
+            theme_id = self.theme()
+            normal = self.page.evaluate(f"({tokens})(document.documentElement)")
             switch.check()
             self.page.wait_for_function("() => document.documentElement.dataset.contrast === 'more'", timeout=5000)
+            # The page and every theme card wear the computed higher-contrast colours (tools/theme_contrast.py).
+            more = theme_contrast().more_blocks((ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8"))
+            self.assertEqual(self.page.evaluate(f"({tokens})(document.documentElement)"), [more[theme_id]["muted"], more[theme_id]["control"]])
+            self.assertNotEqual(more[theme_id]["muted"], normal[0])
+            cards = self.page.evaluate(f"[...document.querySelectorAll('.theme-face')].map(f => [f.dataset.theme, ...({tokens})(f)])")
+            self.assertEqual(cards, [[i, more[i]["muted"], more[i]["control"]] for i in THEME_IDS])
             self.wait_saved(contrast=True)
-            theme_id = self.theme()
             self.assertEqual(self.reload_and_first_frame(), first_frame(theme_id, "more"))
             self.open_look()
             switch.uncheck()
