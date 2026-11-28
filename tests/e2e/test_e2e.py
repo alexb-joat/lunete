@@ -66,6 +66,7 @@ def free_port() -> int:
 class Dashboard:
     """Mixin: one Lunete and one browser per class; subclasses pick the engine."""
     engine = ""
+    settings_file: dict = {"version": 1, "setup_done": True}  # ~/.lunete/settings.json as the class starts Lunete with it
 
     @classmethod
     def setUpClass(cls):
@@ -90,7 +91,7 @@ class Dashboard:
         con.close()
         # setup_done: the first-run wizard is a modal that could open after setUp looked for it, and a dialog keeps
         # the page's keys (the keyboard test would then press "2" into nothing).
-        (data / "settings.json").write_text(json.dumps({"version": 1, "setup_done": True}))
+        (data / "settings.json").write_text(json.dumps(cls.settings_file))
         cls.port = free_port()
         env = cls.env = {**os.environ, "HOME": str(cls.home), "USERPROFILE": str(cls.home), "LUNETE_HOME": str(data),
                          "CLAUDE_CONFIG_DIR": str(cls.home / ".claude"),
@@ -525,7 +526,7 @@ class Dashboard:
             titles.append(pg.text_content("#tour-title"))
             pg.keyboard.press("2")  # the page's own keys wait while the tour runs
             pg.keyboard.press("Enter")  # focus is on Next
-        self.assertEqual(titles, ["Views", "Changed files", "Activity", "Alerts", "Settings", "Help"])
+        self.assertEqual(titles, ["Views", "Changed files", "Activity log", "Review", "Settings", "Help"])
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud, .tour-hole, .tour-layer, .tour-dim')"))
         self.assertTrue(pg.evaluate("/live/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
         pg.reload()

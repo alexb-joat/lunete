@@ -771,6 +771,13 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(saved["look"], data["look"])
         self.assertNotIn("palette", self.path.read_text())
 
+    def test_a_file_saved_before_activity_and_review_keeps_its_tabs(self):
+        # Live and Alerts are shown as Activity and Review; their ids stay, so a saved choice keeps meaning the same tab.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "layout": {
+            "views": ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"], "hidden": ["alerts"], "default_view": "live"}}))
+        lay = Settings(self.path).data["layout"]
+        self.assertEqual((lay["default_view"], lay["hidden"]), ("live", ["alerts"]))
+
     def test_a_synced_copy_from_an_older_lunete_still_applies(self):
         # Another computer on 0.5.1 pushes its whole settings, old look keys included: the rest applies, those are dropped.
         from lunete import sync as S
@@ -1933,7 +1940,7 @@ class ReadmeTest(unittest.TestCase):
                     self.assertIn(anchor, headings(dest.read_text(encoding="utf-8")), f"{md.name}: {target}#{anchor}")
         self.assertNotIn("\\n\\n", readme)
         self.assertNotIn("never sends anything anywhere", readme)
-        self.assertIn("| **Alerts** |", readme)
+        self.assertIn("| **Review** |", readme)  # the Alerts tab, renamed
 
     def test_page_names_the_cap_and_stalled_sources(self):
         from importlib import resources

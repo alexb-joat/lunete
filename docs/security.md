@@ -12,7 +12,7 @@ server of its own and no accounts. The design assumes:
 - **Other websites can reach `127.0.0.1`.** Any page open in your browser can send requests to it. Defences: it
   binds `127.0.0.1` only; every request must carry a `Host` of this computer (`127.0.0.1`, `localhost` or
   `lunete.localhost` with the port), which stops DNS rebinding; changes need a paired browser's session key
-  *and* an `Origin` of the page itself; the terminal's WebSocket checks the same. Refusals are logged as Alerts.
+  *and* an `Origin` of the page itself; the terminal's WebSocket checks the same. Refusals are logged in Review.
 - **Injected script is the main browser risk**, since a paired browser keeps a session key in localStorage. The page's
   script is a served file and the CSP is `script-src 'self'` without `'unsafe-inline'`, so an injected inline
   script or handler does not run. Styles still allow inline for now (a known gap, listed under [Scope and limits](#scope-and-limits)).
@@ -27,7 +27,7 @@ server of its own and no accounts. The design assumes:
 - **The Nodes tab starts and stops services, and asks this computer what is running.** It runs `systemctl --user show` to read, and
   `systemctl --user start` or `stop` only for a switch you confirm. The unit names come from a fixed list inside Lunete and the
   request carries ids, never a unit name; the command runs without a shell. A switch is a change, so it needs a paired browser, the
-  page's own `Origin` and, when one is set up, a fresh authenticator-app code, and it leaves a line in Alerts, marked expected. Lunete's own unit and
+  page's own `Origin` and, when one is set up, a fresh authenticator-app code, and it leaves a line in Review, marked expected. Lunete's own unit and
   system units are locked. It reads local pages by HTTP to `127.0.0.1` and `localhost` only (one second; a redirect is not followed), and
   the page it frames is allowed by the CSP `frame-src` for the configured Ninshubur address alone.
 - **File contents never leave a module.** Only names and line counts become events. Files that look secret (`.env`,

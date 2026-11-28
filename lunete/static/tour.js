@@ -6,14 +6,16 @@
 const REPO = "https://github.com/alexb-joat/lunete";
 
 const TOUR = [
-  { at: () => $("#nav"), title: "Views", text: "Each icon opens a view: Live, Replay, Learn, Study, Details, Terminal, Alerts and Nodes. The number keys 1 to 9 open them too." },
+  { at: () => $("#nav"), title: "Views", text: () => `Each icon opens a view: ${andList(visibleViews().map(v => VIEWS[v].label))}. The number keys 1 to 9 open them too.` },
   { view: "live", at: () => $("#world-slot .changed"), title: "Changed files", text: "Every file you or your AI helper create, edit or delete this session, newest first, with the lines added and removed. A row glows when it changes; click it for its history." },
-  { view: "live", at: () => $("#world-slot .log"), title: "Activity", text: "Every edit, command, save point and AI step lands here, newest first. Hover over an entry to see what it means." },
-  { at: () => $("#tab-alerts"), title: "Alerts", text: "Things you didn't do yourself: a risky command an AI ran, a startup file that changed, a refused request. The number counts the ones you haven't seen." },
+  { view: "live", at: () => $("#world-slot .log"), title: "Activity log", text: "Every edit, command, save point and AI step lands here, newest first. Hover over an entry to see what it means." },
+  { at: () => $("#tab-alerts"), title: "Review", text: "What waits for a person, things you didn't do yourself: a risky command an AI ran, a startup file that changed, a refused request. The number counts the ones you haven't seen." },
   { at: () => $("#open-settings"), title: "Settings", text: "Light or dark, text size, layout, what Lunete watches, pairing this browser, and sync between your computers." },
   { at: () => $("#open-help"), title: "Help", text: "This tour, the keyboard shortcuts and what each view does, whenever you need them." },
 ];
 let tour = null;
+/* "A, B and C" */
+const andList = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
 
 const shown = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 
@@ -54,7 +56,7 @@ function paintTour() {
   if (s.view && currentTab !== s.view) showTab(s.view);
   tour.count.textContent = `${tour.i + 1} of ${n}`;
   tour.title.textContent = s.title;
-  tour.text.textContent = s.text;
+  tour.text.textContent = typeof s.text === "function" ? s.text() : s.text;  // the Views step names the tabs on the bar now
   tour.back.disabled = tour.i === 0;
   tour.next.textContent = tour.i === n - 1 ? "Done" : "Next";
   const el = s.at();

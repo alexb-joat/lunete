@@ -311,7 +311,7 @@ const EV = {
   commit: { c: "var(--accent)", why: "A save point. You can always come back to this exact state." },
   branch: { c: "var(--ai)", why: "A branch is a parallel version of the project, handy for trying ideas safely." },
   checkout: { c: "var(--warn)", why: "The project moved to a commit that isn't newer than the last one (reset, rebase, amend or checkout). Nothing new was saved, so no XP." },
-  alert: { c: "var(--sev-high)", why: "Something happened that you didn't do yourself. Check it; mark it seen in Alerts." },
+  alert: { c: "var(--sev-high)", why: "Something happened that you didn't do yourself. Check it; mark it seen in Review." },
   ai_call: { c: "var(--ai)", why: "Trioditis picked this model for this step. Local models are free and private; cloud models cost money per token." },
 };
 function eventView(ev) {
@@ -986,7 +986,7 @@ function renderDetails() {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
   const main = !it || it.kind === "overview" ? panel("Nothing picked yet", "Click anything to see it here",
-      h("p", { class: "muted", style: "margin:0", text: "In Live or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
+      h("p", { class: "muted", style: "margin:0", text: "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
     : modelPanel(it.model, src);
   $("#details-main").replaceChildren(main, timelinePanel(src));
@@ -1365,13 +1365,14 @@ function applyLook(prefs) {
 darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 
 /* =========================================================== views & navigation */
-/* Each view's icon, from icons.js. Live and Alerts wear Activity and Review, their names from step 3c. */
+/* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
+   file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
 const VIEW_ICONS = { live: "activity", replay: "replay", learn: "learn", study: "study", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
 const VIEWS = {
-  live: { label: "Live", tip: "Your project right now: files, commands, Git and AI steps as they happen." },
+  live: { label: "Activity", tip: "Your project right now: files, commands, Git and AI steps as they happen." },
   replay: { label: "Replay", tip: "Watch a saved session again, step by step." },
   learn: { label: "Learn", tip: "Four short games, a command decoder and badges." },
   details: { label: "Details", tip: "Everything about whatever you clicked, plus where your tokens and money go." },
@@ -1665,7 +1666,7 @@ function openSettings(section = "appearance") {
   const sections = [
     ["appearance", "Appearance", (d, s) => [...setSub("Look", lookSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
     ["watching", "Watching", (d, s) => [...setSub("Features", featuresSection(d, s)), ...setSub("Sources", sourcesSection(d, s)),
-      ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Alerts", alertsSection(d, s)) : [])]],
+      ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Review", alertsSection(d, s)) : [])]],
     ["pairing", "Pairing", null], ["sync", "Sync", null], ["computer", "This computer", null],
   ];
   const list = h("nav", { class: "set-nav", "aria-label": "Settings sections" }), pane = h("div", { class: "set-pane" }), banner = h("div");
@@ -2039,7 +2040,7 @@ function renderAlerts() {
     return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
   let body;
-  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "No alerts. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
+  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
   else if (P.view === "grouped") body = h("div", { class: "alert-groups" }, ...Object.keys(SEV).map(k => {
     const items = shown.filter(a => a.severity === k); if (!items.length) return null;
     return h("section", { class: "alert-group" }, h("div", { class: "eyebrow", style: `color: var(--sev-${k})`, text: `${SEV[k].label} · ${items.length}` }), ...items.map(a => alertCard(a)));
@@ -2047,7 +2048,7 @@ function renderAlerts() {
   else body = h("div", { class: "alert-list" + (P.view === "compact" ? " compact" : "") }, ...shown.map(a => alertCard(a, P.view === "compact")));
   fill(slot, sources, bar, body);
 }
-VIEWS.alerts = { label: "Alerts", tip: "Things you didn't do yourself: login items, refused requests, risky AI commands, sudo and logins.", onShow: renderAlerts };
+VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: renderAlerts };
 
 function alertsSection(draft, set) {
   const out = Object.entries(ALERT_SOURCES).map(([k, s]) => field(s.label, s.tip + (k === "system_log" && AL.syslog && !AL.syslog.available ? ` Unavailable here: ${AL.syslog.why}.` : ""),
@@ -2068,7 +2069,16 @@ if (store.get("hint-x", false)) $("#hint").hidden = true;
 $("#hint-x").addEventListener("click", () => { $("#hint").hidden = true; store.set("hint-x", true); });
 decode();
 applyPrefs();  // last-known settings first, so the page doesn't flash
-const startTab = (/^#(live|replay|learn|study|details|terminal|alerts|nodes)(\/[a-z]+)?$/.exec(location.hash) || [])[1] || null;
+/* The address of a view: its id, except Activity and Review, whose ids (live, alerts) predate their names. An old
+   address (#live, #alerts) still opens its view and is rewritten to the new one. */
+const VIEW_HASH = { live: "activity", alerts: "review" };
+function startTabOf(hash) {
+  const m = /^#([a-z]+)(\/[a-z]+)?$/.exec(hash || ""); if (!m) return null;
+  const id = Object.keys(VIEW_HASH).find(v => VIEW_HASH[v] === m[1]) || m[1];
+  return VIEW_ICONS[id] ? id : null;  // nodes.js and study.js add their views after this file runs
+}
+const startTab = startTabOf(location.hash);
+if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);
 boot().then(async () => {
   await loadPrefs(); await loadAlerts();
   showTab(startTab || PREFS.layout.default_view);

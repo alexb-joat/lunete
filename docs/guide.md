@@ -4,7 +4,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [← Back to the README](../README.md)
 
-[The views](#the-views) · [Study](#study) · [AI steps and cost](#ai-steps-and-cost) · [Alerts](#alerts) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
+[The views](#the-views) · [Study](#study) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
 ---
 
@@ -12,12 +12,12 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 | View | What it does |
 |---|---|
-| **Live** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
+| **Activity** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
 | **Learn** | Hover over or click the Learn icon for its sub-tabs. **Approve or deny**: your AI helper asks to run commands, and you say yes or no before a timer runs out. **Save point rescue**: fix a project's history in a few Git moves. **Treasure hunt**: find a hidden note with `ls`, `cd`, `cat`, `grep`, `find` and `head` in pretend files. **Token budget**: give each task the cheapest model that can do it. Plus the command decoder and badges. A cleared level is worth 25 XP once; nothing in the games touches your files or the network |
 | **Study** | Log the time you give what you're learning and see this week against your target (see [Study](#study)) |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
-| **Alerts** | Things you didn't do yourself (see [Alerts](#alerts)) |
+| **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
 | **Nodes** | The programs working with Lunete on this computer as circles, what travels between them, and a switch for each service you may start or stop (see [Nodes](#nodes)) |
 
@@ -98,11 +98,11 @@ prints the Claude plan windows, Trioditis spend against its caps (and per provid
 
 <img alt="The Details view: cost efficiency tips, a timeline of events and a per-model table of calls, tokens and cost." src="img/details-dark.png" width="640">
 
-## Alerts
+## Review
 
-<img alt="The Alerts view: a changed .bashrc and a request Trioditis refused, grouped by severity." src="img/alerts-dark.png" width="640">
+<img alt="The Review view: a changed .bashrc and a request Trioditis refused, grouped by severity." src="img/alerts-dark.png" width="640">
 
-The **Alerts** view (bell icon) collects things you didn't do yourself, most severe first, with an unread count on the icon:
+The **Review** view (flag icon, formerly Alerts) collects things you didn't do yourself, most severe first, with an unread count on the icon:
 
 | Source | What raises an alert |
 |---|---|
@@ -114,7 +114,7 @@ The **Alerts** view (bell icon) collects things you didn't do yourself, most sev
 | **Spend and limits** | A spending cap (global or per provider) 75% used or reached, or a provider rate limit used up, from the same data Details shows. Once per period. |
 | **sudo and logins** | `sudo`, `su`, `pkexec` and `doas` use and failures, SSH logins and new login sessions, from the system journal (Linux, for members of the `adm` or `systemd-journal` group). |
 
-Alerts are kept in `~/.lunete/alerts.jsonl` (readable only by you), so they survive restarts. Mark them seen one by one or all at once. Pick the view (grouped by severity, the default; timeline; compact), filter and search; in Settings → Watching → Alerts switch sources on or off, choose from which severity a pop-up appears, and turn on browser notifications or a sound. Each severity wears the theme's status colour. Secrets in commands and file changes are masked before they're shown or saved.
+Alerts are kept in `~/.lunete/alerts.jsonl` (readable only by you), so they survive restarts. Mark them seen one by one or all at once. Pick the view (grouped by severity, the default; timeline; compact), filter and search; in Settings → Watching → Review switch sources on or off, choose from which severity a pop-up appears, and turn on browser notifications or a sound. Each severity wears the theme's status colour. Secrets in commands and file changes are masked before they're shown or saved.
 
 ## Nodes
 
@@ -133,7 +133,7 @@ The Nodes tab shows the programs that work with Lunete on this computer, and wha
 
 **Switches.** A switch starts or stops one service with `systemctl --user start` or `stop`. It always asks first: the question says what stops and what else it touches (from the lines above), and nothing happens until you press **Turn off** (or **Turn on**). **Keep on** (or **Keep off**), or Esc, closes the question and changes nothing. Afterwards Lunete reads the unit back and tells you what systemd says now, not what it hoped for.
 - A change needs a paired browser and a request from the page itself, like [restarting Lunete](#make-it-yours); if you set up an authenticator-app code, the confirming press asks for a fresh one.
-- Every switch leaves a line in [Alerts](#alerts), marked as expected (it is your own change, so it raises no notification and doesn't count as unread), so there is a record of what you did.
+- Every switch leaves a line in [Review](#review), marked as expected (it is your own change, so it raises no notification and doesn't count as unread), so there is a record of what you did.
 - The unit comes from Lunete's own list of nodes, never from the request, so a switch can't start anything else.
 - **Locked switches** are drawn dashed with the reason beside them: Lunete's own service (turning it off would close this page) and system services such as Ollama (they need `sudo`, which Lunete doesn't use).
 
@@ -179,7 +179,7 @@ The first time you open it, a short setup asks how it should look; skip it and e
 - **Features and sources:** the in-page terminal, levels and XP, Trioditis's log, Claude Code, and folders to leave out of watching. Up to 5,000 files are watched (build and library folders, and Claude Code's worktree copies under `.claude/worktrees/`, are skipped already); past that the page says how many were left out, and *Skip folders* in Settings → Watching brings a big project back under the cap. Each source polls on its own thread, so a slow one (a huge folder, a sluggish system journal) never holds the others back; a source that hasn't answered for 30 seconds shows a "stalled" pill next to the source chips.
 - **Your settings:** export, import, reset, or run the setup again.
 
-Live starts with the last seven days of earlier sessions (up to 3000 events), so a restart doesn't wipe the activity log, and lifetime XP is kept in `~/.lunete/progress.json` even after old sessions are pruned.
+Activity starts with the last seven days of earlier sessions (up to 3000 events), so a restart doesn't wipe the activity log, and lifetime XP is kept in `~/.lunete/progress.json` even after old sessions are pruned.
 
 Settings are saved in `~/.lunete/settings.json` and checked on every change. Changing them needs a paired browser (see [Pairing](pairing-and-sync.md)).
 

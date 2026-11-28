@@ -19,19 +19,19 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/live-dark.png">
-  <img alt="The Live view: a map of the project's folders and files, stats for edits, commands, AI steps and spend, and an activity log with AI steps, edits and alerts." src="docs/img/live-light.png" width="880">
+  <img alt="The Activity view: the files changed this session, stats for edits, commands, AI steps and spend, and an activity log with AI steps, edits and alerts." src="docs/img/live-light.png" width="880">
 </picture>
 
 ## What you get
 
 | View | |
 |---|---|
-| **Live** | Your project as a map that lights up as files change, and a log of every edit, command, save point and AI step |
+| **Activity** | The files changed this session, newest first, and a log of every edit, command, save point and AI step |
 | **Replay** | Every session is saved on your computer; scrub through it step by step |
 | **Learn** | Four short games (approve or deny, save point rescue, treasure hunt, token budget), a command decoder and badges |
 | **Study** | Log the time you give what you're learning and see this week against your target, with scores and course pieces; it stays on your computer |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
-| **Alerts** | Things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
+| **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
 | **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |
 
 Made for people who are new to coding and work with an AI helper in VS Code. Lunete only **watches**: it never changes your files. The one thing it can do besides is start or stop a background service you switch on the Nodes tab, after a preview. A real terminal inside the page is there if you want it (`--terminal`).
