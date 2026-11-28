@@ -413,6 +413,7 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .dpanel > header { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .dpanel > header .ico { width: 38px; height: 38px; border-radius: var(--radius-s); display: grid; place-items: center; color: var(--c, var(--muted)); background: color-mix(in srgb, var(--c, var(--muted)) 16%, transparent); flex: none; }
 .dpanel > header .ico svg { width: 20px; height: 20px; }
+.dpanel[class*=" k-"] > header .ico { color: color-mix(in oklab, var(--c) 55%, var(--text)); }  /* a file's glyph is text: 4.5:1, as in Changed files */
 .dpanel > header h2 { font-size: calc(var(--u) * 19); overflow-wrap: anywhere; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: calc(var(--u) * 14); }
 .kv dt { color: var(--muted); font-weight: var(--w-strong); }
