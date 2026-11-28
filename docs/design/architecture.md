@@ -346,9 +346,9 @@ A connector reads one source and never writes to it.
 
 - The new shell is native ES modules under `lunete/static/shell/`, with no build step, served through an allowlisted module route next to `SCRIPTS`. The CSP is unchanged.
 - Today's page stays at `/` until B1, then moves to `/desk` as the code desk. An iframe is not an option, because the CSP sets `frame-ancestors 'none'`.
-- **Planned for step 5:** the look from design round 1. It has six palettes plus your own hue, light, dark or system, and four gradient amounts.
+- **The look:** six fixed themes, three families (Graphite, Ledger, Tide), each light and dark, each with its own colours, type, motion and corners. Settings keep only `look.theme`, `look.mode` (system, light or dark), `look.contrast` and the access dials (text size, density, animations). The round 1 plan (six palettes plus your own hue, and gradient backgrounds) was dropped for these; the old page's palettes, colour wheel, fonts and backgrounds are gone too.
+  - The theme blocks live in `lunete/static/index.html`; `tools/theme_contrast.py` computes the higher-contrast blocks from them, and `tests/test_theme_floors.py` checks every theme's contrast, hue and motion floors.
   - Lane colours differ in lightness and stay at least 12 apart (OKLab × 100) under the three simulated colour-vision types.
-  - Today's `settings.py` has the old page's seven palettes and no gradient setting; step 5 adds the new keys.
 
 ## 12. What the skeleton branch builds, and what waits
 
