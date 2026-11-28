@@ -137,7 +137,7 @@ The Nodes tab shows the programs that work with Lunete on this computer, and wha
 - The unit comes from Lunete's own list of nodes, never from the request, so a switch can't start anything else.
 - **Locked switches** are drawn dashed with the reason beside them: Lunete's own service (turning it off would close this page) and system services such as Ollama (they need `sudo`, which Lunete doesn't use).
 
-**Nodes › Ninshubur.** `Open ›` on Ninshubur's card shows Ninshubur's own page inside Lunete's frame, under Lunete's header and nav; its `Nodes ›` link brings you back with the same circles open. Start that page with `ninshubur serve` (it listens on `127.0.0.1:8790`). If Lunete can't reach it, the view says so and shows the command instead of an empty frame. If the page runs on another port, set `nodes.ninshubur_url` in `~/.lunete/settings.json` (`http://127.0.0.1:<port>/` or `localhost`; anything else is ignored).
+**Nodes › Ninshubur.** **Open** on Ninshubur's card shows Ninshubur's own page inside Lunete's frame, under Lunete's header and nav; its `Nodes ›` link brings you back with the same circles open. Start that page with `ninshubur serve` (it listens on `127.0.0.1:8790`). If Lunete can't reach it, the view says so and shows the command instead of an empty frame. If the page runs on another port, set `nodes.ninshubur_url` in `~/.lunete/settings.json` (`http://127.0.0.1:<port>/` or `localhost`; anything else is ignored).
 
 ## Your terminal commands
 
