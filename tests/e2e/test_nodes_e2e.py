@@ -128,7 +128,7 @@ class NodesPage:
         self.fx = fx or self.up
         pg = self.page
         pg.goto(self.fx["url"])
-        pg.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
         if pg.evaluate("!!document.querySelector('.modal-back')"):
             pg.keyboard.press("Escape")
         if paired:

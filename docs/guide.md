@@ -12,7 +12,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 | View | What it does |
 |---|---|
-| **Live** | A live map of the project and an activity log of everything that happens, with "Careful" badges on risky commands |
+| **Live** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
 | **Learn** | Hover over or click the Learn icon for its sub-tabs. **Approve or deny**: your AI helper asks to run commands, and you say yes or no before a timer runs out. **Save point rescue**: fix a project's history in a few Git moves. **Treasure hunt**: find a hidden note with `ls`, `cd`, `cat`, `grep`, `find` and `head` in pretend files. **Token budget**: give each task the cheapest model that can do it. Plus the command decoder and badges. A cleared level is worth 25 XP once; nothing in the games touches your files or the network |
 | **Study** | Log the time you give what you're learning and see this week against your target (see [Study](#study)) |
@@ -176,10 +176,10 @@ The first time you open it, a short setup asks how it should look; skip it and e
 
 - **Look:** six fixed themes, three families each in light and dark, every one with its own colours, type, motion and corners; light, dark or follow the system; text size, density, animations (off, or your system's reduce-motion setting, keeps the page still) and higher contrast (grey text at 7:1 and the edges of controls at 4.5:1 on their backgrounds).
 - **Layout:** the icon navigation at the top, bottom, left or right, with or without names; which views to show, in what order, and which one opens first.
-- **Features and sources:** the in-page terminal, levels and XP, Trioditis's log, Claude Code, and folders to leave out of the map. Up to 5,000 files are watched (build and library folders, and Claude Code's worktree copies under `.claude/worktrees/`, are skipped already); past that the page says how many were left out, and *Skip folders* in Settings → Watching brings a big project back under the cap. Each source polls on its own thread, so a slow one (a huge folder, a sluggish system journal) never holds the others back; a source that hasn't answered for 30 seconds shows a "stalled" pill next to the source chips.
+- **Features and sources:** the in-page terminal, levels and XP, Trioditis's log, Claude Code, and folders to leave out of watching. Up to 5,000 files are watched (build and library folders, and Claude Code's worktree copies under `.claude/worktrees/`, are skipped already); past that the page says how many were left out, and *Skip folders* in Settings → Watching brings a big project back under the cap. Each source polls on its own thread, so a slow one (a huge folder, a sluggish system journal) never holds the others back; a source that hasn't answered for 30 seconds shows a "stalled" pill next to the source chips.
 - **Your settings:** export, import, reset, or run the setup again.
 
-The live map starts with the last seven days of earlier sessions (up to 3000 events), so a restart doesn't wipe the activity log, and lifetime XP is kept in `~/.lunete/progress.json` even after old sessions are pruned.
+Live starts with the last seven days of earlier sessions (up to 3000 events), so a restart doesn't wipe the activity log, and lifetime XP is kept in `~/.lunete/progress.json` even after old sessions are pruned.
 
 Settings are saved in `~/.lunete/settings.json` and checked on every change. Changing them needs a paired browser (see [Pairing](pairing-and-sync.md)).
 

@@ -337,7 +337,7 @@ function eventView(ev) {
   const info = ev.path ? fileInfo(ev.path) : null;
   let title = "", sub = "", extra = null, chips = [], where = "", tone = null;
   switch (ev.type) {
-    case "file_created": title = `Created ${name}`; sub = `${info.title}${ev.lines != null ? ` · ${ev.lines} lines` : ""}`; where = ev.path; break;
+    case "file_created": title = `Created ${name}`; sub = `${info.title}${ev.lines != null ? ` · ${ev.lines} line${ev.lines === 1 ? "" : "s"}` : ""}`; where = ev.path; break;
     case "file_changed": title = `Edited ${name}`; sub = ev.added != null ? `+${ev.added}  −${ev.removed} lines` : "Changed (binary or private file)"; where = ev.path; break;
     case "file_deleted": title = `Deleted ${name}`; sub = info.title; where = ev.path; break;
     case "alert":
@@ -395,14 +395,13 @@ function applyEvent(w, ev) {
   const s = w.stats;
   if (ev.type.startsWith("file_")) {
     let f = w.files.get(ev.path);
-    const was = f ? (f.gone ? 1 : 0) + (f.edits ? 2 : 0) : -1;  // what the map shows for this tile
     if (!f) { f = { path: ev.path, lines: ev.lines, edits: 0, added: 0, removed: 0, created: true, gone: false, last: null }; w.files.set(ev.path, f); }
     f.last = ev.ts; f.gone = ev.type === "file_deleted"; if (ev.lines != null) f.lines = ev.lines;
     f.added += ev.added || 0; f.removed += ev.removed || 0;
     if (ev.type === "file_created") { s.created++; f.created = true; f.edits++; if (fileInfo(ev.path).kind === "secret") s.secrets++; }
     if (ev.type === "file_changed") { s.edits++; f.edits++; }
     if (ev.type === "file_deleted") s.deleted++;
-    if (was !== (f.gone ? 1 : 0) + (f.edits ? 2 : 0)) w.shape = (w.shape || 0) + 1;  // the map needs redrawing
+    w.shape = (w.shape || 0) + 1;  // the changed-files list needs redrawing: its order and counts moved
   } else if (ev.type === "command") { s.commands++; if (explainCommand(ev.cmd).risks.some(r => r.level === "danger")) s.risky++; }
   else if (ev.type === "commit") s.commits++;
   else if (ev.type === "ai_call") {
@@ -420,13 +419,15 @@ function makeWorldView(slot, src) {
   const ribbon = h("div", { class: "ribbon", tip: { title: "Model ribbon", body: "Shows the last AI step: which route Trioditis chose and which model answered." } },
     h("i", { class: "beam" }), icon("ai_call"), h("span", { class: "txt muted", text: "No AI steps yet. They appear here when your helper talks to a model through Trioditis, or a Claude Code session runs in this folder." }));
   const stats = h("div", { class: "stats" });
-  const map = h("div", { class: "map" });
+  const changed = h("ol", { class: "cfiles" }), ccount = h("span", { class: "muted" });
+  const more = h("button", { type: "button", class: "btn small cmore", hidden: true, "aria-expanded": "false", onclick: () => { showAll = !showAll; renderChanged(lastW); } });
+  const changedPanel = h("section", { class: "panel changed" }, h("div", { class: "log-head" }, h("h2", { text: "Changed files" }), ccount), changed, more);
   const entries = h("div", { class: "entries" });
   const count = h("span", { class: "muted", text: "0 events" });
   const log = h("aside", { class: "panel log" }, h("div", { class: "log-head" }, h("h2", { text: "Activity" }), count), entries);
-  slot.append(h("div", { class: "grid" }, h("div", { style: "min-width:0" }, ribbon, stats, map), log));
-  const tiles = new Map();
-  let shape = "", lastAi = null;
+  slot.append(h("div", { class: "grid" }, h("div", { style: "min-width:0" }, ribbon, stats, changedPanel), log));
+  const rows = new Map(), ROWS = 12;
+  let shape = "", lastAi = null, lastW = null, showAll = false;
   pickable(ribbon, () => lastAi ? { kind: "event", ev: lastAi, src } : { kind: "overview", src });
   pickable(stats, () => ({ kind: "overview", src }));
 
@@ -444,37 +445,40 @@ function makeWorldView(slot, src) {
       statBox("spend", s.costKnown ? money(s.cost) : "–", { title: "Spend", body: s.costKnown ? "Estimated from your prices file. Local models count as $0." : "Add model prices in ~/.lunete/prices.json to see spend." }),
     );
   }
-  function renderMap(w) {
-    const groups = new Map();
-    for (const f of w.files.values()) { const d = dirOf(f.path); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(f); }
-    const dirs = [...groups.keys()].sort((a, b) => a === "" ? -1 : b === "" ? 1 : a.localeCompare(b));
-    tiles.clear(); map.replaceChildren();
-    if (!dirs.length) { map.append(h("div", { class: "empty panel", text: "No files yet. Create one and it will appear here." })); return; }
-    for (const d of dirs) {
-      const files = groups.get(d).sort((a, b) => a.path.localeCompare(b.path));
-      const isle = h("section", { class: "group" }, h("header", {},
-        pickable(h("b", { tip: { title: d ? d + "/" : "Project root", body: folderHint(d), where: `${files.length} file${files.length === 1 ? "" : "s"}` }, tabindex: "0" }, d ? d + "/" : "project root"), () => ({ kind: "folder", dir: d, src })),
-        h("span", { text: files.length })));
-      const row = h("div", { class: "tiles" });
-      const shown = files.slice(0, 48);
-      for (const f of shown) {
-        const info = fileInfo(f.path);
-        const tile = h("div", { class: `tile k-${info.kind}${f.gone ? " gone" : ""}${f.edits ? " hot" : ""}`, tabindex: "0", "aria-label": f.path,
-          tip: () => ({
-            title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
-            why: f.gone ? "Deleted this session." : f.edits ? `Touched ${f.edits}× this session${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.` : (f.lines != null ? `${f.lines} lines. Not touched yet this session.` : "Not touched yet this session."),
-            where: f.path,
-          }) },
-          h("span", { class: "g", text: info.glyph }), h("span", { class: "n", text: base(f.path) }), h("i", { class: "heat" }));
-        pickable(tile, () => ({ kind: "file", path: f.path, src }));
-        tiles.set(f.path, tile); row.append(tile);
-      }
-      if (files.length > shown.length) row.append(h("span", { class: "more", text: `+${files.length - shown.length} more` }));
-      isle.append(row); map.append(isle);
+  /* Only the files created, edited or deleted this session, the newest change first, with full names: what a glance
+     at the work needs. Untouched files stay out (Details still knows them). */
+  function renderChanged(w) {
+    lastW = w; rows.clear();
+    const files = [...w.files.values()].filter(f => f.edits || f.gone).sort((a, b) => (b.last || 0) - (a.last || 0) || a.path.localeCompare(b.path));
+    ccount.textContent = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "";
+    more.hidden = files.length <= ROWS;
+    more.textContent = showAll ? "Show fewer" : `Show all ${files.length}`;
+    more.setAttribute("aria-expanded", String(showAll && !more.hidden));
+    if (!files.length) {
+      changed.replaceChildren(h("li", { class: "empty", text: "No files changed yet. When you or your AI helper create, edit or delete a file, it shows up here." }));
+      return;
     }
+    changed.replaceChildren(...(showAll ? files : files.slice(0, ROWS)).map(fileRow));
+  }
+  function fileRow(f) {
+    const info = fileInfo(f.path), d = dirOf(f.path);
+    const state = f.gone ? "deleted" : f.created ? "new" : f.edits > 1 ? `edited ${f.edits}×` : "edited";
+    const lines = f.added || f.removed ? h("span", { class: "dl" }, h("span", { class: "a", text: "+" + f.added }), " ", h("span", { class: "r", text: "−" + f.removed })) : null;
+    const row = h("li", { class: `cfile k-${info.kind}${f.gone ? " gone" : ""}`, "aria-label": `${f.path}, ${state}`,
+      tip: () => ({
+        title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
+        why: f.gone ? "Deleted this session." : `${f.created ? "Created" : "Changed"} this session${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
+        where: f.path,
+      }) },
+      h("span", { class: "g", text: info.glyph }),
+      h("span", { class: "nm" }, h("b", { text: base(f.path) }), h("small", { text: d ? d + "/" : "project root" })),
+      h("span", { class: "side" }, lines, h("span", {}, state, " · ", h("time", { "data-ts": f.last, text: ago(f.last) }))));
+    pickable(row, () => ({ kind: "file", path: f.path, src }));
+    rows.set(f.path, row);
+    return row;
   }
   function render(w) {
-    if (w.shape !== shape) { shape = w.shape; renderMap(w); }  // not a signature over every file per event
+    if (w.shape !== shape || !lastW) { shape = w.shape; renderChanged(w); }  // only when a file event moved something
     renderStats(w);
   }
   function showAi(ev) {
@@ -494,14 +498,9 @@ function makeWorldView(slot, src) {
       ribbon.classList.remove("cast"); void ribbon.offsetWidth; ribbon.classList.add("cast");
       return;
     }
-    const tile = ev.path && tiles.get(ev.path);
-    if (!tile) return;
-    tile.classList.remove("pulse", "spawn"); void tile.offsetWidth;
-    tile.classList.add(ev.type === "file_created" ? "spawn" : "pulse");
-    if (ev.added || ev.removed) {
-      const pop = h("span", { class: "pop" }, h("span", { class: "a", text: "+" + (ev.added || 0) }), " ", h("span", { class: "r", text: "−" + (ev.removed || 0) }));
-      tile.append(pop); setTimeout(() => pop.remove(), 1900);
-    }
+    const row = ev.path && rows.get(ev.path);
+    if (!row) return;
+    row.classList.add(ev.type === "file_created" ? "spawn" : "pulse");
   }
   function entry(ev) {
     const v = eventView(ev), c = EV[ev.type] || EV.command;
@@ -520,7 +519,7 @@ function makeWorldView(slot, src) {
     count.textContent = `${entries.children.length} event${entries.children.length === 1 ? "" : "s"}`;
     if (mark) { entries.querySelectorAll(".now").forEach(e => e.classList.remove("now")); el.classList.add("now"); }
   }
-  function clear() { entries.replaceChildren(); count.textContent = "0 events"; shape = ""; lastAi = null; $(".txt", ribbon).textContent = "No AI steps yet."; }
+  function clear() { entries.replaceChildren(); count.textContent = "0 events"; shape = ""; lastW = null; lastAi = null; $(".txt", ribbon).textContent = "No AI steps yet."; }
   return { render, flash, add, clear, entries };
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
@@ -644,7 +643,7 @@ function capNote(snap) {
   const shown = (snap.files || []).length, total = snap.files_total || shown;
   el.replaceChildren(
     h("span", {}, h("b", { text: `Showing the first ${shown.toLocaleString()} of ${total.toLocaleString()} files.` }),
-      " The rest of the folder isn't watched. Leave big folders out (data, logs, caches) and the map stays complete."),
+      " The rest of the folder isn't watched. Leave big folders out (data, logs, caches) and every file is watched."),
     h("button", { type: "button", onclick: () => openSettings("sources") }, "Skip folders in Settings"));
 }
 function startWorld(snap, events, archivedXp = 0) {
@@ -682,7 +681,7 @@ async function boot() {
     HEALTH = state.sources || {};
     await OWNER.init();
     setMode("live");
-    $("#world-eyebrow").textContent = "Live map";
+    $("#world-eyebrow").textContent = "Live";
     mergeAcademy((state.progress || {}).academy || {});
     startWorld(state.snapshot, state.events, (state.progress || {}).archived_xp || 0);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
@@ -981,19 +980,10 @@ function filePanel(path, src) {
   const lines = [...own].reverse().find(e => e.lines != null)?.lines ?? world?.files.get(path)?.lines;
   return h("section", { class: "panel dpanel k-" + info.kind },
     h("header", {}, h("div", { class: "ico", text: info.glyph }), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
-    kv([["Path", path], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
+    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
       info.kind === "secret" && ["Careful", "Secret file", "Its contents are never read or shown. Keep it out of Git, chats and screenshots."]]),
     h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, "No changes this session."),
     cmds.length ? h("div", { class: "eyebrow", text: "Commands that mention it" }) : null, cmds.length ? relatedList(cmds, src) : null);
-}
-function folderPanel(dir, src) {
-  const evs = eventsOf(src).filter(e => e.path && dirOf(e.path) === dir);
-  const files = world ? [...world.files.values()].filter(f => dirOf(f.path) === dir) : [];
-  const busiest = files.filter(f => f.edits).sort((a, b) => b.edits - a.edits).slice(0, 8);
-  return panel("Folder", dir ? dir + "/" : "Project root",
-    kv([["What it is", folderHint(dir)], ["Files", files.length], ["Changes this session", evs.length]]),
-    busiest.length ? h("ul", { class: "dlist" }, ...busiest.map(f => pickable(h("li", {}, base(f.path), h("small", { text: `${f.edits}× · +${f.added} −${f.removed}` })), () => ({ kind: "file", path: f.path, src })))) : null,
-    h("div", { class: "eyebrow", text: "History" }), relatedList(evs, src, "Nothing changed here yet."));
 }
 function modelPanel(model, src) {
   const evs = eventsOf(src).filter(e => e.type === "ai_call" && e.model === model);
@@ -1010,9 +1000,9 @@ function renderDetails() {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
   const main = !it || it.kind === "overview" ? panel("Nothing picked yet", "Click anything to see it here",
-      h("p", { class: "muted", style: "margin:0", text: "In Live or Replay, click an activity entry, a file tile, a folder name, the model ribbon or the stats. On a touch screen, tap twice." }))
+      h("p", { class: "muted", style: "margin:0", text: "In Live or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
-    : it.kind === "folder" ? folderPanel(it.dir, src) : modelPanel(it.model, src);
+    : modelPanel(it.model, src);
   $("#details-main").replaceChildren(main, timelinePanel(src));
   $("#details-side").replaceChildren(...overviewPanels(src), usagePanels());
 }
@@ -1479,7 +1469,7 @@ async function savePrefs(change) {
 /* 1-9: the views in nav order; ?: this list; /: search alerts. Never while typing, in the terminal, with a
    modifier key or with a dialog open. */
 const SHORTCUTS = [["1 – 9", "Open the views, in the order of the navigation bar"], ["← → Home End", "Move between views while the view bar has focus"],
-  ["Enter or Space", "Open the details of a tile, entry or chip"], ["/", "Search the alerts"], ["?", "Show these shortcuts"], ["Esc", "Close a dialog"]];
+  ["Enter or Space", "Open the details of a file, entry or chip"], ["/", "Search the alerts"], ["?", "Show these shortcuts"], ["Esc", "Close a dialog"]];
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
     h("tbody", {}, ...SHORTCUTS.map(([k, what]) => h("tr", {}, h("td", {}, h("kbd", { text: k })), h("td", { text: what })))))));
@@ -1644,7 +1634,7 @@ function sourcesSection(draft, set) {
   return [
     field("Trioditis log", "Where Trioditis writes its decisions. Applies after a restart.", path),
     field("Claude Code", "Show Claude Code's AI steps for this folder (model and tokens only). Applies after a restart.", toggleCtl(draft.sources.claude_code, v => set("sources.claude_code", v), "On")),
-    field("Skip folders", "Folder names to leave out of the map, separated by commas (anywhere in the project, on top of the built-in list: .git, node_modules, .venv, build…). Up to 5,000 files are watched; skip data and log folders to stay under it. Applies after a restart.",
+    field("Skip folders", "Folder names to leave out of watching, separated by commas (anywhere in the project, on top of the built-in list: .git, node_modules, .venv, build…). Up to 5,000 files are watched; skip data and log folders to stay under it. Applies after a restart.",
       h("input", { type: "text", value: (draft.sources.skip_dirs || []).join(", "), placeholder: "data, logs, assets", spellcheck: "false",
         onchange: e => set("sources.skip_dirs", e.target.value.split(",").map(x => x.trim()).filter(Boolean)) })),
   ];

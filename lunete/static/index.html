@@ -219,35 +219,26 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .ribbon .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ribbon svg { width: 22px; height: 22px; color: var(--ai); flex: none; }
 
-.map { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
-.group {
-  border-radius: var(--radius); padding: calc(var(--sp) * 12) calc(var(--sp) * 12) calc(var(--sp) * 14); position: relative;
-  background: var(--surface); border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-}
-.group header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; min-width: 0; }
-.group header b { font-family: var(--mono); font-size: calc(var(--um) * 13); color: var(--docs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group header span { margin-left: auto; font-size: calc(var(--u) * 12); color: var(--muted); flex: none; }
-.tiles { display: flex; flex-wrap: wrap; gap: 8px; }
-.tile {
+.changed { padding: calc(var(--sp) * 14); display: flex; flex-direction: column; gap: 10px; }
+.cfiles { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cfiles .empty { color: var(--muted); font-size: calc(var(--u) * 13); }
+.cfile {
   --c: var(--muted);
-  width: 68px; display: grid; justify-items: center; gap: 4px; padding: calc(var(--sp) * 7) calc(var(--sp) * 4) calc(var(--sp) * 6); border-radius: var(--radius);
-  background: color-mix(in srgb, var(--c) 9%, var(--well)); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
-  position: relative; transition: transform var(--t-micro) var(--ease), box-shadow var(--t-std) var(--ease); outline-offset: 1px;
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: calc(var(--sp) * 7) calc(var(--sp) * 10);
+  border-radius: var(--radius); background: var(--well); border: 1px solid transparent; outline-offset: 1px;
 }
-.tile:hover, .tile:focus-visible { transform: translateY(-2px); box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--c) 70%, transparent); }
-.tile .g { font: var(--w-strong) calc(var(--um) * 12)/1 var(--mono); color: var(--c); width: 34px; height: 30px; display: grid; place-items: center; border-radius: var(--radius-s); background: color-mix(in srgb, var(--c) 16%, transparent); }
-.tile .n { font: calc(var(--um) * 11)/1.2 var(--mono); color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tile .heat { position: absolute; top: 4px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); opacity: 0; }
-.tile.hot .heat { opacity: 1; }
-.tile.gone { opacity: .35; filter: grayscale(1); }
-.tile.gone .n { text-decoration: line-through; }
-.tile.secret .g::after { content: ""; }
-.tile.pulse { animation: pulse 1.4s ease-out; }
-.tile.spawn { animation: spawn var(--t-large) var(--ease); }
-.pop { position: absolute; left: 50%; top: -6px; transform: translate(-50%, 0); font: var(--w-strong) calc(var(--um) * 12)/1 var(--mono); padding: 3px 6px; border-radius: min(4px, var(--radius-s)); background: var(--bg); border: 1px solid var(--line); white-space: nowrap; pointer-events: none; animation: rise 1.8s ease-out forwards; z-index: 3; }
-.pop .a { color: var(--ok); } .pop .r { color: var(--danger); }
-.more { align-self: center; font-size: calc(var(--u) * 12); color: var(--muted); padding: 4px 8px; }
+.cfile:hover { border-color: var(--line); }
+.cfile .g { font: var(--w-strong) calc(var(--um) * 12)/1 var(--mono); color: color-mix(in oklab, var(--c) 55%, var(--text)); width: 34px; height: 30px; display: grid; place-items: center; border-radius: var(--radius-s); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.cfile .nm { min-width: 0; display: grid; gap: 1px; }
+.cfile .nm b { font: var(--w-mid) calc(var(--um) * 13)/1.3 var(--mono); overflow-wrap: anywhere; }
+.cfile .nm small { font-size: calc(var(--u) * 12); color: var(--muted); overflow-wrap: anywhere; }
+.cfile .side { display: grid; justify-items: end; gap: 2px; font-size: calc(var(--u) * 12); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cfile .dl { font-family: var(--mono); } .cfile .dl .a { color: var(--ok); } .cfile .dl .r { color: var(--danger); }
+.cfile.k-secret { background: color-mix(in srgb, var(--danger) 9%, var(--well)); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.cfile.gone .nm b { color: var(--muted); text-decoration: line-through; }
+.cfile.pulse { animation: pulse 1.4s ease-out; }
+.cfile.spawn { animation: slide var(--t-large) var(--ease); }
+.cmore { align-self: flex-start; }
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 
 .k-code { --c: var(--ok); } .k-test { --c: var(--info); } .k-config { --c: var(--warn); } .k-docs { --c: var(--docs); }
@@ -615,7 +606,6 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
   html.nav-left, html.nav-right { --rail: 56px; } html.nav-left.nav-labels, html.nav-right.nav-labels { --rail: 56px; }
   html.nav-left .nav .lbl, html.nav-right .nav .lbl { display: none; }
   .level { max-width: none; }
-  .tile { width: 62px; }
   .stats { grid-template-columns: 1fr 1fr; }
   .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
@@ -815,16 +805,15 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
   <section class="view" id="view-live" role="tabpanel" aria-labelledby="tab-live">
     <div class="intro">
       <div class="title">
-        <div class="eyebrow" id="world-eyebrow">Live map</div>
+        <div class="eyebrow" id="world-eyebrow">Live</div>
         <h2 id="world-title">Your project, live</h2>
-        <p id="world-sub">Every folder is a group and every file is a tile. When you or your AI helper changes something, it lights up here and lands in the activity log. Hover over anything to see what it is; click it for every detail.</p>
+        <p id="world-sub">Every file you or your AI helper change shows up under Changed files, and every step lands in the activity log. Hover over anything to see what it is; click it for every detail.</p>
       </div>
       <div class="sources" id="sources"></div>
     </div>
     <div class="hint" id="hint">
-      <span><b>Hover</b> over a tile, command or log entry for an explanation. <b>Click</b> it for every detail.</span>
-      <span><b>Glowing dot</b> means changed this session.</span>
-      <span><b>Red tiles</b> hold secrets. Never share them.</span>
+      <span><b>Hover</b> over a file, command or log entry for an explanation. <b>Click</b> it for every detail.</span>
+      <span><b>Red rows</b> hold secrets. Never share them.</span>
       <button type="button" id="hint-x">Got it</button>
     </div>
     <div class="hint" id="cap-note" hidden></div>
@@ -890,7 +879,7 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
       <div class="title">
         <div class="eyebrow" id="details-eyebrow">Details</div>
         <h2>Everything, in full</h2>
-        <p>Click anything in Live or Replay (a log entry, a tile, a folder, the model ribbon) to see every detail here. Below: where your tokens and money go, and how to spend less.</p>
+        <p>Click anything in Live or Replay (a log entry, a changed file, the model ribbon) to see every detail here. Below: where your tokens and money go, and how to spend less.</p>
       </div>
     </div>
     <div class="dgrid"><div class="dcol" id="details-main"></div><div class="dcol" id="details-side"></div></div>

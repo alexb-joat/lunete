@@ -141,7 +141,7 @@ class Dashboard:
         if "tour" not in self._testMethodName:  # the starting tour covers the page; other tests start after it
             self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
         self.page.goto(self.url)
-        self.page.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
         # The first-run setup wizard is a modal: close it the way a person would, with Escape.
         if self.page.evaluate("!!document.querySelector('.modal-back')"):
             self.page.keyboard.press("Escape")
@@ -391,10 +391,14 @@ class Dashboard:
         finally:
             self.restore_look()
 
-    def test_a_new_file_appears_as_a_tile(self):
-        name = f"e2e_{self.engine}.py"
+    def test_a_new_file_appears_in_changed_files_with_its_full_name(self):
+        name = f"e2e_new_file_with_a_long_name_{self.engine}.py"
         (self.project / name).write_text("print('hi')\n")
-        self.shows(name[:8])
+        self.page.wait_for_function("n => [...document.querySelectorAll('#world-slot .cfile .nm b')].some(b => b.textContent === n)", arg=name, timeout=15000)
+        row = self.page.locator("#world-slot .cfile", has_text=name)
+        self.assertIn("new", row.inner_text())
+        self.assertTrue(self.page.evaluate("n => { const b = [...document.querySelectorAll('#world-slot .cfile .nm b')].find(b => b.textContent === n);"
+                                           " return b.scrollWidth <= b.clientWidth + 1; }", name), "the whole name shows, nothing cut")
 
     def test_an_ai_step_shows_its_tool_and_long_context_price(self):
         self.trioditis(model="claude-haiku", local=False, status=200, client=f"tool-{self.engine}",
@@ -490,10 +494,11 @@ class Dashboard:
         pg.keyboard.press("?")
         self.shows("Keyboard shortcuts")
         pg.keyboard.press("Escape")
+        (self.project / f"keys_{self.engine}.md").write_text("# keys\n")
         pg.keyboard.press("1")
-        pg.wait_for_function("() => !!document.querySelector('.tile')", timeout=10000)
-        pg.focus(".tile")
-        pg.keyboard.press(" ")  # Space opens a tile's details, as Enter does
+        pg.wait_for_function("() => !!document.querySelector('#world-slot .cfile')", timeout=15000)
+        pg.focus("#world-slot .cfile")
+        pg.keyboard.press(" ")  # Space opens a changed file's details, as Enter does
         pg.wait_for_function("() => /details/i.test(document.querySelector('#nav [aria-selected=\"true\"]').id)", timeout=10000)
 
     def test_tour_first_step_names_every_view_in_the_nav(self):
@@ -503,7 +508,7 @@ class Dashboard:
         text = pg.text_content("#tour-text").lower()
         views = pg.evaluate("[...document.querySelectorAll('#nav [role=\"tab\"]')].map(t => t.getAttribute('aria-label'))")
         self.assertIn("Study", views)  # a Study tab is in the nav by default, so the tour has to name it
-        missing = [v for v in views if v.lower() not in text]  # "the live map" names Live
+        missing = [v for v in views if v.lower() not in text]  # "Live, Replay, ..." names each view
         self.assertEqual(missing, [], f"the tour's first step does not name: {missing}. It says: {text!r}")
         order = [text.index(v.lower()) for v in views]
         self.assertEqual(order, sorted(order), "the tour names the views in the nav's order")
@@ -514,17 +519,17 @@ class Dashboard:
         hugs = """sel => { const h = document.querySelector('.tour-hole').style, t = document.querySelector(sel).getBoundingClientRect();
                          return parseFloat(h.left) <= t.left && parseFloat(h.left) + parseFloat(h.width) >= t.right; }"""
         titles = []
-        for i, sel in enumerate(("#nav", "#world-slot .map", "#world-slot .log", "#tab-alerts", "#open-settings", "#open-help")):
+        for i, sel in enumerate(("#nav", "#world-slot .changed", "#world-slot .log", "#tab-alerts", "#open-settings", "#open-help")):
             self.assertEqual(pg.text_content(".tour-count"), f"{i + 1} of 6")
             self.assertTrue(pg.evaluate(hugs, sel), sel)  # the spotlight is on the control the cloud describes
             titles.append(pg.text_content("#tour-title"))
             pg.keyboard.press("2")  # the page's own keys wait while the tour runs
             pg.keyboard.press("Enter")  # focus is on Next
-        self.assertEqual(titles, ["Views", "The live map", "Activity", "Alerts", "Settings", "Help"])
+        self.assertEqual(titles, ["Views", "Changed files", "Activity", "Alerts", "Settings", "Help"])
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud, .tour-hole, .tour-layer, .tour-dim')"))
         self.assertTrue(pg.evaluate("/live/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
         pg.reload()
-        pg.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
         pg.wait_for_timeout(500)
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud')"), "once per browser")
         pg.click("#open-help")

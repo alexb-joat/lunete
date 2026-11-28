@@ -18,8 +18,8 @@ _spec = importlib.util.spec_from_file_location("theme_contrast", ROOT / "tools" 
 tc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tc)
 
-# Lunete's own colours (the board has no token for them). All are drawn as text: file kinds and command strings, the
-# asset tiles, the alert severities.
+# Lunete's own colours (the board has no token for them). All are drawn as text: file kinds and command strings,
+# asset files, the alert severities.
 OWN = ("docs", "web", "script", "str", "asset", "sev-critical", "sev-high", "sev-medium", "sev-info")
 # Those that fall short on a background today: (theme, token, background). They are Lunete's earlier values, kept
 # as they are until Alex picks new ones, so the gap stays visible here instead of being changed quietly. The test
