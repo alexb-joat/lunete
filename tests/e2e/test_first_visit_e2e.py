@@ -15,15 +15,15 @@ from lunete.settings import DEPARTMENTS
 from tests.e2e.test_e2e import Dashboard, close_first_visit
 from tests.e2e.test_start_e2e import BAR, harness
 
-LABEL = {"live": "Activity", "replay": "Replay", "details": "Details", "terminal": "Terminal", "alerts": "Review", "nodes": "Nodes"}
-# The departments as the window lists them, and the seven with a start of their own (the board's DEPTS2, Log left out).
+LABEL = {"live": "Activity", "replay": "Replay", "details": "Details", "terminal": "Terminal", "alerts": "Review", "nodes": "Nodes", "log": "Log"}
+# The departments as the window lists them, and the seven with a start of their own (the board's DEPTS2).
 NAMES = {"engineering": "Engineering", "data": "Data and analytics", "security": "IT and security", "operations": "Operations",
          "finance": "Finance", "legal": "Legal and compliance", "learning": "Learning and development", "product": "Product",
          "design": "Design", "research": "Research", "sales": "Sales", "marketing": "Marketing", "support": "Customer support",
          "people": "People and HR", "leadership": "Leadership", "other": "Something else"}
-OWN = {"engineering": ["live", "details", "alerts", "log", "replay", "nodes"], "data": ["live", "details", "replay", "alerts"],
+OWN = {"engineering": ["live", "details", "alerts", "replay", "nodes", "log"], "data": ["live", "details", "replay", "log", "alerts"],
        "security": ["alerts", "log", "nodes", "live", "details"], "operations": ["nodes", "alerts", "log", "live", "details"],
-       "finance": ["details", "alerts", "log"], "legal": ["alerts", "log", "details"], "learning": ["replay", "live", "details"]}
+       "finance": ["details", "log", "alerts"], "legal": ["log", "alerts", "details"], "learning": ["replay", "live", "details"]}
 DONE = re.compile(r"^You[’']re set, enjoy your work session!$")
 
 STATE = """() => {
@@ -310,7 +310,7 @@ class FirstVisitSaved:
             # every tab a start hid comes back from the Layout switches
             while pg.evaluate("document.querySelectorAll('.order input[type=checkbox]:not(:checked)').length"):
                 pg.click(".order input[type=checkbox]:not(:checked)")
-            pg.wait_for_function(f"() => {tabs}.length === 6", timeout=5000)
+            pg.wait_for_function(f"() => {tabs}.length === {len(BAR)}", timeout=5000)
             self.assertEqual(sorted(pg.evaluate(tabs)), sorted(BAR))
             pg.wait_for_function("() => PREFS.layout.hidden.length === 0", timeout=5000)
         finally:

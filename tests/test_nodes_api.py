@@ -163,6 +163,7 @@ class NodesApiTest(unittest.TestCase):
         mine = [x for x in lines if "trioditis.service" in x["title"]]
         self.assertEqual(len(mine), 1)
         self.assertEqual((mine[0]["source"], mine[0]["expected"]), ("security", True))
+        self.assertEqual(mine[0]["data"]["actor"], {"kind": "person", "name": "You"})  # Review marks it as done by a person
         # a second switch within the repeat window still gets its own line
         _, p, _ = self.switch({**self.STOP, "action": "start"})
         self.switch({**self.STOP, "action": "start", "token": p["token"]})
@@ -171,8 +172,8 @@ class NodesApiTest(unittest.TestCase):
 
 
 class NodesSettingsTest(unittest.TestCase):
-    def test_nodes_is_a_view_and_comes_last(self):
-        self.assertEqual(VIEWS[-1], "nodes")
+    def test_nodes_is_a_view_and_comes_just_before_the_log(self):
+        self.assertEqual(VIEWS[-2:], ["nodes", "log"])
 
     def test_a_saved_views_list_without_nodes_gets_it_added(self):
         home = Path(tempfile.mkdtemp())
@@ -181,7 +182,7 @@ class NodesSettingsTest(unittest.TestCase):
         (home / "settings.json").write_text(json.dumps({"version": 1, "layout": {"views": old}}))
         got = Settings(home / "settings.json").data["layout"]["views"]
         self.assertEqual(sorted(got), sorted(VIEWS))
-        self.assertEqual(got.index("nodes"), got.index("log") + 1)  # right after the view before it by default
+        self.assertEqual(got.index("nodes"), got.index("alerts") + 1)  # right after the view before it by default
         self.assertEqual([v for v in got if v != "nodes"], old)  # nothing else moved
 
     def test_the_ninshubur_address_must_be_on_this_computer(self):

@@ -778,13 +778,13 @@ class SettingsTest(unittest.TestCase):
         lay = Settings(self.path).data["layout"]
         self.assertEqual((lay["default_view"], lay["hidden"]), ("live", ["alerts"]))
 
-    def test_a_file_saved_before_the_log_gets_it_after_review_and_shown(self):
+    def test_a_file_saved_before_the_log_gets_it_last_and_shown(self):
         # A department start saved before Log existed hid the tabs it left out; Log is new, so it comes in shown.
         self.path.write_text(json.dumps({"version": 1, "setup_done": True, "layout": {
             "views": ["alerts", "details", "live", "replay", "terminal", "nodes"],
             "hidden": ["live", "replay", "terminal", "nodes"], "default_view": "alerts"}}))
         lay = Settings(self.path).data["layout"]
-        self.assertEqual(lay["views"], ["alerts", "log", "details", "live", "replay", "terminal", "nodes"])
+        self.assertEqual(lay["views"], ["alerts", "details", "live", "replay", "terminal", "nodes", "log"])
         self.assertNotIn("log", lay["hidden"])
 
     def test_a_0_5_file_that_names_learn_and_study_loads_without_them(self):
@@ -794,7 +794,7 @@ class SettingsTest(unittest.TestCase):
             "hidden": ["learn", "terminal"], "default_view": "study"}}))
         s = Settings(self.path)
         lay = s.data["layout"]
-        self.assertEqual(lay["views"], ["alerts", "log", "live", "replay", "details", "terminal", "nodes"])
+        self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes", "log"])
         self.assertEqual((lay["hidden"], lay["default_view"]), (["terminal"], "live"))
         self.assertEqual(s.data["features"], {"terminal": True, "terminal_root": False})  # levels and XP left: its switch is dropped
         self.assertTrue(s.data["setup_done"])
@@ -808,7 +808,7 @@ class SettingsTest(unittest.TestCase):
         old["layout"] = {**old["layout"], "views": ["learn", "study", "live", "replay", "details", "terminal", "alerts", "nodes"],
                          "hidden": ["study", "nodes"], "default_view": "learn"}
         data, _ = self.s.update(S._merge_settings(self.s.data, old))
-        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "log", "nodes"])
+        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "nodes", "log"])
         self.assertEqual((data["layout"]["hidden"], data["layout"]["default_view"]), (["nodes"], "live"))
 
     def test_a_synced_copy_from_an_older_lunete_still_applies(self):
@@ -1384,6 +1384,7 @@ class AlertsTest(unittest.TestCase):
         self.assertEqual((cmds[0]["actor"], cmds[0]["cwd"], cmds[0]["why"]), ("ai", ".", "Clean the build"))
         self.assertNotIn("abcdefghijklmnop123", cmds[0]["cmd"])
         self.assertIn("rm -rf build", cmds[0]["cmd"])
+        self.assertEqual((cmds[0]["agent"], cmds[0]["model"]), ("Claude Code", "claude-x"))  # the page's AI mark names both
 
     def test_risky_ai_commands_raise_one_alert_each(self):
         from lunete.alerts import Alerter
@@ -1413,6 +1414,7 @@ class AlertsTest(unittest.TestCase):
         self.assertNotIn("abcdefghijklmnop123", alerts[1]["detail"])  # classified raw, shown masked
         self.assertIn("looks like a secret", alerts[1]["detail"])
         self.assertEqual(len((home / "alerts.jsonl").read_text().splitlines()), 2)  # what `status` counts
+        self.assertEqual(alerts[0]["data"]["actor"], {"kind": "ai", "name": "Claude Code", "model": "claude-x"})  # Review's AI mark
 
     def test_refused_requests_raise_alerts_and_acks_need_the_key(self):
         from lunete.alerts import Acks

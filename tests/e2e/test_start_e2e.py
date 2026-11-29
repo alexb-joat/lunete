@@ -12,7 +12,7 @@ import unittest
 from tests.e2e.test_e2e import Dashboard
 
 # The bar of a fresh Lunete, as people read it.
-BAR = ["Activity", "Replay", "Details", "Terminal", "Review", "Log", "Nodes"]
+BAR = ["Activity", "Replay", "Details", "Terminal", "Review", "Nodes", "Log"]
 # settings.json as Lunete 0.5 wrote it: Live (still "live" inside) opens first, Alerts is hidden, Learn and Study are on the bar.
 OLD_LAYOUT = {"nav_position": "top", "nav_labels": False, "views": ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"],
               "hidden": ["alerts"], "default_view": "live"}

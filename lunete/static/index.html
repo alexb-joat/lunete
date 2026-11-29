@@ -526,7 +526,13 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 640px) {
   #nav-top-slot { margin-left: 0; width: 100%; } html.nav-top .nav button { flex: 1 1 0; min-width: 0; padding: 8px 2px; }
-  html.nav-top .nav .lbl { display: none; }  /* six names don't fit a phone's width; the icons keep their names for screen readers and tips */
+  html.nav-top .nav .lbl { display: none; }  /* seven names don't fit a phone's width; the icons keep their names for screen readers and tips */
+  /* The bottom bar the same way: nine buttons at their 40 px floor are wider than a 320 px phone, and a centred row
+     that overflows pushes its first tab off the left edge, out of reach. */
+  html.nav-bottom .nav button { flex: 1 1 0; min-width: 0; padding: 8px 2px; }
+  html.nav-bottom .nav .sep { flex: 0 0 4px; }
+  html.nav-bottom .nav .lbl { display: none; }
+  html.nav-bottom.nav-labels body { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   html.nav-left, html.nav-right { --rail: 56px; } html.nav-left.nav-labels, html.nav-right.nav-labels { --rail: 56px; }
   html.nav-left .nav .lbl, html.nav-right .nav .lbl { display: none; }
   .stats { grid-template-columns: 1fr 1fr; }

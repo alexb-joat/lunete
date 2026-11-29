@@ -58,7 +58,7 @@ PLANTS = (
     ("fill", "icons.js", "  play: '<path d=", "  play: '<path fill=\"currentColor\" d="),
     ("fill", "index.html", "\n.ic { width: 16px;", "\n.ic { fill: currentColor; width: 16px;"),
     ("names", "tour.js", 'icon("settings"), "Settings",', 'icon("v-settings"), "Settings",'),
-    ("names", "app.js", 'alerts: "review", log: "log", nodes: "nodes" };', 'alerts: "flag", log: "log", nodes: "nodes" };'),
+    ("names", "app.js", 'alerts: "review", nodes: "nodes", log: "log" };', 'alerts: "flag", nodes: "nodes", log: "log" };'),
     ("glyphs", "nodes.js", 'icon("back"), "Back to Nodes"', '"‹ Back to Nodes"'),
     ("glyphs", "app.js", '".env": ["secret", ""', '".env": ["secret", "🔒"'),
     ("glyphs", "app.js", 'html: ["web", "HTM"', 'html: ["web", "</>"'),

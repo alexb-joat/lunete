@@ -37,6 +37,7 @@ SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
+YOU = {"kind": "person", "name": "You"}  # on an alert for something the owner did from a paired page (the page's actorMark)
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
 SCRIPTS = ("first-paint.js", "icons.js", "app.js", "nodes.js", "tour.js")
@@ -236,7 +237,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
     if nodes.log is None:
         def _log_switch(severity: str, title: str, detail: str):  # a switch is something you did; it still leaves a line
             if alerts:
-                alerts.alerter.raise_(severity, "security", title, detail, fingerprint="nodes-" + secrets.token_hex(6), expected=True)
+                alerts.alerter.raise_(severity, "security", title, detail, fingerprint="nodes-" + secrets.token_hex(6), expected=True,
+                                      data={"actor": YOU})
         nodes.log = _log_switch
 
     def policy() -> str:  # the framed Ninshubur page's origin may change in Settings, so it is read per response
@@ -574,7 +576,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 if alerts:
                     alerts.alerter.raise_("medium", "security", "Two-factor authentication switched on",
                                           "Pairing with the password now also needs a code from the authenticator app.",
-                                          fingerprint="totp-on", expected=True)
+                                          fingerprint="totp-on", expected=True, data={"actor": YOU})
                 return self._json({"recovery": codes})
             if path == "/api/2fa/disable":
                 if not owner.totp_verify(body.get("code")):
@@ -583,7 +585,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 owner.totp_disable()
                 if alerts:
                     alerts.alerter.raise_("medium", "security", "Two-factor authentication switched off",
-                                          "Pairing with the password alone works again.", fingerprint="totp-off", expected=True)
+                                          "Pairing with the password alone works again.", fingerprint="totp-off", expected=True, data={"actor": YOU})
                 return self._json({"totp": False})
             if path == "/api/2fa/verify":
                 if not owner.step_up(given, body.get("code")):
@@ -636,7 +638,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                           "Root allowed in the Terminal tab" if root_change else "Root no longer allowed in the Terminal tab",
                                           "The shell in the browser may use sudo (with your password); Lunete itself stays sandboxed."
                                           if root_change else "The shell in the browser can't elevate any more.",
-                                          fingerprint="root-toggle", expected=True)
+                                          fingerprint="root-toggle", expected=True, data={"actor": YOU})
                 return self._json({"settings": data, "restart": again})
             if path == "/api/alerts/ack":
                 if alerts is None:

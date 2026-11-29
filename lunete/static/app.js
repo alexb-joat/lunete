@@ -347,6 +347,37 @@ const EV = {
   alert: { c: "var(--sev-high)", why: "Something happened that you didn't do yourself. Check it; mark it seen in Review." },
   ai_call: { c: "var(--ai)", why: "Trioditis picked this model for this step. Local models are free and private; cloud models cost money per token." },
 };
+/* The one mark for who did something: a person, an AI (with its model when known), a connector, or Lunete itself. Every
+   place that says who did a thing draws it with this, so the AI mark looks the same everywhere. `who` is
+   { kind: "person" | "ai" | "connector" | "store", name, model? }; `why` (optional) is what the actor said it was doing. */
+const ACTOR = {
+  person: { icon: "human", title: "Done by a person", body: "A person did this." },
+  ai: { icon: "ai", title: "Done by AI", body: "" },
+  connector: { icon: "nodes", title: "Done by a connector", body: "A connector did this: a program that brings in items from elsewhere." },
+  store: { icon: "info", title: "Done by Lunete", body: "Lunete did this itself." },
+};
+function actorMark(who, why) {
+  const kind = who && ACTOR[who.kind] ? who.kind : "store", a = ACTOR[kind], ai = kind === "ai";
+  const name = ai ? (who.name && who.name !== "AI" ? who.name : "") : (who && who.name) || "";
+  const label = ai ? ["AI", name, who.model].filter(Boolean).join(" · ") : name || (kind === "person" ? "A person" : "Lunete");
+  const body = ai ? `${name || "An AI agent"} did this itself, not a person. ` + (who.model ? `Model: ${who.model}.` : "Its model wasn't recorded.") : a.body;
+  return h("span", { class: `chip mark ${ai ? "byai" : "by-" + kind}`, "data-actor": kind, tip: { title: a.title, body, why: why ? `It said: ${why}` : null } },
+    icon(a.icon), h("span", { text: label }));
+}
+/* Who did an event, when the event says: an AI's command or step (with its model when known), a command typed in your
+   shell, your own commit, an alert for something you or an AI did. File changes don't say who made them, and a commit
+   someone else made only says it isn't yours, so those carry no mark. */
+function whoOf(ev) {
+  const agent = ev.route && ev.route.startsWith("claude-code") ? "Claude Code" + ev.route.slice(11) : ev.client || "";
+  switch (ev.type) {
+    case "command": return ev.actor === "ai" ? { kind: "ai", name: ev.agent || "", model: ev.model } : { kind: "person", name: "You" };
+    case "ai_call": return { kind: "ai", name: agent, model: ev.model && ev.model !== "none" ? ev.model : null };
+    case "commit": return ev.mine === true ? { kind: "person", name: "You" } : null;
+    case "alert": return ev.data && ev.data.actor && ACTOR[ev.data.actor.kind] ? ev.data.actor
+      : ev.source === "ai_commands" ? { kind: "ai", name: (ev.ev && ev.ev.agent) || "", model: ev.ev && ev.ev.model } : null;
+    default: return null;
+  }
+}
 function eventView(ev) {
   const name = ev.path ? base(ev.path) : "";
   const folder = ev.path ? (dirOf(ev.path) || "project root") : "";
@@ -362,7 +393,6 @@ function eventView(ev) {
       break;
     case "command": {
       const { line, ex } = cmdLine(ev.cmd); title = ev.actor === "ai" ? `${ev.agent || "AI"} ran a command` : "Ran a command"; sub = ev.why || ex.summary; extra = line;
-      if (ev.actor === "ai") chips.push(h("span", { class: "chip byai", tip: { title: "Run by AI", body: `${ev.agent || "An AI agent"} ran this itself, not you.`, why: ev.why ? `It said: ${ev.why}` : null } }, "run by AI"));
       where = "in " + (ev.cwd === "." ? "project root" : ev.cwd);
       for (const r of ex.risks) chips.push(h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn"), tip: { title: r.level === "danger" ? "Careful" : "Heads-up", body: r.text, tone: r.level === "danger" ? "danger" : "warn" } }, r.level === "danger" ? "Careful" : "Heads-up"));
       break;
@@ -393,6 +423,8 @@ function eventView(ev) {
       break;
     }
   }
+  const who = whoOf(ev);
+  if (who) chips.unshift(actorMark(who, ev.why));
   if (info && info.kind === "secret") chips.push(h("span", { class: "chip bad", tip: { title: "Secret file", body: info.what, tone: "danger" } }, icon("lock"), "secret"));
   if (ev.worktree) chips.push(worktreeChip(ev.worktree));
   return { title, sub, extra, chips, where, tone, info, folder };
@@ -893,6 +925,8 @@ function timelinePanel(src) {
 function eventPanel(ev, src) {
   const v = eventView(ev), c = EV[ev.type] || EV.command, rows = [], extra = [];
   rows.push(["When", when(ev.ts), ago(ev.ts)]);
+  const who = whoOf(ev);
+  if (who) rows.push(["By", actorMark(who), who.kind === "ai" ? "Not typed by you." : ev.type === "command" ? "Typed in your shell." : null]);
   if (ev.path) { const info = fileInfo(ev.path); rows.push(["File", ev.path, `${info.title}${info.what ? ": " + info.what : ""}`]); }
   if (ev.worktree) rows.push(["Worktree", ev.worktree, `A Claude Code session working in .claude/worktrees/${ev.worktree}, not in this folder itself.`]);
   switch (ev.type) {
@@ -904,7 +938,7 @@ function eventPanel(ev, src) {
     case "command": {
       const ex = explainCommand(ev.cmd);
       rows.push(["Folder", ev.cwd === "." ? "project root" : ev.cwd], ["In short", ex.summary],
-        ev.actor === "ai" && ["Run by", ev.agent || "an AI agent", "Not typed by you."], ev.why && ["It said", ev.why]);
+        ev.why && ["It said", ev.why]);
       extra.push(h("div", { class: "eyebrow", text: "Piece by piece" }), cmdLine(ev.cmd).line,
         h("ul", { class: "dlist" }, ...ex.parts.map(pt => h("li", { class: pt.tip.tone === "danger" ? "bad" : "" }, h("b", { class: "tok " + pt.cls, text: pt.t }), h("small", { text: pt.tip.body })))));
       if (ex.risks.length) extra.push(h("ul", { class: "dlist" }, ...ex.risks.map(r => h("li", { class: r.level === "danger" ? "bad" : "warn" }, (r.level === "danger" ? "Careful: " : "Heads-up: ") + r.text))));
@@ -1318,7 +1352,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","log","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1372,7 +1406,7 @@ darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 /* =========================================================== views & navigation */
 /* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
    file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
-const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", log: "log", nodes: "nodes" };
+const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes", log: "log" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
@@ -1636,12 +1670,12 @@ function sourcesSection(draft, set) {
    Seven have a start of their own: their tabs first, in their order, and the rest hidden, one switch away in Settings.
    The others get the general start, every tab on. No start switches a feature on or off. */
 const DEPARTMENTS = [
-  ["engineering", "Engineering", ["live", "details", "alerts", "log", "replay", "nodes"]],
-  ["data", "Data and analytics", ["live", "details", "replay", "alerts"]],
+  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes", "log"]],
+  ["data", "Data and analytics", ["live", "details", "replay", "log", "alerts"]],
   ["security", "IT and security", ["alerts", "log", "nodes", "live", "details"]],
   ["operations", "Operations", ["nodes", "alerts", "log", "live", "details"]],
-  ["finance", "Finance", ["details", "alerts", "log"]],
-  ["legal", "Legal and compliance", ["alerts", "log", "details"]],
+  ["finance", "Finance", ["details", "log", "alerts"]],
+  ["legal", "Legal and compliance", ["log", "alerts", "details"]],
   ["learning", "Learning and development", ["replay", "live", "details"]],
   ["product", "Product"], ["design", "Design"], ["research", "Research"], ["sales", "Sales"], ["marketing", "Marketing"],
   ["support", "Customer support"], ["people", "People and HR"], ["leadership", "Leadership"], ["other", "Something else"],
@@ -2218,7 +2252,7 @@ function alertFromCommand(ev) {
   const worst = risks.some(r => r.level === "danger") ? "danger" : "caution";
   return { uid: `cmd-${ev.ts}-${ev.cmd.length}`, type: "alert", severity: RISK_SEV[worst], source: "ai_commands", ts: ev.ts,
     title: `${ev.agent || "An AI agent"} ran a risky command`, detail: `${ev.cmd}\n${risks.map(r => "• " + r.text).join("\n")}`,
-    expected: false, ev, data: { cwd: ev.cwd, why: ev.why } };
+    expected: false, ev, data: { cwd: ev.cwd, why: ev.why, actor: { kind: "ai", name: ev.agent || "", model: ev.model } } };
 }
 function addAlert(a, live) {
   if (!a || AL.list.has(a.uid)) return;
@@ -2277,6 +2311,7 @@ function alertCard(a, compact) {
       h("div", { class: "t", text: a.title }),
       compact ? null : h("div", { class: "s", text: first }),
       h("div", { class: "meta" },
+        whoOf(a) ? actorMark(whoOf(a), a.data && a.data.why) : null,
         h("span", { class: "chip", tip: { title: ALERT_SOURCES[a.source]?.label || a.source, body: ALERT_SOURCES[a.source]?.tip || "" } }, ALERT_SOURCES[a.source]?.label || a.source),
         a.expected ? h("span", { class: "chip ok", tip: { title: "Expected", body: "Lunete made this change itself (for example its own login item)." } }, "expected") : null,
         seen ? h("span", { class: "chip no" }, "seen") : null,
@@ -2397,24 +2432,6 @@ function renderLog() {
   if (had != null && had !== undefined) { const b = slot.querySelector(`.seg button[data-v="${had}"]`); if (b) b.focus(); }
 }
 VIEWS.log = { label: "Log", tip: "Who changed what, and why: every change to Lunete's items, newest first, with each AI change marked.", onShow: () => loadLog(false) };
-
-/* The one mark for who did something: a person, an AI (with its model when known), a connector, or Lunete itself. Every
-   place that says who did a thing draws it with this, so the AI mark looks the same everywhere. `who` is
-   { kind: "person" | "ai" | "connector" | "store", name, model? }; `why` (optional) is what the actor said it was doing. */
-const ACTOR = {
-  person: { icon: "human", title: "Done by a person", body: "A person did this." },
-  ai: { icon: "ai", title: "Done by AI", body: "" },
-  connector: { icon: "nodes", title: "Done by a connector", body: "A connector did this: a program that brings in items from elsewhere." },
-  store: { icon: "info", title: "Done by Lunete", body: "Lunete did this itself." },
-};
-function actorMark(who, why) {
-  const kind = who && ACTOR[who.kind] ? who.kind : "store", a = ACTOR[kind], ai = kind === "ai";
-  const name = ai ? (who.name && who.name !== "AI" ? who.name : "") : (who && who.name) || "";
-  const label = ai ? ["AI", name, who.model].filter(Boolean).join(" · ") : name || (kind === "person" ? "A person" : "Lunete");
-  const body = ai ? `${name || "An AI agent"} did this itself, not a person. ` + (who.model ? `Model: ${who.model}.` : "Its model wasn't recorded.") : a.body;
-  return h("span", { class: `chip mark ${ai ? "byai" : "by-" + kind}`, "data-actor": kind, tip: { title: a.title, body, why: why ? `It said: ${why}` : null } },
-    icon(a.icon), h("span", { text: label }));
-}
 
 function alertsSection(draft, set) {
   const out = Object.entries(ALERT_SOURCES).map(([k, s]) => field(s.label, s.tip + (k === "system_log" && AL.syslog && !AL.syslog.available ? ` Unavailable here: ${AL.syslog.why}.` : ""),

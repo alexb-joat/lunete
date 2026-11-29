@@ -133,12 +133,14 @@ function legend() {
   out.append(svgEl("rect", { x: 2, y: 2, width: 36, height: 10, rx: 3, fill: "none", class: "dashbox", "stroke-dasharray": "4 3" }));
   return h("div", { class: "nodes-legend" },
     h("div", {}, ln("l-auto", false, true), "information travels this way, automatically"),
-    h("div", {}, ln("l-hand", true, true), "by hand, when you ask for it"),
+    h("div", {}, ln("l-hand", true, true), "by hand, when you ask for it ", actorMark({ kind: "person", name: "You" })),
     h("div", {}, ln("l-both", false, false), "calls both ways (prompt out, answer back)"),
     h("div", {}, out, "outside this machine"),
     h("div", { class: "keys" }, mk("on"), mk("stopped"), mk("attention"), mk("unknown")),
     h("div", {}, h("span", { class: "sw locked static", "aria-hidden": "true" }, h("i"), ""), "dashed switch = locked; the note beside it says why"));
 }
+/* Nodes that are AI agents, marked with the page's one AI mark (app.js actorMark) inside their card. */
+const AI_NODES = { "claude-code": "Claude Code" };
 function parts(id) {
   if (N.els[id]) return N.els[id];
   const root = h("div", { class: "nd", "data-id": id });
@@ -171,7 +173,8 @@ function paintNode(n) {
     const focused = document.activeElement && e.body.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     fill(e.svc, ...n.services.map(s => serviceRow(n, s)));
     e.nums.textContent = n.numbers.map(x => `${x.value} ${x.label}`).join(" · "); e.nums.hidden = !n.numbers.length;
-    e.note.textContent = n.outside ? n.note : ""; e.note.hidden = !(n.outside && n.note);
+    fill(e.note, AI_NODES[n.id] ? [actorMark({ kind: "ai", name: AI_NODES[n.id] }), " "] : null, n.outside ? n.note : "");
+    e.note.hidden = !(n.outside && n.note) && !AI_NODES[n.id];
     if (focused) { const f = e.body.querySelector(`[data-key="${focused}"]`); if (f) f.focus(); }
   }
   setOpenClass(n.id, open);

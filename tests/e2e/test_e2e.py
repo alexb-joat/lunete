@@ -490,7 +490,7 @@ class Dashboard:
         wt.mkdir(parents=True)
         model = f"claude-wt-{self.engine}"
         self.claude_turn(wt, "bg-session", f"m-wt-{self.engine}", model, bash=f"echo built-{self.engine}")
-        step = self.page.locator("article.entry", has_text=model)
+        step = self.page.locator("article.entry", has_text=model, has_not_text=f"echo built-{self.engine}")  # the command carries the model too
         step.wait_for(timeout=15000)
         self.assertEqual(step.locator(".chip.wt").inner_text(), "worktree " + name)
         cmd = self.page.locator("article.entry", has_text=f"echo built-{self.engine}")

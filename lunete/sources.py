@@ -499,15 +499,18 @@ class ClaudeCodeWatcher:
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
-        out = [self._command(b, r.get("cwd"), subagent, worktree) for b in (r.get("message") or {}).get("content") or []
+        model = (r.get("message") or {}).get("model")
+        model = model[:60] if isinstance(model, str) and model and not model.startswith("<") else None
+        out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in (r.get("message") or {}).get("content") or []
                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash"]
         turn = self._event(r, subagent)
         if turn and worktree:
             turn["worktree"] = worktree[:60]
         return [e for e in [turn, *out] if e]
 
-    def _command(self, block: dict, cwd, subagent: bool, worktree: str | None = None) -> dict | None:
-        """A shell command the AI ran (its Bash tool). Masked like typed commands; never its output."""
+    def _command(self, block: dict, cwd, subagent: bool, worktree: str | None = None, model: str | None = None) -> dict | None:
+        """A shell command the AI ran (its Bash tool), with the model that ran it when the transcript names one.
+        Masked like typed commands; never its output."""
         bid, inp = block.get("id"), block.get("input") or {}
         cmd = inp.get("command")
         if not bid or bid in self.seen or not isinstance(cmd, str) or not cmd.strip():
@@ -526,6 +529,8 @@ class ClaudeCodeWatcher:
               "why": redact(str(inp.get("description") or ""), 200) or None}
         if worktree:
             ev["worktree"] = worktree[:60]
+        if model:
+            ev["model"] = model
         self._risk_alert(bid, cmd, ev)
         return ev
 
@@ -540,7 +545,8 @@ class ClaudeCodeWatcher:
         self.alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
                             ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
                             fingerprint="ai-cmd-" + str(tool_id)[:80],
-                            data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {})})
+                            data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
+                                  "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
     def _event(self, r: dict, subagent: bool) -> dict | None:
         msg = r.get("message") or {}
