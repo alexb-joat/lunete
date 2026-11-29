@@ -67,6 +67,13 @@ def _names(keys) -> str:
     return ", ".join(keys[:4]) + (f" and {len(keys) - 4} more" if len(keys) > 4 else "")
 
 
+# What a refused change tried to do, in words, and the word before the item's title (a refusal keeps the kind, never
+# the patch, so the words can't say more than this).
+TRIED = {"item.create": ("create", ""), "item.update": ("change", ""), "item.status": ("move", ""),
+         "item.delete": ("delete", ""), "item.restore": ("bring back", ""), "link.add": ("link", ""),
+         "link.remove": ("unlink", "")}
+
+
 def what(kind: str, target, patch: dict, title: str | None = None) -> str:
     """A short summary of one accepted change, in words. Field names only, never values or payload content."""
     patch = patch if isinstance(patch, dict) else {}
@@ -159,10 +166,11 @@ def _row(env: dict, owner: str | None, titles: dict) -> dict:
     if env.get("kind") == "refusal":
         tid = _target_id(patch.get("target"))
         refused_kind = patch.get("kind")
-        thing = f" on “{titles[tid]}”" if tid in titles else ""
+        verb = TRIED.get(refused_kind, ("make a change", " to"))
+        thing = f"{verb[1]} “{titles[tid]}”" if tid in titles else ""
         row = {"seq": env["seq"], "at": at, "kind": "refusal", "refused": True,
                "who": who(patch.get("refused_actor"), owner),
-               "what": (f"tried {refused_kind}{thing}" if refused_kind else "sent a change that didn't parse"),
+               "what": (f"tried to {verb[0]}{thing}" if refused_kind else "sent a change that didn't parse"),
                "refused_because": str(patch.get("reason", ""))}
         if refused_kind:
             row["refused_kind"] = refused_kind

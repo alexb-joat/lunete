@@ -62,7 +62,7 @@ class Reading(unittest.TestCase):
         ai, page = rows[2], rows[1]
         self.assertTrue(ai["refused"])
         self.assertEqual(ai["who"], {"kind": "ai", "name": "AI"})
-        self.assertEqual(ai["what"], "tried item.update on “Write the brief”")
+        self.assertEqual(ai["what"], "tried to change “Write the brief”")
         self.assertEqual(ai["refused_because"], "agent writes wait for B4")
         self.assertEqual(page["who"]["kind"], "person")
         self.assertEqual(page["refused_because"], "unknown key class")
