@@ -153,7 +153,7 @@ class Dashboard:
         if "tour" not in self._testMethodName:  # the starting tour covers the page; other tests start after it
             self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
         self.page.goto(self.url)
-        self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
+        self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         if not self.first_visit:
             close_first_visit(self.page)
 
@@ -522,7 +522,7 @@ class Dashboard:
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud, .tour-hole, .tour-layer, .tour-dim')"))
         self.assertTrue(pg.evaluate("/live/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
         pg.reload()
-        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
+        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         pg.wait_for_timeout(500)
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud')"), "once per browser")
         pg.click("#open-help")

@@ -128,7 +128,7 @@ class NodesPage:
         self.fx = fx or self.up
         pg = self.page
         pg.goto(self.fx["url"])
-        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
+        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         close_first_visit(pg)  # this fixture's settings.json has no setup_done
         if paired:
             pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.fx["home"]))

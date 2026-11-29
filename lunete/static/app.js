@@ -652,7 +652,7 @@ async function boot() {
     HEALTH = state.sources || {};
     await OWNER.init();
     setMode("live");
-    $("#world-eyebrow").textContent = "Live";
+    $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
     const es = new EventSource("/api/events?after=" + last);
