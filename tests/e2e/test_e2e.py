@@ -404,6 +404,13 @@ class Dashboard:
                        failed_attempts=[{"model": "claude-haiku", "status": 429, "retry_after": 7}])
         self.shows("rate-limited · retry in 7 s")
 
+    def test_a_refusal_and_a_broken_answer_are_named(self):
+        self.trioditis(route=None, model=None, status=413, error="refused", client=f"refused-{self.engine}",
+                       reasons=["request too large"])
+        self.shows("refused 413")
+        self.trioditis(model="claude-haiku", local=False, status=502, error="stream_broken", client=f"broken-{self.engine}")
+        self.shows("broke off")
+
     def test_a_risky_ai_command_becomes_an_alert(self):
         from lunete.sources import claude_code_project_dir
         d = claude_code_project_dir(self.project.resolve(), self.home / ".claude")

@@ -395,7 +395,9 @@ class TrioditisWatcher:
 
 
 _CLIENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
-_ERRORS = {"rate_limited", "budget_exceeded", "upstream_error"}
+# Why a call failed, as Trioditis writes it: no model answered (rate_limited, budget_exceeded, upstream_error), the
+# answer broke off halfway (stream_broken, 0.9.0+), or the router refused before asking a model (refused, after 0.9.2).
+_ERRORS = {"rate_limited", "budget_exceeded", "upstream_error", "stream_broken", "refused"}
 
 
 def price_call(p: dict, tin: int, tout: int) -> float | None:

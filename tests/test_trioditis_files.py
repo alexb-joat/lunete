@@ -106,6 +106,17 @@ class DecisionLogTest(unittest.TestCase):
                                           {"model": "small-cloud", "reason": "over the daily cap"}])
         self.assertEqual((ev["tokens_in"], ev["tokens_out"], ev["cost"]), (None, None, None))
 
+    def test_a_refusal_and_a_broken_stream_keep_their_reason(self):
+        # Trioditis after 0.9.2: the router's own refusal (no model asked) and an answer that broke off halfway.
+        w = TrioditisWatcher(self.log, {})
+        self.append(decision(route=None, model=None, status=413, local=None, usage=None, error="refused",
+                             reasons=["request too large: 2,000,000 characters, the limit is 1,000,000"]))
+        self.append(decision(model="big-cloud", status=502, local=False, error="stream_broken", cancelled=False))
+        refused, broken = w.poll()
+        self.assertEqual((refused["route"], refused["model"], refused["status"], refused["error"]), ("?", "none", 413, "refused"))
+        self.assertEqual(refused["reasons"], ["request too large: 2,000,000 characters, the limit is 1,000,000"])
+        self.assertEqual((broken["model"], broken["status"], broken["error"]), ("big-cloud", 502, "stream_broken"))
+
     def test_no_prompt_text_reaches_the_event(self):
         # Trioditis writes the prompt only when its log_prompts option is on (rec["prompt"]). Lunete drops it.
         w = TrioditisWatcher(self.log, {})

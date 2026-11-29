@@ -370,6 +370,8 @@ function eventView(ev) {
       if (otherFails > 0 && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Fallback", body: `${otherFails} model(s) were busy or down, so Trioditis tried the next one.` } }, `${otherFails} fallback`));
       if (failure === "rate_limited") { const w = retryWait(ev); chips.push(h("span", { class: "chip warn", tip: { title: "Rate-limited", body: "Every model Trioditis tried said \"too many requests\". The program that asked was told when to try again, instead of getting an error it would retry at once.", why: w != null ? `The provider asked for a pause of ${w} s.` : null } }, w != null ? `rate-limited · retry in ${w} s` : "rate-limited")); tone = "danger"; }
       else if (failure === "budget_exceeded") { chips.push(h("span", { class: "chip bad", tip: { title: "Over budget", body: "The spending cap was reached and this route has no local model to fall back to, so the request was refused instead of billed.", where: "Caps: ~/.lunete/budget.json" } }, "over budget")); tone = "danger"; }
+      else if (failure === "refused") { chips.push(h("span", { class: "chip bad", tip: { title: "Refused by Trioditis", body: "Trioditis turned this request down itself, before asking any model, so nothing was billed.", why: (ev.reasons || []).slice(-1)[0] || null } }, "refused" + (ev.status ? " " + ev.status : ""))); tone = "danger"; }
+      else if (failure === "stream_broken") { chips.push(h("span", { class: "chip bad", tip: { title: "Answer broke off", body: `${ev.model} started answering, then the stream ended before the answer was complete. The program that asked got part of an answer.` } }, "broke off")); tone = "danger"; }
       else if (ev.status && ev.status >= 400) { chips.push(h("span", { class: "chip bad" }, "failed " + ev.status)); tone = "danger"; }
       break;
     }
@@ -482,7 +484,7 @@ function makeWorldView(slot, src) {
     lastAi = ev;
     const txt = $(".txt", ribbon); txt.classList.remove("muted");
     if (ev.model === "none") {
-      const why = { rate_limited: "rate-limited", budget_exceeded: "over budget" }[ev.error] || (ev.status ? "failed " + ev.status : "failed");
+      const why = { rate_limited: "rate-limited", budget_exceeded: "over budget", refused: "refused by Trioditis" }[ev.error] || (ev.status ? "failed " + ev.status : "failed");
       txt.replaceChildren(ev.route, icon("arrow", "to"), `no model answered · ${why}`);
       return;
     }
@@ -503,7 +505,7 @@ function makeWorldView(slot, src) {
     const v = eventView(ev), c = EV[ev.type] || EV.command;
     const time = h("time", { "data-ts": ev.ts, text: ago(ev.ts) });
     const el = h("article", { class: "entry", style: `--c:${c.c}`, "data-id": ev.id,
-      tip: { title: v.title, body: v.sub, why: c.why, where: v.where || null } },
+      tip: { title: v.title, body: v.sub, why: kindWhy(ev, c), where: v.where || null } },
       h("div", { class: "ico" }, icon(EVENT_ICONS[ev.type] || "command")),
       h("div", { style: "min-width:0" }, h("div", { class: "t", text: v.title }), h("div", { class: "s", text: v.sub }), v.extra, h("div", { class: "meta" }, ...v.chips, time)));
     return pickable(el, () => ({ kind: "event", ev, src }));
@@ -524,6 +526,8 @@ setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.text
 function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It only watches; it never changes your files or runs anything.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
+/* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
+function kindWhy(ev, c) { return ev.type === "ai_call" && ev.model === "none" ? null : c.why; }
 /* Why no model answered: Trioditis 0.4+ says so in the log; older logs only show a 429 with a budget skip. */
 function aiFailure(ev, blocked) {
   if (ev.error) return ev.error;
@@ -907,20 +911,22 @@ function eventPanel(ev, src) {
         ["Model", ev.model === "none" ? "none answered" : ev.model],
         ev.client && ["Sent by", ev.client, "The program that made the request, from its X-Trioditis-Client or User-Agent header."],
         answered && ["Runs on", ev.local ? "your computer" : sub ? "Anthropic, on your subscription" : "a cloud provider", ev.local ? "Free and private: nothing left your computer." : sub ? "A flat plan: no per-call bill, but usage counts toward your plan's limits." : "Billed per token."],
-        ["Status", ev.status == null ? "–" : String(ev.status), failure === "rate_limited" ? "Rate-limited: try again later." : failure === "budget_exceeded" ? "Refused: over budget." : ev.status >= 400 ? "Failed." : "Answered."],
+        ["Status", ev.status == null ? "–" : String(ev.status), failure === "rate_limited" ? "Rate-limited: try again later." : failure === "budget_exceeded" ? "Refused: over budget." : failure === "refused" ? "Refused by Trioditis before any model was asked." : failure === "stream_broken" ? "The answer broke off before the end." : ev.status >= 400 ? "Failed." : "Answered."],
         ev.latency_ms != null && ["Time", (ev.latency_ms / 1000).toFixed(2) + " s"],
         answered && ["Tokens in", ev.tokens_in != null ? ev.tokens_in.toLocaleString() : "not reported", "Your request plus all the context sent with it."],
         ev.tokens_cached != null && ["of which cached", ev.tokens_cached.toLocaleString(), "Context re-read from earlier turns: cheaper and faster than new input."],
         answered && ["Tokens out", ev.tokens_out != null ? ev.tokens_out.toLocaleString() : "not reported", "The answer. Output tokens usually cost several times more than input."],
         !answered ? ["Cost", "$0", "No model answered, so nothing was billed."] : ["Cost", ev.local ? "$0" : sub ? "included in plan" : ev.cost != null ? money(ev.cost) : "unknown", !ev.local && !sub && ev.cost == null ? "Add this model's prices to ~/.lunete/prices.json." : null],
         ev.sensitive && ev.sensitive.length && ["Kept private", ev.sensitive.join(", "), "Trioditis spotted private data and kept this request on a local model."]);
-      if (ev.reasons && ev.reasons.length) extra.push(h("div", { class: "eyebrow", text: "Why this model" }), h("ul", { class: "dlist" }, ...ev.reasons.map(r => h("li", { class: "ai", text: r }))));
+      if (ev.reasons && ev.reasons.length) extra.push(h("div", { class: "eyebrow", text: failure === "refused" ? "Why it was refused" : "Why this model" }), h("ul", { class: "dlist" }, ...ev.reasons.map(r => h("li", { class: "ai", text: r }))));
       else if (!sub) extra.push(h("p", { class: "muted", text: "Trioditis's reasons for this choice show here for steps logged by a current Trioditis." }));
       if (ev.attempts && ev.attempts.length) extra.push(h("div", { class: "eyebrow", text: "Tried first" }), h("ul", { class: "dlist" }, ...ev.attempts.map(a =>
         a.error === "budget_blocked" ? h("li", { class: "warn" }, `${a.model}: skipped, over budget`, h("small", { text: (a.reason || "") + ". Caps: ~/.lunete/budget.json" }))
         : a.status ? h("li", { class: "bad" }, `${a.model}: answered ${a.status}`, h("small", { text: a.status === 429 ? "Rate-limited: too many requests." + (a.retry_after != null ? ` Asked to wait ${a.retry_after} s.` : "") : a.status >= 500 ? "The provider had a problem." : "Not usable for this request." }))
         : h("li", { class: "bad" }, `${a.model}: couldn't connect`, h("small", { text: a.error || "" })))));
       if (failure === "budget_exceeded") extra.push(h("p", { class: "warn", text: "Refused rather than billed: the route has no local model to fall back to. Add one, or raise the cap." }));
+      else if (failure === "refused") extra.push(h("p", { class: "warn", text: "The program that asked got the last reason above as its error message." }));
+      else if (failure === "stream_broken") extra.push(h("p", { class: "warn", text: "The model started answering, then the stream ended early, so the program that asked got part of an answer. Trioditis counts this as a failed call." }));
       else if (failure === "rate_limited") { const w = retryWait(ev); extra.push(h("p", { class: "warn", text: "Every model tried said \"too many requests\", so Trioditis answered 429 with " + (w != null ? `Retry-After: ${w}. ` : "no wait time. ") + "A program that honours it waits and tries again; nothing was billed." })); }
       break;
     }
@@ -930,7 +936,7 @@ function eventPanel(ev, src) {
     v.sub ? h("p", { class: "muted", style: "margin:0", text: v.sub }) : null,
     v.chips.length ? h("div", { class: "meta", style: "display:flex;flex-wrap:wrap;gap:6px" }, ...v.chips) : null,
     kv(rows), ...extra,
-    h("p", { class: "why", style: "margin:0;color:var(--ok)", text: c.why }),
+    kindWhy(ev, c) ? h("p", { class: "why", style: "margin:0;color:var(--ok)", text: kindWhy(ev, c) }) : null,
     h("details", {}, h("summary", {}, h("span", { text: "Raw event (exactly what Lunete recorded)" }), icon("chevron")), h("pre", { class: "raw", text: JSON.stringify(ev, null, 2) })));
 }
 function relatedList(evs, src, empty) {
