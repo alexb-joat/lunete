@@ -19,7 +19,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
 | **Nodes** | The programs working with Lunete on this computer as circles, what travels between them, and a switch for each service you may start or stop (see [Nodes](#nodes)) |
 
-Hover over anything for an explanation. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
+Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
 Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 

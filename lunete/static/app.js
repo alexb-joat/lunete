@@ -265,6 +265,21 @@ function cmdLine(cmd, prompt = "$") {
 const TIPS = new WeakMap();
 const tipEl = $("#tip");
 let tipFor = null;
+/* A tap fires pointerdown and pointerup, then the browser's stand-in mouse events (mouseover, focus) and click.
+   Safari's WebKit reports that click as a mouse click, and sends no click at all on a plain element such as a chip.
+   So a tap is judged on pointerup by what the finger found when it touched down: the tip open at that moment tells
+   the first tap (explain) from the second (close the tip, or open the details of something pickable). */
+let tapTouch = false, tipAtTap = null;
+document.addEventListener("pointerdown", e => { tapTouch = e.pointerType === "touch"; tipAtTap = tipFor; }, true);
+document.addEventListener("pointerup", e => {
+  if (e.pointerType !== "touch") return;
+  const el = e.target.closest("[data-tip]");
+  if (!el) hideTip();                                         // a tap elsewhere closes the tip
+  else if (tipAtTap !== el) showTip(el);                      // first tap: explain
+  else if (!el.classList.contains("pickable")) hideTip();     // second tap on a plain tip closes it; a pickable one opens on click
+});
+/* Wording for the input in hand: "tap" on a touch screen, "hover" and "click" with a mouse. */
+const touchy = () => tapTouch || matchMedia("(hover: none)").matches;
 function showTip(el) {
   let t = TIPS.get(el);
   if (typeof t === "function") t = t();
@@ -277,7 +292,7 @@ function showTip(el) {
   if (t.why) tipEl.append(h("p", { class: "why", text: t.why }));
   if (t.warn) tipEl.append(h("p", { class: "warn", text: t.warn }));
   if (t.where) tipEl.append(h("div", { class: "where", text: t.where }));
-  if (el.classList.contains("pickable")) tipEl.append(h("div", { class: "more", text: matchMedia("(hover: none)").matches ? "Tap again for every detail." : "Click for every detail." }));
+  if (el.classList.contains("pickable")) tipEl.append(h("div", { class: "more", text: touchy() ? "Tap again for every detail." : "Click for every detail." }));
   tipEl.classList.add("on"); tipFor = el;
   const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, hgt = tipEl.offsetHeight;
   let x = Math.min(Math.max(12, r.left + r.width / 2 - w / 2), innerWidth - w - 12);
@@ -290,24 +305,25 @@ function pickable(el, item) {
   el.classList.add("pickable");
   if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
   el.addEventListener("click", e => {
-    if (e.pointerType === "touch" && tipFor !== el) return;  // the tooltip handler shows the tip first
+    if (tapTouch && tipAtTap !== el) return;  // first tap: the pointerup handler above shows the explanation
     e.stopPropagation(); openDetails(item());
   });
   el.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target === el) { e.preventDefault(); openDetails(item()); } });
   return el;
 }
-document.addEventListener("mouseover", e => { const el = e.target.closest("[data-tip]"); if (el && el !== tipFor) showTip(el); else if (!el && tipFor) hideTip(); });
+/* Hover tips follow real pointer moves only: a tap's stand-in mouseover events (Chromium sends another one after
+   the click) carry no pointer event, so listening to pointerover keeps them from closing the tip a tap just opened. */
+document.addEventListener("pointerover", e => { if (e.pointerType === "touch") return; const el = e.target.closest("[data-tip]"); if (el && el !== tipFor) showTip(el); else if (!el && tipFor) hideTip(); });
 document.addEventListener("focusin", e => { const el = e.target.closest("[data-tip]"); if (el) showTip(el); });
-document.addEventListener("focusout", hideTip);
+document.addEventListener("focusout", e => { if (tipFor && tipFor.contains(e.target)) hideTip(); });  // only the tip of what lost focus: a tap on a chip moves focus away from another element
 document.addEventListener("scroll", hideTip, true);
-document.addEventListener("click", e => { const el = e.target.closest("[data-tip]"); if (el && (e.pointerType === "touch" || matchMedia("(hover: none)").matches)) { tipFor === el ? hideTip() : showTip(el); } });
 
 /* =========================================================== explanations of events */
 const EV = {
   file_created: { c: "var(--ok)", why: "New files are where new features live. Check the AI put it in a sensible folder." },
   file_changed: { c: "var(--warn)", why: "Green numbers are lines added, red are lines removed. Big red numbers deserve a look before you save a point." },
   file_deleted: { c: "var(--danger)", why: "Deleted files can be brought back with Git, as long as they were in a save point." },
-  command: { c: "var(--info)", why: "Commands act on your computer. Hover each piece to see what it does before approving the next one." },
+  command: { c: "var(--info)", get why() { return `Commands act on your computer. ${touchy() ? "Tap" : "Hover over"} each piece to see what it does before approving the next one.`; } },
   commit: { c: "var(--accent)", why: "A save point. You can always come back to this exact state." },
   branch: { c: "var(--ai)", why: "A branch is a parallel version of the project, handy for trying ideas safely." },
   checkout: { c: "var(--warn)", why: "The project moved to a commit that isn't newer than the last one (reset, rebase, amend or checkout). Nothing new was saved." },
@@ -768,7 +784,7 @@ function openDecoder(start = 'git commit -m "Add weather lookup"') {
     const { line, ex } = cmdLine(v);
     fill(out, line, h("div", { class: "summary", text: ex.summary }),
       ...ex.risks.map(r => h("div", { class: "risk " + r.level, text: (r.level === "danger" ? "Careful: " : "Heads-up: ") + r.text })),
-      ex.risks.length ? null : h("p", { class: "muted", text: "No risky patterns spotted. Hover each colored piece for details." }));
+      ex.risks.length ? null : h("p", { class: "muted", text: `No risky patterns spotted. ${touchy() ? "Tap" : "Hover over"} each colored piece for details.` }));
   };
   input.addEventListener("input", decode);
   const examples = h("div", { class: "examples" }, ...DECODER_EXAMPLES.map(c => h("button", { class: "btn", type: "button", onclick: () => { input.value = c; decode(); input.focus(); } }, c)));
@@ -967,8 +983,8 @@ function modelPanel(model, src) {
 function renderDetails() {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
-  const main = !it || it.kind === "overview" ? panel("Nothing picked yet", "Click anything to see it here",
-      h("p", { class: "muted", style: "margin:0", text: "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
+  const main = !it || it.kind === "overview" ? panel("Nothing picked yet", touchy() ? "Tap anything twice to see it here" : "Click anything to see it here",
+      h("p", { class: "muted", style: "margin:0", text: touchy() ? "In Activity or Replay, tap an activity entry, a changed file, the model ribbon or the stats: once for what it is, again for every detail." : "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
     : modelPanel(it.model, src);
   $("#details-main").replaceChildren(main, timelinePanel(src));
