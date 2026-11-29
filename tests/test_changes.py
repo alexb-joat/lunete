@@ -148,6 +148,9 @@ class Api(unittest.TestCase):
 
     def test_bad_input_says_what_to_send(self):
         self.assertEqual(self.get("/api/log?before=x")[1], {"error": "before must be a number"})
+        for bad in ("%C2%B2", "99999999999999999999", "-1", "1.5"):  # "²" passes isdigit(); a huge one overflows SQLite
+            self.assertEqual(self.get(f"/api/log?before={bad}"), (400, {"error": "before must be a number"}), bad)
+            self.assertEqual(self.get(f"/api/log?limit={bad}"), (400, {"error": "limit must be a number"}), bad)
         self.assertEqual(self.get("/api/log?who=robot"), (400, {"error": "who='robot': use person, ai or connector"}))
         self.assertEqual(self.get("/api/log?item=a%20b")[0], 400)
 

@@ -398,7 +398,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             from . import changes as ch
             one = {k: (q.get(k) or [None])[0] for k in ("before", "limit", "who", "item")}
             for k in ("before", "limit"):
-                if one[k] is not None and not one[k].isdigit():
+                # ASCII digits only and short: isdigit() takes "²", and a huge number overflows SQLite's integer.
+                if one[k] is not None and not re.fullmatch(r"[0-9]{1,15}", one[k]):
                     return self._json({"error": f"{k} must be a number"}, HTTPStatus.BAD_REQUEST)
             if one["item"] is not None and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", one["item"]):
                 return self._json({"error": "item must be an item id"}, HTTPStatus.BAD_REQUEST)
