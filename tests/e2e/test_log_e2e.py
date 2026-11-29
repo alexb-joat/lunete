@@ -151,6 +151,18 @@ class LogTab(Dashboard):
         # WebKit logs the 500 this test made up; that one line is expected, any other error still fails the test
         self.errors[:] = [e for e in self.errors if "status of 500" not in e]
 
+    def test_6_a_long_ai_name_wraps_inside_a_320_px_phone(self):
+        self.page.set_viewport_size({"width": 320, "height": 640})
+        self.open_log()
+        self.page.evaluate("""() => {
+          LOG.rows = [{ seq: 1, at: Date.now(), kind: "refusal", refused: true, what: "tried to change “Fix the cart total”",
+            who: { kind: "ai", name: "Claude Code (subagent)", model: "claude-sonnet-5-5-with-a-very-long-deployment-name-x" },
+            refused_because: "an AI can't change items on its own yet" }];
+          LOG.next = null; LOG.state = "ready"; renderLog(); }""")
+        wide = self.page.evaluate("() => ({ page: document.documentElement.scrollWidth, view: innerWidth,"
+                                  " chip: document.querySelector('#log-slot .logrow .mark').getBoundingClientRect().right })")
+        self.assertLessEqual(wide["page"], wide["view"], wide)
+        self.assertLessEqual(wide["chip"], wide["view"], wide)
 
 
 class FirefoxLogTest(LogTab, unittest.TestCase):

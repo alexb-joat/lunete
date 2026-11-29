@@ -405,6 +405,8 @@ details[open] > summary .ic { transform: rotate(180deg); }
   border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
 .logrow .who-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; }
 .logrow .t { overflow-wrap: anywhere; }
+/* A long AI name or model wraps inside its mark instead of pushing the row past a phone's edge. */
+.logrow .chip.mark { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .logrow .s { grid-column: 1 / -1; font-size: calc(var(--u) * 13); color: var(--muted); overflow-wrap: anywhere; }
 .logrow .s b { color: var(--text); font-weight: var(--w-strong); }
 .logrow time { font-size: calc(var(--u) * 12); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
