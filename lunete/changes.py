@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
-from urllib.parse import quote
 
 from .ids import parse_stamp
 
@@ -49,8 +48,14 @@ class LogError(Exception):
     """The log can't be read. The message names the cause and the fix."""
 
 
+def _ro_uri(path) -> str:
+    """SQLite's read-only URI for a file: `file:///C:/...` on Windows, `file:///home/...` elsewhere, with
+    spaces, `?`, `#` and `%` escaped."""
+    return Path(path).resolve().as_uri() + "?mode=ro"
+
+
 def _open(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=5.0)
+    conn = sqlite3.connect(_ro_uri(path), uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     return conn
 

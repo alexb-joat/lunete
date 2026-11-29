@@ -132,6 +132,16 @@ class Reading(unittest.TestCase):
         older = changes.read(self.path, before=7)["changes"]  # a later page still knows the old name
         self.assertEqual(older[-1]["what"], "created task “Write the brief”")
 
+    def test_a_store_under_an_awkward_folder_name_reads(self):
+        odd = Path(tempfile.mkdtemp()) / "a b?#%20c"
+        self.addCleanup(shutil.rmtree, odd.parent, True)
+        odd.mkdir()
+        import sqlite3
+        src, dst = sqlite3.connect(self.path), sqlite3.connect(odd / "personal.db")
+        src.backup(dst)
+        src.close(); dst.close()
+        self.assertEqual(len(changes.read(odd / "personal.db")["changes"]), 6)
+
     def test_a_missing_store_is_an_empty_log_and_is_not_made(self):
         missing = Path(tempfile.mkdtemp()) / "graph" / "personal.db"
         self.addCleanup(shutil.rmtree, missing.parent.parent, True)
