@@ -181,7 +181,7 @@ class NodesSettingsTest(unittest.TestCase):
         (home / "settings.json").write_text(json.dumps({"version": 1, "layout": {"views": old}}))
         got = Settings(home / "settings.json").data["layout"]["views"]
         self.assertEqual(sorted(got), sorted(VIEWS))
-        self.assertEqual(got.index("nodes"), got.index("alerts") + 1)  # right after the view before it by default
+        self.assertEqual(got.index("nodes"), got.index("log") + 1)  # right after the view before it by default
         self.assertEqual([v for v in got if v != "nodes"], old)  # nothing else moved
 
     def test_the_ninshubur_address_must_be_on_this_computer(self):

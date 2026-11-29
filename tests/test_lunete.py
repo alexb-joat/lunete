@@ -778,6 +778,15 @@ class SettingsTest(unittest.TestCase):
         lay = Settings(self.path).data["layout"]
         self.assertEqual((lay["default_view"], lay["hidden"]), ("live", ["alerts"]))
 
+    def test_a_file_saved_before_the_log_gets_it_after_review_and_shown(self):
+        # A department start saved before Log existed hid the tabs it left out; Log is new, so it comes in shown.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "layout": {
+            "views": ["alerts", "details", "live", "replay", "terminal", "nodes"],
+            "hidden": ["live", "replay", "terminal", "nodes"], "default_view": "alerts"}}))
+        lay = Settings(self.path).data["layout"]
+        self.assertEqual(lay["views"], ["alerts", "log", "details", "live", "replay", "terminal", "nodes"])
+        self.assertNotIn("log", lay["hidden"])
+
     def test_a_0_5_file_that_names_learn_and_study_loads_without_them(self):
         # Learn and Study left: a file that orders, hides or opens on them loads, keeps the rest and opens where this version does.
         self.path.write_text(json.dumps({"version": 1, "setup_done": True, "features": {"xp": True, "terminal": True}, "layout": {
@@ -785,7 +794,7 @@ class SettingsTest(unittest.TestCase):
             "hidden": ["learn", "terminal"], "default_view": "study"}}))
         s = Settings(self.path)
         lay = s.data["layout"]
-        self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes"])
+        self.assertEqual(lay["views"], ["alerts", "log", "live", "replay", "details", "terminal", "nodes"])
         self.assertEqual((lay["hidden"], lay["default_view"]), (["terminal"], "live"))
         self.assertEqual(s.data["features"], {"terminal": True, "terminal_root": False})  # levels and XP left: its switch is dropped
         self.assertTrue(s.data["setup_done"])
@@ -799,7 +808,7 @@ class SettingsTest(unittest.TestCase):
         old["layout"] = {**old["layout"], "views": ["learn", "study", "live", "replay", "details", "terminal", "alerts", "nodes"],
                          "hidden": ["study", "nodes"], "default_view": "learn"}
         data, _ = self.s.update(S._merge_settings(self.s.data, old))
-        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "nodes"])
+        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "log", "nodes"])
         self.assertEqual((data["layout"]["hidden"], data["layout"]["default_view"]), (["nodes"], "live"))
 
     def test_a_synced_copy_from_an_older_lunete_still_applies(self):

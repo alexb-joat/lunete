@@ -26,7 +26,7 @@ from tests.e2e.test_start_e2e import harness
 SIZES = [(320, 568), (360, 640), (390, 844), (844, 390), (768, 1024), (1024, 768), (1280, 600), (1366, 768), (1440, 900),
          (1920, 1080), (2560, 1440)]
 LOOKS = ["graphite-light", "ledger-light", "tide-light", "graphite-dark", "ledger-dark", "tide-dark"]
-TABS = ["Activity", "Replay", "Details", "Terminal", "Review", "Nodes"]
+TABS = ["Activity", "Replay", "Details", "Terminal", "Review", "Log", "Nodes"]
 
 # Runs in the page and returns every way it does not fit the window it is in. `want` is the window's text and code size.
 # Two boxes are made to scroll sideways: a command to copy (it must not wrap) and a table of figures. Both keep every

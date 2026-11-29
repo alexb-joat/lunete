@@ -398,6 +398,21 @@ details[open] > summary .ic { transform: rotate(180deg); }
 @media (max-width: 640px) { .alert { grid-template-columns: minmax(0, 1fr); } .alert .sev { flex-direction: row; align-items: center; } }
 .chip.byai { color: var(--ai); background: var(--ai-soft); border-color: transparent; }
 
+/* ---------- the change log: one row per change, who first, then what and why, the time on the right */
+.log-bar { align-items: center; margin-bottom: 12px; }
+.log-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.logrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: calc(var(--sp) * 10) calc(var(--sp) * 12);
+  border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.logrow .who-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; }
+.logrow .t { overflow-wrap: anywhere; }
+.logrow .s { grid-column: 1 / -1; font-size: calc(var(--u) * 13); color: var(--muted); overflow-wrap: anywhere; }
+.logrow .s b { color: var(--text); font-weight: var(--w-strong); }
+.logrow time { font-size: calc(var(--u) * 12); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.logrow.refused { box-shadow: inset 4px 0 0 var(--danger); }
+.log-more { display: flex; justify-content: center; margin-top: 12px; }
+.log-msg { display: grid; gap: 12px; justify-items: center; }
+@media (max-width: 640px) { .logrow { grid-template-columns: minmax(0, 1fr); } }
+
 /* ---------- dialogs, setup and Settings */
 .modal-back { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, #000 45%, transparent); display: grid; place-items: center; padding: 16px; }
 .modal { width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-win); box-shadow: var(--shadow); padding: calc(var(--sp) * 18); display: grid; gap: 12px; align-content: start; }
@@ -785,6 +800,17 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       </div>
     </div>
     <div id="alerts-slot"></div>
+  </section>
+
+  <section class="view" id="view-log" role="tabpanel" aria-labelledby="tab-log" hidden>
+    <div class="intro">
+      <div class="title">
+        <div class="eyebrow">Log</div>
+        <h2>Who changed what, and why</h2>
+        <p>Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed and the reason given. Changes that were refused stay here too. Reading this log changes nothing.</p>
+      </div>
+    </div>
+    <div id="log-slot"></div>
   </section>
 
   <section class="view" id="view-terminal" role="tabpanel" aria-labelledby="tab-terminal" hidden>

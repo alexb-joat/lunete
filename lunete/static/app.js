@@ -1318,7 +1318,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","log","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1372,7 +1372,7 @@ darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 /* =========================================================== views & navigation */
 /* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
    file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
-const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes" };
+const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", log: "log", nodes: "nodes" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
@@ -1636,12 +1636,12 @@ function sourcesSection(draft, set) {
    Seven have a start of their own: their tabs first, in their order, and the rest hidden, one switch away in Settings.
    The others get the general start, every tab on. No start switches a feature on or off. */
 const DEPARTMENTS = [
-  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes"]],
+  ["engineering", "Engineering", ["live", "details", "alerts", "log", "replay", "nodes"]],
   ["data", "Data and analytics", ["live", "details", "replay", "alerts"]],
-  ["security", "IT and security", ["alerts", "nodes", "live", "details"]],
-  ["operations", "Operations", ["nodes", "alerts", "live", "details"]],
-  ["finance", "Finance", ["details", "alerts"]],
-  ["legal", "Legal and compliance", ["alerts", "details"]],
+  ["security", "IT and security", ["alerts", "log", "nodes", "live", "details"]],
+  ["operations", "Operations", ["nodes", "alerts", "log", "live", "details"]],
+  ["finance", "Finance", ["details", "alerts", "log"]],
+  ["legal", "Legal and compliance", ["alerts", "log", "details"]],
   ["learning", "Learning and development", ["replay", "live", "details"]],
   ["product", "Product"], ["design", "Design"], ["research", "Research"], ["sales", "Sales"], ["marketing", "Marketing"],
   ["support", "Customer support"], ["people", "People and HR"], ["leadership", "Leadership"], ["other", "Something else"],
@@ -2314,6 +2314,107 @@ function renderAlerts() {
   fill(slot, sources, bar, body);
 }
 VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: renderAlerts };
+
+/* =========================================================== the change log */
+/* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
+   first, a page at a time, filtered by who. A refused change shows who sent it and why it was refused, never what it
+   would have changed. The demo shows a made-up log. */
+const LOG = { who: "", rows: [], next: null, state: "idle", error: "", ask: 0 };
+const LOG_WHO = [["", "Everyone"], ["person", "People"], ["ai", "AI"], ["connector", "Connectors"]];
+const LOG_EMPTY = {
+  "": "Nothing has changed yet. When you, an AI or a connector changes an item, the change shows here: who made it, what changed and why.",
+  person: "No changes by a person yet.",
+  ai: "No changes by an AI. An AI can't change items yet; if one tries, the attempt shows here as refused, marked AI.",
+  connector: "No changes by a connector yet.",
+};
+function demoLog() {
+  const t = Date.now(), m = 60_000, me = { kind: "person", name: "You" }, ai = { kind: "ai", name: "Claude Code", model: "claude-sonnet-5-5" };
+  return [
+    { seq: 7, at: t - 4 * m, kind: "item.status", who: me, what: "moved task “Fix the cart total” from doing to done", reason: "Tests pass on main" },
+    { seq: 6, at: t - 9 * m, kind: "refusal", refused: true, who: ai, what: "tried item.update on “Fix the cart total”", refused_because: "agent writes wait for B4" },
+    { seq: 5, at: t - 26 * m, kind: "link.add", who: { kind: "connector", name: "git" }, what: "linked commit “a1b2c3d” (on_line)" },
+    { seq: 4, at: t - 52 * m, kind: "item.update", who: me, what: "changed due, title on “Fix the cart total”", reason: "Moved after the review" },
+    { seq: 3, at: t - 3 * 60 * m, kind: "item.create", who: { kind: "connector", name: "git" }, what: "created commit “a1b2c3d”" },
+    { seq: 2, at: t - 26 * 60 * m, kind: "item.create", who: me, what: "created task “Fix the cart total”", reason: "A customer saw the wrong price" },
+    { seq: 1, at: t - 27 * 60 * m, kind: "item.create", who: me, what: "created line “acme-shop”" },
+  ];
+}
+async function loadLog(more) {
+  const ask = ++LOG.ask, who = LOG.who;
+  LOG.state = "loading"; if (!more) { LOG.rows = []; LOG.next = null; }
+  renderLog();
+  try {
+    let page;
+    if (mode === "demo") page = { changes: demoLog().filter(c => !who || c.who.kind === who), next: null };
+    else {
+      const q = new URLSearchParams({ limit: "50" });
+      if (who) q.set("who", who);
+      if (more && LOG.next != null) q.set("before", String(LOG.next));
+      const r = await fetch("/api/log?" + q, { cache: "no-store" }), body = await r.json();
+      if (!r.ok) throw new Error(body.error || `the server answered ${r.status}`);
+      page = body;
+    }
+    if (ask !== LOG.ask) return;  // the filter changed while this page was on its way
+    LOG.rows = more ? [...LOG.rows, ...page.changes] : page.changes; LOG.next = page.next; LOG.state = "ready";
+  } catch (e) {
+    if (ask !== LOG.ask) return;
+    LOG.state = "error"; LOG.error = e.message || String(e);
+  }
+  renderLog();
+}
+const twoDigits = n => String(n).padStart(2, "0");
+/* Today's changes show the time; older ones the day too. */
+function logWhen(ms) {
+  const d = new Date(ms), now = new Date(), hm = `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
+  if (d.toDateString() === now.toDateString()) return hm;
+  const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  return `${day}, ${hm}`;
+}
+const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+function logRow(c) {
+  return h("li", { class: "logrow" + (c.refused ? " refused" : ""), "data-seq": c.seq },
+    h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: firstUp(c.what) })),
+    c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
+    c.refused ? h("div", { class: "s" }, h("b", { text: "Refused: " }), c.refused_because || "no reason given") : null,
+    c.reason ? h("div", { class: "s" }, h("b", { text: "Why: " }), c.reason) : null);
+}
+function renderLog() {
+  const slot = $("#log-slot"); if (!slot) return;
+  const seg = segCtl(LOG_WHO, LOG.who, v => { if (v !== LOG.who) { LOG.who = v; loadLog(false); } });
+  seg.setAttribute("aria-labelledby", "log-who-label");
+  const bar = h("div", { class: "filter log-bar" }, h("span", { class: "muted", id: "log-who-label", text: "Changes by" }), seg);
+  let body;
+  if (LOG.state === "error") body = h("div", { class: "panel empty log-msg", role: "alert" },
+    h("span", { text: `Couldn't read the log: ${LOG.error}. Nothing was changed.` }),
+    h("button", { type: "button", class: "btn", onclick: () => loadLog(false) }, "Try again"));
+  else if (!LOG.rows.length && LOG.state !== "ready") body = h("div", { class: "panel empty", role: "status", text: "Reading the log…" });
+  else if (!LOG.rows.length) body = h("div", { class: "panel empty", role: "status", text: LOG_EMPTY[LOG.who] });
+  else body = [h("ol", { class: "log-list", "aria-label": "Changes, newest first" }, ...LOG.rows.map(logRow)),
+    LOG.next != null ? h("div", { class: "log-more" }, h("button", { type: "button", class: "btn", disabled: LOG.state === "loading", onclick: () => loadLog(true) },
+      LOG.state === "loading" ? "Reading…" : "Show older changes")) : null];
+  const had = slot.contains(document.activeElement) && document.activeElement.dataset.v;  // keep focus on the filter it was on
+  fill(slot, bar, body);
+  if (had != null && had !== undefined) { const b = slot.querySelector(`.seg button[data-v="${had}"]`); if (b) b.focus(); }
+}
+VIEWS.log = { label: "Log", tip: "Who changed what, and why: every change to Lunete's items, newest first, with each AI change marked.", onShow: () => loadLog(false) };
+
+/* The one mark for who did something: a person, an AI (with its model when known), a connector, or Lunete itself. Every
+   place that says who did a thing draws it with this, so the AI mark looks the same everywhere. `who` is
+   { kind: "person" | "ai" | "connector" | "store", name, model? }; `why` (optional) is what the actor said it was doing. */
+const ACTOR = {
+  person: { icon: "human", title: "Done by a person", body: "A person did this." },
+  ai: { icon: "ai", title: "Done by AI", body: "" },
+  connector: { icon: "nodes", title: "Done by a connector", body: "A connector did this: a program that brings in items from elsewhere." },
+  store: { icon: "info", title: "Done by Lunete", body: "Lunete did this itself." },
+};
+function actorMark(who, why) {
+  const kind = who && ACTOR[who.kind] ? who.kind : "store", a = ACTOR[kind], ai = kind === "ai";
+  const name = ai ? (who.name && who.name !== "AI" ? who.name : "") : (who && who.name) || "";
+  const label = ai ? ["AI", name, who.model].filter(Boolean).join(" · ") : name || (kind === "person" ? "A person" : "Lunete");
+  const body = ai ? `${name || "An AI agent"} did this itself, not a person. ` + (who.model ? `Model: ${who.model}.` : "Its model wasn't recorded.") : a.body;
+  return h("span", { class: `chip mark ${ai ? "byai" : "by-" + kind}`, "data-actor": kind, tip: { title: a.title, body, why: why ? `It said: ${why}` : null } },
+    icon(a.icon), h("span", { text: label }));
+}
 
 function alertsSection(draft, set) {
   const out = Object.entries(ALERT_SOURCES).map(([k, s]) => field(s.label, s.tip + (k === "system_log" && AL.syslog && !AL.syslog.available ? ` Unavailable here: ${AL.syslog.why}.` : ""),

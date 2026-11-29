@@ -21,9 +21,9 @@ NAMES = {"engineering": "Engineering", "data": "Data and analytics", "security":
          "finance": "Finance", "legal": "Legal and compliance", "learning": "Learning and development", "product": "Product",
          "design": "Design", "research": "Research", "sales": "Sales", "marketing": "Marketing", "support": "Customer support",
          "people": "People and HR", "leadership": "Leadership", "other": "Something else"}
-OWN = {"engineering": ["live", "details", "alerts", "replay", "nodes"], "data": ["live", "details", "replay", "alerts"],
-       "security": ["alerts", "nodes", "live", "details"], "operations": ["nodes", "alerts", "live", "details"],
-       "finance": ["details", "alerts"], "legal": ["alerts", "details"], "learning": ["replay", "live", "details"]}
+OWN = {"engineering": ["live", "details", "alerts", "log", "replay", "nodes"], "data": ["live", "details", "replay", "alerts"],
+       "security": ["alerts", "log", "nodes", "live", "details"], "operations": ["nodes", "alerts", "log", "live", "details"],
+       "finance": ["details", "alerts", "log"], "legal": ["alerts", "log", "details"], "learning": ["replay", "live", "details"]}
 DONE = re.compile(r"^You[’']re set, enjoy your work session!$")
 
 STATE = """() => {
