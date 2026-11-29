@@ -2354,7 +2354,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
    first, a page at a time, filtered by who. A refused change shows who sent it and why it was refused, never what it
    would have changed. The demo shows a made-up log. */
-const LOG = { who: "", rows: [], next: null, state: "idle", error: "", ask: 0 };
+const LOG = { who: "", rows: [], next: null, state: "idle", error: "", ask: 0, more: false, focusSeq: null };
 const LOG_WHO = [["", "Everyone"], ["person", "People"], ["ai", "AI"], ["connector", "Connectors"]];
 const LOG_EMPTY = {
   "": "Nothing has changed yet. When you, an AI or a connector changes an item, the change shows here: who made it, what changed and why.",
@@ -2376,7 +2376,7 @@ function demoLog() {
 }
 async function loadLog(more) {
   const ask = ++LOG.ask, who = LOG.who;
-  LOG.state = "loading"; if (!more) { LOG.rows = []; LOG.next = null; }
+  LOG.state = "loading"; LOG.more = more; LOG.focusSeq = null; if (!more) { LOG.rows = []; LOG.next = null; }
   renderLog();
   try {
     let page;
@@ -2390,10 +2390,11 @@ async function loadLog(more) {
       page = body;
     }
     if (ask !== LOG.ask) return;  // the filter changed while this page was on its way
+    if (more && page.changes.length) LOG.focusSeq = page.changes[0].seq;  // the first older row takes the button's focus
     LOG.rows = more ? [...LOG.rows, ...page.changes] : page.changes; LOG.next = page.next; LOG.state = "ready";
   } catch (e) {
     if (ask !== LOG.ask) return;
-    LOG.state = "error"; LOG.error = e.message || String(e);
+    LOG.state = "error"; LOG.error = e.message || String(e); if (more) LOG.focusSeq = "retry";
   }
   renderLog();
 }
@@ -2419,17 +2420,29 @@ function renderLog() {
   seg.setAttribute("aria-labelledby", "log-who-label");
   const bar = h("div", { class: "filter log-bar" }, h("span", { class: "muted", id: "log-who-label", text: "Changes by" }), seg);
   let body;
-  if (LOG.state === "error") body = h("div", { class: "panel empty log-msg", role: "alert" },
-    h("span", { text: `Couldn't read the log: ${LOG.error}. Nothing was changed.` }),
-    h("button", { type: "button", class: "btn", onclick: () => loadLog(false) }, "Try again"));
+  // An older page that failed keeps the rows already read, and its retry asks for that page again.
+  const failed = LOG.state === "error" ? h("div", { class: "panel empty log-msg", role: "alert" },
+    h("span", { text: `Couldn't read ${LOG.more ? "older changes" : "the log"}: ${LOG.error}. Nothing was changed.` }),
+    h("button", { type: "button", class: "btn", onclick: () => loadLog(LOG.more) }, "Try again")) : null;
+  if (failed && !(LOG.more && LOG.rows.length)) body = failed;
   else if (!LOG.rows.length && LOG.state !== "ready") body = h("div", { class: "panel empty", role: "status", text: "Reading the log…" });
   else if (!LOG.rows.length) body = h("div", { class: "panel empty", role: "status", text: LOG_EMPTY[LOG.who] });
   else body = [h("ol", { class: "log-list", "aria-label": "Changes, newest first" }, ...LOG.rows.map(logRow)),
-    LOG.next != null ? h("div", { class: "log-more" }, h("button", { type: "button", class: "btn", disabled: LOG.state === "loading", onclick: () => loadLog(true) },
-      LOG.state === "loading" ? "Reading…" : "Show older changes")) : null];
-  const had = slot.contains(document.activeElement) && document.activeElement.dataset.v;  // keep focus on the filter it was on
+    failed || (LOG.next != null ? h("div", { class: "log-more" }, h("button", { type: "button", class: "btn", disabled: LOG.state === "loading", onclick: () => loadLog(true) },
+      LOG.state === "loading" ? "Reading…" : "Show older changes")) : null)];
+  const active = document.activeElement, mine = !active || active === document.body || slot.contains(active);
+  const had = slot.contains(active) ? active.dataset.v : undefined;  // keep focus on the filter it was on ("" is Everyone)
   fill(slot, bar, body);
-  if (had != null && had !== undefined) { const b = slot.querySelector(`.seg button[data-v="${had}"]`); if (b) b.focus(); }
+  if (had !== undefined) { const b = slot.querySelector(`.seg button[data-v="${had}"]`); if (b) b.focus(); }
+  else if (mine && LOG.focusSeq != null) {
+    // "Show older changes" was redrawn away: the first older row (or the retry) takes the focus, so a keyboard or
+    // screen-reader user goes on from where the new rows start, not from the top of the page.
+    const row = LOG.focusSeq !== "retry" && slot.querySelector(`.logrow[data-seq="${LOG.focusSeq}"]`);
+    const to = row || (failed && failed.querySelector("button"));
+    if (row) row.tabIndex = -1;
+    if (to) to.focus();
+    LOG.focusSeq = null;
+  }
 }
 VIEWS.log = { label: "Log", tip: "Who changed what, and why: every change to Lunete's items, newest first, with each AI change marked.", onShow: () => loadLog(false) };
 

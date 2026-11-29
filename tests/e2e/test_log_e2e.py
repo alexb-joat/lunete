@@ -124,6 +124,35 @@ class LogTab(Dashboard):
         self.assertEqual(self.page.evaluate("document.activeElement.dataset.v"), "ai")
 
 
+    def test_5_show_older_hands_focus_to_the_new_rows_and_a_failed_page_keeps_the_rows(self):
+        write_sample(self.data)
+        self.open_log()
+        self.page.focus("#log-slot .log-more button")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_function("() => document.querySelectorAll('#log-slot .logrow').length > 50", timeout=10000)
+        first_older = self.page.evaluate(ROWS)[50]["seq"]
+        self.assertEqual(self.page.evaluate("document.activeElement.dataset.seq"), str(first_older))
+        # the next older page fails: the rows stay, the error sits under them, and its retry asks for that page again
+        fail = lambda url: "/api/log" in url and "before=" in url
+        self.page.route(fail, lambda route: route.fulfill(status=500, content_type="application/json",
+                                                          body='{"error": "the disk is full"}'))
+        self.page.evaluate("loadLog(false)")
+        self.page.wait_for_function("() => document.querySelectorAll('#log-slot .logrow').length === 50", timeout=10000)
+        self.page.focus("#log-slot .log-more button")
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_selector("#log-slot [role=alert]", timeout=10000)
+        self.assertIn("Couldn't read older changes: the disk is full", self.page.inner_text("#log-slot [role=alert]"))
+        self.assertEqual(len(self.page.evaluate(ROWS)), 50)
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "Try again")
+        self.page.unroute(fail)
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_function("() => document.querySelectorAll('#log-slot .logrow').length > 50", timeout=10000)
+        self.assertEqual(self.page.evaluate("document.activeElement.dataset.seq"), str(first_older))
+        # WebKit logs the 500 this test made up; that one line is expected, any other error still fails the test
+        self.errors[:] = [e for e in self.errors if "status of 500" not in e]
+
+
+
 class FirefoxLogTest(LogTab, unittest.TestCase):
     engine = "firefox"
 
