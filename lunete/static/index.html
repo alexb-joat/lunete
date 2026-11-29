@@ -147,7 +147,8 @@ html.no-xp .level { display: none !important; }
 .lvl-text span { color: var(--muted); font-size: calc(var(--u) * 12); font-variant-numeric: tabular-nums; }
 .bar { height: 6px; border-radius: var(--radius-pill); background: var(--well); overflow: hidden; margin-top: 4px; }
 .bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width var(--t-large) var(--ease); }
-#nav-top-slot { margin-left: auto; }
+#nav-top-slot { margin-left: auto; max-width: 100%; }
+html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
 /* ---------- navigation: icons, at the top, bottom, left or right */
 .nav { display: flex; gap: 4px; background: var(--surface); padding: 4px; border-radius: calc(var(--radius) + 2px); border: 1px solid var(--line); }
@@ -514,6 +515,7 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 640px) {
   #nav-top-slot { margin-left: 0; width: 100%; } html.nav-top .nav button { flex: 1 1 0; min-width: 0; padding: 8px 2px; }
+  html.nav-top .nav .lbl { display: none; }  /* six names don't fit a phone's width; the icons keep their names for screen readers and tips */
   html.nav-left, html.nav-right { --rail: 56px; } html.nav-left.nav-labels, html.nav-right.nav-labels { --rail: 56px; }
   html.nav-left .nav .lbl, html.nav-right .nav .lbl { display: none; }
   .level { max-width: none; }
