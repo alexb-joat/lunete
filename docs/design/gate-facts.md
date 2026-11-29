@@ -21,16 +21,17 @@ Measured on 29 Nov 2026 against Claude Code 2.1.332 (`claude --version`), before
 | E | `-p` `bypassPermissions`, ask | Refused, with the same message as C. | build, build1, build2 |
 | F | `default`, three parallel calls (`rm -rf build1`, `rm -rf build2`, `ls`), deny after 20 s each | **The hooks ran one after another:** build2's hook started when build1's answered (+20 s), and `ls` started at +40 s. So one held call holds every call after it, harmless ones included. | build, build1, build2 |
 | 7 | (first B run) allow on `rm -rf build .` | Claude Code's built-in guard still refused: "Dangerous rm operation detected … cannot be auto-allowed by permission rules". A hook's `allow` does not override Claude Code's own safety checks. | build, build1, build2 |
+| 8 | interactive `auto` mode, ask after 5 s (Alex, by hand, Haiku 5.5) | **Ran with no prompt.** The hook log shows `"mode": "auto"` and `"dec": "ask"` (1795974123.3 → 1795974128.3); then `rm -rf build && echo … && ls -la build` ran, and `build` is gone. In auto mode, `ask` goes to the auto-mode classifier, not to a person, and the classifier let `rm -rf build` through. | build1, build2 (build removed) |
 
 ## What this changes in the design
 
 1. **Expect one pending request per session at a time.** A session's second risky call reaches Lunete only after the first is answered, and its harmless calls wait behind it. The page should say so plainly, for example "this session is paused until you answer". The 5-minute wait applies to each request in turn.
 2. **Write deny reasons as a person's decision.** Claude sees them after a `PreToolUse:Bash hook error:` prefix. Haiku still read them correctly as a human refusal. Suggested reason text: "<name> denied this in Lunete: <their reason, or the rule>".
 3. **Allow can't open what Claude Code itself refuses.** The card should not promise that Allow will run the command, only that Lunete won't stop it.
-4. **The fallback when Lunete is down stays `ask`.** Headless and bypass sessions then refuse the call (C, E), which is safe. In an interactive session it should show the normal terminal prompt.
+4. **The fallback depends on the session's mode, and `auto` gets `deny`.** The hook gets `permission_mode` in its input. In `auto` mode, `ask` lets the auto-mode classifier decide with no person involved, and it ran `rm -rf build` (row 8). So when Lunete is down, times out or fails, the hook returns `deny` with a plain reason ("Lunete isn't running, so nobody could approve this; start Lunete or run it yourself") in `auto` mode and in any mode it doesn't recognise. It returns `ask` only in `default`, `acceptEdits` and `plan` mode, and in headless sessions, where C and E show that `ask` refuses.
 
 ## Not verified
 
-- **Interactive sessions:** that `ask` shows the terminal prompt there. This needs a terminal, so it is a one-minute manual check: in a folder with this hook and the decision set to `ask`, ask Claude to run `rm -rf build`.
+- **Interactive `default` mode:** that `ask` shows the terminal prompt there. The first manual check ran in `auto` mode instead (row 8). It still needs a terminal started with `--permission-mode default`.
 - **Interactive bypass mode:** what `ask` does there.
 - **Other models:** whether the serial hook order in F also holds for Sonnet and Opus. It was measured on Haiku only.
