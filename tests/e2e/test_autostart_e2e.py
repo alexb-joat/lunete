@@ -69,7 +69,7 @@ class ThisComputer:
         pg.on("request", lambda r: r.url.startswith((self.url.rstrip("/"), "data:", "blob:")) or self.offsite.append(r.url))
         pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
         pg.goto(self.url)
-        pg.wait_for_function("() => /live map/i.test(document.body.innerText)", timeout=15000)
+        pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         if pg.evaluate("!!document.querySelector('.modal-back')"):
             pg.keyboard.press("Escape")
         pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.home))
