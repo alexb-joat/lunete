@@ -1959,6 +1959,8 @@ async function restartNow() {
   try { await OWNER.post("/api/restart"); toast("Restarting…"); setTimeout(() => location.reload(), 3500); }
   catch (e) { toast("Couldn't restart: " + e.message); }
 }
+// A short command, broken only between its words: "--dry-run" never splits at a hyphen. Copies as the same text.
+function cmdCode(text) { return h("code", {}, ...String(text || "").split(" ").flatMap((w, i) => i ? [" ", h("span", { class: "nobr", text: w })] : [h("span", { class: "nobr", text: w })])); }
 function autostartPane() {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { box.replaceChildren(h("p", { class: "muted", text: "Shows what starts at login on your computer. Not available in the example." })); return [box]; }
@@ -1972,12 +1974,12 @@ function autostartPane() {
         s.move ? h("div", { class: "svc-move", role: "note" },
           h("b", { text: s.old && s.old.name === s.name ? `Lunete 0.5's name: ${s.name}` : `Left over from Lunete 0.5: ${s.old ? s.old.name : ""}` }),
           h("p", { text: s.note }),
-          kv([["Move it", h("code", { text: s.move })], ["See each step first", h("code", { text: s.move + " --dry-run" })]])) : null,
+          kv([["Move it", cmdCode(s.move)], ["See each step first", cmdCode(s.move + " --dry-run")]])) : null,
         kv([["How", `${s.kind} ${s.name}`], s.exec && ["Runs", h("code", { text: s.exec })], s.since && ["Since", s.since], s.pid && ["Process", String(s.pid)], s.file && ["File", s.file]]),
         s.hardening && s.hardening.length ? h("details", {}, h("summary", {}, h("span", { text: `Safety settings (${s.hardening.length})` }), icon("chevron")),
           h("ul", { class: "dlist" }, ...s.hardening.map(x => h("li", {}, h("code", { text: x.rule }), x.means ? h("small", { text: x.means }) : null)))) : null,
         s.logs && s.logs.length ? h("details", {}, h("summary", {}, h("span", { text: `Recent log (${s.logs.length} lines)` }), icon("chevron")), h("pre", { class: "raw", text: s.logs.join("\n") })) : null,
-        kv([["Stop now", h("code", { text: s.stop })], ["Start at login", h("code", { text: s.enable })], ["Remove", h("code", { text: s.remove })]]))));
+        kv([["Stop now", cmdCode(s.stop)], ["Start at login", cmdCode(s.enable)], ["Remove", cmdCode(s.remove)]]))));
   }).catch(e => box.replaceChildren(h("p", { class: "muted", text: "Couldn't load: " + e.message })));
   return [box];
 }

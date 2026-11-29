@@ -112,6 +112,13 @@ class ThisComputer:
         self.assertEqual(over, [], "text that runs out of the notice at phone width")
         right = pg.evaluate("() => document.querySelector('.svc-move').getBoundingClientRect().right")
         self.assertLessEqual(right, 390, "the notice runs past the screen")
+        split = pg.evaluate("""() => [...document.querySelectorAll('.svc code')].filter(c => !c.textContent.includes('/'))
+            .flatMap(c => { const out = [], walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+              for (let n; (n = walk.nextNode());) for (const m of n.data.matchAll(/\\S+/g)) {
+                const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+                if (new Set([...r.getClientRects()].map(x => Math.round(x.top))).size > 1) out.push(m[0]); }
+              return out; })""")
+        self.assertEqual(split, [], "a command word split across lines at phone width")
         self.shot("phone")
         self.check_clean()
 
