@@ -14,8 +14,6 @@ const TOUR = [
   { at: () => $("#open-help"), title: "Help", text: "This tour, the keyboard shortcuts and what each view does, whenever you need them." },
 ];
 let tour = null;
-/* "A, B and C" */
-const andList = xs => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
 
 const shown = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 

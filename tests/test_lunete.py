@@ -837,6 +837,35 @@ class SettingsTest(unittest.TestCase):
         self.assertIn(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), THEMES)
         self.assertEqual(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), defaults()["look"]["theme"])
 
+    def test_server_departments_match_the_page(self):
+        """settings.DEPARTMENTS and app.js DEPARTMENTS name the same 16 departments in the same order."""
+        import re
+        from importlib import resources
+
+        from lunete.settings import DEPARTMENTS
+        page = resources.files("lunete").joinpath("static/app.js").read_text(encoding="utf-8")
+        block = re.search(r"^const DEPARTMENTS = \[\n(.*?)\n\]\.map", page, re.M | re.S).group(1)
+        ids = re.findall(r'\["([a-z]+)", "[A-Z]', block)
+        self.assertEqual(ids, DEPARTMENTS)
+        self.assertEqual(len(DEPARTMENTS), 16)
+
+    def test_profile_department_takes_the_16_ids_and_empty(self):
+        from lunete.settings import DEPARTMENTS
+        self.assertIsNone(defaults()["profile"]["department"])
+        for dept in [*DEPARTMENTS, None]:
+            data, _ = self.s.update({"profile": {"department": dept}})
+            self.assertEqual(data["profile"]["department"], dept)
+        for bad in ("pirate", "", 3, ["sales"]):
+            with self.assertRaises(SettingsError, msg=bad):
+                self.s.update({"profile": {"department": bad}})
+        self.assertEqual(Settings(self.path).data["profile"]["department"], None)  # the refused ones wrote nothing
+
+    def test_a_settings_file_without_profile_loads(self):
+        self.path.write_text(json.dumps({"look": {"mode": "dark"}}))
+        s = Settings(self.path)
+        self.assertEqual(s.data["look"]["mode"], "dark")
+        self.assertIsNone(s.data["profile"]["department"])
+
     def test_rejects_bad_values_without_partial_writes(self):
         cases = [
             {"nope": 1}, {"look": {"mode": "neon"}}, {"look": {"font_size": 99}}, {"look": {"accent": "#ff6600"}},

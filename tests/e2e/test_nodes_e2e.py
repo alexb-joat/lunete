@@ -21,7 +21,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from tests.e2e.test_e2e import ENABLED, ROOT, free_port
+from tests.e2e.test_e2e import ENABLED, ROOT, close_first_visit, free_port
 
 EDGE_CHECK = """() => {
   const st = document.querySelector('.nodes-stage').getBoundingClientRect();
@@ -129,8 +129,7 @@ class NodesPage:
         pg = self.page
         pg.goto(self.fx["url"])
         pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
-        if pg.evaluate("!!document.querySelector('.modal-back')"):
-            pg.keyboard.press("Escape")
+        close_first_visit(pg)  # this fixture's settings.json has no setup_done
         if paired:
             pg.evaluate("async c => OWNER.accept(await OWNER.post('/api/pair', {code: c}))", issue_pair_code(self.fx["home"]))
         pg.evaluate("localStorage.removeItem('arcade.tab'); localStorage.removeItem('arcade.nodes.open')")

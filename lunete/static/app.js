@@ -1294,7 +1294,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1442,7 +1442,7 @@ document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
   const el = document.activeElement;
   if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || el.closest(".xterm"))) return;
-  if (document.querySelector(".modal-back, .help-menu")) return;
+  if (document.querySelector(".modal-back, .help-menu, .setup:not([hidden])")) return;
   if (/^[1-9]$/.test(e.key)) {
     const v = visibleViews()[Number(e.key) - 1];
     if (v) { e.preventDefault(); showTab(v); }
@@ -1472,6 +1472,7 @@ function openModal(title, body, { onClose, wide } = {}) {
   };
   box.append(h("div", { class: "modal-head" }, h("h2", { text: title }), h("button", { class: "x", type: "button", "aria-label": "Close", onclick: close }, icon("close"))), body);
   back.addEventListener("mousedown", e => { if (e.target === back) close(); });
+  back.close = close;  // so the first-visit window, opened from Settings, closes Settings the same way
   document.addEventListener("keydown", onKey);
   document.body.append(back);
   setTimeout(() => { const f = box.querySelector("button:not(.x), input, select"); if (f) f.focus(); }, 30);
@@ -1502,7 +1503,7 @@ function rangeCtl(min, max, step, value, fmtV, onPick) {
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 // Changes that alter which controls are shown re-render the form; sliders must not be replaced while you drag them.
-const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidden", "layout.nav_labels"]);
+const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidden", "layout.nav_labels", "layout", "profile.department"]);
 
 /* One builder per section. `draft` is what the controls read; `set(path, value)` changes it. */
 function lookSection(draft, set) {
@@ -1520,6 +1521,14 @@ function lookSection(draft, set) {
 /* The six theme cards, each drawn in its own theme (its face carries data-theme, as the design board's look step
    draws them), and the "Match the computer" switch. A card picks family and mode at once; the switch keeps the
    family and sets mode to system. The cards are one radio group: Tab stops on the picked card, arrows move and pick. */
+/* A theme's card face, drawn in that theme: a small page, its name, light or dark, and its face. */
+function themeFace(id) {
+  const [fam, m] = id.split("-");
+  return h("span", { class: "theme-face", "data-theme": id },
+    h("span", { class: "theme-mini", "aria-hidden": "true" }, h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })),
+    h("b", { class: "theme-name", text: THEME_FAMILIES[fam] }),
+    h("span", { class: "theme-mode" }, `${m === "light" ? "Light" : "Dark"} · `, h("span", { text: familyFaces(id)[0] })));  // the face's name breaks as one
+}
 function themeCards(look, set) {
   const cur = { theme: familyOf(look), mode: look.mode };
   const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
@@ -1527,12 +1536,8 @@ function themeCards(look, set) {
   // font-display: block keeps that card's words invisible rather than set in a stand-in face.
   for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);
   const cards = ids.map(id => {
-    const [fam, m] = id.split("-"), mode = m === "light" ? "Light" : "Dark";
-    return h("button", { type: "button", role: "radio", class: "theme-card", "data-v": id, "aria-label": `${THEME_FAMILIES[fam]}, ${m}`, onclick: () => pick(id) },
-      h("span", { class: "theme-face", "data-theme": id },
-        h("span", { class: "theme-mini", "aria-hidden": "true" }, h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })),
-        h("b", { class: "theme-name", text: THEME_FAMILIES[fam] }),
-        h("span", { class: "theme-mode" }, `${mode} · `, h("span", { text: familyFaces(id)[0] }))));  // the face's name breaks as one
+    const [fam, m] = id.split("-");
+    return h("button", { type: "button", role: "radio", class: "theme-card", "data-v": id, "aria-label": `${THEME_FAMILIES[fam]}, ${m}`, onclick: () => pick(id) }, themeFace(id));
   });
   const group = h("div", { class: "themes-box" }, h("div", { class: "themes", role: "radiogroup", "aria-label": "Theme", onkeydown: keys }, ...cards));
   const box = h("input", { type: "checkbox", onchange: e => { cur.mode = e.target.checked ? "system" : darkQuery.matches ? "dark" : "light"; paint(); set("look.mode", cur.mode); } });
@@ -1604,36 +1609,287 @@ function sourcesSection(draft, set) {
   ];
 }
 
-/* =========================================================== first-start setup */
-function openSetup() {
-  const draft = clone(PREFS), steps = [
-    ["Look", "Pick a theme, light or dark, or let it follow your computer. Everything previews as you go.", lookSection],
-    ["Layout", "Where the navigation sits and which views you want.", layoutSection],
-    ["Features", null, featuresSection],
-    ["Sources", "Where Lunete looks for AI steps.", sourcesSection],
-  ];
-  let i = 0, saved = false;
-  const body = h("div", { class: "setup" }), dots = h("ol", { class: "steps" });
-  const set = (path, value, rerender = STRUCTURAL.has(path)) => { Object.assign(draft, deepMerge(draft, changeAt(path, value))); applyLook(draft); if (rerender) render(); };
-  const finish = async (change) => {
-    try { await savePrefs(change); saved = true; m.close(); toast("Saved. Change anything later in Settings."); }
-    catch (e) { toast("Couldn't save: " + e.message); }
-  };
-  function render() {
-    const [name, hint, build] = steps[i];
-    dots.replaceChildren(...steps.map(([n], k) => h("li", { class: k === i ? "on" : k < i ? "done" : "" }, n)));
-    const pairNote = mode !== "demo" && !OWNER.key ? h("p", { class: "risk caution", text: "This browser isn't paired yet, so these choices can't be saved. " + PAIR_HINT }) : null;
-    fill(body, dots, pairNote, h("h3", { text: name }), hint ? h("p", { class: "muted", style: "margin:0 0 6px", text: hint }) : null,
-      h("div", { class: "fields" }, ...build(draft, set)),
-      h("div", { class: "setup-foot" },
-        h("button", { type: "button", class: "btn", onclick: () => finish({ setup_done: true }) }, "Skip setup"),
-        h("span", { class: "sep" }),
-        i ? h("button", { type: "button", class: "btn", onclick: () => { i--; render(); } }, "Back") : null,
-        i < steps.length - 1 ? h("button", { type: "button", class: "btn primary", onclick: () => { i++; render(); } }, "Next")
-          : h("button", { type: "button", class: "btn primary", onclick: () => finish({ setup_done: true, look: draft.look, layout: draft.layout, features: draft.features, sources: draft.sources }) }, "Finish")));
+/* =========================================================== the first visit: department, then look */
+/* The departments the first visit asks about (settings.py keeps the same ids in DEPARTMENTS; a test compares them).
+   Seven have a start of their own: their tabs first, in their order, and the rest hidden, one switch away in Settings.
+   The others get the general start, every tab on. No start switches a feature on or off. */
+const DEPARTMENTS = [
+  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes"]],
+  ["data", "Data and analytics", ["live", "details", "replay", "alerts"]],
+  ["security", "IT and security", ["alerts", "nodes", "live", "details"]],
+  ["operations", "Operations", ["nodes", "alerts", "live", "details"]],
+  ["finance", "Finance", ["details", "alerts"]],
+  ["legal", "Legal and compliance", ["alerts", "details"]],
+  ["learning", "Learning and development", ["replay", "live", "details"]],
+  ["product", "Product"], ["design", "Design"], ["research", "Research"], ["sales", "Sales"], ["marketing", "Marketing"],
+  ["support", "Customer support"], ["people", "People and HR"], ["leadership", "Leadership"], ["other", "Something else"],
+].map(([id, name, views]) => ({ id, name, views: views || null, lead: views ? views[0] : null }));
+const deptOf = id => DEPARTMENTS.find(d => d.id === id) || null;
+const andList = a => a.length < 2 ? (a[0] || "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+const viewLabel = v => (VIEWS[v] && VIEWS[v].label) || v;
+/* The tabs a department starts with; the general start is the default order with nothing hidden. */
+function startLayout(id) {
+  const d = deptOf(id), all = DEFAULT_PREFS.layout.views;
+  if (!d || !d.views) return { views: [...all], hidden: [], default_view: all[0] };
+  return { views: [...d.views, ...all.filter(v => !d.views.includes(v))], hidden: all.filter(v => !d.views.includes(v)), default_view: d.views[0] };
+}
+function startNote(id) {
+  const d = deptOf(id);
+  if (!d || d.id === "other") return "General start: every tab is on.";
+  if (!d.views) return `No start is made for ${d.name} yet, so this is the general start with every tab on.`;
+  const rest = DEFAULT_PREFS.layout.views.filter(v => !d.views.includes(v)), names = vs => andList(vs.map(viewLabel));
+  return `Opened for ${d.name}: ${names(d.views)}.` + (rest.length ? ` ${names(rest)} ${rest.length > 1 ? "are" : "is"} one switch away in Settings.` : "");
+}
+/* What applying a start would switch, against the tabs as they are now; null when nothing would change. */
+function startDiff(layout, id) {
+  const next = startLayout(id), on = L => L.views.filter(v => VIEWS[v] && !L.hidden.includes(v));
+  const now = on(layout), then = on(next), parts = [];
+  const shows = then.filter(v => !now.includes(v)), hides = now.filter(v => !then.includes(v));
+  if (shows.length) parts.push("shows " + andList(shows.map(viewLabel)));
+  if (hides.length) parts.push("hides " + andList(hides.map(viewLabel)));
+  if (layout.default_view !== next.default_view) parts.push(`opens on ${viewLabel(next.default_view)} (now ${viewLabel(layout.default_view)})`);
+  if (!shows.length && !hides.length && now.join() !== then.join()) parts.push("puts the tabs in the order " + andList(then.map(viewLabel)));
+  return parts.length ? parts : null;
+}
+const lookName = id => `${THEME_FAMILIES[id.split("-")[0]]} ${id.endsWith("dark") ? "dark" : "light"}`;
+const msOf = v => { const s = getComputedStyle(document.documentElement).getPropertyValue(v).trim(), n = parseFloat(s) || 0; return /[^m]s$/.test(s) ? n * 1000 : n; };
+const stillMotion = () => document.documentElement.classList.contains("no-anim") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+const pause = t => new Promise(r => setTimeout(r, t));
+/* The page under the window: everything but the window itself, the tooltip and the toasts. */
+const pageParts = () => [...document.body.children].filter(el => !["setup", "tip", "toasts"].includes(el.id) && !/^(SCRIPT|TEMPLATE)$/.test(el.tagName));
+
+const SETUP = { el: null, step: 0, busy: false, closing: false, opener: null, picks: { dept: null, look: null }, change: {} };
+function buildSetup() {
+  const head = (id, title, lede) => h("header", { class: "sh" }, h("h2", { id, tabindex: "-1", text: title }), h("p", { text: lede }));
+  for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);  // each card wears its own type
+  const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
+  const depts = DEPARTMENTS.map(d => h("button", { type: "button", class: "opt dept", "data-kind": "dept", "data-v": d.id, "aria-pressed": "false", tabindex: "-1" },
+    h("b", { text: d.name }), h("span", { class: "sub" }, ...(d.lead ? [icon(VIEW_ICONS[d.lead]), viewLabel(d.lead)] : ["Every tab"]))));
+  const looks = ids.map(id => h("button", { type: "button", class: "opt theme-card", "data-kind": "look", "data-v": id, "aria-pressed": "false", tabindex: "-1",
+    "aria-label": `${lookName(id)}, ${familyFaces(id)[0]}` }, themeFace(id)));
+  const mark = $(".logo svg").cloneNode(true);
+  mark.querySelector("mask").id = "logo-cut-done"; mark.querySelector("[mask]").setAttribute("mask", "url(#logo-cut-done)");
+  const el = h("div", { class: "setup", id: "setup", hidden: true },
+    h("div", { class: "scrim" }),
+    h("section", { class: "win", id: "setup-win", role: "dialog", "aria-modal": "true", "aria-labelledby": "h-dept" },
+      h("div", { class: "wtop" },
+        h("button", { type: "button", class: "btn back gone", id: "setup-back", "data-act": "back", disabled: true }, icon("back"), "Back"),
+        h("p", { class: "eyebrow", id: "setup-n", text: "Step 1 of 2" }),
+        h("button", { type: "button", class: "x", "data-act": "close", "aria-label": "Close", title: "Close and keep what you picked" }, icon("close"))),
+      h("div", { class: "stage", id: "setup-stage" },
+        h("div", { class: "step", id: "s-dept" }, head("h-dept", "Which department do you work in?", "Each shows the tab it opens on. Nothing is locked: every tab stays one switch away in Settings."),
+          h("div", { class: "opts depts", role: "group", "aria-labelledby": "h-dept" }, ...depts)),
+        h("div", { class: "step", id: "s-look", hidden: true }, head("h-look", "Choose a look", "Six looks, each with its own type and motion. A click changes the whole page."),
+          h("div", { class: "opts looks", role: "group", "aria-labelledby": "h-look" }, ...looks)))),
+    h("section", { class: "done", id: "setup-done", role: "dialog", "aria-modal": "true", "aria-labelledby": "done-h", hidden: true },
+      h("span", { class: "dmark" }, mark),
+      h("h2", { id: "done-h", tabindex: "-1", text: "You’re set, enjoy your work session!" }),
+      h("p", { id: "done-sum" }),
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn back", "data-act": "back" }, icon("back"), "Back"),
+        h("button", { type: "button", class: "btn primary", id: "setup-start", "data-act": "close" }, "Start working"))));
+  document.body.append(el);
+  for (const o of el.querySelectorAll(".opts")) o.addEventListener("scroll", () => setupEdges(o), { passive: true });
+  el.addEventListener("click", setupClick);
+  el.addEventListener("keydown", setupKeys);
+  addEventListener("resize", fitSetup);
+  return el;
+}
+const setupPart = id => SETUP.el.querySelector("#" + id);
+const setupSteps = () => [...SETUP.el.querySelectorAll(".step")];
+const play = (el, kf, d) => el.animate(kf, { duration: Math.max(1, d), easing: getComputedStyle(document.documentElement).getPropertyValue("--ease").trim() || "ease", fill: "both" });
+const unplay = el => { for (const a of el.getAnimations()) a.cancel(); };
+function setupMark(kind, v) {
+  const all = [...SETUP.el.querySelectorAll(`.opt[data-kind="${kind}"]`)], cur = all.find(o => o.dataset.v === v) || null;
+  for (const o of all) { o.setAttribute("aria-pressed", String(o === cur)); o.tabIndex = o === (cur || all[0]) ? 0 : -1; }
+}
+/* A list that scrolls fades at each edge that has more, so a card cut by the edge reads as more to come. */
+function setupEdges(o) {
+  const t = o.scrollTop > 1, b = o.scrollTop + o.clientHeight < o.scrollHeight - 1;
+  o.dataset.more = (t ? "top" : "") + (t && b ? " " : "") + (b ? "bottom" : "");
+}
+function setupStepUI(n) {
+  const steps = setupSteps(), back = setupPart("setup-back");
+  steps.forEach((s, i) => { s.hidden = i !== n; });
+  back.classList.toggle("gone", n === 0); back.disabled = n === 0;
+  setupPart("setup-n").textContent = `Step ${n + 1} of 2`;
+  setupPart("setup-win").setAttribute("aria-labelledby", steps[n].querySelector("h2").id);
+  SETUP.step = n;
+  steps[n].querySelectorAll(".opts").forEach(setupEdges);
+}
+/* The window keeps one height, the taller step's, so Back, the step and Close never move. */
+function fitSetup() {
+  const win = SETUP.el && setupPart("setup-win");
+  if (!win || SETUP.el.hidden || win.hidden) return;
+  const steps = setupSteps();
+  win.style.height = "";
+  let tall = 0;
+  for (const s of steps) { steps.forEach(x => { x.hidden = x !== s; }); tall = Math.max(tall, win.getBoundingClientRect().height); }
+  steps.forEach((x, i) => { x.hidden = i !== SETUP.step; });
+  win.style.height = Math.ceil(tall) + "px";
+  steps[SETUP.step].querySelectorAll(".opts").forEach(setupEdges);
+}
+const focusHead = el => el.querySelector("h2").focus({ preventScroll: true });
+/* One window: the old content fades out and the new fades in, in the same place. */
+async function setupGo(n, dir) {
+  const stage = setupPart("setup-stage"), tr = msOf("--travel");
+  await play(stage, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dir * tr}px)` }], msOf("--t-win-out")).finished;
+  setupStepUI(n);
+  const fadeIn = play(stage, [{ opacity: 0, transform: `translateX(${dir * tr}px)` }, { opacity: 1, transform: "none" }], msOf("--t-win"));
+  focusHead(setupSteps()[n]);
+  await fadeIn.finished;
+  unplay(stage);
+}
+/* Picks change the page behind at once (not saved until the window closes). */
+function setupPreview(change) {
+  SETUP.change = deepMerge(SETUP.change, change);
+  PREFS = deepMerge(PREFS, change);
+}
+/* A department dims the page a moment and brings it back with its start, in step with the window. */
+function setupDept(id) {
+  const out = msOf("--t-win-out"), all = out + msOf("--t-win"), parts = pageParts();
+  const dims = parts.map(p => p.animate([{ opacity: 1 }, { opacity: 0.4, offset: Math.min(0.9, out / Math.max(1, all)) }, { opacity: 1 }], { duration: Math.max(1, all), easing: "ease" }));
+  setTimeout(() => {
+    setupPreview({ profile: { department: id }, layout: startLayout(id) });
+    applyLayout(PREFS.layout); showTab(PREFS.layout.default_view); showStartNote(startNote(id));
+  }, stillMotion() ? 0 : out);
+  return Promise.all(dims.map(a => a.finished.catch(() => null)));
+}
+async function setupLook(id) {
+  const [theme, mode] = id.split("-");
+  await loadFaces(id);
+  const wear = () => { setupPreview({ look: { theme, mode } }); applyLook(PREFS); };
+  if (!stillMotion() && document.startViewTransition) {
+    document.documentElement.style.setProperty("--vt", msOf("--t-win") + "ms");
+    await document.startViewTransition(wear).finished.catch(() => null);
+  } else wear();
+}
+async function setupShowDone() {
+  const win = setupPart("setup-win"), done = setupPart("setup-done"), d = deptOf(SETUP.picks.dept);
+  await play(win, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(0.98)" }], msOf("--t-win-out")).finished;
+  win.hidden = true; unplay(win);
+  setupPart("done-sum").textContent = `${d && d.views ? d.name + " start" : "The general start"}, ${lookName(SETUP.picks.look)}. Change either in Settings, under Department and look.`;
+  done.classList.remove("arrive"); done.hidden = false; void done.offsetWidth; done.classList.add("arrive");
+  setupPart("setup-start").focus({ preventScroll: true });
+  await play(done, [{ opacity: 0, transform: `translateY(${msOf("--travel")}px) scale(0.98)` }, { opacity: 1, transform: "none" }], msOf("--t-win")).finished;
+  unplay(done);
+}
+async function setupBackFromDone() {
+  const win = setupPart("setup-win"), done = setupPart("setup-done");
+  await play(done, [{ opacity: 1 }, { opacity: 0, transform: "scale(0.98)" }], msOf("--t-win-out")).finished;
+  done.hidden = true; unplay(done);
+  setupStepUI(1); win.hidden = false; fitSetup();
+  focusHead(setupSteps()[1]);
+  await play(win, [{ opacity: 0, transform: "scale(0.98)" }, { opacity: 1, transform: "none" }], msOf("--t-win")).finished;
+  unplay(win);
+}
+async function setupPick(o) {
+  const kind = o.dataset.kind, v = o.dataset.v;
+  setupMark(kind, v);
+  await pause(msOf("--t-hold"));  // the pick shows before anything moves
+  if (kind === "dept") { SETUP.picks.dept = v; await Promise.all([setupDept(v), setupGo(1, 1)]); }
+  else { SETUP.picks.look = v; await setupLook(v); await setupShowDone(); }
+}
+/* Opens over the working page. On the first visit `from` is empty; Settings passes its button, which gets focus back. */
+function openSetup(from) {
+  const el = SETUP.el || (SETUP.el = buildSetup());
+  if (!el.hidden) return;
+  const open = document.querySelector(".modal-back"); if (open) open.close();
+  hideTip();
+  SETUP.opener = from || null; SETUP.closing = false; SETUP.change = {};
+  SETUP.picks = { dept: PREFS.profile.department, look: themeId(PREFS.look) };
+  el.hidden = false;
+  for (const p of pageParts()) p.inert = true;
+  setupPart("setup-done").hidden = true; setupPart("setup-done").classList.remove("arrive"); setupPart("setup-win").hidden = false;
+  setupMark("dept", SETUP.picks.dept); setupMark("look", SETUP.picks.look); setupStepUI(0); fitSetup();
+  void el.offsetWidth; el.classList.add("open");
+  const win = setupPart("setup-win");
+  play(win, [{ opacity: 0, transform: `translateY(${msOf("--travel")}px) scale(0.98)` }, { opacity: 1, transform: "none" }], msOf("--t-win")).finished.then(() => unplay(win));
+  focusHead(setupSteps()[0]);
+}
+/* Close, Esc or Start working: the picks so far are kept and saved, and the page is yours. */
+async function closeSetup() {
+  const el = SETUP.el;
+  if (!el || el.hidden || SETUP.closing) return;
+  SETUP.closing = true;
+  const done = setupPart("setup-done"), cur = done.hidden ? setupPart("setup-win") : done;
+  el.classList.remove("open");
+  await play(cur, [{ opacity: 1 }, { opacity: 0, transform: "scale(0.98)" }], msOf("--t-win-out")).finished;
+  el.hidden = true; unplay(cur); SETUP.closing = false;
+  for (const p of pageParts()) p.inert = false;
+  (SETUP.opener && SETUP.opener.isConnected ? SETUP.opener : $('#nav [aria-selected="true"]'))?.focus({ preventScroll: true });
+  const first = !PREFS.setup_done;
+  try { await savePrefs({ ...SETUP.change, setup_done: true }); }
+  catch (e) { PREFS.setup_done = true; toast("Your picks are on this page but not saved: " + e.message); }
+  if (first && typeof startTourOnce === "function") startTourOnce();
+}
+/* One change at a time: a second click while the window moves is ignored, and aria-busy says so. */
+async function setupRun(fn) {
+  if (SETUP.busy) return;
+  SETUP.busy = true; SETUP.el.setAttribute("aria-busy", "true");
+  try { await fn(); } finally { SETUP.busy = false; SETUP.el.removeAttribute("aria-busy"); }
+}
+function setupClick(e) {
+  const o = e.target.closest(".opt");
+  if (o) return setupRun(() => setupPick(o));
+  const a = e.target.closest("[data-act]");
+  if (e.target.classList.contains("scrim") || (a && a.dataset.act === "close")) return setupRun(closeSetup);
+  if (a && a.dataset.act === "back") return setupRun(() => setupPart("setup-done").hidden ? (SETUP.step > 0 ? setupGo(SETUP.step - 1, -1) : null) : setupBackFromDone());
+}
+/* Arrow keys move between the choices, Enter or a click picks; Tab stays inside the open pop-up; Esc closes. */
+function setupMove(o, key) {
+  const all = [...o.parentElement.querySelectorAll(".opt")], i = all.indexOf(o), box = x => x.getBoundingClientRect();
+  let j = i;
+  if (key === "Home") j = 0; else if (key === "End") j = all.length - 1;
+  else if (key === "ArrowRight") j = Math.min(all.length - 1, i + 1); else if (key === "ArrowLeft") j = Math.max(0, i - 1);
+  else {
+    const r = box(o), cx = r.left + r.width / 2, down = key === "ArrowDown";
+    const rows = all.filter(x => (down ? box(x).top > r.bottom - 2 : box(x).bottom < r.top + 2));
+    if (!rows.length) return;
+    const edge = down ? Math.min(...rows.map(x => box(x).top)) : Math.max(...rows.map(x => box(x).top));
+    const row = rows.filter(x => Math.abs(box(x).top - edge) < 2), mid = x => box(x).left + box(x).width / 2;
+    j = all.indexOf(row.reduce((a, b) => (Math.abs(mid(b) - cx) < Math.abs(mid(a) - cx) ? b : a)));
   }
-  const m = openModal("Make it yours", body, { wide: true, onClose: () => { if (!saved) applyLook(PREFS); if (typeof startTourOnce === "function") startTourOnce(); } });
-  render();
+  for (const x of all) x.tabIndex = x === all[j] ? 0 : -1;
+  all[j].focus();
+}
+function setupKeys(e) {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setupRun(closeSetup); return; }
+  const o = e.target.closest && e.target.closest(".opt");
+  if (o && ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) { e.preventDefault(); setupMove(o, e.key); return; }
+  if (e.key !== "Tab") return;
+  const pane = setupPart("setup-done").hidden ? setupPart("setup-win") : setupPart("setup-done");
+  const f = [...pane.querySelectorAll("button")].filter(b => !b.disabled && b.tabIndex >= 0 && b.getClientRects().length && getComputedStyle(b).visibility !== "hidden");
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { f[0].focus(); e.preventDefault(); }
+}
+/* What a start opened, said once under the bar; not saved, gone at the next load or on Dismiss. */
+function showStartNote(text) {
+  let note = $("#dept-note");
+  if (!note) {
+    note = h("p", { class: "dept-note", id: "dept-note", role: "status" }, h("span"),
+      h("button", { type: "button", "aria-label": "Dismiss", onclick: () => { note.hidden = true; } }, icon("close")));
+    $("main.wrap").prepend(note);
+  }
+  note.querySelector("span").textContent = text; note.hidden = false;
+}
+/* Settings > Appearance > Department and look: the department, what applying its start would switch, and the window. */
+function deptSection(draft, set) {
+  const cur = draft.profile.department, diff = startDiff(draft.layout, cur);
+  const pick = h("select", { "aria-label": "Department", onchange: e => set("profile.department", e.target.value || null, true) },
+    h("option", { value: "", text: "Not picked", selected: !cur }), ...DEPARTMENTS.map(d => h("option", { value: d.id, text: d.name, selected: d.id === cur })));
+  const apply = h("button", { type: "button", class: "btn", disabled: !diff, onclick: () => {
+    const L = startLayout(cur);
+    set("layout", { ...draft.layout, ...L }, true); showTab(L.default_view); toast("Applied: " + startNote(cur));
+  } }, "Apply this start");
+  return [
+    field("Department", "Only a label: changing it leaves your tabs as they are until you apply its start.", pick),
+    field("Start", startNote(cur), h("div", {}, apply,
+      h("p", { class: "start-diff", text: diff ? "Applying it " + diff.join("; ") + "." : "Your tabs already match this start." }))),
+    field("First-visit window", "The department, then the look, as on the first visit, with your picks kept.",
+      h("button", { type: "button", class: "btn", id: "reopen-setup", onclick: () => openSetup($("#open-settings")) }, "Open it again")),
+  ];
 }
 
 /* =========================================================== Settings window */
@@ -1644,7 +1900,7 @@ const setSub = (title, nodes) => [h("div", { class: "eyebrow set-sub", text: tit
 function openSettings(section = "appearance") {
   section = SETTINGS_ALIASES[section] || section;
   const sections = [
-    ["appearance", "Appearance", (d, s) => [...setSub("Look", lookSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
+    ["appearance", "Appearance", (d, s) => [...setSub("Department and look", deptSection(d, s)), ...setSub("Look", lookSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
     ["watching", "Watching", (d, s) => [...setSub("Features", featuresSection(d, s)), ...setSub("Sources", sourcesSection(d, s)),
       ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Review", alertsSection(d, s)) : [])]],
     ["pairing", "Pairing", null], ["sync", "Sync", null], ["computer", "This computer", null],
@@ -1898,11 +2154,10 @@ function dataPane() {
     catch (err) { toast("Couldn't import: " + err.message); }
   } });
   return [
-    field("Setup", "Walk through the first-start questions again.", h("button", { type: "button", class: "btn", onclick: () => { document.querySelector(".modal-back")?.remove(); openSetup(); } }, "Run setup again")),
     field("Export", "Download your settings as a file.", h("button", { type: "button", class: "btn", onclick: () => {
       const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(PREFS, null, 2)], { type: "application/json" })), download: "lunete-settings.json" }); a.click(); } }, "Export")),
     field("Import", "Load a settings file; it's checked before anything changes.", h("div", {}, file, h("button", { type: "button", class: "btn", onclick: () => file.click() }, "Import…"))),
-    field("Reset", "Back to the defaults (the setup will show again).", h("button", { type: "button", class: "btn", onclick: async () => {
+    field("Reset", "Back to the defaults (the first-visit window will show again).", h("button", { type: "button", class: "btn", onclick: async () => {
       if (!confirm("Reset every setting to its default?")) return;
       try {
         if (mode === "demo") { store.set("demoPrefs", {}); PREFS = clone(DEFAULT_PREFS); applyPrefs(); }

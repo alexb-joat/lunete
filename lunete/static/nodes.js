@@ -300,7 +300,8 @@ function rectOf(id) {
 function anchor(r, side, o) {
   const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
   if (r.circle) {
-    const rad = r.w / 2, c = Math.max(-rad + 6, Math.min(rad - 6, o)), d = Math.sqrt(rad * rad - c * c);
+    // A circle still growing in (under 12 px across) keeps its lines inside it rather than off a negative root.
+    const rad = r.w / 2, lim = Math.max(0, rad - 6), c = Math.max(-lim, Math.min(lim, o)), d = Math.sqrt(rad * rad - c * c);
     return { r: [cx + d, cy + c], l: [cx - d, cy + c], t: [cx + c, cy - d], b: [cx + c, cy + d] }[side];
   }
   const cl = (v, m) => Math.max(-m + 14, Math.min(m - 14, v));
@@ -336,6 +337,7 @@ function arrow(tip, from, cls) {  // a small filled triangle at `tip`, pointing 
 }
 function draw() {
   if (!N.stage || N.stage.classList.contains("list") || !N.data) return;
+  if (!N.stage.clientWidth) return;  // the view was just hidden (the resize watcher fires as its boxes go to zero)
   const links = N.data.links.filter(k => N.els[k.from] && N.els[k.to]);
   const rects = {}; for (const n of N.data.nodes) rects[n.id] = rectOf(n.id);
   // Several lines on one side of a node are spread along it, ordered by where the other end is, so they don't cross there.

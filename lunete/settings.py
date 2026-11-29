@@ -32,9 +32,16 @@ RETIRED_LOOK = ("palette", "accent", "surface", "text", "font", "brightness", "r
 # alerts.colors (a colour per severity) left too: alerts wear the theme's status colours. Dropped the same way.
 RETIRED_ALERTS = ("colors",)
 
+# The departments the first visit asks about, in the order it shows them. The page holds their names and which tabs
+# each one starts with (DEPARTMENTS in static/app.js); a test keeps the two lists the same.
+DEPARTMENTS = ["engineering", "data", "security", "operations", "finance", "legal", "learning", "product", "design",
+               "research", "sales", "marketing", "support", "people", "leadership", "other"]
+
 # Leaf specs: (kind, default, *args). Dicts nest.
 SCHEMA: dict = {
     "setup_done": ("bool", False),
+    # Picked on the first visit or in Settings > Appearance. Only a label: the tabs it started with are in layout.
+    "profile": {"department": ("enum", None, [None, *DEPARTMENTS])},
     "look": {
         "theme": ("enum", "graphite", THEMES),
         "mode": ("enum", "system", ["system", "light", "dark"]),
@@ -113,7 +120,8 @@ def _leaf(spec: tuple, value, where: str):
     elif kind == "enum":
         if value in spec[2]:
             return value
-        raise SettingsError(f"{where}: must be one of {', '.join(spec[2])}")
+        raise SettingsError(f"{where}: must be one of {', '.join(str(v) for v in spec[2] if v is not None)}"
+                            + (", or empty" if None in spec[2] else ""))
     elif kind == "int":
         if isinstance(value, int) and not isinstance(value, bool) and spec[2] <= value <= spec[3]:
             return value

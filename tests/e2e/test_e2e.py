@@ -56,6 +56,15 @@ def first_frame(theme_id: str, contrast: str | None = None) -> dict:
     return {"set": [theme_id, ["first-paint.js"]], "dcl": theme_id, "contrast": contrast}
 
 
+def close_first_visit(page) -> None:
+    """Without setup_done in settings.json the first-visit window opens over the page once it has started; close it the
+    way a person would, with Escape. With setup_done it never opens, and this returns once the settings are in."""
+    page.wait_for_function("() => PREFS.setup_done || (SETUP.el && !SETUP.el.hidden)", timeout=15000)
+    if page.evaluate("!!(SETUP.el && !SETUP.el.hidden)"):
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => SETUP.el.hidden", timeout=5000)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -67,6 +76,7 @@ class Dashboard:
     """Mixin: one Lunete and one browser per class; subclasses pick the engine."""
     engine = ""
     settings_file: dict = {"version": 1, "setup_done": True}  # ~/.lunete/settings.json as the class starts Lunete with it
+    first_visit = False  # True: setUp leaves the first-visit window open for the test
 
     @classmethod
     def setUpClass(cls):
@@ -89,8 +99,8 @@ class Dashboard:
                     "VALUES (?, 'quick', 'claude-haiku', 0, 200, 0.25, 'anthropic', 'batch-job')", (time.time(),))
         con.commit()
         con.close()
-        # setup_done: the first-run wizard is a modal that could open after setUp looked for it, and a dialog keeps
-        # the page's keys (the keyboard test would then press "2" into nothing).
+        # setup_done: the first-visit window would open over the page, and while it is open the page's keys wait
+        # (the keyboard test would then press "2" into nothing). test_first_visit_e2e starts without it.
         (data / "settings.json").write_text(json.dumps(cls.settings_file))
         cls.port = free_port()
         env = cls.env = {**os.environ, "HOME": str(cls.home), "USERPROFILE": str(cls.home), "LUNETE_HOME": str(data),
@@ -143,10 +153,8 @@ class Dashboard:
             self.page.add_init_script("localStorage.setItem('arcade.tour', JSON.stringify({done: true}))")
         self.page.goto(self.url)
         self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Live'", timeout=15000)
-        # The first-run setup wizard is a modal: close it the way a person would, with Escape.
-        if self.page.evaluate("!!document.querySelector('.modal-back')"):
-            self.page.keyboard.press("Escape")
-            self.page.wait_for_function("() => !document.querySelector('.modal-back')", timeout=5000)
+        if not self.first_visit:
+            close_first_visit(self.page)
 
     def tearDown(self):
         self.page.close()
