@@ -78,7 +78,7 @@ class LogTab(Dashboard):
         self.assertEqual(by[named["connector"]]["actor"], "connector")
         ai = by[named["ai"]]
         self.assertEqual(ai["actor"], "ai")
-        self.assertIn("Refused: agent writes wait for B4", ai["text"])
+        self.assertIn("Refused: an AI can't change items on its own yet", ai["text"])
         self.assertIn("Tried to change “Fix the cart total”", ai["text"])  # in words, not the operation's name
         self.assertNotIn("AI's own title", self.page.inner_text("#log-slot"))
         self.assertRegex(self.page.inner_text(f"#log-slot .logrow[data-seq='{named['reason']}'] time"), r"^\d\d:\d\d$")

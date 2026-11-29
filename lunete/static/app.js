@@ -2366,7 +2366,7 @@ function demoLog() {
   const t = Date.now(), m = 60_000, me = { kind: "person", name: "You" }, ai = { kind: "ai", name: "Claude Code", model: "claude-sonnet-5-5" };
   return [
     { seq: 7, at: t - 4 * m, kind: "item.status", who: me, what: "moved task “Fix the cart total” from doing to done", reason: "Tests pass on main" },
-    { seq: 6, at: t - 9 * m, kind: "refusal", refused: true, who: ai, what: "tried item.update on “Fix the cart total”", refused_because: "agent writes wait for B4" },
+    { seq: 6, at: t - 9 * m, kind: "refusal", refused: true, who: ai, what: "tried to change “Fix the cart total”", refused_because: "an AI can't change items on its own yet" },
     { seq: 5, at: t - 26 * m, kind: "link.add", who: { kind: "connector", name: "git" }, what: "linked commit “a1b2c3d” (on_line)" },
     { seq: 4, at: t - 52 * m, kind: "item.update", who: me, what: "changed due, title on “Fix the cart total”", reason: "Moved after the review" },
     { seq: 3, at: t - 3 * 60 * m, kind: "item.create", who: { kind: "connector", name: "git" }, what: "created commit “a1b2c3d”" },

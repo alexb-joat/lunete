@@ -61,7 +61,7 @@ On Windows: `py -3 -m lunete watch C:\Users\you\projects\my-app`. Your browser o
 
 ## More
 
-[Guide](docs/guide.md) (AI steps and cost, Review, Nodes, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
+[Guide](docs/guide.md) (AI steps and cost, Review, Nodes, Log, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
 
 [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 

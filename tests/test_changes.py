@@ -63,7 +63,7 @@ class Reading(unittest.TestCase):
         self.assertTrue(ai["refused"])
         self.assertEqual(ai["who"], {"kind": "ai", "name": "AI"})
         self.assertEqual(ai["what"], "tried to change “Write the brief”")
-        self.assertEqual(ai["refused_because"], "agent writes wait for B4")
+        self.assertEqual(ai["refused_because"], "an AI can't change items on its own yet")  # the store's reason, in words
         self.assertEqual(page["who"]["kind"], "person")
         self.assertEqual(page["refused_because"], "unknown key class")
         dumped = json.dumps(rows)

@@ -18,6 +18,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
 | **Nodes** | The programs working with Lunete on this computer as circles, what travels between them, and a switch for each service you may start or stop (see [Nodes](#nodes)) |
+| **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
 
 Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
@@ -76,7 +77,7 @@ The **Review** view (flag icon, formerly Alerts) collects things you didn't do y
 
 | Source | What raises an alert |
 |---|---|
-| **Commands the AI ran** | A risky shell command an AI agent ran in this project on its own (from Claude Code's transcripts): `rm -rf`, `curl … \| sh`, `sudo`, `git push --force`, printing `.env`… The command shows up in the activity log either way, marked "run by AI". Lunete itself raises the alert (one per command), so it's kept with the others and `lunete status` counts it. |
+| **Commands the AI ran** | A risky shell command an AI agent ran in this project on its own (from Claude Code's transcripts): `rm -rf`, `curl … \| sh`, `sudo`, `git push --force`, printing `.env`… The command shows up in the activity log either way, with the AI mark (see [Who did it](#who-did-it)). Lunete itself raises the alert (one per command), so it's kept with the others and `lunete status` counts it. |
 | **Security** | Changes to what can run as root or how a browser pairs: root allowed or forbidden in the terminal, two-factor switched on or off, a root-capable shell opened. Always on. |
 | **Sync** | Settings that arrived from another computer, sync set up or switched off, a sync that stopped working. Always on. |
 | **Refused access** | Requests Lunete turned away (another website, another host name, a wrong password or second-factor code, an ended session, a used pairing link) and requests Trioditis refused for a wrong or missing API key (from its `logs/security.jsonl`). |
@@ -108,6 +109,21 @@ The Nodes tab shows the programs that work with Lunete on this computer, and wha
 - **Locked switches** are drawn dashed with the reason beside them: Lunete's own service (turning it off would close this page) and system services such as Ollama (they need `sudo`, which Lunete doesn't use).
 
 **Nodes › Ninshubur.** **Open** on Ninshubur's card shows Ninshubur's own page inside Lunete's frame, under Lunete's header and nav; its `Nodes ›` link brings you back with the same circles open. Start that page with `ninshubur serve` (it listens on `127.0.0.1:8790`). If Lunete can't reach it, the view says so and shows the command instead of an empty frame. If the page runs on another port, set `nodes.ninshubur_url` in `~/.lunete/settings.json` (`http://127.0.0.1:<port>/` or `localhost`; anything else is ignored).
+
+## Log
+
+The **Log** view (list icon) shows every change to Lunete's items, newest first. Each row says who made it, what changed, why (the reason given with the change, when there is one) and when: the time today, the day and time before that.
+
+- **Who** is a person ("You" when it was you), an AI with its name and model when the change records them, a connector (the program that brought the item in, such as `git`) or Lunete itself.
+- **What** is said in words: "created task “Fix the cart total”", "changed due, title on …", "moved … from todo to done". A change to fields names the fields, not what they now hold.
+- **Refused changes stay in the log** with a red edge and the reason Lunete gave. The row says what was tried, never what the refused change contained. Today every change an AI tries on its own is refused, so AI rows are refused attempts.
+- **Changes by** filters the list: Everyone, People, AI or Connectors. **Show older changes** reads the next 50.
+
+Reading the log changes nothing: the view and its address (`GET /api/log`, open to this computer only, like the other read-only views) only read `~/.lunete/graph/personal.db`, and before anything was written there the view says nothing has changed yet.
+
+### Who did it
+
+One mark says who did something, the same everywhere it appears: a person icon with "You", or the AI icon with "AI", the agent and its model (for example "AI · Claude Code · claude-opus-5-5"). Hover over it for the details. It is on the commands an AI ran and the AI steps in Activity and Replay, on the "By" line in Details, on alerts in Review (a risky command an AI ran; a switch, two-factor or root change you made on the page), on rows in the Log, and in Nodes (Claude Code's card, and the "by hand" line of the legend). File changes don't say who made them, so they carry no mark.
 
 ## Your terminal commands
 

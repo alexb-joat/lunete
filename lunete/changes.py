@@ -74,6 +74,10 @@ TRIED = {"item.create": ("create", ""), "item.update": ("change", ""), "item.sta
          "link.remove": ("unlink", "")}
 
 
+# A refusal reason written in the store's own terms, said for the person reading the Log (the log line keeps the original).
+BECAUSE = {"agent writes wait for B4": "an AI can't change items on its own yet"}
+
+
 def what(kind: str, target, patch: dict, title: str | None = None) -> str:
     """A short summary of one accepted change, in words. Field names only, never values or payload content."""
     patch = patch if isinstance(patch, dict) else {}
@@ -171,7 +175,7 @@ def _row(env: dict, owner: str | None, titles: dict) -> dict:
         row = {"seq": env["seq"], "at": at, "kind": "refusal", "refused": True,
                "who": who(patch.get("refused_actor"), owner),
                "what": (f"tried to {verb[0]}{thing}" if refused_kind else "sent a change that didn't parse"),
-               "refused_because": str(patch.get("reason", ""))}
+               "refused_because": BECAUSE.get(str(patch.get("reason", "")), str(patch.get("reason", "")))}
         if refused_kind:
             row["refused_kind"] = refused_kind
         if tid:
