@@ -77,6 +77,7 @@ class Dashboard:
     engine = ""
     settings_file: dict = {"version": 1, "setup_done": True}  # ~/.lunete/settings.json as the class starts Lunete with it
     first_visit = False  # True: setUp leaves the first-visit window open for the test
+    page_options: dict = {"viewport": {"width": 1360, "height": 900}}  # browser.new_page() arguments: a touch class adds has_touch
 
     @classmethod
     def setUpClass(cls):
@@ -144,7 +145,7 @@ class Dashboard:
 
     def setUp(self):
         self.errors, self.offsite, self.expected_errors = [], [], []
-        self.page = self.browser.new_page(viewport={"width": 1360, "height": 900})
+        self.page = self.browser.new_page(**self.page_options)
         self.page.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
         self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         origin = self.url.rstrip("/")

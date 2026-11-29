@@ -523,6 +523,10 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
   .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
+/* Wording for the input in hand: touch screens read "tap", mice read "hover" and "click". */
+.say-touch { display: none; }
+@media (hover: none) { .say-hover { display: none; } .say-touch { display: inline; } }
+
 /* ---------- Nodes: circles that open into cards, the lines between them, the framed Ninshubur page */
 #view-nodes .nodes-stage { position: relative; width: 100%; }
 #view-nodes .nodes-stage.empty { min-height: 160px; }
@@ -733,12 +737,12 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div class="title">
         <div class="eyebrow" id="world-eyebrow">Live</div>
         <h2 id="world-title">Your project, live</h2>
-        <p id="world-sub">Every file you or your AI helper change shows up under Changed files, and every step lands in the activity log. Hover over anything to see what it is; click it for every detail.</p>
+        <p id="world-sub">Every file you or your AI helper change shows up under Changed files, and every step lands in the activity log. <span class="say-hover">Hover over anything to see what it is; click it for every detail.</span><span class="say-touch">Tap anything to see what it is; tap it again for every detail.</span></p>
       </div>
       <div class="sources" id="sources"></div>
     </div>
     <div class="hint" id="hint">
-      <span><b>Hover</b> over a file, command or log entry for an explanation. <b>Click</b> it for every detail.</span>
+      <span class="say-hover"><b>Hover</b> over a file, command or log entry for an explanation. <b>Click</b> it for every detail.</span><span class="say-touch"><b>Tap</b> a file, command or log entry for an explanation. <b>Tap again</b> for every detail.</span>
       <span><b>Red rows</b> hold secrets. Never share them.</span>
       <button type="button" id="hint-x">Got it</button>
     </div>
@@ -775,7 +779,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div class="title">
         <div class="eyebrow" id="details-eyebrow">Details</div>
         <h2>Everything, in full</h2>
-        <p>Click anything in Activity or Replay (a log entry, a changed file, the model ribbon) to see every detail here. Below: where your tokens and money go, and how to spend less.</p>
+        <p><span class="say-hover">Click anything</span><span class="say-touch">Tap anything twice</span> in Activity or Replay (a log entry, a changed file, the model ribbon) to see every detail here. Below: where your tokens and money go, and how to spend less.</p>
       </div>
     </div>
     <div class="dgrid"><div class="dcol" id="details-main"></div><div class="dcol" id="details-side"></div></div>
