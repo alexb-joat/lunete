@@ -26,7 +26,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .auth import Owner, write_private
+from .auth import Owner
 from .nodes import NodeError, Nodes, origin_of
 from .settings import Settings, SettingsError
 from .sso import SsoError
@@ -77,16 +77,8 @@ def private_file(path: Path):
     return os.fdopen(fd, "a", encoding="utf-8", buffering=1)
 
 
-# Same as XP_RULES / xpOf in the page; a test keeps the two identical.
-XP_RULES = {"file_created": 10, "file_changed": 5, "file_deleted": 2, "command": 3, "commit": 50, "branch": 10, "ai_call": 2}
 HISTORY_EVENTS = 3000  # how much of earlier sessions the live view starts with ...
 HISTORY_DAYS = 7  # ... and no older than this
-
-
-def xp_of(ev: dict) -> int:
-    if ev.get("actor") == "ai" or ev.get("mine") is False:  # the AI's work, or a commit someone else made
-        return 0
-    return XP_RULES.get(ev.get("type"), 0) + (3 if ev.get("type") == "ai_call" and ev.get("local") else 0)
 
 
 def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_DAYS) -> list[dict]:
@@ -102,74 +94,18 @@ def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_
     return out
 
 
-class Progress:
-    """Lifetime XP, in ~/.lunete/progress.json: the sessions the activity log starts with are
-    pruned after a while, but what you earned stays."""
-
-    def __init__(self, home: Path, sessions: Path):
-        self.path = home / "progress.json"
-        self.lock = threading.Lock()
-        self._saved = 0.0
-        self._timer: threading.Timer | None = None
-        # Finished Learn levels from Lunete 0.5. Learn left the product, so nothing here adds to them, but they are
-        # kept in the file and in a sync copy, so a computer still running Learn loses nothing.
-        self.academy: dict = {}
-        self.remote_xp = 0  # XP earned on your other computers (sync)
-        try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
-            self.xp, self.events, self.since = int(d["xp"]), int(d["events"]), float(d["since"])
-            self.academy = {str(k): True for k, v in (d.get("academy") or {}).items() if v}
-            self.remote_xp = int(d.get("remote_xp") or 0)
-        except (OSError, ValueError, KeyError, TypeError):
-            # First run with a ledger: count what the kept sessions already hold.
-            self.xp = self.events = 0
-            self.since = time.time()
-            for s in list_sessions(sessions):
-                for e in read_session(sessions, s["id"]) or []:
-                    if e.get("type") != "snapshot":
-                        self.xp += xp_of(e)
-                        self.events += 1
-                        self.since = min(self.since, float(e.get("ts") or self.since))
-            self.save()
-
-    def add(self, ev: dict) -> None:
-        with self.lock:
-            self.xp += xp_of(ev)
-            self.events += 1
-            if time.time() - self._saved > 5:
-                self.save()
-            elif self._timer is None:  # a burst of events: one write, a few seconds later
-                self._timer = threading.Timer(5, self._flush)
-                self._timer.daemon = True
-                self._timer.start()
-
-    def _flush(self) -> None:
-        with self.lock:
-            self._timer = None
-            self.save()
-
-    def save(self) -> None:
-        try:
-            write_private(self.path, json.dumps({"xp": self.xp, "events": self.events, "since": self.since,
-                                                 "academy": self.academy, "remote_xp": self.remote_xp}))
-        except OSError:
-            pass
-        self._saved = time.time()
-
-
 class Hub:
     """Holds this session's events (after those of recent earlier sessions), writes the new ones to
     the session file, wakes listeners."""
 
     def __init__(self, project: str, snapshot: list[dict], session_path: Path | None, meta: dict,
-                 history: list[dict] | None = None, progress: Progress | None = None):
+                 history: list[dict] | None = None):
         self.cond = threading.Condition()
         hist = [{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
         # A ring: the oldest events fall off; ids keep counting; the session file keeps everything.
         self.events: deque = deque(hist, maxlen=MAX_EVENTS)
         self.next_id = len(hist) + 1
         self.history_n = len(hist)
-        self.progress = progress
         self.boot = round(time.time(), 3)  # a restarted Lunete has a new stamp: the page reloads on it
         self.health: Callable[[], dict] | None = None  # per-source poll health (poller.py), for /api/state and the stream
         self.snapshot = {"type": "snapshot", "ts": time.time(), "project": project,
@@ -185,15 +121,7 @@ class Hub:
             self.events.append(ev)
             if self.out:
                 self.out.write(json.dumps(ev, ensure_ascii=False) + "\n")
-            if self.progress:
-                self.progress.add(ev)
             self.cond.notify_all()
-
-    def archived_xp(self) -> int:
-        """XP earned before the events the live view holds (lifetime minus what is loaded)."""
-        if not self.progress:
-            return 0
-        return max(0, self.progress.xp - sum(xp_of(e) for e in self.events)) + self.progress.remote_xp
 
     def after(self, last_id: int, timeout: float) -> list[dict]:
         """Events newer than last_id. If those fell off the ring, everything held, the first marked
@@ -369,7 +297,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 with hub.cond:
                     self._json({"snapshot": hub.snapshot, "events": list(hub.events),
                                 "sources": hub.health() if hub.health else {},
-                                "progress": {"archived_xp": hub.archived_xp(), "history": hub.history_n}})
+                                "progress": {"history": hub.history_n}})
             elif url.path == "/api/events":
                 after = (q.get("after") or ["0"])[0]
                 if not after.isdigit():

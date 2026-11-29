@@ -18,7 +18,7 @@ from .alerts import Acks, Alerter, PersistenceWatcher, SystemLogWatcher, Triodit
 from .auth import Owner, issue_pair_code, rotate_key, write_private
 from .cost_alerts import CostWatcher
 from .poller import health_of, start_all
-from .server import NICE_HOST, AlertsContext, Hub, Progress, UsageContext, list_sessions, load_history, serve
+from .server import NICE_HOST, AlertsContext, Hub, UsageContext, list_sessions, load_history, serve
 from .settings import Settings
 from .sources import ClaudeCodeWatcher, CommandWatcher, FileWatcher, GitWatcher, TrioditisWatcher, load_prices
 from .sso import PROVIDERS, Sso, SsoError
@@ -170,9 +170,8 @@ def watch(args, argv: list[str]) -> None:
         "truncated": files.truncated, "files_total": files.total, "version": __version__,
     }
     session_path = sessions / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.jsonl"
-    # The live view continues from recent sessions, and lifetime XP survives pruning.
-    progress = Progress(home, sessions)
-    hub = Hub(root.name, snapshot, session_path, meta, history=load_history(sessions), progress=progress)
+    # The live view continues from recent sessions.
+    hub = Hub(root.name, snapshot, session_path, meta, history=load_history(sessions))
 
     # Alerts: things you didn't do yourself (see alerts.py). Each source can be switched off in Settings.
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
@@ -203,7 +202,7 @@ def watch(args, argv: list[str]) -> None:
     usage_ctx = UsageContext(home, ClaudeUsage(claude_code.dir, worktrees=claude_code.worktrees) if claude_code else None)
     if usage_ctx.claude:
         usage_ctx.claude.plan = ClaudeUsage(claude_code.dir, all_projects=True)  # account-wide windows, cached separately
-    syncer = Syncer(home, settings, progress, alerter)  # settings and XP between your computers (opt-in)
+    syncer = Syncer(home, settings, alerter)  # settings between your computers (opt-in)
     start_worker(syncer)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso)
@@ -370,7 +369,7 @@ def sso_cmd(args) -> None:
 def sync_cmd(args) -> None:
     """Sync between computers: status, or push and pull now."""
     home = data_home()
-    syncer = Syncer(home, Settings(home / "settings.json"), Progress(home, home / "sessions"))
+    syncer = Syncer(home, Settings(home / "settings.json"))
     if not syncer.configured:
         print("sync: off (set it up in Settings > Sync)")
         return
@@ -385,7 +384,7 @@ def sync_cmd(args) -> None:
     print(f"sync: {st['where']} as '{st['device']}'")
     print(f"  last push {when(st['last_push'])}, last pull {when(st['last_pull'])}" + (f", error: {st['last_error']}" if st["last_error"] else ""))
     for name, d in st["devices"].items():
-        print(f"  other computer '{name}': {d['xp']} XP")
+        print(f"  other computer '{name}': last synced {when(d['updated'])}")
 
 
 def _answers(port: int) -> bool:
@@ -492,7 +491,7 @@ def main(argv: list[str] | None = None) -> None:
     tf = sub.add_parser("2fa", help="authenticator-app codes for pairing: setup | status | off")
     tf.add_argument("action", choices=["setup", "status", "off"])
 
-    sy = sub.add_parser("sync", help="settings and XP between your computers: status | now")
+    sy = sub.add_parser("sync", help="settings between your computers: status | now")
     sy.add_argument("action", choices=["status", "now"])
 
     so = sub.add_parser("sso", help="sign in with GitHub or Google to pair: status | configure | link | unlink")

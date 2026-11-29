@@ -18,7 +18,7 @@ from lunete import terminal as term
 from lunete.__main__ import HOOKS, check_folder
 from lunete.auth import Owner, issue_pair_code, rotate_key, totp_code, write_private
 from lunete.redact import redact
-from lunete.server import XP_RULES, Hub, Progress, load_history, read_session, serve, xp_of
+from lunete.server import Hub, load_history, read_session, serve
 from lunete.settings import VIEWS, Settings, SettingsError, defaults, merge
 from lunete.sources import (
     ClaudeCodeWatcher,
@@ -780,16 +780,18 @@ class SettingsTest(unittest.TestCase):
 
     def test_a_0_5_file_that_names_learn_and_study_loads_without_them(self):
         # Learn and Study left: a file that orders, hides or opens on them loads, keeps the rest and opens where this version does.
-        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "features": {"xp": True}, "layout": {
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "features": {"xp": True, "terminal": True}, "layout": {
             "views": ["study", "learn", "alerts", "live", "replay", "details", "terminal", "nodes"],
             "hidden": ["learn", "terminal"], "default_view": "study"}}))
         s = Settings(self.path)
         lay = s.data["layout"]
         self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes"])
         self.assertEqual((lay["hidden"], lay["default_view"]), (["terminal"], "live"))
-        self.assertTrue(s.data["features"]["xp"])  # a saved choice stays; only new installs start with XP off
+        self.assertEqual(s.data["features"], {"terminal": True, "terminal_root": False})  # levels and XP left: its switch is dropped
         self.assertTrue(s.data["setup_done"])
-        self.assertFalse(defaults()["features"]["xp"])
+        self.assertNotIn("xp", defaults()["features"])
+        s.update({"look": {"mode": "dark"}})
+        self.assertNotIn('"xp"', self.path.read_text())  # and gone from the file at the next save
 
     def test_a_synced_copy_that_names_learn_and_study_applies_without_them(self):
         from lunete import sync as S
@@ -2003,21 +2005,13 @@ class ReadmeTest(unittest.TestCase):
         self.assertIn(".hint[hidden] { display: none; }", index)  # the banner is hidden until files are left out
 
 
-class HistoryAndProgressTest(unittest.TestCase):
+class HistoryTest(unittest.TestCase):
     def write_session(self, folder, name, events):
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / name).open("w", encoding="utf-8") as f:
             f.write(json.dumps({"type": "snapshot", "ts": 1, "project": "p", "files": []}) + "\n")
             for e in events:
                 f.write(json.dumps(e) + "\n")
-
-    def test_xp_rules_match_the_page(self):
-        page = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
-        literal = re.search(r"const XP_RULES = \{([^}]*)\}", page).group(1)
-        rules = {k.strip(): int(v) for k, v in (kv.split(":") for kv in literal.split(","))}
-        self.assertEqual(rules, XP_RULES)
-        self.assertEqual(xp_of({"type": "ai_call", "local": True}), 5)
-        self.assertEqual(xp_of({"type": "commit", "actor": "ai"}), 0)
 
     def test_live_view_continues_from_recent_sessions(self):
         home = Path(tempfile.mkdtemp()); sessions = home / "sessions"
@@ -2028,21 +2022,13 @@ class HistoryAndProgressTest(unittest.TestCase):
         hist = load_history(sessions)
         self.assertEqual([e["type"] for e in hist], ["file_created", "command", "commit"])
         self.assertEqual([e["type"] for e in load_history(sessions, limit=2)], ["command", "commit"])
-        prog = Progress(home, sessions)  # first run: counts every kept session, the old one included
-        self.assertEqual((prog.xp, prog.events), (50 + 10 + 3 + 50, 4))
-        self.assertTrue((home / "progress.json").exists())
-        hub = Hub("p", [], sessions / "20260104-000000-p.jsonl", {}, history=hist, progress=prog)
+        hub = Hub("p", [], sessions / "20260104-000000-p.jsonl", {}, history=hist)
         self.assertEqual([e["id"] for e in hub.events], [1, 2, 3])  # renumbered, in order
         self.assertEqual(hub.history_n, 3)
-        self.assertEqual(hub.archived_xp(), 50)  # the pruned-away old commit still counts
-        prog._saved = 0  # as if the last write were long ago: this one is written at once
         hub.publish({"type": "file_changed"})
         self.assertEqual(hub.events[-1]["id"], 4)
-        self.assertEqual((prog.xp, prog.events), (118, 5))
         lines = (sessions / "20260104-000000-p.jsonl").read_text().splitlines()
         self.assertEqual(len(lines), 2)  # snapshot + the new event only: history is not re-recorded
-        self.assertEqual(Progress(home, sessions).xp, 118)  # persisted
-        self.assertEqual(Hub("p", [], None, {}).archived_xp(), 0)
 
 
 class SyncTest(unittest.TestCase):
@@ -2082,11 +2068,10 @@ class SyncTest(unittest.TestCase):
 
     def test_two_computers_through_a_folder(self):
         S = self.S
-        from lunete.server import Progress
         share = Path(tempfile.mkdtemp()); A, B = self.home(), self.home()
-        sa, pa = Settings(A / "settings.json"), Progress(A, A / "sessions"); pa.xp = 500; pa.academy = {"git": True}; pa.save()
+        sa = Settings(A / "settings.json")
         sa.update({"look": {"mode": "dark"}, "features": {"terminal_root": True}, "sources": {"trioditis_log": "/a/log"}})
-        ya = S.Syncer(A, sa, pa, device="laptop")
+        ya = S.Syncer(A, sa, device="laptop")
         self.assertFalse(ya.configured)
         with self.assertRaises(S.SyncError):
             ya.setup("folder", "short", path=str(share))
@@ -2094,20 +2079,19 @@ class SyncTest(unittest.TestCase):
             ya.setup("folder", "correct horse battery", path=str(share / "missing"))
         st = ya.setup("folder", "correct horse battery", path=str(share))
         self.assertTrue(ya.configured and (share / S.BLOB_NAME).exists() and st["device"] == "laptop")
-        self.assertTrue(S.Syncer(A, sa, pa).configured)  # survives a restart (sync.json)
+        self.assertTrue(S.Syncer(A, sa).configured)  # survives a restart (sync.json)
         if os.name == "posix":
             self.assertEqual((A / "sync.json").stat().st_mode & 0o777, 0o600)
-        sb, pb = Settings(B / "settings.json"), Progress(B, B / "sessions"); pb.xp = 120; pb.academy = {"files": True}; pb.save()
-        yb = S.Syncer(B, sb, pb, device="desktop")
+        sb = Settings(B / "settings.json")
+        yb = S.Syncer(B, sb, device="desktop")
         with self.assertRaises(S.SyncError):
             yb.setup("folder", "wrong passphrase!", path=str(share))
         st = yb.setup("folder", "correct horse battery", path=str(share))
         self.assertEqual(sb.data["look"]["mode"], "dark")  # settings followed the copy ...
         self.assertEqual((sb.data["features"]["terminal_root"], sb.data["sources"]["trioditis_log"]), (False, None))  # ... except machine-only ones
-        self.assertEqual((pb.remote_xp, sorted(pb.academy), sorted(st["devices"])), (500, ["files", "git"], ["laptop"]))
-        self.assertEqual(Progress(B, B / "sessions").remote_xp, 500)  # persisted in the ledger
+        self.assertEqual(list(st["devices"]), ["laptop"])
+        self.assertNotIn("xp", st["devices"]["laptop"])
         self.assertTrue(ya.pull())
-        self.assertEqual((pa.remote_xp, sorted(pa.academy)), (120, ["files", "git"]))
         sb.update({"look": {"theme": "ledger"}}); yb.push()
         self.assertTrue(ya.pull()); self.assertEqual(sa.data["look"]["theme"], "ledger")
         self.assertFalse(ya.pull())  # nothing newer
@@ -2117,7 +2101,6 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(yb.pull()); self.assertEqual(sb.data["look"]["font_size"], 18)
         yb.disconnect()
         self.assertFalse(yb.configured or (B / "sync.json").exists()); self.assertTrue((share / S.BLOB_NAME).exists())
-        self.assertEqual(pb.remote_xp, 0)
 
     def test_gist_carrier(self):
         S = self.S
@@ -2143,30 +2126,32 @@ class SyncTest(unittest.TestCase):
             raise AssertionError(req.get_method())
 
         with mock.patch.object(S.request, "urlopen", fake_urlopen):
-            from lunete.server import Progress
-            A = self.home(); sa, pa = Settings(A / "settings.json"), Progress(A, A / "sessions")
-            ya = S.Syncer(A, sa, pa, device="laptop")
+            A = self.home(); sa = Settings(A / "settings.json")
+            ya = S.Syncer(A, sa, device="laptop")
             with self.assertRaises(S.SyncError):
                 ya.setup("gist", "correct horse battery", token="ghp_x", gist_id="missing")
             st = ya.setup("gist", "correct horse battery", token="ghp_x")
             self.assertEqual((st["kind"], ya.cfg["gist_id"]), ("gist", "abc123def4567890abc123def4567890"))
             self.assertIn(S.BLOB_NAME, store_); self.assertNotIn("ghp_x", store_[S.BLOB_NAME]["content"])
             self.assertTrue(all(a == "Bearer ghp_x" for _, _, a in calls))
-            B = self.home(); sb, pb = Settings(B / "settings.json"), Progress(B, B / "sessions")
-            yb = S.Syncer(B, sb, pb, device="desktop")
+            B = self.home(); sb = Settings(B / "settings.json")
+            yb = S.Syncer(B, sb, device="desktop")
             joined = yb.setup("gist", "correct horse battery", token="ghp_x", gist_id="abc123def4567890abc123def4567890")
             self.assertEqual(sorted(joined["devices"]), ["laptop"])
         self.assertNotIn("ghp_x", (A / "settings.json").read_text() if (A / "settings.json").exists() else "")
 
-    def test_sync_endpoints_and_old_learn_progress(self):
+    def test_sync_endpoints_and_a_copy_from_an_older_lunete(self):
         S = self.S
-        from lunete.server import Progress
         home = self.home(); share = Path(tempfile.mkdtemp()); port = free_port()
-        # Learn levels a 0.5 Lunete finished: Learn has left, the levels stay in the file and in the copy
-        (home / "progress.json").write_text(json.dumps({"xp": 10, "events": 2, "since": 1.0, "academy": {"git": True}}))
-        owner, settings, progress = Owner(home), Settings(home / "settings.json"), Progress(home, home / "sessions")
-        hub = Hub("demo", [], None, {}, progress=progress)
-        syncer = S.Syncer(home, settings, progress, device="laptop")
+        # A copy an older Lunete wrote: its XP, its finished Learn levels and its levels-and-XP switch. Those left this
+        # version; its settings still apply, and the rest goes back into the copy unread.
+        salt = os.urandom(16)
+        (share / S.BLOB_NAME).write_text(S.seal(S.derive_key("correct horse battery", salt), salt, "old-laptop", {
+            "settings": {"look": {"mode": "dark"}, "features": {"xp": True}},
+            "devices": {"old-laptop": {"xp": 500, "events": 9, "since": 1.0, "updated": 2.0}}, "academy": {"git": True}}, after=1.0))
+        owner, settings = Owner(home), Settings(home / "settings.json")
+        hub = Hub("demo", [], None, {})
+        syncer = S.Syncer(home, settings, device="laptop")
         httpd = serve(hub, home / "sessions", port, None, owner, settings, None, None, None, syncer)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
@@ -2185,10 +2170,14 @@ class SyncTest(unittest.TestCase):
             status, st = post("/api/sync/setup", {"kind": "folder", "passphrase": "correct horse battery", "path": str(share), "device": "laptop"}, tok)
             self.assertEqual((status, st["configured"], st["device"]), (200, True, "laptop"))
             self.assertEqual(post("/api/progress", {"academy": {"chess": True}}, tok)[0], 405)  # gone: the page no longer sends them
-            self.assertNotIn("academy", get("/api/state")["progress"])
+            self.assertEqual(get("/api/state")["progress"], {"history": 0})  # no XP in the state any more
+            self.assertEqual(settings.data["look"]["mode"], "dark")  # the old copy's settings applied ...
+            self.assertNotIn("xp", settings.data["features"])  # ... without the switch that left
+            self.assertEqual(st["devices"], {"old-laptop": {"updated": 2.0}})
             self.assertEqual(post("/api/sync/now", {}, tok)[0], 200)
-            self.assertEqual(S.open_blob(S.derive_key("correct horse battery", S.peek((share / S.BLOB_NAME).read_text())["salt"]),
-                                         (share / S.BLOB_NAME).read_text())["academy"], {"git": True})
+            copy = S.open_blob(S.derive_key("correct horse battery", salt), (share / S.BLOB_NAME).read_text())
+            self.assertEqual((copy["academy"], copy["devices"]["old-laptop"]["xp"]), ({"git": True}, 500))  # carried back unread
+            self.assertEqual(set(copy["devices"]["laptop"]), {"updated"})
             self.assertEqual(post("/api/sync/off", {}, tok)[1]["configured"], False)
             self.assertEqual(post("/api/sync/now", {}, tok)[0], 200)  # harmless when off
         finally:
@@ -2412,7 +2401,6 @@ class GitWatcherTest(unittest.TestCase):
         evs = self.poll(w)
         self.assertEqual([(e["type"], e["message"], e["mine"]) for e in evs],
                          [("commit", "two", True), ("commit", "three", False)])
-        self.assertEqual([xp_of(e) for e in evs], [50, 0])  # a pulled commit is not your save point
         self.assertEqual(self.poll(w), [])
 
     def test_a_big_jump_reports_the_newest_twenty_and_how_many_more(self):
@@ -2431,7 +2419,6 @@ class GitWatcherTest(unittest.TestCase):
         self.git("reset", "-q", "--hard", "HEAD~1")
         [ev] = self.poll(w)
         self.assertEqual((ev["type"], ev["message"]), ("checkout", "one"))
-        self.assertEqual(xp_of(ev), 0)
 
     def test_switching_branches_is_one_branch_event(self):
         self.commit("one")

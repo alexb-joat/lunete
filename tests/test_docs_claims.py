@@ -223,10 +223,12 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         self.assertEqual(len(said), len(sync.MACHINE_ONLY))
         self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",)})
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
-        # the copy holds the settings, each computer's XP and the Learn levels an older version kept, nothing else -- sync.py Syncer
+        # the copy holds the settings, when each computer last synced, and what an older version put there (carried unread),
+        # nothing else -- sync.py Syncer
         src = (ROOT / "lunete" / "sync.py").read_text(encoding="utf-8")
-        payload = find(r'return \{"settings": _strip\(self\.settings\.data\), "devices": devices, "academy": dict\(self\.progress\.academy\)\}',
+        payload = find(r'return \{\*\*\(self\.cfg\.get\("carried"\) or \{\}\), "settings": _strip\(self\.settings\.data\), "devices": devices\}',
                        src, "sync: what the copy holds")
+        self.assertTrue(find(r'devices\[self\.cfg\["device"\]\] = \{"updated": now\}', src, "sync: a computer's entry"))
         self.assertTrue(payload)
 
     def test_the_files_the_docs_name_are_the_files_the_code_uses(self):

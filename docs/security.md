@@ -50,7 +50,7 @@ There is no server of its own and no telemetry. These are the only connections t
 
 | Connection | When | What leaves your computer |
 |---|---|---|
-| GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, XP and Learn progress, encrypted on your computer first |
+| GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, encrypted on your computer first (plus, unread, any XP or Learn progress an older Lunete left in the copy) |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
 
 ## Scope and limits

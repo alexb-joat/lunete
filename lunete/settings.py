@@ -31,6 +31,8 @@ THEMES = ["graphite", "ledger", "tide"]
 RETIRED_LOOK = ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background")
 # alerts.colors (a colour per severity) left too: alerts wear the theme's status colours. Dropped the same way.
 RETIRED_ALERTS = ("colors",)
+# features.xp (levels and XP in the top bar) left the product too. Dropped the same way.
+RETIRED_FEATURES = ("xp",)
 
 # The departments the first visit asks about, in the order it shows them. The page holds their names and which tabs
 # each one starts with (DEPARTMENTS in static/app.js); a test keeps the two lists the same.
@@ -63,8 +65,6 @@ SCHEMA: dict = {
         # On, under the login service: the shell is started through the user service manager instead,
         # so the service itself keeps its sandbox. Needs a pairing password; refused if sudo is passwordless.
         "terminal_root": ("bool", False),
-        # The level and XP in the top bar. Off for new installs since Learn left; a saved choice is kept.
-        "xp": ("bool", False),
     },
     "alerts": {
         "ai_commands": ("bool", True),

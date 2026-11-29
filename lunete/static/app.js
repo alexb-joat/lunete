@@ -410,8 +410,6 @@ function applyEvent(w, ev) {
     if (ev.sensitive && ev.sensitive.length && ev.local) s.keptLocal++;
   }
 }
-const XP_RULES = { file_created: 10, file_changed: 5, file_deleted: 2, command: 3, commit: 50, branch: 10, ai_call: 2 };
-const xpOf = ev => ev.actor === "ai" || ev.mine === false ? 0 : (XP_RULES[ev.type] || 0) + (ev.type === "ai_call" && ev.local ? 3 : 0);
 
 /* =========================================================== world view */
 function makeWorldView(slot, src) {
@@ -523,22 +521,7 @@ function makeWorldView(slot, src) {
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
 
-/* =========================================================== XP & level */
-let workXp = 0;
-/* Real work only: Learn and its game levels left the product. Shown when Levels and XP is on, in Settings under Watching. */
-let lastLevel = null;
-function levelOf(xp) { return Math.floor(Math.sqrt(xp / 60)) + 1; }
-function updateLevel() {
-  const xp = workXp, lv = levelOf(xp);
-  const lo = 60 * (lv - 1) ** 2, hi = 60 * lv ** 2;
-  $("#lvl").textContent = lv; $("#rank").textContent = `Level ${lv}`;
-  $("#xp").textContent = `${xp} XP · ${hi - xp} to level ${lv + 1}`;
-  $("#xpbar").style.width = `${Math.round(((xp - lo) / (hi - lo)) * 100)}%`;
-  if (lastLevel != null && lv > lastLevel && PREFS.features.xp) toast(`Level up: level ${lv}.`);
-  lastLevel = lv;
-}
 function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
-TIPS.set($(".level"), () => ({ title: "Level and XP", body: ["Earn XP for real work: new files +10, edits +5, commands +3, save points +50, AI steps on local models +5."], why: "Save points are worth the most: they're what make experiments safe." }));
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It only watches; it never changes your files or runs anything.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* Why no model answered: Trioditis 0.4+ says so in the log; older logs only show a 429 with a budget skip. */
@@ -636,20 +619,18 @@ function capNote(snap) {
       " The rest of the folder isn't watched. Leave big folders out (data, logs, caches) and every file is watched."),
     h("button", { type: "button", onclick: () => openSettings("sources") }, "Skip folders in Settings"));
 }
-function startWorld(snap, events, archivedXp = 0) {
+function startWorld(snap, events) {
   world = newWorld(snap); worldView.clear(); liveEvents = [...events];
   $("#project").textContent = snap.project + (snap.branch ? ` · ${snap.branch}` : "");
   sourceChips(snap); capNote(snap);
-  workXp = archivedXp;  // earned in sessions no longer loaded (the server keeps the total)
-  events.forEach((ev, i) => { applyEvent(world, ev); workXp += xpOf(ev); if (i >= events.length - 300) worldView.add(ev); alertEvent(ev, false); });
-  worldView.render(world); updateLevel();
+  events.forEach((ev, i) => { applyEvent(world, ev); if (i >= events.length - 300) worldView.add(ev); alertEvent(ev, false); });
+  worldView.render(world);
 }
 function liveEvent(ev) {
-  applyEvent(world, ev); workXp += xpOf(ev); liveEvents.push(ev); alertEvent(ev, true);
+  applyEvent(world, ev); liveEvents.push(ev); alertEvent(ev, true);
   if (liveEvents.length > 5000) liveEvents.splice(0, 1000);  // a day-long run must not grow without limit
-  worldView.render(world); worldView.add(ev, true); worldView.flash(ev); updateLevel();
+  worldView.render(world); worldView.add(ev, true); worldView.flash(ev);
   if (currentTab === "details") detailsChanged();
-  if (ev.type === "commit" && world.stats.commits === 1 && PREFS.features.xp) toast("First save point! +50 XP");
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
 /* A Lunete that is restarting answers within seconds: wait for it instead of showing the example session. */
@@ -672,7 +653,7 @@ async function boot() {
     await OWNER.init();
     setMode("live");
     $("#world-eyebrow").textContent = "Live";
-    startWorld(state.snapshot, state.events, (state.progress || {}).archived_xp || 0);
+    startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
     const es = new EventSource("/api/events?after=" + last);
     es.addEventListener("hello", e => {  // another process than the one this page loaded from: start over
@@ -1310,7 +1291,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1345,7 +1326,6 @@ function applyLook(prefs) {
   root.style.setProperty("--fz", String(look.font_size / 16));
   for (const d of ["compact", "comfortable", "spacious"]) root.classList.toggle("density-" + d, look.density === d);
   root.classList.toggle("no-anim", !look.animations);
-  root.classList.toggle("no-xp", !prefs.features.xp);
   applyLayout(prefs.layout);
   // What first-paint.js puts on <html> at the next load, before anything is drawn, so a reload never flashes another
   // theme. Only the settings in force are kept: a preview in the setup window (a draft) is not.
@@ -1605,7 +1585,6 @@ function featuresSection(draft, set) {
         : "Set a pairing password first (in Settings, under Pairing). Then the shell in the Terminal tab may use sudo.",
       toggleCtl(draft.features.terminal_root, v => set("features.terminal_root", v), "Allow")) : null,
     OWNER.system === "Darwin" ? field("Root in the terminal", "On macOS the shell in the Terminal tab can always use sudo, with your password; there is no way to forbid it there.", h("span", { class: "chip ok", text: "always possible" })) : null,
-    field("Levels and XP", "Points for real work and a level, in the top bar. Off unless you switch it on.", toggleCtl(draft.features.xp, v => set("features.xp", v), "On")),
     field("Long-context warning", "Flag Claude Code sessions where one turn carries more context than this (in Details, under Claude Code usage).",
       rangeCtl(10000, 1000000, 10000, draft.usage.fresh_threshold, v => fmt(v) + " tokens", v => set("usage.fresh_threshold", v))),
     field("Weekly plan reset", "When your Claude plan's weekly window resets, as the official usage panel shows it. Other apps and machines share that window but leave no transcripts here, so Lunete can't work it out alone. Leave empty to estimate.",
@@ -2118,7 +2097,7 @@ function syncPane(render) {
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
   if (!OWNER.key) { fill(box, h("p", { class: "muted", text: "Pair this browser to set up sync." })); return [box]; }
   fetch("/api/sync", { cache: "no-store" }).then(r => r.json()).then(st => {
-    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings and lifetime XP on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
+    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
     if (st.configured) {
       const others = Object.entries(st.devices || {});
       fill(box, intro,
@@ -2126,9 +2105,9 @@ function syncPane(render) {
         field("Where", null, h("div", { class: "cmd", text: st.where })),
         field("Last", null, h("span", { class: "muted", text: `pushed ${syncWhen(st.last_push)}, pulled ${syncWhen(st.last_pull)}` })),
         st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
-        field("Other computers", others.length ? (PREFS.features.xp ? "XP from all of them is added to yours." : null) : "None yet: set up sync there with the same passphrase.",
+        field("Other computers", others.length ? null : "None yet: set up sync there with the same passphrase.",
           others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }),
-            h("small", { text: (PREFS.features.xp ? `${d.xp} XP · ` : "") + `last seen ${syncWhen(d.updated)}` }))) ) : null),
+            h("small", { text: `last seen ${syncWhen(d.updated)}` }))) ) : null),
         field("Actions", "Sync runs by itself: pushes shortly after a change, pulls every five minutes.", h("div", { class: "pwrow" },
           h("button", { type: "button", class: "btn primary", onclick: async () => { try { await OWNER.post("/api/sync/now"); toast("Synced."); render(); } catch (e) { toast("Sync failed: " + e.message); } } }, "Sync now"),
           h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Switch sync off on this computer? The copy stays where it is.")) return;

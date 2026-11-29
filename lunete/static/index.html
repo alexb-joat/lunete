@@ -139,14 +139,6 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none 
 .mode.live { color: var(--ok); } .mode.live::before { animation: blink 1.6s infinite; }
 .mode.demo { color: var(--warn); } .mode.off { color: var(--danger); }
 .chip.stalled { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-.level { display: flex; align-items: center; gap: 10px; min-width: 190px; flex: 1 1 190px; max-width: 320px; }
-html.no-xp .level { display: none !important; }
-.lvl-badge { font-weight: var(--w-strong); font-size: calc(var(--u) * 17); width: 38px; height: 38px; display: grid; place-items: center; border-radius: var(--radius); background: var(--accent); color: var(--on-accent); flex: none; }
-.lvl-text { flex: 1; min-width: 0; }
-.lvl-text b { font-weight: var(--w-strong); }
-.lvl-text span { color: var(--muted); font-size: calc(var(--u) * 12); font-variant-numeric: tabular-nums; }
-.bar { height: 6px; border-radius: var(--radius-pill); background: var(--well); overflow: hidden; margin-top: 4px; }
-.bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width var(--t-large) var(--ease); }
 #nav-top-slot { margin-left: auto; max-width: 100%; }
 html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
@@ -300,7 +292,7 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .track input { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; accent-color: var(--accent); }
 .clock { font: var(--w-mid) calc(var(--um) * 13) var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* ---------- academy */
+/* ---------- command decoder */
 .decoder { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }  /* a long command scrolls in its line, the window keeps its width */
 .decoder input { width: 100%; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 10px 12px; font: calc(var(--um) * 14) var(--mono); }
 .decoder .examples { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -518,7 +510,6 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
   html.nav-top .nav .lbl { display: none; }  /* six names don't fit a phone's width; the icons keep their names for screen readers and tips */
   html.nav-left, html.nav-right { --rail: 56px; } html.nav-left.nav-labels, html.nav-right.nav-labels { --rail: 56px; }
   html.nav-left .nav .lbl, html.nav-right .nav .lbl { display: none; }
-  .level { max-width: none; }
   .stats { grid-template-columns: 1fr 1fr; }
   .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
@@ -722,10 +713,6 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div><span>Lunete</span><small id="project">loading…</small></div>
     </div>
     <span class="mode demo" id="mode">Demo</span>
-    <div class="level" data-tip="level">
-      <div class="lvl-badge" id="lvl">1</div>
-      <div class="lvl-text"><b id="rank">Level 1</b> <span id="xp">0 XP</span><div class="bar"><i id="xpbar"></i></div></div>
-    </div>
     <div id="nav-top-slot"></div>
   </div>
 </header>

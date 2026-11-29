@@ -1,16 +1,16 @@
-"""Settings and experience (XP) on more than one computer, through a place you own.
+"""Settings on more than one computer, through a place you own.
 
 No account server: the copy lives in a folder that Dropbox, Drive, Nextcloud or Syncthing already
 carry, or in a private GitHub Gist. It is encrypted on this computer with a passphrase before it
 leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier only ever sees ciphertext.
-What travels: settings (minus machine-specific ones), lifetime XP per computer, and the finished
-Learn levels an older Lunete kept (carried as they are, so a computer still running Learn loses
-nothing). What never travels: pairing, passwords, second-factor secrets, sessions, alerts, sessions'
-activity, tokens. The sync configuration itself (where, the token, the derived key) stays in
-~/.lunete/sync.json, readable only by you, and is never part of what is synced.
+What travels: settings (minus machine-specific ones) and when each computer last synced. What an
+older Lunete put in the copy (its XP, its finished Learn levels) is carried back as it is, unread,
+so a computer still running that version loses nothing. What never travels: pairing, passwords,
+second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync configuration itself
+(where, the token, the derived key) stays in ~/.lunete/sync.json, readable only by you, and is
+never part of what is synced.
 
-Merge rule: settings follow the newest copy (last writer wins, and an alert says so); XP adds up
-across computers; finished levels are the union.
+Merge rule: settings follow the newest copy (last writer wins, and an alert says so).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_LOOK, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -188,6 +188,10 @@ def _merge_settings(local: dict, remote: dict) -> dict:
     if isinstance(alerts, dict):  # and the colour per severity, which alerts no longer take
         for k in RETIRED_ALERTS:
             alerts.pop(k, None)
+    features = out.get("features")
+    if isinstance(features, dict):  # and the levels-and-XP switch
+        for k in RETIRED_FEATURES:
+            features.pop(k, None)
     upgrade_layout(out.get("layout"))  # and Learn and Study among the views
     return out
 
@@ -284,11 +288,10 @@ class GistBackend:
 # ---------------------------------------------------------------- the syncer
 
 class Syncer:
-    """Holds the configuration (sync.json), pushes and pulls, merges. `progress` is the lifetime-XP
-    ledger (xp, events, since, academy, remote_xp, save()); `settings` the Settings store."""
+    """Holds the configuration (sync.json), pushes and pulls, merges. `settings` is the Settings store."""
 
-    def __init__(self, home: Path, settings, progress, alerter=None, device: str | None = None):
-        self.home, self.settings, self.progress, self.alerter = home, settings, progress, alerter
+    def __init__(self, home: Path, settings, alerter=None, device: str | None = None):
+        self.home, self.settings, self.alerter = home, settings, alerter
         self.file = home / "sync.json"
         self.lock = threading.RLock()
         self.cfg: dict = {}
@@ -327,8 +330,7 @@ class Syncer:
         return {"configured": self.configured, "kind": c.get("kind"), "where": self.backend.where() if self.backend else None,
                 "device": c.get("device"), "default_device": self.default_device, "last_push": c.get("last_push"),
                 "last_pull": c.get("last_pull"), "last_error": c.get("last_error"),
-                "devices": {k: {"xp": v.get("xp", 0), "updated": v.get("updated")} for k, v in (c.get("devices") or {}).items()},
-                "remote_xp": self.progress.remote_xp}
+                "devices": {k: {"updated": v.get("updated")} for k, v in (c.get("devices") or {}).items()}}
 
     def setup(self, kind: str, passphrase: str, device: str | None = None, path: str | None = None,
               token: str | None = None, gist_id: str | None = None) -> dict:
@@ -368,7 +370,7 @@ class Syncer:
             self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
             self._save()
         self._alert("info", f"Sync set up: {backend.where()}",
-                    f"This computer is called '{device}'. Settings and XP travel encrypted; pairing and secrets never do.", "sync-setup")
+                    f"This computer is called '{device}'. Settings travel encrypted; pairing and secrets never do.", "sync-setup")
         return self.status()
 
     def disconnect(self) -> None:
@@ -378,38 +380,33 @@ class Syncer:
                 self.file.unlink()
             except OSError:
                 pass
-            self.progress.remote_xp = 0
-            self.progress.save()
         self._alert("info", "Sync switched off", "The copy stays where it is; nothing is deleted.", "sync-off")
 
     # ----- payloads
     def _payload(self) -> dict:
         now = time.time()
         devices = {k: v for k, v in (self.cfg.get("devices") or {}).items() if k != self.cfg.get("device")}
-        devices[self.cfg["device"]] = {"xp": self.progress.xp, "events": self.progress.events, "since": self.progress.since, "updated": now}
-        return {"settings": _strip(self.settings.data), "devices": devices, "academy": dict(self.progress.academy)}
+        devices[self.cfg["device"]] = {"updated": now}
+        # What an older Lunete put in the copy (its XP, its Learn levels) goes back unread, so a computer
+        # still running that version loses nothing.
+        return {**(self.cfg.get("carried") or {}), "settings": _strip(self.settings.data), "devices": devices}
 
     def fingerprint(self) -> str:
-        p = {"settings": _strip(self.settings.data), "xp": self.progress.xp, "events": self.progress.events, "academy": self.progress.academy}
-        return hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps({"settings": _strip(self.settings.data)}, sort_keys=True).encode()).hexdigest()
 
     def _apply(self, payload: dict, header: dict) -> None:
-        """Merge a copy from elsewhere: XP adds up, Learn levels unite, settings follow the newest writer."""
+        """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried."""
         if not isinstance(payload, dict):
             raise SyncError("the copy is damaged")
         mine = self.cfg["device"]
         others = {k: v for k, v in (payload.get("devices") or {}).items() if k != mine and isinstance(v, dict)}
         self.cfg["devices"] = others
-        self.progress.remote_xp = sum(int(v.get("xp", 0)) for v in others.values())
-        for lesson, done in (payload.get("academy") or {}).items():
-            if done:
-                self.progress.academy[str(lesson)] = True
-        self.progress.save()
+        self.cfg["carried"] = {k: v for k, v in payload.items() if k not in ("settings", "devices")}
         if header["device"] != mine and isinstance(payload.get("settings"), dict):
             try:
                 _, restart = self.settings.update(_merge_settings(self.settings.data, payload["settings"]))
                 self._alert("info", f"Settings arrived from '{header['device']}'",
-                            "They apply now" + (", some after a restart" if restart else "") + ". XP from all your computers is added up.",
+                            "They apply now" + (", some after a restart" if restart else "") + ".",
                             "sync-pull", data={"reload": True})
             except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)

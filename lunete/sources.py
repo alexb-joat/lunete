@@ -276,7 +276,7 @@ class GitWatcher:
         if self.me is None:
             self.me = (self._run("config", "user.email") or "").lower()
         if self.me and len(info) > 1:
-            ev["mine"] = info[1].strip().lower() == self.me  # a pulled commit earns no save-point XP
+            ev["mine"] = info[1].strip().lower() == self.me  # a pulled commit reads "someone else's"
         return ev
 
 
