@@ -31,11 +31,17 @@ from .ids import parse_stamp
 PAGE = 50
 MAX_PAGE = 200
 WHO_KINDS = {"person": "human", "ai": "agent", "connector": "connector"}
+
+
+def _j(path: str) -> str:
+    """A JSON field of a stored change in SQL, NULL for a damaged row (json_extract alone raises on bad JSON)."""
+    return f"(CASE WHEN json_valid(text) THEN json_extract(text, '{path}') END)"
+
+
 # The kind of whoever sent a change: a refusal's sender is in its patch, every other change's in its actor.
-_ACTOR_KIND = ("COALESCE(json_extract(text, '$.patch.refused_actor.kind'), json_extract(text, '$.actor.kind'))")
-_ITEM = ("(target = :item OR json_extract(text, '$.target.to') = :item "
-         "OR json_extract(text, '$.patch.target') = :item OR json_extract(text, '$.patch.target.from') = :item "
-         "OR json_extract(text, '$.patch.target.to') = :item)")
+_ACTOR_KIND = f"COALESCE({_j('$.patch.refused_actor.kind')}, {_j('$.actor.kind')})"
+_ITEM = (f"(target = :item OR {_j('$.target.to')} = :item OR {_j('$.patch.target')} = :item "
+         f"OR {_j('$.patch.target.from')} = :item OR {_j('$.patch.target.to')} = :item)")
 
 
 class LogError(Exception):

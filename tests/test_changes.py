@@ -118,6 +118,8 @@ class Reading(unittest.TestCase):
             self.assertIn("lunete graph check", rows[seq]["what"])
         self.assertEqual(rows[4]["what"], "sent a change that didn't parse")  # a patch that isn't an object
         self.assertEqual(rows[1]["what"], "created task “Write the brief”")
+        self.assertEqual([r["seq"] for r in changes.read(self.path, who_kind="person")["changes"]], [6, 5, 1])
+        self.assertEqual([r["seq"] for r in changes.read(self.path, item=self.task)["changes"]], [6, 5, 3, 1])  # 3 keeps its target column
 
     def test_a_missing_store_is_an_empty_log_and_is_not_made(self):
         missing = Path(tempfile.mkdtemp()) / "graph" / "personal.db"
