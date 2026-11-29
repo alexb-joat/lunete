@@ -19,7 +19,10 @@ from .auth import write_private
 
 VERSION = 1
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
-VIEWS = ["live", "replay", "learn", "study", "details", "terminal", "alerts", "nodes"]  # study: new in 0.5, nodes: new in 0.7
+# The page shows live as Activity and alerts as Review; the ids stay, so a saved file keeps meaning the same tabs.
+VIEWS = ["live", "replay", "details", "terminal", "alerts", "nodes"]  # nodes: new in 0.7
+# Learn and Study left the product: a saved file or a synced copy that still names them loads without them.
+RETIRED_VIEWS = ("learn", "study")
 SEVERITIES = ["info", "medium", "high", "critical"]
 # The theme families (each light and dark). The page's names for them are app.js THEME_FAMILIES, which must list the
 # same ids in the same order; a test checks. palette, accent, surface, text, font, brightness, radius and background.*
@@ -53,7 +56,8 @@ SCHEMA: dict = {
         # On, under the login service: the shell is started through the user service manager instead,
         # so the service itself keeps its sandbox. Needs a pairing password; refused if sudo is passwordless.
         "terminal_root": ("bool", False),
-        "xp": ("bool", True),
+        # The level and XP in the top bar. Off for new installs since Learn left; a saved choice is kept.
+        "xp": ("bool", False),
     },
     "alerts": {
         "ai_commands": ("bool", True),
@@ -152,6 +156,24 @@ def _leaf(spec: tuple, value, where: str):
     raise SettingsError(f"{where}: wrong type")
 
 
+def upgrade_layout(lay) -> None:
+    """A layout saved by another version, made to fit this one, in place: views it doesn't know (Learn, Study) leave the
+    order, the hidden list and the view it opens on; views added since go in their default place."""
+    if not isinstance(lay, dict):
+        return
+    if isinstance(lay.get("views"), list):
+        saved = [v for v in lay["views"] if v in VIEWS]
+        for i, v in enumerate(VIEWS):
+            if v not in saved:  # right after the view that comes before it by default, wherever the owner moved that
+                before = next((saved.index(b) + 1 for b in reversed(VIEWS[:i]) if b in saved), 0)
+                saved.insert(before, v)
+        lay["views"] = saved
+    if isinstance(lay.get("hidden"), list):
+        lay["hidden"] = [v for v in lay["hidden"] if v not in RETIRED_VIEWS]
+    if lay.get("default_view") in RETIRED_VIEWS:
+        lay.pop("default_view")  # it opens where this version opens
+
+
 def merge(current: dict, change: dict, schema: dict = SCHEMA, where: str = "") -> dict:
     """current + change, validated. Raises SettingsError on the first problem."""
     if not isinstance(change, dict):
@@ -188,14 +210,7 @@ class Settings:
         src = raw.get("sources")
         if isinstance(src, dict) and "switchboard_log" in src and "trioditis_log" not in src:
             src["trioditis_log"] = src.pop("switchboard_log")  # renamed in 0.3
-        lay = raw.get("layout")
-        if isinstance(lay, dict) and isinstance(lay.get("views"), list):  # views added since the file was saved go in their default place
-            saved = [v for v in lay["views"] if v in VIEWS]
-            for i, v in enumerate(VIEWS):
-                if v not in saved:  # right after the view that comes before it by default, wherever the owner moved that
-                    before = next((saved.index(b) + 1 for b in reversed(VIEWS[:i]) if b in saved), 0)
-                    saved.insert(before, v)
-            lay["views"] = saved
+        upgrade_layout(raw.get("layout"))
 
         def keep(cur, change, schema):
             for k, v in change.items():

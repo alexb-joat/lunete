@@ -1,10 +1,11 @@
-"""Settings, experience and learning progress on more than one computer, through a place you own.
+"""Settings and experience (XP) on more than one computer, through a place you own.
 
 No account server: the copy lives in a folder that Dropbox, Drive, Nextcloud or Syncthing already
 carry, or in a private GitHub Gist. It is encrypted on this computer with a passphrase before it
 leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier only ever sees ciphertext.
-What travels: settings (minus machine-specific ones), lifetime XP per computer, finished Learn
-levels. What never travels: pairing, passwords, second-factor secrets, sessions, alerts, sessions'
+What travels: settings (minus machine-specific ones), lifetime XP per computer, and the finished
+Learn levels an older Lunete kept (carried as they are, so a computer still running Learn loses
+nothing). What never travels: pairing, passwords, second-factor secrets, sessions, alerts, sessions'
 activity, tokens. The sync configuration itself (where, the token, the derived key) stays in
 ~/.lunete/sync.json, readable only by you, and is never part of what is synced.
 
@@ -27,7 +28,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_LOOK
+from .settings import RETIRED_ALERTS, RETIRED_LOOK, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -187,6 +188,7 @@ def _merge_settings(local: dict, remote: dict) -> dict:
     if isinstance(alerts, dict):  # and the colour per severity, which alerts no longer take
         for k in RETIRED_ALERTS:
             alerts.pop(k, None)
+    upgrade_layout(out.get("layout"))  # and Learn and Study among the views
     return out
 
 
@@ -366,7 +368,7 @@ class Syncer:
             self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
             self._save()
         self._alert("info", f"Sync set up: {backend.where()}",
-                    f"This computer is called '{device}'. Settings, XP and Learn progress travel encrypted; pairing and secrets never do.", "sync-setup")
+                    f"This computer is called '{device}'. Settings and XP travel encrypted; pairing and secrets never do.", "sync-setup")
         return self.status()
 
     def disconnect(self) -> None:

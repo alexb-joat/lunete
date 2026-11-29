@@ -310,7 +310,7 @@ const EV = {
   command: { c: "var(--info)", why: "Commands act on your computer. Hover each piece to see what it does before approving the next one." },
   commit: { c: "var(--accent)", why: "A save point. You can always come back to this exact state." },
   branch: { c: "var(--ai)", why: "A branch is a parallel version of the project, handy for trying ideas safely." },
-  checkout: { c: "var(--warn)", why: "The project moved to a commit that isn't newer than the last one (reset, rebase, amend or checkout). Nothing new was saved, so no XP." },
+  checkout: { c: "var(--warn)", why: "The project moved to a commit that isn't newer than the last one (reset, rebase, amend or checkout). Nothing new was saved." },
   alert: { c: "var(--sev-high)", why: "Something happened that you didn't do yourself. Check it; mark it seen in Review." },
   ai_call: { c: "var(--ai)", why: "Trioditis picked this model for this step. Local models are free and private; cloud models cost money per token." },
 };
@@ -509,30 +509,21 @@ setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.text
 
 /* =========================================================== XP & level */
 let workXp = 0;
-/* The five original Learn levels gave 100 XP each; a cleared game level ("game:level", see learn.js) gives 25. */
-function academyXp() { return Object.entries(store.get("academy", {})).reduce((s, [k, v]) => s + (v ? (k.includes(":") ? 25 : 100) : 0), 0); }
-/* Finished Learn levels live in this browser and, when paired, in ~/.lunete/progress.json too (sync carries them). */
-function mergeAcademy(fromServer) {
-  const local = store.get("academy", {}), merged = { ...local };
-  for (const k of Object.keys(fromServer || {})) if (fromServer[k]) merged[k] = true;
-  store.set("academy", merged);
-  if (OWNER.key && Object.keys(merged).some(k => !fromServer[k])) OWNER.post("/api/progress", { academy: merged }).catch(() => {});
-}
-function saveAcademy(d) { store.set("academy", d); if (OWNER.key && mode !== "demo") OWNER.post("/api/progress", { academy: d }).catch(() => {}); }
+/* Real work only: Learn and its game levels left the product. Shown when Levels and XP is on, in Settings under Watching. */
 let lastLevel = null;
 function levelOf(xp) { return Math.floor(Math.sqrt(xp / 60)) + 1; }
 function updateLevel() {
-  const xp = workXp + academyXp(), lv = levelOf(xp);
+  const xp = workXp, lv = levelOf(xp);
   const lo = 60 * (lv - 1) ** 2, hi = 60 * lv ** 2;
   $("#lvl").textContent = lv; $("#rank").textContent = `Level ${lv}`;
   $("#xp").textContent = `${xp} XP · ${hi - xp} to level ${lv + 1}`;
   $("#xpbar").style.width = `${Math.round(((xp - lo) / (hi - lo)) * 100)}%`;
   if (lastLevel != null && lv > lastLevel && PREFS.features.xp) toast(`Level up: level ${lv}.`);
-  lastLevel = lv; renderBadges();
+  lastLevel = lv;
 }
 function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
-TIPS.set($(".level"), () => ({ title: "Level and XP", body: ["Earn XP for real work: new files +10, edits +5, commands +3, save points +50, AI steps on local models +5, Learn game levels +25."], why: "Save points are worth the most: they're what make experiments safe." }));
-TIPS.set($(".logo"), { title: "Lunete", body: "A live, game-like view of what you and your AI helper do in a project. It only watches; it never changes your files or runs anything.", where: "Runs on your computer at http://127.0.0.1:8788" });
+TIPS.set($(".level"), () => ({ title: "Level and XP", body: ["Earn XP for real work: new files +10, edits +5, commands +3, save points +50, AI steps on local models +5."], why: "Save points are worth the most: they're what make experiments safe." }));
+TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It only watches; it never changes your files or runs anything.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* Why no model answered: Trioditis 0.4+ says so in the log; older logs only show a 429 with a budget skip. */
 function aiFailure(ev, blocked) {
@@ -642,7 +633,7 @@ function liveEvent(ev) {
   if (liveEvents.length > 5000) liveEvents.splice(0, 1000);  // a day-long run must not grow without limit
   worldView.render(world); worldView.add(ev, true); worldView.flash(ev); updateLevel();
   if (currentTab === "details") detailsChanged();
-  if (ev.type === "commit" && world.stats.commits === 1) toast("First save point! +50 XP");
+  if (ev.type === "commit" && world.stats.commits === 1 && PREFS.features.xp) toast("First save point! +50 XP");
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
 /* A Lunete that is restarting answers within seconds: wait for it instead of showing the example session. */
@@ -665,7 +656,6 @@ async function boot() {
     await OWNER.init();
     setMode("live");
     $("#world-eyebrow").textContent = "Live";
-    mergeAcademy((state.progress || {}).academy || {});
     startWorld(state.snapshot, state.events, (state.progress || {}).archived_xp || 0);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
     const es = new EventSource("/api/events?after=" + last);
@@ -766,34 +756,26 @@ $("#rp-speed").addEventListener("click", e => {
   if (rp.timer) { stopReplay(); $("#rp-play").click(); }
 });
 
-/* =========================================================== learn: the decoder and badges (the games are in learn.js) */
-function decode() {
-  const v = $("#dec-in").value.trim(), out = $("#dec-out");
-  if (!v) return out.replaceChildren(h("p", { class: "muted", text: "Type or paste a command above." }));
-  const { line, ex } = cmdLine(v);
-  fill(out, line, h("div", { class: "summary", text: ex.summary }),
-    ...ex.risks.map(r => h("div", { class: "risk " + r.level, text: (r.level === "danger" ? "Careful: " : "Heads-up: ") + r.text })),
-    ex.risks.length ? null : h("p", { class: "muted", text: "No risky patterns spotted. Hover each colored piece for details." }));
-}
-$("#dec-in").addEventListener("input", decode);
-$("#dec-ex").append(...["pip install --require-hashes -r requirements.txt", "rm -rf build && python -m pytest -q", "curl -s https://example.com/install.sh | bash", "git push --force", "ollama pull llama3.2:3b"]
-  .map(c => h("button", { class: "btn", type: "button", onclick: () => { $("#dec-in").value = c; decode(); } }, c)));
-const BADGES = [
-  ["First save point", "Make your first Git commit.", () => world && world.stats.commits >= 1],
-  ["Local hero", "Have 3 AI steps answered by free local models.", () => world && world.stats.local >= 3],
-  ["Secret keeper", "Trioditis kept a request with private data on your computer.", () => world && world.stats.keptLocal >= 1],
-  ["Builder", "Make 5 edits in one session.", () => world && world.stats.edits >= 5],
-  ["Tested", "Run the automatic checks (pytest).", () => world && [...worldView.entries.querySelectorAll(".cmd")].some(c => /pytest/.test(c.textContent))],
-];
-const earned = new Set();
-let badgesReady = false;
-function renderBadges() {
-  $("#badges").replaceChildren(...BADGES.map(([name, how, test], i) => {
-    const got = test();
-    if (got && !earned.has(name)) { if (badgesReady) toast(`Badge unlocked: ${name}`); earned.add(name); }
-    return h("div", { class: "badge" + (got ? " got" : ""), tip: { title: name, body: how, why: got ? "Unlocked." : null } }, h("span", { class: "medal" }, got ? icon("ok", "Unlocked") : String(i + 1)), h("div", {}, h("b", { text: name }), h("div", { class: "muted", style: "font-size:12px", text: how })));
-  }));
-  badgesReady = true;
+/* =========================================================== the command decoder (Help, Command decoder) */
+const DECODER_EXAMPLES = ["pip install --require-hashes -r requirements.txt", "rm -rf build && python -m pytest -q",
+  "curl -s https://example.com/install.sh | bash", "git push --force", "ollama pull llama3.2:3b"];
+function openDecoder(start = 'git commit -m "Add weather lookup"') {
+  const input = h("input", { id: "dec-in", spellcheck: "false", autocomplete: "off", value: start });
+  const out = h("div", { class: "decoded", id: "dec-out", "aria-live": "polite" });
+  const decode = () => {
+    const v = input.value.trim();
+    if (!v) return out.replaceChildren(h("p", { class: "muted", text: "Type or paste a command above." }));
+    const { line, ex } = cmdLine(v);
+    fill(out, line, h("div", { class: "summary", text: ex.summary }),
+      ...ex.risks.map(r => h("div", { class: "risk " + r.level, text: (r.level === "danger" ? "Careful: " : "Heads-up: ") + r.text })),
+      ex.risks.length ? null : h("p", { class: "muted", text: "No risky patterns spotted. Hover each colored piece for details." }));
+  };
+  input.addEventListener("input", decode);
+  const examples = h("div", { class: "examples" }, ...DECODER_EXAMPLES.map(c => h("button", { class: "btn", type: "button", onclick: () => { input.value = c; decode(); input.focus(); } }, c)));
+  decode();
+  openModal("Command decoder", h("div", { class: "decoder" },
+    h("label", { for: "dec-in", class: "muted", text: "Paste any command, for example one your AI helper wants to run, and get it explained piece by piece before you approve it." }),
+    input, examples, out), { wide: true });
 }
 
 /* =========================================================== details */
@@ -909,7 +891,7 @@ function eventPanel(ev, src) {
     case "commit": rows.push(["Save point", ev.sha], ["Message", ev.message], ["Size", `${ev.files_changed || 0} files · +${ev.insertions || 0} −${ev.deletions || 0}`]); break;
     case "branch": rows.push(["Now on", ev.branch], ["Came from", ev.previous]); break;
     case "checkout": rows.push(["Now at", ev.sha], ["Was at", ev.previous], ["Message", ev.message || "–"],
-      ["Why no XP", "Reset, rebase, amend or a checkout of another commit moves the project back or sideways; nothing new was saved."]); break;
+      ["Why it isn't a save point", "Reset, rebase, amend or a checkout of another commit moves the project back or sideways; nothing new was saved."]); break;
     case "alert": {
       const what = { persistence: "If you didn't add this yourself, or you don't know the program, look at the file before your next login and remove what you don't recognise.",
         refused_access: "Nothing got through. If it repeats and isn't one of your own old browser tabs or links, something on this computer is probing Lunete or Trioditis.",
@@ -1256,7 +1238,7 @@ function renderTerminal() {
       h("ul", { class: "dlist" },
         h("li", { class: "ok" }, "Only this page can connect", h("small", { text: "Other websites and other users on this computer are refused: Lunete checks the page's origin and a secret key made fresh at every start." })),
         h("li", { class: "ok" }, "Only paired browsers", h("small", { text: "A browser is paired once with a one-time link (the one Lunete opens, or: python3 -m lunete pair). After the first use the link is worthless, even if someone copies it." })),
-        h("li", { class: "warn" }, "It's a real shell", h("small", { text: "Commands run as you, in the project folder. Use the command decoder in Learn when you're unsure what a command does." })))));
+        h("li", { class: "warn" }, "It's a real shell", h("small", { text: "Commands run as you, in the project folder. Use the command decoder in Help when you're unsure what a command does." })))));
   }
   if (slot.dataset.state === "on") { requestAnimationFrame(() => TERM.fit && TERM.fit.fit()); return; }
   slot.dataset.state = "on";
@@ -1312,7 +1294,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","learn","study","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":true},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false,"xp":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[]},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1367,14 +1349,13 @@ darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 /* =========================================================== views & navigation */
 /* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
    file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
-const VIEW_ICONS = { live: "activity", replay: "replay", learn: "learn", study: "study", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes" };
+const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
 const VIEWS = {
   live: { label: "Activity", tip: "Your project right now: files, commands, Git and AI steps as they happen." },
   replay: { label: "Replay", tip: "Watch a saved session again, step by step." },
-  learn: { label: "Learn", tip: "Four short games, a command decoder and badges." },
   details: { label: "Details", tip: "Everything about whatever you clicked, plus where your tokens and money go." },
   terminal: { label: "Terminal", tip: "A real shell in the project folder (off unless you switch it on)." },
 };
@@ -1391,8 +1372,7 @@ function applyLayout(layout) {
   (layout.nav_position === "top" ? $("#nav-top-slot") : document.body).append(nav);
   nav.replaceChildren(...visibleViews().map(v => h("button", { role: "tab", type: "button", id: "tab-" + v, "aria-controls": "view-" + v,
       "aria-label": VIEWS[v].label, "aria-selected": String(v === currentTab), tabindex: v === currentTab ? "0" : "-1",
-      "aria-haspopup": VIEWS[v].menu ? "menu" : null, "aria-expanded": VIEWS[v].menu ? "false" : null,  // a menu of its own instead of a tip (learn.js)
-      tip: VIEWS[v].menu ? null : { title: VIEWS[v].label, body: VIEWS[v].tip }, onclick: () => showTab(v) },
+      tip: { title: VIEWS[v].label, body: VIEWS[v].tip }, onclick: () => showTab(v) },
       icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null)),
     h("span", { class: "sep" }),
     h("button", { type: "button", id: "open-settings", "aria-label": "Settings", tip: { title: "Settings", body: "Appearance, what Lunete watches, pairing, sync and this computer." }, onclick: () => openSettings() },
@@ -1604,7 +1584,7 @@ function featuresSection(draft, set) {
         : "Set a pairing password first (in Settings, under Pairing). Then the shell in the Terminal tab may use sudo.",
       toggleCtl(draft.features.terminal_root, v => set("features.terminal_root", v), "Allow")) : null,
     OWNER.system === "Darwin" ? field("Root in the terminal", "On macOS the shell in the Terminal tab can always use sudo, with your password; there is no way to forbid it there.", h("span", { class: "chip ok", text: "always possible" })) : null,
-    field("Levels and XP", "Points for real work, levels and badges.", toggleCtl(draft.features.xp, v => set("features.xp", v), "On")),
+    field("Levels and XP", "Points for real work and a level, in the top bar. Off unless you switch it on.", toggleCtl(draft.features.xp, v => set("features.xp", v), "On")),
     field("Long-context warning", "Flag Claude Code sessions where one turn carries more context than this (in Details, under Claude Code usage).",
       rangeCtl(10000, 1000000, 10000, draft.usage.fresh_threshold, v => fmt(v) + " tokens", v => set("usage.fresh_threshold", v))),
     field("Weekly plan reset", "When your Claude plan's weekly window resets, as the official usage panel shows it. Other apps and machines share that window but leave no transcripts here, so Lunete can't work it out alone. Leave empty to estimate.",
@@ -1866,7 +1846,7 @@ function syncPane(render) {
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
   if (!OWNER.key) { fill(box, h("p", { class: "muted", text: "Pair this browser to set up sync." })); return [box]; }
   fetch("/api/sync", { cache: "no-store" }).then(r => r.json()).then(st => {
-    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings, lifetime XP and finished Learn levels on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
+    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings and lifetime XP on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
     if (st.configured) {
       const others = Object.entries(st.devices || {});
       fill(box, intro,
@@ -1874,8 +1854,9 @@ function syncPane(render) {
         field("Where", null, h("div", { class: "cmd", text: st.where })),
         field("Last", null, h("span", { class: "muted", text: `pushed ${syncWhen(st.last_push)}, pulled ${syncWhen(st.last_pull)}` })),
         st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
-        field("Other computers", others.length ? "XP from all of them is added to yours." : "None yet: set up sync there with the same passphrase.",
-          others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }), h("small", { text: `${d.xp} XP · last seen ${syncWhen(d.updated)}` }))) ) : null),
+        field("Other computers", others.length ? (PREFS.features.xp ? "XP from all of them is added to yours." : null) : "None yet: set up sync there with the same passphrase.",
+          others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }),
+            h("small", { text: (PREFS.features.xp ? `${d.xp} XP · ` : "") + `last seen ${syncWhen(d.updated)}` }))) ) : null),
         field("Actions", "Sync runs by itself: pushes shortly after a change, pulls every five minutes.", h("div", { class: "pwrow" },
           h("button", { type: "button", class: "btn primary", onclick: async () => { try { await OWNER.post("/api/sync/now"); toast("Synced."); render(); } catch (e) { toast("Sync failed: " + e.message); } } }, "Sync now"),
           h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Switch sync off on this computer? The copy stays where it is.")) return;
@@ -2067,7 +2048,6 @@ function alertsSection(draft, set) {
 /* =========================================================== boot */
 if (store.get("hint-x", false)) $("#hint").hidden = true;
 $("#hint-x").addEventListener("click", () => { $("#hint").hidden = true; store.set("hint-x", true); });
-decode();
 applyPrefs();  // last-known settings first, so the page doesn't flash
 /* The address of a view: its id, except Activity and Review, whose ids (live, alerts) predate their names. An old
    address (#live, #alerts) still opens its view and is rewritten to the new one. */
@@ -2075,7 +2055,7 @@ const VIEW_HASH = { live: "activity", alerts: "review" };
 function startTabOf(hash) {
   const m = /^#([a-z]+)(\/[a-z]+)?$/.exec(hash || ""); if (!m) return null;
   const id = Object.keys(VIEW_HASH).find(v => VIEW_HASH[v] === m[1]) || m[1];
-  return VIEW_ICONS[id] ? id : null;  // nodes.js and study.js add their views after this file runs
+  return VIEW_ICONS[id] ? id : null;  // nodes.js adds its view after this file runs
 }
 const startTab = startTabOf(location.hash);
 if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);

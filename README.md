@@ -28,8 +28,6 @@
 |---|---|
 | **Activity** | The files changed this session, newest first, and a log of every edit, command, save point and AI step |
 | **Replay** | Every session is saved on your computer; scrub through it step by step |
-| **Learn** | Four short games (approve or deny, save point rescue, treasure hunt, token budget), a command decoder and badges |
-| **Study** | Log the time you give what you're learning and see this week against your target, with scores and course pieces; it stays on your computer |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
 | **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |
@@ -58,13 +56,12 @@ On Windows: `py -3 -m lunete watch C:\Users\you\projects\my-app`. Your browser o
 
 - **One folder per run,** and up to 5,000 files in it (build and library folders and `.claude/worktrees/` are skipped first; past that the page says how many were left out).
 - **AI steps come from two places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log and Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`. A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
-- **Study stays on one computer:** sessions are never synced, so a second computer starts empty.
 - **Not on PyPI yet:** install from a clone, as above.
 - **Windows without symlink rights:** settings and history stay in `~/.hlidskjalv` instead of moving to `~/.lunete`. Everything still works.
 
 ## More
 
-[Guide](docs/guide.md) (Study, AI steps and cost, alerts, Nodes, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
+[Guide](docs/guide.md) (AI steps and cost, Review, Nodes, terminal, customizing, start at login) · [Pairing and sync](docs/pairing-and-sync.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](SECURITY.md)
 
 [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 

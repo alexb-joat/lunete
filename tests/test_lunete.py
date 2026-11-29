@@ -778,6 +778,28 @@ class SettingsTest(unittest.TestCase):
         lay = Settings(self.path).data["layout"]
         self.assertEqual((lay["default_view"], lay["hidden"]), ("live", ["alerts"]))
 
+    def test_a_0_5_file_that_names_learn_and_study_loads_without_them(self):
+        # Learn and Study left: a file that orders, hides or opens on them loads, keeps the rest and opens where this version does.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "features": {"xp": True}, "layout": {
+            "views": ["study", "learn", "alerts", "live", "replay", "details", "terminal", "nodes"],
+            "hidden": ["learn", "terminal"], "default_view": "study"}}))
+        s = Settings(self.path)
+        lay = s.data["layout"]
+        self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes"])
+        self.assertEqual((lay["hidden"], lay["default_view"]), (["terminal"], "live"))
+        self.assertTrue(s.data["features"]["xp"])  # a saved choice stays; only new installs start with XP off
+        self.assertTrue(s.data["setup_done"])
+        self.assertFalse(defaults()["features"]["xp"])
+
+    def test_a_synced_copy_that_names_learn_and_study_applies_without_them(self):
+        from lunete import sync as S
+        old = defaults()
+        old["layout"] = {**old["layout"], "views": ["learn", "study", "live", "replay", "details", "terminal", "alerts", "nodes"],
+                         "hidden": ["study", "nodes"], "default_view": "learn"}
+        data, _ = self.s.update(S._merge_settings(self.s.data, old))
+        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "nodes"])
+        self.assertEqual((data["layout"]["hidden"], data["layout"]["default_view"]), (["nodes"], "live"))
+
     def test_a_synced_copy_from_an_older_lunete_still_applies(self):
         # Another computer on 0.5.1 pushes its whole settings, old look keys included: the rest applies, those are dropped.
         from lunete import sync as S
@@ -2107,10 +2129,12 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(sorted(joined["devices"]), ["laptop"])
         self.assertNotIn("ghp_x", (A / "settings.json").read_text() if (A / "settings.json").exists() else "")
 
-    def test_sync_endpoints_and_learn_progress(self):
+    def test_sync_endpoints_and_old_learn_progress(self):
         S = self.S
         from lunete.server import Progress
         home = self.home(); share = Path(tempfile.mkdtemp()); port = free_port()
+        # Learn levels a 0.5 Lunete finished: Learn has left, the levels stay in the file and in the copy
+        (home / "progress.json").write_text(json.dumps({"xp": 10, "events": 2, "since": 1.0, "academy": {"git": True}}))
         owner, settings, progress = Owner(home), Settings(home / "settings.json"), Progress(home, home / "sessions")
         hub = Hub("demo", [], None, {}, progress=progress)
         syncer = S.Syncer(home, settings, progress, device="laptop")
@@ -2131,8 +2155,8 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(post("/api/sync/setup", {"kind": "folder", "passphrase": "short", "path": str(share)}, tok)[0], 400)
             status, st = post("/api/sync/setup", {"kind": "folder", "passphrase": "correct horse battery", "path": str(share), "device": "laptop"}, tok)
             self.assertEqual((status, st["configured"], st["device"]), (200, True, "laptop"))
-            self.assertEqual(post("/api/progress", {"academy": {"git": True, "nope": False}}, tok)[1]["academy"], {"git": True})
-            self.assertEqual(get("/api/state")["progress"]["academy"], {"git": True})
+            self.assertEqual(post("/api/progress", {"academy": {"chess": True}}, tok)[0], 405)  # gone: the page no longer sends them
+            self.assertNotIn("academy", get("/api/state")["progress"])
             self.assertEqual(post("/api/sync/now", {}, tok)[0], 200)
             self.assertEqual(S.open_blob(S.derive_key("correct horse battery", S.peek((share / S.BLOB_NAME).read_text())["salt"]),
                                          (share / S.BLOB_NAME).read_text())["academy"], {"git": True})

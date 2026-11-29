@@ -1,7 +1,7 @@
 """Re-shoot the README and guide screenshots from a throwaway Lunete on a made-up project.
 
 Everything on screen is sample data written by this script: the "acme-shop" project, its AI steps,
-commands and alerts, and two study lines. Nothing is read from your own ~/.lunete or ~/.claude.
+commands and alerts. Nothing is read from your own ~/.lunete or ~/.claude.
 
     pip install --require-hashes --no-deps -r requirements-e2e.txt
     python -m playwright install firefox
@@ -11,10 +11,8 @@ commands and alerts, and two study lines. Nothing is read from your own ~/.lunet
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
-import random
 import shutil
 import socket
 import subprocess
@@ -76,36 +74,9 @@ class Sample:
         self.git("init", "-q", "-b", "main")
         self.git("add", "-A")
         self.git("commit", "-qm", "Start the shop")
-        self.study()
 
     def git(self, *args: str) -> None:
         subprocess.run(["git", *args], cwd=self.project, env=self.env, check=True)
-
-    def study(self) -> None:
-        """Two made-up lines with eight weeks of sessions, written the way the Study tab writes them."""
-        from lunete import personal, study
-        store = personal.open_store(self.data)
-        today = dt.date.today()
-        study.add_line(store, "Spanish", 300, checks=[(today + dt.timedelta(days=20)).isoformat()])
-        stats = study.add_line(store, "Statistics course", 180)
-        pieces = [study.add_piece(store, stats, t, est) for t, est in
-                  (("Distributions", [180, 300]), ("Hypothesis tests", [360, 480]), ("Regression", [480, 600]))]
-        rnd = random.Random(4)  # noqa: S311 -- sample data, not security
-        notes = ["podcast on a walk", "flashcards", "graded reader, chapter 3", "conversation practice", "", "listening drills"]
-        for back in range(52, 0, -1):
-            day = today - dt.timedelta(days=back)
-            weekly_check = back % 7 == 2
-            if weekly_check or rnd.random() < 0.55:
-                score = min(9, 3 + (52 - back) // 8) if weekly_check else None
-                study.log(store, "Spanish", day, rnd.choice([15, 20, 30, 45, 60]), rnd.choice(notes), score=score)
-            if rnd.random() < 0.3:
-                piece = pieces[0] if back > 30 else pieces[1]
-                study.log(store, "Statistics course", day, rnd.choice([30, 45, 60]),
-                          rnd.choice(["lecture 4", "exercises", "notes", ""]), piece=piece)
-        study.set_piece_done(store, pieces[0], True)
-        study.log(store, "Spanish", today, 45, "podcast on a walk")
-        study.log(store, "Statistics course", today, 60, "exercises", piece=pieces[1])
-        store.close()
 
     # ------------------------------------------------------------ a few minutes of work, in ~15 s
 
@@ -199,11 +170,10 @@ def main() -> None:
             # the startup-file scan runs every 15 s; wait for its alert to reach the page
             pages["dark"].wait_for_function("() => document.body.innerText.includes('.bashrc')", timeout=30000)
             time.sleep(1)
-            shots = [("live", "light"), ("live", "dark"), ("details", "dark"), ("alerts", "dark"),
-                     ("study", "light"), ("study", "dark")]
+            shots = [("live", "light"), ("live", "dark"), ("details", "dark"), ("alerts", "dark")]
             for view, scheme in shots:
                 pg = pages[scheme]
-                pg.set_viewport_size({**VIEW, "height": VIEW["height"] + (240 if view == "study" else 0)})
+                pg.set_viewport_size(VIEW)
                 pg.evaluate("v => showTab(v)", view)
                 pg.mouse.move(0, VIEW["height"] - 1)
                 pg.wait_for_timeout(1200)

@@ -1,4 +1,4 @@
-"""Lunete: a local, game-like view of what you and your AI helper do in a project."""
+"""Lunete: a local, live view of what you and your AI helper do in a project."""
 
 __version__ = "0.5.1"
 

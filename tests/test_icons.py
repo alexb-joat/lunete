@@ -23,10 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = "lunete/static"
 BOARD = {"grid": 24, "margin": 3, "stroke": 1.5}
-# The page's files. vendor/ is the terminal's third-party code. learn.js and study.js call no icon and are read for
-# names only; their own marks are left to their redesign (the product brief's step 3e).
+# The page's files. vendor/ is the terminal's third-party code.
 GLYPH_FILES = ("icons.js", "app.js", "nodes.js", "tour.js", "first-paint.js", "index.html")
-NAME_FILES = ("icons.js", "app.js", "nodes.js", "tour.js", "first-paint.js", "learn.js", "study.js")
+NAME_FILES = ("icons.js", "app.js", "nodes.js", "tour.js", "first-paint.js")
 # Alex's pick from the board, kept exactly: Orbit's ellipse is 18.5 px wide. (left, top, right, bottom)
 MARGIN_EXCEPTIONS = {"activity": (2.75, 5.75, 21.25, 18.25)}
 # Marks that stay because they are text, not icons: (file, a piece of the one line it is on, the mark).
@@ -119,7 +118,7 @@ def bezier(pts, steps=64):
     for i in range(1, steps + 1):
         t, q = i / steps, list(pts)
         while len(q) > 1:
-            q = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(q, q[1:])]
+            q = [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(q, q[1:], strict=False)]
         out.append(q[0])
     return out
 
@@ -185,7 +184,7 @@ def bounds(markup):
     pts = []
     for tag, attrs in re.findall(r"<([a-z]+)\b([^>]*)/>", markup):
         a = {k: v for k, v in ATTR.findall(attrs)}
-        f = lambda k: float(a.get(k, 0))
+        def f(k, a=a): return float(a.get(k, 0))
         if tag == "path":
             pts += path_points(a["d"])
         elif tag == "circle":
@@ -198,7 +197,7 @@ def bounds(markup):
             pts += [(f("x1"), f("y1")), (f("x2"), f("y2"))]
         elif tag in ("polyline", "polygon"):
             nums = [float(v) for v in NUM.findall(a.get("points", ""))]
-            pts += list(zip(nums[::2], nums[1::2]))
+            pts += list(zip(nums[::2], nums[1::2], strict=False))
         else:
             raise ValueError(f"<{tag}> can't be measured")
     if len(re.findall(r"<[a-z]", markup)) != len(re.findall(r"<([a-z]+)\b([^>]*)/>", markup)):
@@ -331,7 +330,7 @@ def lint(files):
             continue
         if name in MARGIN_EXCEPTIONS:
             want = MARGIN_EXCEPTIONS[name]
-            if any(abs(a - b) > 0.01 for a, b in zip(box, want)):
+            if any(abs(a - b) > 0.01 for a, b in zip(box, want, strict=True)):
                 fail.append(("margin", f"icon {name}: bounds {tuple(round(v, 2) for v in box)}, recorded {want}"))
         elif min(box) < lo - 1e-6 or max(box) > hi + 1e-6:
             fail.append(("margin", f"icon {name}: bounds {tuple(round(v, 2) for v in box)} leave the {lo}–{hi} live area"))

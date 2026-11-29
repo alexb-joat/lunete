@@ -53,7 +53,7 @@ class DocsImagesTest(unittest.TestCase):
     def test_the_docs_use_pictures(self):
         # If the parsing ever stops finding them, the checks below would pass on nothing.
         paths = {Path(p).name for _, _, p, _, _ in references()}
-        for name in ("live-light.png", "live-dark.png", "study-light.png", "study-dark.png", "details-dark.png", "alerts-dark.png"):
+        for name in ("live-light.png", "live-dark.png", "details-dark.png", "alerts-dark.png"):
             self.assertIn(name, paths)
 
     def test_every_picture_exists_and_is_an_image(self):

@@ -4,7 +4,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [← Back to the README](../README.md)
 
-[The views](#the-views) · [Study](#study) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
+[The views](#the-views) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
 ---
 
@@ -14,8 +14,6 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 |---|---|
 | **Activity** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
-| **Learn** | Hover over or click the Learn icon for its sub-tabs. **Approve or deny**: your AI helper asks to run commands, and you say yes or no before a timer runs out. **Save point rescue**: fix a project's history in a few Git moves. **Treasure hunt**: find a hidden note with `ls`, `cd`, `cat`, `grep`, `find` and `head` in pretend files. **Token budget**: give each task the cheapest model that can do it. Plus the command decoder and badges. A cleared level is worth 25 XP once; nothing in the games touches your files or the network |
-| **Study** | Log the time you give what you're learning and see this week against your target (see [Study](#study)) |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
@@ -23,37 +21,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 Hover over anything for an explanation. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
-## Study
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="img/study-dark.png">
-  <img alt="The Study view: a form to log a session, two study lines with this week's time against a weekly target, eight weeks of small bars, a score chart and a course's pieces, and the list of logged sessions." src="img/study-light.png" width="640">
-</picture>
-
-Log the time you give whatever you're learning (a language, a course, a stretch of practice) and see this week against a target you set. Example data in the picture.
-
-- **A line** is one thing you're learning, with a weekly target such as `5h`. Add one on the page (*Add a study line*) or from the command line.
-- **Log a session:** pick the line, type the time (`25m`, `1h30m` or plain minutes), change the day if it wasn't today, add a note if you like, and press Enter. A line with check dates also takes a score from 0 to 10; a line with pieces lets you say which piece the time went to; a link is optional.
-- **Each line shows** this week's time against its target ("done for this week" once it's met), today's time, the last eight weeks as small bars, scores over time with the check dates as dashed lines, and each piece's hours against its estimate with a done tick.
-- **Change anything:** edit or delete a session (Undo brings a deleted one back), or change a target with *change* under the line.
-- **Your data in a file:** *Download CSV* saves every session with its day, line, minutes, score, piece, note and link.
-
-There are no streaks and no points: a missed day costs nothing.
-
-Sessions stay on this computer, in `~/.lunete/graph/personal.db`. Sync never sends them: the sync code can't open that file, and a test fails if it ever could. Seeing and changing them needs a paired browser (see [Pairing](pairing-and-sync.md)).
-
-From the command line:
-
-```bash
-python3 -m lunete study add-line Spanish --week 5h --check 2026-12-18
-python3 -m lunete study add-line "Statistics course" --week 3h --piece "Distributions=3-5h" --piece "Regression=8-10h"
-python3 -m lunete study log Spanish 25m --note "podcast on a walk"
-python3 -m lunete study list
-python3 -m lunete study target Spanish 6h
-python3 -m lunete graph check
-```
-
-`add-line --dry-run` prints what it would write and writes nothing. Every change, from the page or the command line, goes into a change log; `graph check` replays that log and checks that it gives exactly what the page shows (read-only).
+Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 
 ## AI steps and cost
 

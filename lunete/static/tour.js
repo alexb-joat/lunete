@@ -144,7 +144,7 @@ function openHelp(btn, focusFirst) {
     item("Take the tour", "A spotlight on each part of the page", () => startTour()),
     item("Keyboard shortcuts", "Or press ?", () => showShortcuts()),
     item("What each view does", null, () => showViewsHelp()),
-    item("Command decoder", "What each part of a command means", () => { showTab("learn"); requestAnimationFrame(() => { const d = $("#dec-in"); if (d) d.focus(); }); }),
+    item("Command decoder", "What each part of a command means", () => openDecoder()),
     h("hr"),
     item("Guide", "On GitHub", null, REPO + "/blob/main/docs/guide.md"),
     item("Report a problem", "On GitHub", null, REPO + "/issues/new"));

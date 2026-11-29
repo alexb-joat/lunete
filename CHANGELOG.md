@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+- **Live is now Activity, Alerts is now Review:** same tabs, plainer names, on the bar, in the tour and in the docs. Old `#live` and `#alerts` links open them; a saved layout keeps its order, hidden tabs and the tab it opens on.
+- **Learn and Study have left Lunete.** The tab bar is Activity, Replay, Details, Terminal, Review and Nodes. The command decoder stays: Help → Command decoder. The `lunete study` command is gone. Study sessions you logged stay in `~/.lunete/graph/personal.db`, untouched, and `lunete graph check` still verifies them; Learn levels you finished stay in `progress.json` and in a sync copy. A settings file or synced copy that names Learn or Study still loads, without them.
+- **Levels and XP are off for new installs:** the level in the top bar now counts real work only, and the "+50 XP" toast shows only while it is on. Switch it on in Settings → Watching → Levels and XP; a choice you saved before is kept.
 - **Six themes replace the colour settings:** Graphite, Ledger and Tide, each light and dark, each with its own colours, type, motion and corners. Settings → Appearance shows them as six cards, each drawn in its own theme; a pick sets the theme and light or dark at once, and **Match the computer** keeps the theme and follows your computer's light or dark. The palettes, colour wheel, brightness, corner radius, font list and gradient or particle backgrounds are gone: a saved palette, colour, font or background is no longer read, and Lunete opens in Graphite in the light, dark or system mode you had.
 - **Access dials:** text size (16 px for new installs; a size you saved before is kept), density, animations, and a new **Higher contrast** switch that darkens or lightens grey text to at least 7:1 and the edges of buttons and fields to 4.5:1 in every theme, keeping their hue.
 - **A reload keeps the theme from the first frame:** the page no longer flashes another theme or face while it starts.
 - **Fonts ship with Lunete:** the six faces the themes use (Golos Text, Fira Code, Commissioner, Martian Mono, Geologica, Geist Mono, all under the SIL Open Font License, licences beside them) are bundled. The page fetches nothing from Google Fonts any more, and its CSP no longer names any font or style host but Lunete itself.
-- **Changed files replace the live map:** Live no longer draws every file of the project as a tile. It lists only the files created, edited or deleted this session, newest first, with the full name, its folder, the lines added and removed, and when. A row glows when it changes; click it (or Enter) for its history in Details, which now also names the file's folder. Long names wrap instead of being cut at any text size; more than 12 files fold behind **Show all**.
+- **Changed files replace the live map:** Activity (formerly Live) no longer draws every file of the project as a tile. It lists only the files created, edited or deleted this session, newest first, with the full name, its folder, the lines added and removed, and when. A row glows when it changes; click it (or Enter) for its history in Details, which now also names the file's folder. Long names wrap instead of being cut at any text size; more than 12 files fold behind **Show all**.
 - **Alerts wear the theme's colours:** the colour per severity in Settings → Watching is gone, with the colour wheel. Critical, high, medium and info take the theme's status colours, so they stay readable in all six themes; a saved colour is dropped.
 - **One drawn icon set and a new logo:** every icon in Lunete (the tabs, activity entries, alert severities, node states and buttons) now comes from one set drawn on a 24 px grid with a 1.5 px outline, so they read as one family in all six themes. Emoji and typed marks (✓, ×, ▸, ●, 🔒) are gone; each status mark has its own shape and its word beside it, so it reads without colour, and file tags are letters (`LIC`, `JSON`) or a drawn page or padlock. The logo is Earthshine, a cut crescent moon, in the top bar, the browser tab and the README.
 - A settings copy synced from an older Lunete still applies; its old look settings and alert colours are dropped.
@@ -20,7 +23,7 @@
 - **A risky command an agent runs in a worktree** raises the same alert as one in the folder itself.
 - **The map leaves worktrees out:** `.claude/worktrees/` holds full copies of the project, so the live map skips it; on a generated 3,000-file test project, one worktree used to push 1,001 of the project's own files past the 5,000-file cap. Their sessions still show in the Live log.
 - Details draws the "Local models for this computer" panel when a hand-edited `hardware.json` has no `budget`: it leaves out the usable-memory line and the rule instead of failing.
-- The tour's first step names Study and Terminal with the other views in the nav.
+- The tour's first step names every view on the bar, Terminal included.
 
 ## 0.5.1 (2026-11-27)
 
