@@ -13,7 +13,9 @@ Each change comes back as one row:
 - `reason`: the change's own reason, when it gave one;
 - for a refusal (`refused: true`): `who` is whoever sent the refused change, `what` names the refused kind
   and `refused_because` the store's reason. A refusal never holds the refused patch (ops.py), so there is
-  none to show.
+  none to show;
+- a change whose stored text can't be read comes back as `kind: "unreadable"` with the fix in `what`, so one
+  damaged row never hides the rest of the page.
 
 Paging is newest first by `seq`: pass the last row's `seq` as `before` to get the next page.
 """
@@ -144,9 +146,9 @@ def read(path: Path, *, before: int | None = None, limit: int = PAGE, who_kind: 
         rows = conn.execute(sql + " ORDER BY seq DESC LIMIT :limit", dict(args, limit=limit + 1)).fetchall()
         more = len(rows) > limit
         rows = rows[:limit]
-        envs = [json.loads(r["text"]) for r in rows]
-        ids = {i for e in envs for i in [_target_id(e.get("target") if e.get("kind") != "refusal"
-                                                    else (e.get("patch") or {}).get("target"))] if i}
+        envs = [(r["seq"], _decode(r["text"])) for r in rows]
+        ids = {i for _, e in envs if e for i in [_target_id(e.get("target") if e.get("kind") != "refusal"
+                                                             else _patch(e).get("target"))] if i}
         titles = {}
         if ids:
             titles = {r["id"]: r["title"] for r in conn.execute(
@@ -156,9 +158,31 @@ def read(path: Path, *, before: int | None = None, limit: int = PAGE, who_kind: 
     finally:
         conn.close()
     out = []
-    for env in envs:
-        out.append(_row(env, owner, titles))
+    for seq, env in envs:
+        try:
+            out.append(_row(dict(env, seq=seq), owner, titles) if env else _unreadable(seq))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            out.append(_unreadable(seq))
     return {"changes": out, "next": out[-1]["seq"] if more and out else None, "exists": True}
+
+
+def _decode(text) -> dict | None:
+    """One stored change, or None when its text isn't a JSON object (the row then reads as unreadable)."""
+    try:
+        env = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return env if isinstance(env, dict) else None
+
+
+def _patch(env: dict) -> dict:
+    return env.get("patch") if isinstance(env.get("patch"), dict) else {}
+
+
+def _unreadable(seq: int) -> dict:
+    """A damaged change still takes its place in the log, so the rest of the page reads and the owner sees the fix."""
+    return {"seq": seq, "at": None, "kind": "unreadable", "refused": False, "who": {"kind": "store", "name": "Lunete"},
+            "what": "this change can't be read; run `lunete graph check`"}
 
 
 def _row(env: dict, owner: str | None, titles: dict) -> dict:
@@ -166,7 +190,7 @@ def _row(env: dict, owner: str | None, titles: dict) -> dict:
         at = parse_stamp(env.get("hlc", ""))[0]
     except (ValueError, TypeError):
         at = None
-    patch = env.get("patch") if isinstance(env.get("patch"), dict) else {}
+    patch = _patch(env)
     if env.get("kind") == "refusal":
         tid = _target_id(patch.get("target"))
         refused_kind = patch.get("kind")

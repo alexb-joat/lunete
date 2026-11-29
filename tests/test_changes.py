@@ -104,6 +104,21 @@ class Reading(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(graph.check(self.s)["ok"], True)
 
+    def test_a_damaged_row_reads_as_unreadable_and_the_rest_of_the_page_still_reads(self):
+        import sqlite3
+        with sqlite3.connect(self.path) as c:
+            c.execute("UPDATE ops SET text = 'not json' WHERE seq = 3")
+            c.execute("UPDATE ops SET text = '[1, 2]' WHERE seq = 2")
+            c.execute("""UPDATE ops SET text = '{"kind": "refusal", "patch": [1]}' WHERE seq = 4""")
+        c.close()
+        rows = {r["seq"]: r for r in changes.read(self.path)["changes"]}
+        self.assertEqual(sorted(rows), [1, 2, 3, 4, 5, 6])
+        for seq in (2, 3):
+            self.assertEqual(rows[seq]["kind"], "unreadable")
+            self.assertIn("lunete graph check", rows[seq]["what"])
+        self.assertEqual(rows[4]["what"], "sent a change that didn't parse")  # a patch that isn't an object
+        self.assertEqual(rows[1]["what"], "created task “Write the brief”")
+
     def test_a_missing_store_is_an_empty_log_and_is_not_made(self):
         missing = Path(tempfile.mkdtemp()) / "graph" / "personal.db"
         self.addCleanup(shutil.rmtree, missing.parent.parent, True)
