@@ -207,7 +207,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 nodes: Nodes | None = None):
+                 nodes: Nodes | None = None, changes: Path | None = None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -320,6 +320,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 if not after.isdigit():
                     return self._json({"error": "after must be a number"}, HTTPStatus.BAD_REQUEST)
                 self._stream(int(after))
+            elif url.path == "/api/log":  # read only: the change log, newest first (changes.py)
+                self._log(q)
             elif url.path == "/api/sessions":
                 self._json(list_sessions(sessions))
             elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
@@ -389,6 +391,24 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._json(events)
             else:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+        def _log(self, q):
+            from . import changes as ch
+            one = {k: (q.get(k) or [None])[0] for k in ("before", "limit", "who", "item")}
+            for k in ("before", "limit"):
+                if one[k] is not None and not one[k].isdigit():
+                    return self._json({"error": f"{k} must be a number"}, HTTPStatus.BAD_REQUEST)
+            if one["item"] is not None and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", one["item"]):
+                return self._json({"error": "item must be an item id"}, HTTPStatus.BAD_REQUEST)
+            if changes is None:
+                return self._json({"changes": [], "next": None, "exists": False})
+            try:
+                self._json(ch.read(changes, before=int(one["before"]) if one["before"] else None,
+                                   limit=int(one["limit"]) if one["limit"] else ch.PAGE, who_kind=one["who"],
+                                   item=one["item"]))
+            except ch.LogError as e:
+                status = HTTPStatus.BAD_REQUEST if str(e).startswith("who=") else HTTPStatus.INTERNAL_SERVER_ERROR
+                self._json({"error": str(e)}, status)
 
         def _terminal(self):
             if terminal is None:
@@ -649,10 +669,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None) -> ThreadingHTTPServer:
+          nodes: Nodes | None = None, changes: Path | None = None) -> ThreadingHTTPServer:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = ThreadingHTTPServer(("127.0.0.1", port),
-                                make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer, sso, nodes))
+                                make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
+                                             sso, nodes, changes))
     httpd.daemon_threads = True
     return httpd

@@ -1,0 +1,180 @@
+"""Reading the change log: who changed what, when and why (the Log tab's data).
+
+Read only. The store file is opened with SQLite's `mode=ro`, so this module can't write the log, the view or
+the meta table, and a missing store reads as an empty log (it is never made here). `ops.apply` stays the one
+writer (architecture section 4).
+
+Each change comes back as one row:
+- `seq`, `at` (ms since the epoch, from the change's clock stamp), `kind` and `target` (an item id);
+- `who`: `{kind, name, model?}` where kind is `person`, `ai`, `connector` or `store`. A person is the
+  install's owner ("You") today; an AI carries its model name only when its change recorded one;
+- `what`: a short summary in words, built from the kind and the patch's keys. It names fields, never their
+  values, and never shows payload content;
+- `reason`: the change's own reason, when it gave one;
+- for a refusal (`refused: true`): `who` is whoever sent the refused change, `what` names the refused kind
+  and `refused_because` the store's reason. A refusal never holds the refused patch (ops.py), so there is
+  none to show.
+
+Paging is newest first by `seq`: pass the last row's `seq` as `before` to get the next page.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from urllib.parse import quote
+
+from .ids import parse_stamp
+
+PAGE = 50
+MAX_PAGE = 200
+WHO_KINDS = {"person": "human", "ai": "agent", "connector": "connector"}
+# The kind of whoever sent a change: a refusal's sender is in its patch, every other change's in its actor.
+_ACTOR_KIND = ("COALESCE(json_extract(text, '$.patch.refused_actor.kind'), json_extract(text, '$.actor.kind'))")
+_ITEM = ("(target = :item OR json_extract(text, '$.target.to') = :item "
+         "OR json_extract(text, '$.patch.target') = :item OR json_extract(text, '$.patch.target.from') = :item "
+         "OR json_extract(text, '$.patch.target.to') = :item)")
+
+
+class LogError(Exception):
+    """The log can't be read. The message names the cause and the fix."""
+
+
+def _open(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def who(actor: dict | None, owner: str | None) -> dict:
+    actor = actor if isinstance(actor, dict) else {}
+    kind = actor.get("kind")
+    if kind == "human":
+        mine = owner is not None and actor.get("id") == owner
+        return {"kind": "person", "name": "You" if mine else "A person"}
+    if kind == "agent":
+        out = {"kind": "ai", "name": str(actor.get("id") or "AI")}
+        if isinstance(actor.get("model"), str) and actor["model"]:
+            out["model"] = actor["model"]
+        return out
+    if kind == "connector":
+        return {"kind": "connector", "name": str(actor.get("id") or "a connector")}
+    return {"kind": "store", "name": "Lunete"}
+
+
+def _names(keys) -> str:
+    keys = sorted(keys)
+    return ", ".join(keys[:4]) + (f" and {len(keys) - 4} more" if len(keys) > 4 else "")
+
+
+def what(kind: str, target, patch: dict, title: str | None = None) -> str:
+    """A short summary of one accepted change, in words. Field names only, never values or payload content."""
+    patch = patch if isinstance(patch, dict) else {}
+    thing = f"“{title}”" if title else "an item"
+    if kind == "item.create":
+        return f"created {patch.get('kind', 'item')} {thing}"
+    if kind == "item.update":
+        parts = (["title"] if "title" in patch else []) + sorted((patch.get("fields") or {}).keys())
+        return f"changed {_names(parts)} on {thing}" if parts else f"updated {thing}"
+    if kind == "item.status":
+        return f"moved {thing} from {patch.get('from', '?')} to {patch.get('to', '?')}"
+    if kind == "item.delete":
+        return f"deleted {thing}"
+    if kind == "item.restore":
+        return f"restored {thing}"
+    if kind in ("link.add", "link.remove"):
+        rel = target.get("rel", "?") if isinstance(target, dict) else "?"
+        return f"{'linked' if kind == 'link.add' else 'unlinked'} {thing} ({rel})"
+    if kind == "agent.sponsor":
+        return f"changed the sponsor of {thing}"
+    if kind == "payload.set":
+        return f"attached content to {thing}"
+    if kind == "payload.erase":
+        return f"erased the content of {thing}"
+    return f"{kind} on {thing}"
+
+
+def _target_id(target):
+    if isinstance(target, dict):
+        return target.get("from")
+    return target if isinstance(target, str) else None
+
+
+def read(path: Path, *, before: int | None = None, limit: int = PAGE, who_kind: str | None = None,
+         item: str | None = None) -> dict:
+    """One page of the log, newest first. Returns {"changes": [...], "next": seq or None, "exists": bool}.
+
+    `who_kind` is `person`, `ai` or `connector`; `item` is an item id (changes to it, links from or to it,
+    and refusals aimed at it)."""
+    if who_kind is not None and who_kind not in WHO_KINDS:
+        raise LogError(f"who={who_kind!r}: use person, ai or connector")
+    limit = max(1, min(int(limit), MAX_PAGE))
+    path = Path(path)
+    if not path.exists():
+        return {"changes": [], "next": None, "exists": False}
+    try:
+        conn = _open(path)
+    except sqlite3.Error as e:
+        raise LogError(f"{path} can't be opened ({e}); run `lunete graph check`") from None
+    try:
+        owner = conn.execute("SELECT value FROM meta WHERE key = 'owner'").fetchone()
+        owner = owner["value"] if owner else None
+        sql = "SELECT seq, kind, text FROM ops WHERE 1=1"
+        args: dict = {}
+        if before is not None:
+            sql += " AND seq < :before"
+            args["before"] = int(before)
+        if who_kind is not None:
+            sql += f" AND {_ACTOR_KIND} = :who"
+            args["who"] = WHO_KINDS[who_kind]
+        if item is not None:
+            sql += f" AND {_ITEM}"
+            args["item"] = item
+        rows = conn.execute(sql + " ORDER BY seq DESC LIMIT :limit", dict(args, limit=limit + 1)).fetchall()
+        more = len(rows) > limit
+        rows = rows[:limit]
+        envs = [json.loads(r["text"]) for r in rows]
+        ids = {i for e in envs for i in [_target_id(e.get("target") if e.get("kind") != "refusal"
+                                                    else (e.get("patch") or {}).get("target"))] if i}
+        titles = {}
+        if ids:
+            titles = {r["id"]: r["title"] for r in conn.execute(
+                "SELECT id, title FROM items WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(ids)),))}
+    except sqlite3.Error as e:
+        raise LogError(f"{path}: the log can't be read ({e}); run `lunete graph check`") from None
+    finally:
+        conn.close()
+    out = []
+    for env in envs:
+        out.append(_row(env, owner, titles))
+    return {"changes": out, "next": out[-1]["seq"] if more and out else None, "exists": True}
+
+
+def _row(env: dict, owner: str | None, titles: dict) -> dict:
+    try:
+        at = parse_stamp(env.get("hlc", ""))[0]
+    except (ValueError, TypeError):
+        at = None
+    patch = env.get("patch") if isinstance(env.get("patch"), dict) else {}
+    if env.get("kind") == "refusal":
+        tid = _target_id(patch.get("target"))
+        refused_kind = patch.get("kind")
+        thing = f" on “{titles[tid]}”" if tid in titles else ""
+        row = {"seq": env["seq"], "at": at, "kind": "refusal", "refused": True,
+               "who": who(patch.get("refused_actor"), owner),
+               "what": (f"tried {refused_kind}{thing}" if refused_kind else "sent a change that didn't parse"),
+               "refused_because": str(patch.get("reason", ""))}
+        if refused_kind:
+            row["refused_kind"] = refused_kind
+        if tid:
+            row["target"] = tid
+        return row
+    tid = _target_id(env.get("target"))
+    row = {"seq": env["seq"], "at": at, "kind": env.get("kind"), "refused": False,
+           "who": who(env.get("actor"), owner),
+           "what": what(env.get("kind", ""), env.get("target"), patch, titles.get(tid))}
+    if tid:
+        row["target"] = tid
+    if isinstance(env.get("reason"), str) and env["reason"]:
+        row["reason"] = env["reason"]
+    return row

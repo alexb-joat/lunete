@@ -278,6 +278,8 @@ The list is a first filter, not the safeguard: it can't name every program that 
 
 **Keeping the two kinds apart:** the code that opens `personal.db` lives in a module the sync code doesn't import, and a test fails if it ever does. So the sync code can't open `personal.db` by accident.
 
+**Reading the log (the Log tab):** `GET /api/log` reads the personal store's `ops` table, newest first, a page at a time (`limit`, at most 200; `before` takes the last row's `seq`), filtered by `who` (`person`, `ai` or `connector`) and by `item` (changes to it, links from or to it, refusals aimed at it). It opens the file read-only (`lunete/changes.py`), never makes it, and returns per change: when, who (a person, an AI with its model name when the change recorded one, a connector), the kind, the target, a summary that names fields but not their values, and the change's reason. A refusal shows who sent the refused change, its kind and the store's reason; it holds no patch, so none is shown.
+
 ## 8. Connectors (proposed protocol)
 
 A connector reads one source and never writes to it.

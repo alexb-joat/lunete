@@ -212,7 +212,9 @@ def watch(args, argv: list[str]) -> None:
     syncer = Syncer(home, settings, alerter)  # settings between your computers (opt-in)
     start_worker(syncer)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
-    httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso)
+    from . import personal
+    httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
+                  changes=personal.path(home))
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))
