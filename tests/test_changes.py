@@ -121,6 +121,17 @@ class Reading(unittest.TestCase):
         self.assertEqual([r["seq"] for r in changes.read(self.path, who_kind="person")["changes"]], [6, 5, 1])
         self.assertEqual([r["seq"] for r in changes.read(self.path, item=self.task)["changes"]], [6, 5, 3, 1])  # 3 keeps its target column
 
+    def test_rows_name_the_item_as_it_was_then_not_after_a_later_rename(self):
+        assert apply(self.s, "item.update", self.task, {"title": "Final brief"}, "page")["ok"]
+        rows = {r["seq"]: r for r in changes.read(self.path)["changes"]}
+        self.assertEqual(rows[7]["what"], "changed title on “Final brief”")
+        self.assertEqual(rows[1]["what"], "created task “Write the brief”")
+        self.assertEqual(rows[3]["what"], "changed due, owner_note on “Write the brief”")
+        self.assertEqual(rows[4]["what"], "tried to change “Write the brief”")
+        self.assertEqual(rows[6]["what"], "linked “Write the brief” (relates)")
+        older = changes.read(self.path, before=7)["changes"]  # a later page still knows the old name
+        self.assertEqual(older[-1]["what"], "created task “Write the brief”")
+
     def test_a_missing_store_is_an_empty_log_and_is_not_made(self):
         missing = Path(tempfile.mkdtemp()) / "graph" / "personal.db"
         self.addCleanup(shutil.rmtree, missing.parent.parent, True)

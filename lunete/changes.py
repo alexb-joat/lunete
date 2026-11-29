@@ -9,7 +9,8 @@ Each change comes back as one row:
 - `who`: `{kind, name, model?}` where kind is `person`, `ai`, `connector` or `store`. A person is the
   install's owner ("You") today; an AI carries its model name only when its change recorded one;
 - `what`: a short summary in words, built from the kind and the patch's keys. It names fields, never their
-  values, and never shows payload content;
+  values, and never shows payload content. It names the item by its title at the time of the change, so
+  a later rename doesn't rewrite older rows;
 - `reason`: the change's own reason, when it gave one;
 - for a refusal (`refused: true`): `who` is whoever sent the refused change, `what` names the refused kind
   and `refused_because` the store's reason. A refusal never holds the refused patch (ops.py), so there is
@@ -155,10 +156,19 @@ def read(path: Path, *, before: int | None = None, limit: int = PAGE, who_kind: 
         envs = [(r["seq"], _decode(r["text"])) for r in rows]
         ids = {i for _, e in envs if e for i in [_target_id(e.get("target") if e.get("kind") != "refusal"
                                                              else _patch(e).get("target"))] if i}
-        titles = {}
+        titles, named = {}, {}
         if ids:
+            wanted = json.dumps(sorted(ids))
             titles = {r["id"]: r["title"] for r in conn.execute(
-                "SELECT id, title FROM items WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(ids)),))}
+                "SELECT id, title FROM items WHERE id IN (SELECT value FROM json_each(?))", (wanted,))}
+            # Every title each item had up to this page, oldest first: a row names the item as it was then.
+            for r in conn.execute(
+                    "SELECT seq, target, title FROM (SELECT seq, target, CASE WHEN json_valid(text) "
+                    "THEN json_extract(text, '$.patch.title') END AS title FROM ops "
+                    "WHERE kind IN ('item.create', 'item.update') AND target IN (SELECT value FROM json_each(?)) "
+                    "AND seq <= ?) WHERE title != '' ORDER BY seq", (wanted, envs[0][0])):
+                if isinstance(r["title"], str):
+                    named.setdefault(r["target"], []).append((r["seq"], r["title"]))
     except sqlite3.Error as e:
         raise LogError(f"{path}: the log can't be read ({e}); run `lunete graph check`") from None
     finally:
@@ -166,10 +176,18 @@ def read(path: Path, *, before: int | None = None, limit: int = PAGE, who_kind: 
     out = []
     for seq, env in envs:
         try:
-            out.append(_row(dict(env, seq=seq), owner, titles) if env else _unreadable(seq))
+            out.append(_row(dict(env, seq=seq), owner, _title_at(titles, named, seq)) if env else _unreadable(seq))
         except (KeyError, TypeError, AttributeError, ValueError):
             out.append(_unreadable(seq))
     return {"changes": out, "next": out[-1]["seq"] if more and out else None, "exists": True}
+
+
+def _title_at(titles: dict, named: dict, seq: int):
+    """The item's title as it stood after change `seq` (its current title when the log never set one)."""
+    def title(tid):
+        then = [t for s, t in named.get(tid, ()) if s <= seq]
+        return then[-1] if then else titles.get(tid)
+    return title
 
 
 def _decode(text) -> dict | None:
@@ -191,7 +209,7 @@ def _unreadable(seq: int) -> dict:
             "what": "this change can't be read; run `lunete graph check`"}
 
 
-def _row(env: dict, owner: str | None, titles: dict) -> dict:
+def _row(env: dict, owner: str | None, title) -> dict:
     try:
         at = parse_stamp(env.get("hlc", ""))[0]
     except (ValueError, TypeError):
@@ -201,7 +219,7 @@ def _row(env: dict, owner: str | None, titles: dict) -> dict:
         tid = _target_id(patch.get("target"))
         refused_kind = patch.get("kind")
         verb = TRIED.get(refused_kind, ("make a change", " to"))
-        thing = f"{verb[1]} “{titles[tid]}”" if tid in titles else ""
+        thing = f"{verb[1]} “{title(tid)}”" if title(tid) else ""
         row = {"seq": env["seq"], "at": at, "kind": "refusal", "refused": True,
                "who": who(patch.get("refused_actor"), owner),
                "what": (f"tried to {verb[0]}{thing}" if refused_kind else "sent a change that didn't parse"),
@@ -214,7 +232,7 @@ def _row(env: dict, owner: str | None, titles: dict) -> dict:
     tid = _target_id(env.get("target"))
     row = {"seq": env["seq"], "at": at, "kind": env.get("kind"), "refused": False,
            "who": who(env.get("actor"), owner),
-           "what": what(env.get("kind", ""), env.get("target"), patch, titles.get(tid))}
+           "what": what(env.get("kind", ""), env.get("target"), patch, title(tid))}
     if tid:
         row["target"] = tid
     if isinstance(env.get("reason"), str) and env["reason"]:
