@@ -440,7 +440,7 @@ class Logo(unittest.TestCase):
     def test_the_png_icons_are_their_sizes(self):
         for name, size in (("icon-32.png", 32), ("icon-180.png", 180)):
             data = (ROOT / "lunete/static/brand" / name).read_bytes()
-            self.assertEqual((data[:8], int.from_bytes(data[16:20]), int.from_bytes(data[20:24])), (b"\x89PNG\r\n\x1a\n", size, size), name)
+            self.assertEqual((data[:8], int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")), (b"\x89PNG\r\n\x1a\n", size, size), name)
 
 
 if __name__ == "__main__":
