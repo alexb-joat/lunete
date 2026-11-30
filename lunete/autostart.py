@@ -232,7 +232,7 @@ class _Systemd:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         remember_expected(home, self.file, text.encode())  # our own login item: not a foreign one
         remember_expected(home, self.link(), b"-> " + str(self.file).encode())  # read as the alerts watcher reads links
-        self.file.write_text(text, encoding="utf-8")
+        self.file.write_bytes(text.encode())  # the very bytes remembered above: no \r\n added on Windows
         return _run("systemctl", "--user", "daemon-reload")
 
     def enable(self) -> tuple[int, str]:
@@ -283,7 +283,7 @@ class _Launchd:
         remember_expected(home, self.file, text.encode())
         old = os.umask(0o077)
         try:
-            self.file.write_text(text, encoding="utf-8")
+            self.file.write_bytes(text.encode())  # the very bytes remembered above: no \r\n added on Windows
         finally:
             os.umask(old)
         return 0, ""
