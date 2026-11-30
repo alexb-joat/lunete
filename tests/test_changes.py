@@ -159,6 +159,7 @@ class Api(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.home, True)
         self.store = graph.Store.create(self.home / "graph" / "personal.db", "personal")
+        self.addCleanup(self.store.close)
         self.task, _ = sample(self.store)
         self.port = free_port()
         owner = Owner(self.home)

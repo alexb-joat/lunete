@@ -1,4 +1,5 @@
 import json
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -11,7 +12,12 @@ from lunete.ids import is_uuid7, uuid7
 
 def new_store(space="personal"):
     d = Path(tempfile.mkdtemp())
-    return Store.create(d / "graph" / f"{space}.db", space)
+    store = Store.create(d / "graph" / f"{space}.db", space)
+    # Closed when the module's tests end, not whenever the garbage collector reaps it: a late
+    # "unclosed database" warning would land in another test's captured stderr.
+    unittest.addModuleCleanup(shutil.rmtree, d, True)
+    unittest.addModuleCleanup(store.close)
+    return store
 
 
 def create(store, kind="task", title="t", channel="cli", **patch):
@@ -70,6 +76,7 @@ class StoreFiles(unittest.TestCase):
         s.conn.execute("UPDATE meta SET value = '0' WHERE key = 'applied_seq'")
         s.close()
         again = Store.open(s.path)
+        self.addCleanup(again.close)
         self.assertIn("read-only", again.problem)
         self.assertIn("lunete graph check", again.problem)
         with self.assertRaises(GraphError):
@@ -153,6 +160,7 @@ class Writers(unittest.TestCase):
     def test_seq_has_no_gaps_across_two_connections(self):
         s = new_store()
         other = Store.open(s.path)
+        self.addCleanup(other.close)
         for i in range(10):
             create(s if i % 2 else other)
         seqs = [r["seq"] for r in s.ops()]

@@ -52,6 +52,7 @@ class PersonalStaysPersonal(unittest.TestCase):
         org = s.org
         s.close()
         again = personal.open_store(home)
+        self.addCleanup(again.close)
         self.assertEqual(again.org, org)
 
 

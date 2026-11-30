@@ -264,6 +264,7 @@ class Replay(unittest.TestCase):
             self.assertEqual(graph.chain_hash(prev, rec["text"]), rec["hash"])
             prev = rec["hash"]
         mem = sqlite3.connect(":memory:", isolation_level=None)
+        self.addCleanup(mem.close)
         mem.row_factory = sqlite3.Row
         graph.view_schema(mem)
         graph.replay((json.loads(line)["text"] for line in texts), mem)

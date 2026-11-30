@@ -2,6 +2,7 @@
 
 Every test runs in a temp HOME; the real ~/.hlidskjalv is never touched."""
 import contextlib
+import gc
 import io
 import os
 import re
@@ -26,6 +27,7 @@ def fresh_warnings(test):
     p = mock.patch.object(lunete, "_warned", set())
     p.start()
     test.addCleanup(p.stop)
+    gc.collect()  # an object another test left unclosed warns as it is reaped: let that happen before stderr is caught
     test.err = io.StringIO()
     r = contextlib.redirect_stderr(test.err)
     r.__enter__()
