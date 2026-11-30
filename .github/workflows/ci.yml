@@ -48,8 +48,18 @@ jobs:
   e2e:
     # The page in real browsers: a live Lunete on a throwaway project, driven in Firefox and
     # WebKit (Safari's engine). Fails on any console error, CSP violation or off-origin request.
+    # One job per engine, side by side: together they take about ten minutes.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: firefox
+            classes: Firefox
+          - engine: webkit
+            classes: WebKit
+    name: e2e (${{ matrix.engine }})
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -57,11 +67,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Install Playwright (hash-verified) and its browsers
+      - name: Install Playwright (hash-verified) and its browser
         run: |
           pip install --require-hashes --no-deps -r requirements-e2e.txt
-          python -m playwright install --with-deps firefox webkit
+          python -m playwright install --with-deps ${{ matrix.engine }}
       - name: Browser tests
         env:
           LUNETE_E2E: "1"
-        run: python -m unittest discover -s tests/e2e -t . -v
+        run: python -m unittest discover -s tests/e2e -t . -v -k ${{ matrix.classes }}

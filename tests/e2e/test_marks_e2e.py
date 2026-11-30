@@ -14,6 +14,7 @@ Replay, the Log and Nodes.
 from __future__ import annotations
 
 import json
+import re
 import time
 import unittest
 
@@ -80,7 +81,14 @@ class Marks(Dashboard):
         self.assertEqual(self.mark_of(log.locator(".logrow", has_text="Fix the cart total")), person)
         self.assertEqual(self.mark_of(log.locator(".logrow", has_text="Refused")), {"actor": "ai", "text": "AI"})
 
-        # Nodes: Claude Code is an AI agent; "by hand" means by a person
+        # Nodes: Claude Code is an AI agent; "by hand" means by a person. Its box shows only where Trioditis runs,
+        # so the map comes from Lunete's own Nodes over a fake systemctl, not from whatever this machine has.
+        from lunete.nodes import Nodes
+        from tests.test_nodes import ACTIVE, FakeSystem
+        state = Nodes(0, systemctl=FakeSystem({"trioditis.service": ACTIVE}), http_get=lambda *a, **k: None,
+                      system="Linux").state()
+        self.page.route(re.compile(r"/api/nodes(\?|$)"),
+                        lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(state)))
         self.page.click("#tab-nodes")
         self.assertEqual(self.mark_of(self.page.locator(".nd[data-id='claude-code']")), {"actor": "ai", "text": "AI · Claude Code"})
         self.assertEqual(self.mark_of(self.page.locator(".nodes-legend div", has_text="by hand")), person)
