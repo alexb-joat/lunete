@@ -33,10 +33,10 @@ def entry_050():
     return m.group(0)
 
 
-def unreleased():
-    """The Unreleased section of the changelog."""
-    m = re.search(r"^## Unreleased.*?(?=^## )", CHANGELOG, re.M | re.S)
-    assert m, "CHANGELOG.md has no Unreleased section"
+def release_060():
+    """The 0.6.0 section of the changelog, where these claims were made (they were Unreleased until then)."""
+    m = re.search(r"^## 0\.6\.0 .*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md has no 0.6.0 section"
     return m.group(0)
 
 
@@ -98,22 +98,22 @@ class NamesTest(unittest.TestCase):
             self.assertIn("ARCADE_" + key, ENV_NAMES[key])
 
     def test_the_session_header_the_changelog_names(self):
-        # Unreleased: the page sends `X-Lunete-Key`; the server still takes `X-Hlidskjalv-Key` -- server.py, app.js
+        # 0.6.0: the page sends `X-Lunete-Key`; the server still takes `X-Hlidskjalv-Key` -- server.py, app.js
         self.assertEqual((server.KEY_HEADER, server.OLD_KEY_HEADER), ("X-Lunete-Key", "X-Hlidskjalv-Key"))
         for header in (server.KEY_HEADER, server.OLD_KEY_HEADER):
-            self.assertIn(f"`{header}`", unreleased())
+            self.assertIn(f"`{header}`", release_060())
         self.assertIn(f'"{server.KEY_HEADER}"', js("app.js"))
 
     def test_the_browser_keys_the_changelog_names(self):
-        # Unreleased: settings under `lunete.` keys, copied once from `arcade.` keys -- app.js STORE and copyOldSettings
-        self.assertIn("under `lunete.` keys", unreleased())
-        self.assertIn("every `arcade.` key that has no `lunete.` twin", unreleased())
+        # 0.6.0: settings under `lunete.` keys, copied once from `arcade.` keys -- app.js STORE and copyOldSettings
+        self.assertIn("under `lunete.` keys", release_060())
+        self.assertIn("every `arcade.` key that has no `lunete.` twin", release_060())
         find(r'const STORE = "lunete\."', js("app.js"), "the page keeps its settings under lunete. keys")
         find(r'const old = "arcade\."', js("app.js"), "the page copies the arcade. keys once")
 
     def test_the_sync_file_names_the_docs_give(self):
-        # Unreleased and the pairing page: `lunete-sync.json`, also written as `hlidskjalv-sync.json` -- sync.py
-        for name, text in (("changelog", unreleased()), ("pairing page", PAIRING)):
+        # 0.6.0 and the pairing page: `lunete-sync.json`, also written as `hlidskjalv-sync.json` -- sync.py
+        for name, text in (("changelog", release_060()), ("pairing page", PAIRING)):
             for blob in (sync.BLOB_NAME, sync.OLD_BLOB_NAME):
                 self.assertIn(f"`{blob}`", text, name)
         self.assertIn(sync.BLOB_NAME, js("app.js"))  # Settings › Sync names the file too
@@ -124,7 +124,7 @@ class NamesTest(unittest.TestCase):
         from unittest import mock
 
         import lunete
-        quoted = find(r"for example `(lunete: warning: [^`]+)`", unreleased(), "changelog: the deprecation warning").group(1)
+        quoted = find(r"for example `(lunete: warning: [^`]+)`", release_060(), "changelog: the deprecation warning").group(1)
         old, new = find(r"warning: (\w+) is deprecated .* rename it to (\w+)", quoted, "the names in the quoted warning").groups()
         self.assertIn(old, ENV_NAMES["HOME"][1:]); self.assertEqual(new, ENV_NAMES["HOME"][0])
         err = io.StringIO()
@@ -140,10 +140,10 @@ class NamesTest(unittest.TestCase):
         line = find(r"the login item Autostart installed \(([^)]+)\)", entry_050(), "changelog: the names the login item keeps").group(1)
         self.assertEqual(re.findall(r"`([^`]+)`", line), [autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
 
-    def test_unreleased_login_item_names_and_the_move(self):
-        # CHANGELOG Unreleased: installs lunete.service, io.github.lunete.watch, the Lunete task; one 0.5 installed
+    def test_0_6_login_item_names_and_the_move(self):
+        # CHANGELOG 0.6.0: installs lunete.service, io.github.lunete.watch, the Lunete task; one 0.5 installed
         # (hlidskjalv.service, ...) is moved by `python3 -m lunete autostart enable` -- lunete/autostart.py
-        line = find(r"^- \*\*Login item:\*\* (.*)$", unreleased(), "changelog: the login item's names").group(1)
+        line = find(r"^- \*\*Login item:\*\* (.*)$", release_060(), "changelog: the login item's names").group(1)
         names = re.findall(r"`([^`]+)`", line)
         self.assertEqual(names[:7], ["autostart enable", autostart.UNIT, autostart.LABEL, autostart.TASK,
                                      autostart.OLD_UNIT, autostart.OLD_LABEL, autostart.OLD_TASK])
@@ -164,11 +164,10 @@ class NamesTest(unittest.TestCase):
             self.assertIn(path, text, name)
 
     def test_worktree_sessions_are_read_where_the_docs_say(self):
-        # README Known limits, guide and the Unreleased changelog entry: the folder's worktrees under `.claude/worktrees/`
+        # README Known limits, guide and the 0.6.0 changelog entry: the folder's worktrees under `.claude/worktrees/`
         root = Path(tempfile.mkdtemp()).resolve()
         claimed = "`" + sources.ClaudeCodeWatcher(root).worktrees_dir.relative_to(root).as_posix() + "/`"
-        unreleased = find(r"^## Unreleased\n.*?(?=^## )", CHANGELOG, "the Unreleased changelog entry").group(0)
-        for name, text in (("README", README), ("guide", GUIDE), ("changelog", unreleased)):
+        for name, text in (("README", README), ("guide", GUIDE), ("changelog", release_060())):
             self.assertIn(claimed, text, name)
         self.assertIn("worktree kit-picker", GUIDE)  # the label the guide quotes is the one the page draws
         find(r'"worktree " \+ short', js("app.js"), "steps are labeled 'worktree <name>'")

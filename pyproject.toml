@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lunete"
-version = "0.5.1"
+version = "0.6.0"
 description = "A local-only live view of your coding workflow: files, commands, Git and AI steps, with hover explanations."
 readme = "README.md"
 license = "AGPL-3.0-or-later"

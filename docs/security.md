@@ -41,7 +41,7 @@ server of its own and no accounts. The design assumes:
 - **Autostart.** Nothing starts at login unless you run `autostart enable` yourself; the Linux unit runs as you with
   `NoNewPrivileges`, `UMask=0077` and a memory cap.
 - **Compromised CI.** Workflows are read-only except for the jobs that must write: CodeQL uploads its results, and
-  the release jobs create the release (and would publish to PyPI, which is off). Actions are pinned to commit SHAs,
+  the release jobs create the release and publish to PyPI through trusted publishing, so no PyPI token exists. Actions are pinned to commit SHAs,
   nothing persists credentials, and CodeQL and dependency review run on every pull request.
 
 ## Outbound connections

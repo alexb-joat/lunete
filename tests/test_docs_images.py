@@ -1,7 +1,10 @@
 """Every picture the README and the guide point at is there, is a real image, is small, and says what it shows.
 
 Covers `<img src>`, `<source srcset>` (the dark half of a light/dark pair) and `![alt](path)` in README.md and docs/*.md.
-Pictures on other sites (badges) are not checked: only paths inside the repo. Standard library only."""
+Pictures on other sites (badges) are not checked: only paths inside the repo. The README names its pictures by their
+raw.githubusercontent.com address on main, so PyPI can show them too; those are checked as the repo file they name.
+Standard library only."""
+import os
 import re
 import unittest
 from html.parser import HTMLParser
@@ -11,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
 MAX_BYTES = 600 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
+RAW = "https://raw.githubusercontent.com/alexb-joat/lunete/main/"  # the README's pictures, for PyPI's page
 
 
 def _local(path):
@@ -42,6 +46,7 @@ def references():
             out.append((doc, kind, path, alt, line))
         for m in re.finditer(r"!\[([^\]]*)\]\(([^)\s]+)", text):
             out.append((doc, "markdown", m.group(2), m.group(1), text.count("\n", 0, m.start()) + 1))
+    out = [(d, k, os.path.relpath(ROOT / p[len(RAW):], d.parent) if p.startswith(RAW) else p, a, n) for d, k, p, a, n in out]
     return [r for r in out if _local(r[2])]
 
 

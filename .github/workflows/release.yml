@@ -2,7 +2,7 @@ name: release
 
 # A v* tag builds the sdist and wheel, checks them in a clean venv and attaches them to a GitHub
 # release whose notes come from CHANGELOG.md. Run by hand (workflow_dispatch) it only builds and
-# checks: a dry run. The PyPI job is off (see its comment).
+# checks: a dry run. A tag also publishes to PyPI (see the pypi job).
 on:
   push:
     tags: ["v*"]
@@ -61,8 +61,8 @@ jobs:
 
   pypi:
     needs: build
-    # Off: Lunete isn't on PyPI yet. To turn it on, add a pending publisher for this workflow on
-    # pypi.org, set the repository variable PYPI_PUBLISH=true and run this workflow on the tag.
+    # PyPI trusts this workflow and its pypi environment (trusted publishing). The repository variable
+    # PYPI_PUBLISH=true switches the job on; any other value skips it.
     if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

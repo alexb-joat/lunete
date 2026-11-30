@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-11-30)
 
+- **Lunete is on PyPI:** `python3 -m pip install lunete` (or `pipx install lunete`), then `python3 -m lunete watch <folder>`. A clone still works as before.
 - **A Log tab: who changed what, and why.** Every change to Lunete's items, newest first, with who made it (you, an AI with its model when recorded, or a connector), what changed in words, the reason given and when. Refused changes stay listed with the reason, never their contents. Filter by People, AI or Connectors; older changes load 50 at a time. Reading the log changes nothing. Log sits after Nodes on the bar and is part of the Engineering, Data and analytics, IT and security, Operations, Finance and Legal and compliance starts; a layout saved before gets it at the end, shown.
 - **One mark for who did something:** the same person or AI mark (with the agent and its model) on AI commands and steps in Activity and Replay, the "By" line in Details, alerts in Review, rows in the Log and in Nodes. It replaces the "run by AI" chip.
 - Fixed on a phone: with the tab bar at the bottom, every tab fits a 320 px screen (icons only, as on the top bar), instead of the first tab sliding off the left edge.

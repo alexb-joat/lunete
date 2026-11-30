@@ -51,4 +51,5 @@ Small functions, plain names, comments that say why. Match the code around you.
 3. `.github/workflows/release.yml` checks that the tag, both version fields and the changelog agree. It builds the sdist and
    wheel with hash-pinned tools, installs the wheel in a clean venv and runs `--version` and checks that
    `graph check` writes nothing. Then it creates the GitHub release from the changelog section and attaches the files. To dry-run it (build
-   and check only), run it by hand from the Actions tab. PyPI publishing is off for now.
+   and check only), run it by hand from the Actions tab. A tag also publishes to PyPI by trusted publishing (no token
+   exists), while the repository variable `PYPI_PUBLISH` is `true`.
