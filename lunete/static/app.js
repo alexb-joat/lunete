@@ -496,6 +496,8 @@ function makeWorldView(slot, src) {
   /* Only the files created, edited or deleted this session, the newest change first, with full names: what a glance
      at the work needs. Untouched files stay out (Details still knows them). */
   function renderChanged(w) {
+    // A file event rebuilds the list: the row a keyboard user is on gets its focus back, instead of it falling to the page.
+    const on = document.activeElement, keep = on && changed.contains(on) ? [...rows].find(([, r]) => r.contains(on))?.[0] : null;
     lastW = w; rows.clear();
     const files = [...w.files.values()].filter(f => f.edits || f.gone).sort((a, b) => (b.last || 0) - (a.last || 0) || a.path.localeCompare(b.path));
     ccount.textContent = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "";
@@ -507,6 +509,7 @@ function makeWorldView(slot, src) {
       return;
     }
     changed.replaceChildren(...(showAll ? files : files.slice(0, ROWS)).map(fileRow));
+    if (keep != null) rows.get(keep)?.focus({ preventScroll: true });
   }
   function fileRow(f) {
     const info = fileInfo(f.path), d = dirOf(f.path);

@@ -552,6 +552,9 @@ class Dashboard:
         pg.keyboard.press("1")
         pg.wait_for_function("() => !!document.querySelector('#world-slot .cfile')", timeout=15000)
         pg.focus("#world-slot .cfile")
+        (self.project / f"keys2_{self.engine}.md").write_text("# more\n")  # a file event rebuilds the list meanwhile
+        pg.wait_for_function("() => document.querySelectorAll('#world-slot .cfile').length >= 2", timeout=15000)
+        self.assertIn(f"keys_{self.engine}.md", pg.evaluate("document.activeElement.getAttribute('aria-label') || ''"))  # focus stayed on its row
         pg.keyboard.press(" ")  # Space opens a changed file's details, as Enter does
         pg.wait_for_function("() => /details/i.test(document.querySelector('#nav [aria-selected=\"true\"]').id)", timeout=10000)
 
