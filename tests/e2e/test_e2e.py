@@ -550,8 +550,9 @@ class Dashboard:
         pg.keyboard.press("Escape")
         (self.project / f"keys_{self.engine}.md").write_text("# keys\n")
         pg.keyboard.press("1")
-        pg.wait_for_function("() => !!document.querySelector('#world-slot .cfile')", timeout=15000)
-        pg.focus("#world-slot .cfile")
+        mine = f"#world-slot .cfile[aria-label^='keys_{self.engine}.md']"  # an earlier test's files share the list
+        pg.wait_for_selector(mine, timeout=15000)
+        pg.focus(mine)
         (self.project / f"keys2_{self.engine}.md").write_text("# more\n")  # a file event rebuilds the list meanwhile
         pg.wait_for_function("() => document.querySelectorAll('#world-slot .cfile').length >= 2", timeout=15000)
         self.assertIn(f"keys_{self.engine}.md", pg.evaluate("document.activeElement.getAttribute('aria-label') || ''"))  # focus stayed on its row
