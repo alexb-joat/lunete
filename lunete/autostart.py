@@ -272,7 +272,7 @@ class _Launchd:
     def __init__(self, label: str, log: Path):
         self.name, self.file, self.log = label, plist_path(label), log
         self.where, self.logs = str(self.file), str(log)
-        self.domain = f"gui/{os.getuid()}" if hasattr(os, "getuid") else "gui/0"
+        self.domain = _gui_domain()
 
     def installed(self) -> bool:
         return self.file.is_file()
@@ -536,13 +536,18 @@ def _systemd_status(unit: str, file: Path | None, logs: int) -> dict:
     return out
 
 
+def _gui_domain() -> str:
+    """launchd's domain for this user; os.getuid is missing on Windows, where a test can still ask for a macOS status."""
+    return f"gui/{os.getuid()}" if hasattr(os, "getuid") else "gui/0"
+
+
 def _launchd_status(label: str, file: Path, log: Path | None, logs: int) -> dict:
     out = {"kind": "launchd agent", "name": label, "file": str(file), "installed": file.exists()}
-    code, txt = _run("launchctl", "print", f"gui/{os.getuid()}/{label}")
+    code, txt = _run("launchctl", "print", f"{_gui_domain()}/{label}")
     out.update(enabled=file.exists(), active=code == 0 and "state = running" in txt)
     if log and log.exists():
         out["logs"] = log.read_text(encoding="utf-8", errors="replace").splitlines()[-logs:]
-    out["stop"] = f"launchctl bootout gui/{os.getuid()}/{label}"
+    out["stop"] = f"launchctl bootout {_gui_domain()}/{label}"
     return out
 
 

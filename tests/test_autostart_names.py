@@ -119,7 +119,7 @@ class Scratch(unittest.TestCase):
     """A scratch config folder and Lunete home; the system is Linux unless a test says otherwise."""
 
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(tempfile.mkdtemp()).resolve()  # macOS /var is /private/var, Windows temp is RUNNER~1: compare real paths
         self.home = self.dir / "lunete-home"
         self.home.mkdir()
         self.folder = self.dir / "my project"
@@ -395,7 +395,8 @@ class AlertsTest(Scratch):
         w = self.watcher()  # its baseline: the 0.5 unit and its login link
         a.enable(self.folder, 8790, self.home)
         w.poll()
-        changes = sorted((e["data"]["change"], Path(e["data"]["path"]).relative_to(self.dir / "config" / "systemd" / "user").as_posix())
+        # data.path is the shown path, cut to its last 118 characters past 120 (a long macOS temp folder is): compare its tail
+        changes = sorted((e["data"]["change"], e["data"]["path"].replace(os.sep, "/").split("/systemd/user/", 1)[1])
                          for e in self.got)
         self.assertEqual(changes, [("added", "default.target.wants/lunete.service"), ("added", "lunete.service"),
                                    ("removed", "default.target.wants/hlidskjalv.service"), ("removed", "hlidskjalv.service")])
