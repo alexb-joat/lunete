@@ -137,6 +137,13 @@ def _system() -> str:
     return "windows" if s.startswith("win") else s
 
 
+def _link_target(p: Path) -> str:
+    """A link's target as it was written: Windows hands it back with the \\\\?\\ long-path prefix,
+    which would make Lunete's own login link look like a stranger's."""
+    t = os.readlink(p)
+    return t[4:] if t.startswith("\\\\?\\") and not t.startswith("\\\\?\\UNC\\") else t
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -196,7 +203,7 @@ class Target:
         out = {}
         for p in files[:500]:
             try:
-                out[str(p)] = (b"-> " + os.readlink(p).encode()) if p.is_symlink() else p.read_bytes()[:200_000]
+                out[str(p)] = (b"-> " + _link_target(p).encode()) if p.is_symlink() else p.read_bytes()[:200_000]
             except PermissionError:
                 raise  # one unreadable file: the whole target counts as unreadable this round
             except OSError:

@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -133,7 +134,7 @@ class Reading(unittest.TestCase):
         self.assertEqual(older[-1]["what"], "created task “Write the brief”")
 
     def test_a_store_under_an_awkward_folder_name_reads(self):
-        odd = Path(tempfile.mkdtemp()) / "a b?#%20c"
+        odd = Path(tempfile.mkdtemp()) / ("a b#%20c" if os.name == "nt" else "a b?#%20c")  # Windows forbids ? in names
         self.addCleanup(shutil.rmtree, odd.parent, True)
         odd.mkdir()
         import sqlite3
