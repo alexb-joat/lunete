@@ -160,7 +160,10 @@ class Dashboard:
     def tearDown(self):
         self.page.close()
         # A test may name the one console message it provokes on purpose (a refused request); anything else still fails.
-        self.errors = [e for e in self.errors if not any(want in e for want in self.expected_errors)]
+        # Firefox logs a font a reload or close cut off as a failed download with status 2152398850 (NS_BINDING_ABORTED):
+        # that one is the test moving on, not a missing font, which still fails with its own status.
+        self.errors = [e for e in self.errors if not any(want in e for want in self.expected_errors)
+                       and not ("downloadable font: download failed" in e and "status=2152398850" in e)]
         self.assertEqual(self.errors, [], "console errors or CSP violations")
         self.assertEqual(self.offsite, [], "requests that left the dashboard's own origin")
 
