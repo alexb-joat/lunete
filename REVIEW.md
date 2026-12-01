@@ -22,8 +22,11 @@ Ran 713 tests in 64.912s
 OK (skipped=181)
 
 $ LUNETE_E2E=1 python -m unittest discover -s tests/e2e -t .      (env -i form, playwright 1.64.1, Firefox + WebKit)
-FILLED_IN_BELOW
+Ran 181 tests in 634.429s
+OK
 ```
+
+(The first full run, before 954615c, was `Ran 181 tests … FAILED (failures=22)`: see step 8. This is the second, on the final code except for this file. `tests/e2e/test_gate_e2e.py` is in it: 5 classes, 30 tests in both browsers.) The unit line above was run before 954615c; that commit changed only `tests/e2e/fixture_server.py`.
 
 Playwright: 1.64.1 from the earlier gate-core job's throwaway virtualenv (`~/.claude/jobs/2ca4f257/tmp/venv`, outside the repo); the pinned 1.65.2 needs `libmanette` for WebKit, which this machine lacks. Nothing in the repo changed for that.
 
