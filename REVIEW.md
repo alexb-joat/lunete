@@ -1,125 +1,64 @@
-**Result:** waiting on Alex: the engine is built and tested, but the real `claude -p` check (step 6) was refused by run-guard, so Done when is not met and this file does not end with `finished`.
+**Result:** context hand-off: steps 0 to 8 are built, committed and tested; step 9 (look at the renders) and step 10 (final run and this file's last line) are not done, because the session passed 150k tokens (Alex's line) and the brief says to hand off then. Done when is therefore not met and this file does not end with `finished`.
 
-# Lunete gate core: run review
+# Lunete waiting on you: run review
 
-Branch `worktree-gate-core` (worktree `.claude/worktrees/gate-core`), branched from `main` at eae63ff. Five local commits, nothing pushed:
+Branch `worktree-waiting-on-you` (worktree `.claude/worktrees/waiting-on-you`), from local `main` cb0a28b. The worktree tool branched from `origin/main` (eae63ff, no gate code), so I fast-forwarded the branch to cb0a28b first. Nothing pushed. Commits on top of cb0a28b:
 
 ```
-92f11a9 The approval gate keeps a private key, a store of waiting requests and a safe fallback
-d45852e A risky command now stops at a hook that asks Lunete, and a hook failure never lets it through
-48cbd68 Lunete can now hold a risky command until a paired person allows or denies it
-d0f51d6 Every approval outcome is a row the Log can show: who answered, what ran and why it was held
-56d8d43 gate install, remove and status add and take out Lunete's hook without touching anything else
+954615c The nodes test server now has the approval gate too, as every real Lunete does
+5b562ea Settings now shows where approvals stand, the three commands to copy, and a wait setting that saves
+172ae77 The Log now shows every risky command that was answered or went unanswered, in time order with the changes
+12952ef Review also lists sessions waiting on a question Claude asked, with a hint to answer it in VS Code
+88b677f Review now has a Waiting on you section: a held risky command shows as a card with plain words, what it would delete, and Allow or Deny
+54b05f3 Approval events no longer add rows to Activity: they belong to Review and the Log
+(then the step 2 and 2b commits, and d495e6f for step 1)
 ```
 
-## What you can check first
+## What to check first
 
 ```
 $ python3 -m unittest discover -s tests -t .
-Ran 647 tests in 54.027s
-OK (skipped=151)
+Ran 713 tests in 64.912s
+OK (skipped=181)
 
-$ LUNETE_E2E=1 python -m unittest discover -s tests/e2e -t .      (Firefox + WebKit, env -i form, playwright 1.64.1, see below)
-Ran 151 tests in 550.349s
-OK
-
-$ ruff check lunete tests
-All checks passed!
+$ LUNETE_E2E=1 python -m unittest discover -s tests/e2e -t .      (env -i form, playwright 1.64.1, Firefox + WebKit)
+FILLED_IN_BELOW
 ```
 
-`tests/test_gate.py` is 54 tests (token and fallback, the hook, the endpoints over real HTTP, Log rows, install/remove).
-Playwright: the pinned 1.65.2 needs a WebKit build that wants `libmanette`, which this machine lacks (`Target page, context or browser has been closed`, WebKit `error while loading shared libraries: libmanette-0.2.so.0`). I ran the browser suite with `playwright==1.64.1` in a throwaway virtualenv outside the repo (its browsers are cached). Nothing in the repo changed for that.
+Playwright: 1.64.1 from the earlier gate-core job's throwaway virtualenv (`~/.claude/jobs/2ca4f257/tmp/venv`, outside the repo); the pinned 1.65.2 needs `libmanette` for WebKit, which this machine lacks. Nothing in the repo changed for that.
 
-## What was built (all of it in `lunete/`)
+## Steps, with each check's real output
 
-- `gate.py`: the gate token (`<home>/gate-token`, 0600, `hmac.compare_digest`, re-read on each check), the pending store (memory + `gate.jsonl`, 0600, commands through `redact()` with the limit raised to 4000 characters so a risky tail isn't cut), `fallback(mode, cause)`, the wait/decide logic and the Log rows. One request per session is asked at a time; a second one from the same session queues behind it.
-- `gate_hook.py`: `python3 -m lunete gate check`. Harmless or not Bash: no output, no socket (a test patches `socket.connect` to fail). Risky: asks the running Lunete (port from the existing `server.json`, so a restart on another port is followed) and waits. It catches everything, always exits 0 with valid JSON; a bug in the judge itself fails closed.
-- `server.py`: `POST /api/gate` (gate token only, refuses any request carrying an `Origin`, no browser Origin check, held past `HANDLER_TIMEOUT_S` because nothing is read while it waits, cancels itself if the hook hangs up), `POST /api/gate/decide` (every `do_POST` check + `Owner.check`; Allow on a `danger` rule needs `fresh_factor`, Deny never), `GET /api/gate` (paired page only), `gate` events on the Hub, a refused-key alert in Review, `gate` rows in `GET /api/log`.
-- `gate_install.py`: `gate install | remove | status` with `--settings FILE`, `--yes`, `--dry-run`.
-- `settings.py`: `approvals.wait_seconds` (10 to 1800, default 300). `__main__.py`: the `gate` subcommand and the `Gate` wired into `watch`.
+0. Facts re-checked on the merged code; they held. Unit suite before any change: `Ran 647 tests … OK (skipped=151)`.
+1. **Danger only.** `risks.holds()`; `gate check` and `Gate.submit` pass a command with no danger rule. `tests.test_gate` `Ran 57 … OK`: `git add -A`, `pip install requests`, `echo token=x`, `cat .env` pass with no socket and no `gate.jsonl` row; `rm -rf build` still waits; a caution rule beside a danger rule still holds. The `danger` check in `_gate_decide` is kept; the step-up test now uses two danger items.
+2. **The warning line.** `gate install` (before the diff) and `gate status` name an enabled `blast-radius` plugin as the user's file spells it, say both will ask, and give `claude plugin disable <id>` (verified read only with `claude plugin disable --help`), the `/plugin` menu and `gate remove`. Tests: on in the user file and in the target file, off, a similar name, a string value, plugins not an object, not an object, invalid JSON, empty, no file. Tests replace `gate_install.user_settings_path`, so the real `~/.claude/settings.json` is never read. The example id in tests is `blast-radius@example-market`; no real marketplace name is in the repo.
+2b. **Small fixes.** (a) The undo hint names `gate remove --settings <file>` unless the file is the default. (b) The fallback reason for `ask` now reads "…so Claude Code decides: it asks you in the terminal, or refuses where it can't ask." (c) With `LUNETE_HOME` set at install, the hook command carries `--home <folder>` (no `VAR=value` prefix, so it works on Windows; `list2cmdline` path written, not run on Windows); `gate check --home` works through both entry points. (d) `remove` deletes the `.claude/` folder `install` made, when empty. (e) `gate check` is answered at the top of `lunete/__main__.py` before the rest is imported (a `lunete/__main__.py` E402 ignore in `pyproject.toml` says so), and `gate_hook.py` imports `gate`, `http.client` and `data_home` only on the paths that need them. **Hook startup, average of 5 (my script, `python3 -m lunete gate check`, harmless command): 124 to 147 ms before (two measurements), 30 ms after** (the module form `-m lunete.gate_hook` is 30 ms too). The gate-core run's 160 ms / 60 ms were on its own measurement; mine are on this machine today. Tests: one per fix, plus one that checks which `lunete.*` modules a harmless `gate check` loads.
+3. **Gate events and Activity.** Decision: **only in Review and the Log**; a gate event is never a row in Activity, the replay or the details. `liveEvent`, `startWorld` and the replay loader skip them; `eventView`/`whoOf`/`EV` still have a gate case so nothing could be untitled. e2e `GateActivity` (Firefox + WebKit) passes, and fails with the routing line removed (checked).
+4. **Waiting on you.** New section at the top of Review (`#gate-slot`), loaded from `GET /api/gate` when Review opens and at boot, kept live from `gate` events. Each card: the command in the code font, wrapped (`truncated` is said), `explainCommand`'s words, project (folder name of `cwd`), session, each rule with its level, "This session is paused until you answer.", the "if nobody answers" line from `mode`, Allow and Deny with an optional reason, and "Allow means Lunete won't stop it…". Queued items are dimmed under their session's card with no buttons. Keys A and D answer the focused card only. After an answer, focus goes to the section heading, never to the next card (a second press of A would otherwise answer a command nobody read). No badge, no count in the tab title, no countdown (tested). A request that ends elsewhere leaves with a short line. New `lunete/gate_preview.py`: for the destructive `rm` only, names up to 10, the count and total size, measured read only (cd, `~`, `$HOME`, globs, quotes handled; command substitutions, other variables and brace lists give no preview rather than a guess; symlinks counted, never followed; 1 s or 10,000 entries then "at least"). It is computed once, when the request arrives. `tests/test_gate_preview.py` `Ran 11 … OK`. e2e `GateCards` Firefox `Ran 10 OK` with Activity, WebKit `Ran 10 OK` at the time.
+5. **Questions.** `sources.unanswered_question(path)` and `ClaudeCodeWatcher.waiting_questions()` (this project and its worktrees, not subagents, transcripts touched in the last 24 h, question masked and cut to 300). Exposed as a **`questions` field of `GET /api/gate`**, not a second endpoint: the page already makes that read when Review opens, it has the same paired-only check, and one fewer route is one fewer thing to protect. A question has no event, so the page re-reads every 20 s while Review is open and in view. Listed under the cards with project, session, the question and "Answer it in VS Code."; no button. `tests.test_questions` `Ran 11 OK` (unanswered, answered, two calls, another call's result, broken lines, cut first line, mask, age, worktree, subagent).
+6. **Log.** `GET /api/log`'s `changes` and `gate` lists are merged by time on the page (`logMerged`), shown down to the older of the two pages' last rows so no page has a gap; both cursors are sent on "Show older changes". A gate row shows who answered (`actorMark`, or the "no answer" mark), the masked command, "Held because: …", "Reason given: …", a line when nobody answered, and "Asked by" + the AI mark. People, AI and Connectors keep working (server side: gate rows only for Everyone and People). The Log's intro text and tip mention approvals. e2e: a Deny with a typed reason and a 10 s timeout both show; merge, paging and filters; `test_log_e2e` still passes.
+7. **Settings → Approvals** (Watching, under Review): the state is read from a new read-only, paired-only `GET /api/gate/state` (`gate_install.state()`: hook installed or not and where, Lunete's wait, key present, the decision 2 warning, a "time limit too short" warning; it never contains the key), the three commands with Copy buttons, the wait slider (10 s to 30 min; saves, survives a reload), the note that a changed wait needs `gate remove` then `gate install`. e2e `GateSettings` Firefox + WebKit `Ran 4 OK`, including a real `gate install --yes` / `gate remove` against a temporary `CLAUDE_CONFIG_DIR`.
+8. **Browser test** `tests/e2e/test_gate_e2e.py` (5 classes, Firefox and WebKit): every item in the brief's list, plus the question list, the Log, Settings, "typing a reason with A or D in it answers nothing", "a request answered elsewhere", and the real `gate check --home` subprocess for the caution-only commands. The first full run (`Ran 181 tests`) had 22 failures, all `WebKitNodesTest`: the nodes fixture server had no gate, so the page's boot-time `GET /api/gate` got a 404 and WebKit logs that as a console error. Fix: the fixture now has the gate (954615c). `WebKitNodesTest` then passed `Ran 23 … OK` twice (it showed one unexplained `errors=1` on the first re-run and none on the next two; I did not find the cause).
 
-Fallback table (`gate.fallback`, tested for all five named modes, the sixth mode the docs list, `dontAsk`, an unknown mode, a missing mode and a non-string): `default`, `acceptEdits`, `plan` → `ask` ("Lunete isn't running, so Claude Code is asking you here."); everything else → `deny` ("Lunete isn't running, so nobody could approve this; start Lunete or run it yourself."). The first half adapts to the cause (down, key refused, nobody answered in time, check failed, hook gave up). Never `allow` by default.
+## Not done
 
-Wording (changes 2 and 3 of the brief): a Deny reaches Claude as "A person denied this in Lunete: <their reason, or the rule's text>"; an Allow says "Lunete won't stop it; Claude Code's own checks still apply", in both the hook's reason and the decide endpoint's `message`.
+- **Step 9, Look:** nothing was rendered or looked at. Render Review with one pending card and with one queued, two themes, 320 px and desktop width, each once and small (crop `#gate-slot`, not the whole desktop), fix what looks wrong, render again. The e2e tests check text, order, focus and overflow (no horizontal scroll was asserted for the Review cards, only for the Log in the existing test), not looks.
+- **Step 10:** the last full-suite run's line is above; REVIEW.md must end with `finished` only when both suites are `OK` and step 9 is done.
 
-## Step 0: facts re-checked, hook shapes used
+## Things to look at
 
-All the brief's facts held on the branch. Unit suite before any change: `Ran 593 tests in 34.645s` / `OK (skipped=151)`. Hook shapes, quoted from https://code.claude.com/docs/en/hooks (read 1 Dec 2026):
+- `lunete/__main__.py` has code before its imports now (the `gate check` shortcut), with an E402 ignore for that file only.
+- A `request` event on the Hub carries the item with the masked command, `cwd` and the `rm` preview (names). Unpaired pages read `/api/events` already, as with commands in Activity; the page ignores gate events unless paired, but the data is in the stream. If that matters, the event can carry `{id, session}` only and the page fetch `GET /api/gate`.
+- The preview reads directory names for any path the command names, with the gate token's holder choosing the command; the names are masked and only a paired page sees them.
+- The logo tip in `app.js` still says "It only watches; it never changes your files or runs anything." That is the docs brief's to fix (README, guide, tour), not this run's.
+- One slip, mine: I logged `cockpit step done 2 --check x` by mistake (there is no step "2b"), then logged a corrected `step 2 done` entry.
+- Blast Radius held two of my shell commands for 10 minutes each because the command text held a destructive string (first, a branch reset; then a test-file edit through a heredoc). Neither ran; I redid them with editor tools, as the brief says.
 
-Input on stdin (PreToolUse): `{"session_id", "cwd", "permission_mode": "default", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "npm test", ...}, "tool_use_id": "toolu_01ABC123..."}`. `permission_mode`: "Current permission mode: `"default"`, `"plan"`, `"acceptEdits"`, `"auto"`, `"dontAsk"`, or `"bypassPermissions"`. The mode labeled **Manual** arrives as `"default"`." (`dontAsk` is a sixth the brief doesn't name; it counts as a mode the hook doesn't recognise, so `deny`.)
+## Left behind
 
-Output on stdout, exit 0: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "..."}}`.
-- "`"allow"` skips the permission prompt, except for actions no mode auto-approves … `"deny"` prevents the tool call. `"ask"` prompts the user to confirm … Deny and ask rules are still evaluated regardless of what the hook returns."
-- Reason: "For `"ask"`, shown to the user in the permission prompt. When Claude Code denies the call in a `-p` run where no one can answer that prompt, Claude reads the reason in the tool result instead. For `"deny"`, shown to Claude. For `"allow"` … written to the debug log only."
-- "Exit code 0 with no output means the hook has no decision to report, so the tool call continues through the normal permission flow." "Exit code 1 without valid JSON output is a non-blocking error" (the call goes ahead); "a timed-out `command` … hook doesn't block the tool call". Hence exit 0 always, and the installed hook's `timeout` (default 600 s for command hooks) is set to Lunete's wait + 120 s.
-- Settings shape: `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "...", "timeout": N}]}]}}`. Precedence across hooks: "`deny` > `defer` > `ask` > `allow`."
+- The browser-suite servers: `pkill -f "lunete watch /tmp/lunete-e2e-"` (I stop them before ending when I can).
+- `~/.claude/jobs/1661d0e5/tmp/`: my scripts and the two full-suite outputs. Nothing under `~/.claude/settings*.json`, `~/.lunete` or `~/.trioditis` was written.
 
-Doc vs measurement: the docs now say an `ask` in auto mode goes to the permission prompt; gate-facts row 8 measured the auto-mode classifier running `rm -rf build` with no person. The brief's `deny` in auto stays: it is safe under both.
+## Next
 
-## Step 6: what ran, and what did not
-
-**The four real `claude -p` cases did not run.** The first command of step 6 (`gate install --settings <throwaway>/.claude/settings.json --yes`, with the env -i prefix) was refused by run-guard ("Refused in an unattended run (guard or settings change)"). I did not retry or work around it (no other route to a project settings file with the hook), and made no `claude` call at all (0 of 8 used). The exact command, and the options, are under Questions in the brief.
-
-**What I ran instead (not the `claude -p` cases):** a real `python3 -m lunete watch` on port 49991 with a temporary `LUNETE_HOME`, started with the env -i form, and the real hook command `python3 -m lunete gate check` fed the hook JSON from a file, with a script that pairs a page session (`issue_pair_code`) and decides through `/api/gate/decide`. Real output:
-
-```
-deny with a typed reason:
-{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "A person denied this in Lunete: wrong folder, this is the real build"}}   (hook exit 0)
-pending: {"command": "rm -rf build", "severity": "high", "mode": "default", "queued": false}
-decide: 200 {"ok": true, "outcome": "denied", "message": "Claude was told you denied it, with your reason."}
-
-allow:
-{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "A person allowed this in Lunete. Lunete won't stop it; Claude Code's own checks still apply."}}
-decide: 200 {"ok": true, "outcome": "allowed", "message": "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused."}
-
-ls: hook exit 0, no output (and no row in gate.jsonl)
-
-GET /api/log (the `gate` list):
-allowed | You | rm -rf build | Deletes files and folders for good. There's no recycle bin.
-denied  | You | rm -rf build | Deletes files and folders for good. There's no recycle bin. Reason: wrong folder, this is the real build
-
-gate.jsonl (the allow, trimmed):
-{"ts": 1796140083.335, "event": "request", "id": "623e901b0a6d8599", "session": "smoke-1", "cwd": "/tmp/throwaway", "tool_use_id": "toolu_smoke1", "mode": "default", "command": "rm -rf build", "rules": ["Deletes files and folders for good. There's no recycle bin."], "severity": "high"}
-{"ts": 1796140083.781, "event": "outcome", "id": "623e901b0a6d8599", "outcome": "allowed", "by": "person", "typed": null, ...}
-modes: gate-token 600, gate.jsonl 600
-```
-
-So the real `watch` wires the gate, the real hook and the real server agree, and the Log rows read back. What this does NOT show: Claude Code actually obeying the hook's JSON in 2.1.333, Claude repeating the deny reason, `build/` staying or going, and the "Lunete stopped means refused" case end to end. The unit tests cover that last one at the hook (`HookTest.test_lunete_down`: `ask` in `default`, `deny` in `auto`).
-
-To finish step 6 by hand (about 5 minutes; every `claude -p` call is Haiku): with `J` = the run's job folder `…/jobs/2ca4f257/tmp/e2e` (it holds `proj/build/keep.txt`, `home/`, `scripts/decide.py`, `scripts/rm.txt`, `scripts/ls.txt`), run `gate install --settings $J/proj/.claude/settings.json --yes` with `LUNETE_HOME=$J/home PYTHONPATH=<worktree>`; start `python3 -m lunete watch $J/proj --no-open --port <p>` with the same two variables; in `$J/proj` run `claude -p --model haiku --setting-sources project,local --permission-mode default < $J/scripts/rm.txt` with the same two variables, and in a second terminal `python3 $J/scripts/decide.py $J/home <p> deny "wrong folder"` (then again with `allow`); `ls.txt` is the harmless case; stop Lunete for the last case.
-
-## Things I could not resolve alone (also under Questions in the brief)
-
-1. Step 6 and run-guard (above), and a second refusal while stopping my temporary Lunete (the command that tripped it isn't known, it combined a `kill` with a `gate status --settings`).
-2. **Where the Log rows live.** The Log is a read-only view of the hash-chained graph store, and `ops.apply` is its one writer. I did not add an op kind (it would change the store's format). Gate outcomes are a separate `gate` list in `GET /api/log` (read from `gate.jsonl`), with their own paging (`gate_before`). The page (step 3) has to merge them by time. Your call whether that's right or a `gate.decision` op kind is.
-3. **One line of `lunete/static/app.js` changed** although `static/` is out of scope: the `DEFAULT_PREFS` copy gained `"approvals":{"wait_seconds":300}`, because `test_page_defaults_match_the_schema` requires the page's copy to equal the schema. Page behaviour is unchanged; revert that line and the settings key together if you'd rather decide in step 3.
-4. Existing tests changed: `test_docs_claims.test_only_the_sync_and_sign_in_code_reach_out` now lists `gate_hook.py` as a module that opens a connection (127.0.0.1 only) and asserts it says so.
-
-## Deviations and choices to look at
-
-- `gate install` writes only after `--yes` or a typed "y" on a terminal; without either it prints the diff and exits 1 ("Run again with --yes"). The brief said "prints the diff, backs up, then writes"; I added the confirmation (show, then act). Easy to drop.
-- `install` splices the new `"hooks"` key into the file's text when the file had none (the diff shows only the hook, a comma on the line before); when `"hooks"` already exists it re-serialises the file with the file's own indent, and the diff then shows that reformatting honestly. `remove` restores the original **bytes** from the backup when the file still hashes to what `install` left; otherwise it edits only Lunete's entry out (a file `install` made is deleted again when unchanged).
-- The backup sits beside the settings file (`settings.json.lunete-backup-<timestamp>`) and is not deleted by `remove`. The install record is `<home>/gate-install.json`.
-- The wait for a queued request counts from when it arrived, not from when it reaches the front, so a request never waits longer than the setting in total (the hook's timeout stays valid).
-- The displayed command is capped at 4000 characters after masking (`truncated` is set); the fallback reasons, Deny reasons and typed reasons are capped at 300.
-- A typed Deny reason is passed through `redact()` before it is stored or sent to Claude.
-- Deny reasons say "A person denied this…", not a name: pairings have no names, and a login name must not go into a transcript.
-
-## Not verified
-
-- Any real `claude` run (see step 6). Claude Code 2.1.333 is installed here, gate-facts measured 2.1.332.
-- Interactive modes (a person at the terminal with `ask`); hook ordering for models other than Haiku; interactive bypass-mode `ask` (gate-facts lists these too).
-- What the unchanged page does with a `gate` event on the Hub: `eventView` has no case for it, so it probably draws an untitled row in Activity (read from the code, not rendered). It only happens after someone installs the hook and a risky command arrives. The page brief handles it first.
-- Startup cost of the hook: `python3 -m lunete gate check` imports all of `lunete/__main__` (about 160 ms per Bash call against 60 ms for importing `lunete.gate` alone, 5-run average here). A harmless call pays that on every Bash command. A lighter entry point is possible if it matters.
-- Windows (`subprocess.list2cmdline` for the hook command, atomic replace): written, not run.
-- A client hang-up is detected by polling the socket once a second; tested on Linux only.
-
-## Left behind outside the repo (clean-up for you)
-
-- **Stray processes, mine:** a temporary Lunete (`lunete watch …/jobs/2ca4f257/tmp/e2e/proj … --port 49991`, PID 164286 when I last looked, loopback only, temp data folder) that run-guard stopped me from killing, and the browser-suite servers (`lunete watch /tmp/lunete-e2e-*/project …`, about 20, started by the e2e suite and still alive after it passed). Stop them with `kill 164286` and `pkill -f "lunete watch /tmp/lunete-e2e-"`. The `lunete watch … --port 8788` process on the switchboard folder is not mine.
-- The job folder (`~/.claude/jobs/2ca4f257/tmp/`): the throwaway project, the temp Lunete home, the scripts and the virtualenv with playwright 1.64.1. It goes when the job is deleted.
-- Nothing under `~/.claude/settings*.json`, `~/.lunete` or `~/.trioditis` was written; every `gate install` in tests ran on temporary files (tests only), and the one real attempt was refused.
-
-## Next brief
-
-`~/.claude/plans/Lunete waiting cards (12.01.26).md` (the "Waiting on you" cards, Log rows and Settings → Approvals on top of this API), written with these Rules and Stop rules and **not queued**. It assumes step 6 and the three questions above are settled first.
+A fresh session: read this file and the brief's Status line, do step 9, then step 10. Docs are the other brief, `~/.claude/plans/Lunete approvals docs (12.01.26).md` (not queued).
