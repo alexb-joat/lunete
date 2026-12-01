@@ -230,7 +230,10 @@ def _save_state(home: Path, st: dict) -> None:
 
 
 def _write(path: Path, data: bytes) -> None:
-    """Atomically, keeping the file's permissions."""
+    """Atomically, keeping the file's permissions. A symlinked settings file (a dotfiles link) stays a link:
+    the new content goes to the file it points at."""
+    if path.is_symlink():
+        path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
@@ -348,7 +351,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         out("Dry run: nothing was written.")
         return 0
     if restore is None:
-        path.unlink()
+        (path.resolve() if path.is_symlink() else path).unlink()  # a link stays as the user made it
         if rec.get("made_dir"):  # `install` made the folder (a project's .claude): leave no empty one behind
             try:
                 path.parent.rmdir()  # only an empty folder goes
