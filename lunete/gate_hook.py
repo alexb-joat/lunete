@@ -19,6 +19,11 @@ from .risks import classify, holds
 # Claude Code runs this before every Bash command, so a harmless one must cost almost nothing: the heavier modules
 # (`gate`, `http.client`, the data folder lookup in __main__) are imported only on the path that needs them.
 
+# What the hook prints when nothing better can be built, not even the usual fallback (gate.py, or this module's own
+# import, is what broke). A deny, because a hook that crashes exits 1 and Claude Code lets the command run
+# (docs/design/gate-facts.md rows A and D: a deny blocks, even in bypass mode). The same text sits in __main__.py.
+LAST_RESORT = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}'
+
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
 KEY_HEADER = "X-Lunete-Gate"
 
@@ -144,8 +149,11 @@ def run(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = 
         out = check(raw, home_fn, asker, limit)
         return "" if out is None else json.dumps(out)
     except Exception:  # a crash would let the call through: answer as if nobody could be asked
-        from . import gate
-        return json.dumps(gate.fallback(mode, "error"))
+        try:
+            from . import gate
+            return json.dumps(gate.fallback(mode, "error"))
+        except Exception:  # even the fallback can't be built
+            return LAST_RESORT
 
 
 def main(argv: list[str]) -> int:
@@ -162,7 +170,22 @@ def main(argv: list[str]) -> int:
             return given
         from .__main__ import data_home  # the heavy import, only once a command is risky enough to ask
         return data_home()
-    out = run(sys.stdin.read(), home_fn, limit=parse_limit(argv))
+    out = run(read_stdin(), home_fn, limit=parse_limit(argv))
     if out:
-        print(out)
+        try:
+            print(out)
+        except Exception:  # a closed stdout: nothing left to say it to
+            pass
     return 0
+
+
+def read_stdin() -> str:
+    """The call as text. Anything unreadable (no stdin, a closed one, bytes that aren't UTF-8) gives '', which run()
+    answers with the fallback: a hook that can't read its call must not let the command through."""
+    try:
+        return sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    except Exception:
+        try:
+            return sys.stdin.read()
+        except Exception:
+            return ""

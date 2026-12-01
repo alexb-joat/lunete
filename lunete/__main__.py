@@ -7,9 +7,17 @@ import sys
 if __name__ == "__main__" and sys.argv[1:3] == ["gate", "check"]:
     # Claude Code runs `python3 -m lunete gate check` before every Bash command: answer it before the rest of Lunete
     # is imported (about 60 ms against 120 to 160), and leave everything below untouched for every other command.
-    from .gate_hook import main as _gate_check
+    # A crash here would exit 1, which Claude Code treats as "no objection" and runs the command. So whatever goes
+    # wrong, even the import, ends in a deny on stdout and exit 0. (The same text is gate_hook.LAST_RESORT; a test
+    # checks they match.)
+    try:
+        from .gate_hook import main as _gate_check
 
-    sys.exit(_gate_check(sys.argv[3:]))
+        _code = _gate_check(sys.argv[3:])
+    except Exception:
+        print('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
+        _code = 0
+    sys.exit(_code)
 
 import argparse
 import json

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -13,7 +15,7 @@ from unittest import mock
 
 from lunete import gate, gate_hook
 from lunete import gate_install as gi
-from tests.test_gate import RM, FakeLunete, hook_input, kind_of, temp_home
+from tests.test_gate import RM, ROOT, FakeLunete, hook_input, kind_of, temp_home
 
 
 def hook_env(home) -> dict:
@@ -115,6 +117,64 @@ class HookLimitTest(unittest.TestCase):
             command = gi.hook_command(self.home, limit=330)
         self.assertIn("--home", command)
         self.assertIn("--limit 330", command)
+
+
+class EntryCrashTest(unittest.TestCase):
+    """Finding 3: a traceback exits 1, which Claude Code treats as 'no objection', so a crash at the entry let the command run.
+    Every failure ends in a deny (the answer docs/design/gate-facts.md measured as blocking, rows A and D), exit 0."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+
+    def assert_blocks(self, p: subprocess.CompletedProcess):
+        self.assertEqual(p.returncode, 0, p.stderr[-300:])
+        out = json.loads(p.stdout)
+        self.assertEqual(kind_of(out), "deny")
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
+        self.assertTrue(out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def run_check(self, stdin: bytes, cwd=None) -> subprocess.CompletedProcess:
+        p = subprocess.run([sys.executable, "-m", "lunete", "gate", "check", "--home", str(self.home)], input=stdin,
+                           capture_output=True, cwd=cwd, env={**hook_env(self.home), "PYTHONPATH": str(ROOT)}, timeout=60,
+                           check=False)
+        return subprocess.CompletedProcess(p.args, p.returncode, p.stdout.decode(), p.stderr.decode())
+
+    def test_a_stdin_that_isnt_text_blocks(self):
+        risky = b'{"tool_name": "Bash", "tool_input": {"command": "' + RM.encode() + b' \xff\xfe\x80"}}'
+        self.assert_blocks(self.run_check(risky))  # still readable once the bad bytes are replaced: judged, and Lunete is down
+        self.assert_blocks(self.run_check(b"\xff\xfe"))
+
+    def test_a_closed_or_missing_stdin_blocks(self):
+        class Broken:
+            buffer = None
+
+            def read(self, *a):
+                raise OSError("stdin is closed")
+        for stdin in (None, Broken()):
+            with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", io.StringIO()) as out:
+                self.assertEqual(gate_hook.main(["--home", str(self.home)]), 0)
+            self.assertEqual(kind_of(json.loads(out.getvalue())), "deny")
+
+    def broken_copy(self, module: str):
+        """A copy of the lunete folder in which `module` can't be imported; returns the folder holding the copy."""
+        root = temp_home(self)
+        shutil.copytree(ROOT / "lunete", root / "lunete", ignore=shutil.ignore_patterns("__pycache__", "static"))
+        (root / "lunete" / module).write_text("raise ImportError('broken on purpose')\n")
+        return root
+
+    def test_an_import_error_at_the_entry_blocks(self):
+        for module in ("gate_hook.py", "risks.py"):  # the hook's own module, and one it imports first
+            root = self.broken_copy(module)
+            self.assert_blocks(self.run_check(json.dumps(hook_input("ls", "default")).encode(), cwd=root))
+
+    def test_an_import_error_while_building_the_fallback_blocks(self):
+        root = self.broken_copy("gate.py")  # the fallback itself lives in gate.py
+        self.assert_blocks(self.run_check(json.dumps(hook_input(RM, "default")).encode(), cwd=root))
+
+    def test_the_last_resort_answer_in_both_places_is_the_same_valid_deny(self):
+        self.assertEqual(kind_of(json.loads(gate_hook.LAST_RESORT)), "deny")
+        main_text = (ROOT / "lunete" / "__main__.py").read_text()
+        self.assertIn(gate_hook.LAST_RESORT, main_text)  # __main__ can't import it when gate_hook is what fails
 
 
 if __name__ == "__main__":
