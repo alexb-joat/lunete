@@ -88,5 +88,30 @@ class RemoveKeepsUsersGroupsTest(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {"theme": "dark"})
 
 
+class DangerRmSpellingsTest(unittest.TestCase):
+    """Finding 10: only danger rules are held, so every spelling of a forced recursive delete must be one."""
+
+    def level(self, cmd):
+        from lunete import risks
+        return risks.severity(risks.classify(cmd))
+
+    def test_every_spelling_of_recursive_and_force_is_held(self):
+        from lunete import risks
+        for cmd in ("rm -rf x", "rm -fr x", "rm -rfv x", "rm -vrf x", "rm -fvr x", "rm -r -f x", "rm -f -r x",
+                    "rm --recursive --force x", "rm --force --recursive x", "rm -r --force x", "rm --recursive -f x",
+                    "rm -Rf x", "rm -R -f x", "rm -f dir -r", "RM -RF x", "cd a && rm -rfv build", "sudo rm -rf x"):
+            self.assertTrue(risks.holds(risks.classify(cmd)), cmd)
+
+    def test_plain_and_single_flag_deletes_keep_their_level(self):
+        for cmd in ("rm file.txt", "rm -r", "rm -r dir", "rm -f file", "rm --recursive dir", "rm --force file",
+                    "rm -i file", "rm file-r.txt", "echo -rf", "ls -rf"):
+            self.assertIsNone(self.level(cmd), cmd)
+
+    def test_flags_after_a_separator_still_hold_as_they_did_before(self):
+        # When in doubt the gate holds: a `;` inside quotes must not hide the flags from the rule.
+        self.assertEqual(self.level("rm -r dir; ls -f"), "high")
+        self.assertEqual(self.level("rm -r 'a;b' -f"), "high")
+
+
 if __name__ == "__main__":
     unittest.main()

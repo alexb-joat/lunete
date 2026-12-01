@@ -185,7 +185,7 @@ const OPS = {
   ";": "Then: run the next command regardless.", "<": "Read input from a file.",
 };
 const RISKS = [
-  [/\brm\s+(-\w*r\w*f|-\w*f\w*r)\b|\brm\s+-r\b.*\s-f\b/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
+  [/\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],

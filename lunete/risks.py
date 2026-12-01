@@ -10,7 +10,7 @@ import re
 
 # (pattern as written in app.js, ignore case, level, what it means)
 RULES: list[tuple[str, bool, str, str]] = [
-    (r"\brm\s+(-\w*r\w*f|-\w*f\w*r)\b|\brm\s+-r\b.*\s-f\b", True, "danger", "Deletes files and folders for good. There's no recycle bin."),
+    (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))", True, "danger", "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
