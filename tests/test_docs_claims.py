@@ -175,10 +175,13 @@ class NamesTest(unittest.TestCase):
     def test_only_the_sync_and_sign_in_code_reach_out(self):
         # README Privacy: "makes no outbound connection unless you set one up" -- the only network calls in lunete/ are sync.py and sso.py
         # (opt-in), one loopback probe in __main__.py (`lunete pair` asks the running Lunete, on 127.0.0.1) and the Nodes page's
-        # reads of local services in nodes.py (127.0.0.1 and localhost only: real_http_get refuses any other address).
+        # reads of local services in nodes.py (127.0.0.1 and localhost only: real_http_get refuses any other address) and the
+        # approval hook's ask to the running Lunete in gate_hook.py (127.0.0.1 only, the port from server.json).
         reach = re.compile(r"\burlopen\(|http\.client\.HTTPS?Connection|create_connection\(|\bsocket\.connect\(")
         callers = {p.name for p in (ROOT / "lunete").glob("*.py") if reach.search(p.read_text(encoding="utf-8"))}
-        self.assertEqual(callers, {"__main__.py", "nodes.py", "sso.py", "sync.py"}, "a new module makes network calls: check the README's privacy claim")
+        self.assertEqual(callers, {"__main__.py", "gate_hook.py", "nodes.py", "sso.py", "sync.py"},
+                         "a new module makes network calls: check the README's privacy claim")
+        self.assertIn('HTTPConnection("127.0.0.1"', (ROOT / "lunete" / "gate_hook.py").read_text(encoding="utf-8"))
         self.assertIn('HTTPConnection("127.0.0.1"', (ROOT / "lunete" / "__main__.py").read_text(encoding="utf-8"))
         self.assertIn('u.hostname not in ("127.0.0.1", "localhost")', (ROOT / "lunete" / "nodes.py").read_text(encoding="utf-8"))
         self.assertTrue(re.search(r'ThreadingHTTPServer\(\("127\.0\.0\.1", port\)', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8")),

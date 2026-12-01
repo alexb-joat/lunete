@@ -213,8 +213,10 @@ def watch(args, argv: list[str]) -> None:
     start_worker(syncer)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
     from . import personal
+    from .gate import Gate
+    gate = Gate(home, wait=lambda: settings.data["approvals"]["wait_seconds"], publish=hub.publish)  # a risky command waits for a person
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
-                  changes=personal.path(home))
+                  changes=personal.path(home), gate=gate)
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))

@@ -92,6 +92,11 @@ SCHEMA: dict = {
         # A paired browser stays paired this long after its last request (sliding).
         "session_minutes": ("int", 240, 5, 10080),
     },
+    "approvals": {
+        # How long a risky command waits for a person's Allow or Deny (see gate.py) before the hook falls back.
+        # `gate install` sets the hook's own timeout in Claude Code's settings from this: install again after changing it.
+        "wait_seconds": ("int", 300, 10, 1800),
+    },
     "usage": {
         "fresh_threshold": ("int", 150_000, 10_000, 1_000_000),
         # When your Claude plan's weekly window resets, copied once from the official usage panel.

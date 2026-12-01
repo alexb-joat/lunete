@@ -15,6 +15,8 @@ import os
 import platform
 import re
 import secrets
+import select
+import socket
 import threading
 import time
 from collections import deque
@@ -27,6 +29,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .auth import Owner
+from .gate import Gate, GateError, token_ok
+from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
 from .nodes import NodeError, Nodes, origin_of
 from .settings import Settings, SettingsError
 from .sso import SsoError
@@ -37,6 +41,7 @@ SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
+HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a gate request held for a person is no such thing
 YOU = {"kind": "person", "name": "You"}  # on an alert for something the owner did from a paired page (the page's actorMark)
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
@@ -208,7 +213,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 nodes: Nodes | None = None, changes: Path | None = None):
+                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -247,7 +252,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
     class Handler(BaseHTTPRequestHandler):
         server_version = "lunete"
         sys_version = ""
-        timeout = 60  # a half-open local connection can't hold a thread forever (the terminal lifts this once paired)
+        timeout = HANDLER_TIMEOUT_S  # a half-open local connection can't hold a thread forever (the terminal lifts this once paired)
 
         def log_message(self, *args):  # keep the terminal quiet
             pass
@@ -324,6 +329,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._stream(int(after))
             elif url.path == "/api/log":  # read only: the change log, newest first (changes.py)
                 self._log(q)
+            elif url.path == "/api/gate":  # read only: the commands waiting for a person; a paired page only
+                self._gate_pending()
             elif url.path == "/api/sessions":
                 self._json(list_sessions(sessions))
             elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
@@ -394,6 +401,78 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             else:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
+        def _gate_pending(self):
+            if gate is None or owner is None:
+                return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
+            if not owner.check(session_key(self.headers)):
+                return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
+            self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s()})
+
+        def _gate_decide(self, body, step_up_needed):
+            """A paired person's Allow or Deny (every do_POST check and Owner.check already passed). Allow on a rule at
+            danger level needs a fresh second factor when one is set up; Deny never does."""
+            if gate is None:
+                return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
+            rid, decision, reason = body.get("id"), body.get("decision"), body.get("reason")
+            if not isinstance(rid, str) or decision not in ("allow", "deny"):
+                return self._json({"error": "send the request's id and decision: allow or deny"}, HTTPStatus.BAD_REQUEST)
+            req = gate.get(rid)
+            if req is not None and decision == "allow" and req.danger and (r := step_up_needed()) is not None:
+                return r
+            try:
+                result = gate.decide(rid, decision, reason)
+            except GateError as e:
+                return self._json({"error": str(e)}, e.status)
+            self._json({"ok": True, "outcome": result["outcome"],
+                        "message": ("Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused."
+                                    if decision == "allow" else "Claude was told you denied it, with your reason.")})
+
+        def _peer_gone(self) -> bool:
+            """True once the hook's side of this connection has closed. The request body is fully read, so anything
+            readable now is the end of the stream."""
+            try:
+                readable, _, _ = select.select([self.connection], [], [], 0)
+                return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+            except (OSError, ValueError):
+                return True
+
+        def _gate_ask(self):
+            """The hook asks whether a risky command may run, and is held until a person answers or the wait ends.
+            Authorised by the gate token alone, which can ask and never decide. It is not a browser request, so it
+            has no Origin check; a request that carries an Origin (a web page) is refused. The hold is no half-open
+            connection: nothing is read while it waits, so HANDLER_TIMEOUT_S, which bounds reads, doesn't apply."""
+            if gate is None:
+                return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
+            if self.headers.get("Origin") is not None:
+                return self._json({"error": "only the Claude Code hook may ask here"}, HTTPStatus.FORBIDDEN)
+            if not token_ok(gate.home, self.headers.get(GATE_KEY_HEADER)):
+                refused("high", "A request with a wrong approval key was refused",
+                        "Something on this computer asked Lunete to hold a command without the key in the gate-token file. "
+                        "A hook installed for another data folder (or before the key was renewed) does this; so would anything guessing.",
+                        "gate-key")
+                return self._json({"error": "wrong key"}, HTTPStatus.UNAUTHORIZED)
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            length = self.headers.get("Content-Length", "")
+            if not length.isdigit() or int(length) > MAX_POST:
+                return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            try:
+                body = json.loads(self.rfile.read(int(length)) or b"{}")
+            except ValueError:
+                return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
+            if not isinstance(body, dict) or not isinstance(body.get("command"), str):
+                return self._json({"error": "send an object with the command as text"}, HTTPStatus.BAD_REQUEST)
+            try:
+                req = gate.submit(body)
+            except GateError as e:
+                return self._json({"error": str(e)}, e.status)
+            if req is None:  # the hook judged it risky, this Lunete's rules say harmless: leave it to Claude Code
+                return self._json({"decision": "pass"})
+            result = gate.wait(req, lambda: not self._peer_gone())
+            if result["outcome"] == "gone":
+                return
+            self._json({k: result[k] for k in ("decision", "reason", "outcome") if k in result} | {"fallback": bool(result.get("fallback"))})
+
         def _log(self, q):
             from . import changes as ch
             one = {k: (q.get(k) or [None])[0] for k in ("before", "limit", "who", "item")}
@@ -462,7 +541,9 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if self._foreign_host():
                 return
             path = urlparse(self.path).path
-            if path not in ("/api/pair", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",
+            if path == "/api/gate":
+                return self._gate_ask()
+            if path not in ("/api/pair", "/api/gate/decide", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",
                             "/api/autostart", "/api/alerts/ack", "/api/2fa/begin", "/api/2fa/confirm", "/api/2fa/disable",
                             "/api/2fa/verify", "/api/sync/setup", "/api/sync/now", "/api/sync/off",
                             "/api/sso/start", "/api/sso/configure", "/api/sso/unlink", "/api/sso/info",
@@ -529,6 +610,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._json({"error": "second-factor code needed", "step_up": True}, HTTPStatus.FORBIDDEN)
                 return True  # answered: the caller stops here (_json returns nothing, so None would let the change run too)
 
+            if path == "/api/gate/decide":
+                return self._gate_decide(body, step_up_needed)
             if path.startswith("/api/sso/"):
                 if sso is None:
                     return self._json({"error": "sign-in isn't available here"}, HTTPStatus.NOT_FOUND)
@@ -672,11 +755,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None, changes: Path | None = None) -> ThreadingHTTPServer:
+          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None) -> ThreadingHTTPServer:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = ThreadingHTTPServer(("127.0.0.1", port),
                                 make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
-                                             sso, nodes, changes))
+                                             sso, nodes, changes, gate))
     httpd.daemon_threads = True
     return httpd
