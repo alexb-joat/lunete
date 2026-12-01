@@ -136,12 +136,13 @@ class Request:
 
 class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
-                 publish: Callable[[dict], None] | None = None):
+                 publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None):
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
         self.items: list[Request] = []  # unanswered, oldest first
         self._wait = wait
+        self._questions = questions  # sessions waiting on a question Claude asked (sources.py); the page lists them, nothing more
         self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
         self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
         ensure_token(self.home)
@@ -244,6 +245,12 @@ class Gate:
                 raise GateError("this session is still waiting on an earlier request; answer that one first", 409)
         return self._finish(req, "allowed" if decision == "allow" else "denied",
                             redact(reason, limit=MAX_REASON) if reason else None, "person")
+
+    def questions(self) -> list[dict]:
+        try:
+            return list(self._questions()) if self._questions else []
+        except Exception:
+            return []  # a list for the page's comfort: a bug in finding questions never gets in the way of an answer
 
     def get(self, rid) -> Request | None:
         with self.cond:

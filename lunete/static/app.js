@@ -2377,7 +2377,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
    what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), error: "", shell: null, groups: new Map() };
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), error: "", shell: null, groups: new Map(), questions: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -2424,7 +2424,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = j.pending || []; GATE.wait = j.wait_seconds; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = j.pending || []; GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.state = "ready"; }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -2484,8 +2484,8 @@ function gateGroup(items) {
 function gateShell() {
   if (GATE.shell) return GATE.shell;
   const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
-    cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }) };
-  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes);
+    cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }) };
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions);
   return s;
 }
 function paintGate() {
@@ -2524,9 +2524,22 @@ function paintGate() {
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
     (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
   }
+  const qs = ready ? GATE.questions : [];
+  fill(s.questions, qs.length ? [h("h4", { text: "Waiting on a question" }),
+    h("p", { class: "muted gate-lead", text: "Claude asked these and is waiting for an answer. Lunete can't answer for you: open the session and answer it there." }),
+    h("ul", { class: "gate-qlist" }, ...qs.map(q => h("li", { class: "gate-q" },
+      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+        h("span", { class: "chip", tip: { title: "Project", body: q.cwd || "unknown folder" } }, gateProject(q.cwd)),
+        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${q.session}` } }, "session " + String(q.session).slice(0, 8)),
+        q.worktree ? worktreeChip(q.worktree) : null),
+      h("p", { class: "gate-qtext", text: q.question }),
+      h("p", { class: "muted gate-fine", text: "Answer it in VS Code." }))))] : null);
   fill(s.notes, ...GATE.notes.map(x => h("li", { text: x.text })),
     GATE.notes.length ? h("li", { class: "gate-clear" }, h("button", { type: "button", class: "btn small", onclick: () => { GATE.notes = []; paintGate(); } }, "Clear")) : null);
 }
+
+/* A question has no event to wait for, so while Review is open and the page is in view it is looked at again now and then. */
+setInterval(() => { if (currentTab === "alerts" && !document.hidden && GATE.state === "ready") loadGate(); }, 20000);
 
 /* =========================================================== the change log */
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest

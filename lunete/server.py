@@ -406,7 +406,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
-            self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s()})
+            self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "questions": gate.questions()})
 
         def _gate_decide(self, body, step_up_needed):
             """A paired person's Allow or Deny (every do_POST check and Owner.check already passed). Allow on a rule at

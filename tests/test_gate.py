@@ -544,6 +544,18 @@ class ServerTest(unittest.TestCase):
         self.decide(item["id"], "deny")
         until(self, lambda: "answer" in out)
 
+    def test_the_pending_list_carries_waiting_questions_for_a_paired_page_only(self):
+        """Sessions waiting on a question are one more field of the same read: the page already asks for it when Review opens."""
+        asked = [{"session": "q1", "worktree": None, "cwd": "/work/shop", "question": "Which database?", "at": 1.0}]
+        self.gate._questions = lambda: asked
+        self.assertEqual(self.request("GET", "/api/gate")[0], 401)
+        status, body = self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})
+        self.assertEqual((status, body["questions"], body["pending"]), (200, asked, []))
+        self.gate._questions = lambda: 1 / 0  # finding questions fails: the list still answers, with none
+        self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["questions"], [])
+        self.gate._questions = None
+        self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["questions"], [])
+
     def test_danger_allow_needs_a_fresh_second_factor_deny_never_does(self):
         d = self.owner.totp_begin("t")
         self.assertTrue(self.owner.totp_confirm(totp_code(d["secret"], int(time.time() // 30))))

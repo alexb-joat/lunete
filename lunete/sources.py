@@ -13,6 +13,7 @@ import re
 import subprocess
 import time
 from collections import Counter, OrderedDict
+from datetime import datetime
 from pathlib import Path
 
 from . import risks
@@ -441,6 +442,65 @@ def claude_code_project_dir(root: Path, claude_home: Path | None = None) -> Path
     return home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
 
 
+QUESTION_TAIL = 64 * 1024  # the most of a transcript read to find a question nobody has answered
+QUESTION_MAX_AGE_S = 24 * 3600  # a transcript untouched for a day is a session that was left, not one waiting
+
+
+def _epoch(v) -> float | None:
+    if isinstance(v, str):
+        try:
+            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def unanswered_question(path: Path) -> dict | None:
+    """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
+    with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
+    None when everything asked was answered, or the file can't be read. Only the last QUESTION_TAIL bytes are read, a
+    line that doesn't parse is skipped, and nothing but the question's own words is returned."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            f.seek(max(0, size - QUESTION_TAIL))
+            data = f.read(QUESTION_TAIL)
+    except OSError:
+        return None
+    lines = data.split(b"\n")
+    if size > QUESTION_TAIL:
+        lines = lines[1:]  # the first line was cut in the middle
+    pending: dict[str, dict] = {}
+    cwd = None
+    for raw in lines:
+        if not raw.strip():
+            continue
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        if isinstance(r.get("cwd"), str):
+            cwd = r["cwd"]
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+        content = msg.get("content")
+        blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+        if r.get("type") == "assistant":
+            for b in blocks:
+                if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" and isinstance(b.get("id"), str):
+                    qs = (b.get("input") or {}).get("questions") if isinstance(b.get("input"), dict) else None
+                    qs = [q for q in qs if isinstance(q, dict)] if isinstance(qs, list) else []
+                    first = qs[0].get("question") if qs and isinstance(qs[0].get("question"), str) else "a question"
+                    pending[b["id"]] = {"question": first + (f" (and {len(qs) - 1} more)" if len(qs) > 1 else ""),
+                                        "cwd": cwd, "at": _epoch(r.get("timestamp"))}
+        elif r.get("type") == "user":
+            for b in blocks:
+                if b.get("type") == "tool_result":
+                    pending.pop(b.get("tool_use_id"), None)
+    return list(pending.values())[-1] if pending else None
+
+
 class ClaudeCodeWatcher:
     """AI turns from Claude Code's own session transcripts (metadata only).
 
@@ -579,6 +639,24 @@ class ClaudeCodeWatcher:
             "sensitive": [],
             "fallbacks": 0,
         }
+
+    def waiting_questions(self, now: float | None = None) -> list[dict]:
+        """Sessions of this project (and its worktrees) that wait on a question Claude asked, newest first. Read only:
+        the question is masked and cut, and a session whose transcript hasn't moved for a day isn't waiting, it was left."""
+        now = time.time() if now is None else now
+        out = []
+        for p, worktree in self._transcripts():
+            if p.parent.name == "subagents":  # a subagent can't ask a person
+                continue
+            try:
+                touched = p.stat().st_mtime
+            except OSError:
+                continue
+            q = unanswered_question(p) if now - touched <= QUESTION_MAX_AGE_S else None
+            if q:
+                out.append({"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
+                            "question": redact(q["question"], 300), "at": q["at"] or touched})
+        return sorted(out, key=lambda r: -r["at"])[:20]
 
     def poll(self) -> list[dict]:
         events = []

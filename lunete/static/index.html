@@ -419,6 +419,10 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .gate-queued { padding: 6px 10px; margin-left: 16px; border-radius: var(--radius-s); border: 1px dashed var(--line); opacity: .7; overflow-wrap: anywhere; }
 .gate-queued code { font-family: var(--mono); }
 .gate-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: calc(var(--u) * 13); } .gate-notes li:not(.gate-clear) { padding: 6px 10px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.gate-questions { display: grid; gap: 8px; margin-top: 6px; } .gate-questions h4 { margin: 0; font-size: calc(var(--u) * 15); }
+.gate-qlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gate-q { padding: calc(var(--sp) * 10) calc(var(--sp) * 12); border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); display: grid; gap: 6px; min-width: 0; }
+.gate-q p { margin: 0; } .gate-qtext { overflow-wrap: anywhere; }
 @media (max-width: 640px) { .gate-queued { margin-left: 8px; } }
 .chip.byai { color: var(--ai); background: var(--ai-soft); border-color: transparent; }
 

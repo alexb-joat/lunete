@@ -231,6 +231,25 @@ class GateCards(GateHarness):
         self.wait_cards(0)
         self.shows("You denied")
 
+    def test_a_session_waiting_on_a_question_is_listed_under_the_cards_with_no_button(self):
+        from lunete.sources import claude_code_project_dir
+        from tests.test_questions import answer, ask, write
+        transcript = claude_code_project_dir(self.project.resolve(), self.home / ".claude") / "sess-question-1.jsonl"
+        write(transcript, ask("toolu_q1", "Which database should it use?", cwd=str(self.project)))
+        self.addCleanup(transcript.unlink, True)
+        self.open_review()
+        self.shows("Which database should it use?")
+        q = self.page.locator(".gate-q")
+        for want in ("Answer it in VS Code.", "session sess-que", self.project.name, "Waiting on a question"):
+            self.assertIn(want, self.page.locator("#gate-slot").inner_text())
+        self.assertEqual(q.count(), 1)
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-q button, .gate-q input, .gate-q a').length"), 0)  # no button writes anything
+        write(transcript, ask("toolu_q1", "Which database should it use?", cwd=str(self.project)), answer("toolu_q1"))
+        self.page.reload()
+        self.page.wait_for_function("() => document.querySelector('#gate-h') && !document.querySelector('.gate-lead')?.textContent.startsWith('Reading')",
+                                    timeout=15000)
+        self.assertEqual(self.page.locator(".gate-q").count(), 0)  # answered in VS Code: gone
+
     def test_a_caution_only_command_never_reaches_lunete(self):
         self.open_review()
         env = {"PATH": self.env["PATH"], "HOME": self.env["HOME"], "PYTHONPATH": str(ROOT)}
