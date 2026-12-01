@@ -35,6 +35,36 @@ def default_settings_path() -> Path:
     return (Path(base).expanduser() if base else Path.home() / ".claude") / "settings.json"
 
 
+OTHER_GATE = "blast-radius"  # another tool that also holds risky commands; Lunete only says so, it never touches it
+
+
+def other_gate(*files: Path) -> str | None:
+    """The id, as the person's own file spells it (for example `blast-radius@<marketplace>`), of an enabled plugin
+    named blast-radius in `enabledPlugins` of any of these Claude Code settings files, read only. A file that is
+    missing, unreadable or not valid JSON counts as having none: this is a courtesy line, never a reason to fail."""
+    for path in files:
+        try:
+            plugins = json.loads(Path(path).read_text(encoding="utf-8")).get("enabledPlugins")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(plugins, dict):
+            for key, on in plugins.items():
+                if on is True and isinstance(key, str) and key.split("@", 1)[0] == OTHER_GATE:
+                    return key
+    return None
+
+
+def other_gate_line(plugin: str) -> str:
+    return (f"Another tool also holds risky commands: the plugin {plugin} is on in your Claude Code settings. Both will ask "
+            f"for the same command, one after the other. Pick one: turn it off with `claude plugin disable {plugin}` "
+            "(or the /plugin menu inside Claude Code), or take Lunete's hook out with `python3 -m lunete gate remove`.")
+
+
+def user_settings_path() -> Path:
+    """The person's own Claude Code settings file, read only for the line about another tool (a name tests replace)."""
+    return default_settings_path()
+
+
 def hook_command() -> str:
     argv = [sys.executable, "-m", "lunete", "gate", "check"]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
@@ -193,7 +223,8 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
-def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print) -> int:
+def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
+            user_settings: Path | None = None) -> int:
     """0 done (or already so), 1 refused or not confirmed."""
     path, home = Path(path), Path(home)
     try:
@@ -212,6 +243,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
+    if plugin := other_gate(path, user_settings or user_settings_path()):
+        out(other_gate_line(plugin))
     out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
     out(_diff(path, text, after).rstrip("\n"))
     if others:
@@ -289,7 +322,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     return 0
 
 
-def status(path: Path, home: Path, out=print) -> int:
+def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
         _, data = _read(path)
@@ -304,6 +337,8 @@ def status(path: Path, home: Path, out=print) -> int:
         if have and not (isinstance(have.get("timeout"), int | float) and have["timeout"] > wait + gate_hook.CLIENT_MARGIN_S):
             out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "
                 "times out lets the command through. Run `gate remove`, then `gate install`.")
+    if plugin := other_gate(path, user_settings or user_settings_path()):
+        out("Note: " + other_gate_line(plugin))
     port = gate_hook.server_port(home)
     out("Lunete: " + (f"answering on port {port}" if port and gate_hook.answers(port) else
                       "not answering. Risky commands will fall back to Claude Code's own prompt (or be refused in auto and bypass modes)"))

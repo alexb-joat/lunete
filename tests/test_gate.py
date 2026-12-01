@@ -673,6 +673,10 @@ class InstallTest(unittest.TestCase):
         self.home = temp_home(self)
         self.dir = temp_home(self)
         self.path = self.dir / "settings.json"
+        self.user = temp_home(self) / "settings.json"  # stands in for the person's own ~/.claude/settings.json
+        patcher = mock.patch.object(gi, "user_settings_path", lambda: self.user)  # a test never reads the real file
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.said = []
 
     def out(self, *a):
@@ -832,6 +836,48 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         (self.home / "server.json").write_text(json.dumps({"port": srv.server_address[1]}))
         self.assertIn("answering on port", self.status())
+
+    def test_the_other_gate_line_when_blast_radius_is_on(self):
+        plugin = "blast-radius@example-market"
+        self.user.write_text(json.dumps({"enabledPlugins": {"other@x": True, plugin: True}}))
+        self.assertEqual(self.install(dry_run=True), 0)
+        said = self.text()
+        self.assertIn(f"the plugin {plugin} is on", said)  # the id as the person's own file spells it
+        self.assertIn(f"claude plugin disable {plugin}", said)
+        self.assertIn("/plugin menu", said)
+        self.assertIn("gate remove", said)
+        self.assertLess(said.index("Another tool"), said.index("This is the change"))  # before the diff
+        self.assertFalse(self.path.exists())  # a dry run writes nothing, and the plugin's settings are only read
+        self.said.clear()
+        status_(self.path, self.home, out=self.out)
+        self.assertIn(f"Note: Another tool also holds risky commands: the plugin {plugin}", self.text())
+
+    def test_the_other_gate_line_reads_the_target_file_too(self):
+        self.path.write_text(json.dumps({"enabledPlugins": {"blast-radius": True}}))
+        self.install()
+        self.assertIn("the plugin blast-radius is on", self.text())
+
+    def test_no_other_gate_line_when_it_is_off_absent_or_the_file_is_broken(self):
+        cases = {
+            "off": json.dumps({"enabledPlugins": {"blast-radius@example-market": False}}),
+            "another name": json.dumps({"enabledPlugins": {"blast-radius-lite@example-market": True, "not-blast-radius": True}}),
+            "string value": json.dumps({"enabledPlugins": {"blast-radius@example-market": "true"}}),
+            "no plugins": json.dumps({"model": "haiku"}),
+            "plugins not an object": json.dumps({"enabledPlugins": ["blast-radius"]}),
+            "not an object": "[1, 2]",
+            "invalid JSON": '{"enabledPlugins": {"blast-radius@example-market": tru',
+            "empty": "",
+        }
+        for name, content in cases.items():
+            self.user.write_text(content)
+            self.said.clear()
+            self.assertEqual(self.install(dry_run=True), 0, name)
+            status_(self.path, self.home, out=self.out)
+            self.assertNotIn("Another tool", self.text(), name)
+        self.user.unlink()  # no user file at all
+        self.said.clear()
+        self.assertEqual(self.install(dry_run=True), 0)
+        self.assertNotIn("Another tool", self.text())
 
     def test_status_warns_when_the_hook_would_time_out_before_lunete_gives_up(self):
         hook = {"type": "command", "command": gi.hook_command(), "timeout": 60}
