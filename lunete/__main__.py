@@ -525,6 +525,10 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("sessions", help="list saved sessions")
 
+    gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command",
+                        description="check: the hook itself, run by Claude Code with the call as JSON on stdin; not for typing.")
+    gt.add_argument("action", choices=["check"])
+
     g = sub.add_parser("graph", help="the change log behind Lunete's items: check (read-only) | rebuild",
                        description="check: verify the hash chain and that replaying the log gives the view (read-only). "
                                    "rebuild: drop the view and rebuild it from the log, which is the record.")
@@ -569,6 +573,11 @@ def main(argv: list[str] | None = None) -> None:
             print(autostart.format_status(autostart.status(home)))
     elif args.cmd == "hook":
         print(HOOKS[args.shell].strip())
+    elif args.cmd == "gate":
+        from . import gate_hook
+        out = gate_hook.run(sys.stdin.read(), data_home)  # never raises, always exits 0: see gate_hook
+        if out:
+            print(out)
     elif args.cmd == "graph":
         sys.exit(graph_cli(args))
     elif args.cmd == "sessions":
