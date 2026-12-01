@@ -755,7 +755,7 @@ class InstallTest(unittest.TestCase):
         self.assertIn('+        "matcher": "Bash"', self.text())  # the exact diff was printed first ...
         self.assertNotIn('-  "model"', self.text())  # ... and shows only the hook: the rest of the file isn't reformatted
         self.assertIn('+  "permissions": {"allow": ["Bash(ls)"]},', self.text())  # (a comma is the only thing that changes)
-        self.assertIn("-m lunete gate check", self.text())
+        self.assertIn("gate check", self.text())
         groups = self.hooks()
         self.assertEqual(len(groups), 1)
         self.assertEqual(groups[0]["matcher"], "Bash")

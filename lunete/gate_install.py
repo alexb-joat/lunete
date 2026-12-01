@@ -21,7 +21,8 @@ from pathlib import Path
 
 from . import env, gate, gate_hook
 
-HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)")  # how Lunete's own entry is recognised, and only it
+# How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
+HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+check(\s|$)")
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
 
@@ -65,11 +66,21 @@ def user_settings_path() -> Path:
     return default_settings_path()
 
 
+def launcher() -> str:
+    """The Python code the hook runs in place of `-m lunete`. `-m` puts the current folder first on sys.path, and Claude
+    Code runs hooks in the project folder, so a `lunete/` package there would run instead of Lunete. This drops the
+    current folder from the path and adds the folder this Lunete was loaded from (last, so it matters only for a
+    source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does."""
+    here = str(Path(__file__).resolve().parent.parent)
+    return ('import sys, runpy; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + json.dumps(here) + ']; '
+            'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+
+
 def hook_command(home: Path | None = None) -> str:
     """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
     `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
     not work on Windows)."""
-    argv = [sys.executable, "-m", "lunete", "gate", "check"]
+    argv = [sys.executable, "-c", launcher(), "gate", "check"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
