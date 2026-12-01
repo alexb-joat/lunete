@@ -266,6 +266,62 @@ class GateCards(GateHarness):
         self.assertFalse((self.data / "gate.jsonl").exists() and "git add" in (self.data / "gate.jsonl").read_text())
 
 
+@harness
+class GateLog(GateHarness):
+    """Step 6: what was decided at the gate is in the Log, beside the changes. The wait is at its minimum (10 s) so a request can time out."""
+    settings_file = {"version": 1, "setup_done": True, "approvals": {"wait_seconds": 10}}
+
+    def open_log(self):
+        self.page.click("#tab-log")
+        self.page.wait_for_function("() => !document.querySelector('#log-slot [role=status]')?.textContent.startsWith('Reading')", timeout=10000)
+
+    def test_1_a_deny_and_a_timeout_are_both_rows_in_the_log(self):
+        self.open_review()
+        denied = FakeHook(self, cwd="/work/shop", session="sess-log-1")
+        self.wait_cards(1)
+        self.page.fill(".gate-reason", "wrong folder, this is the real build")
+        self.page.click(".gate-card [data-role=deny]")
+        self.assertEqual(denied.wait()["decision"], "deny")
+        unanswered = FakeHook(self, command="rm -rf dist", session="sess-log-2")
+        self.wait_cards(1)
+        self.assertEqual(unanswered.wait(30)["outcome"], "no answer")  # nobody answered in 10 s: Claude Code takes over
+        self.wait_cards(0)
+        self.shows("Nobody answered")  # the card left with a short line
+        self.open_log()
+        rows = self.page.evaluate("[...document.querySelectorAll('#log-slot .logrow.gate-row')].map(r => ({ text: r.innerText,"
+                                  " actors: [...r.querySelectorAll('.mark')].map(m => m.dataset.actor) }))")
+        self.assertEqual(len(rows), 2)
+        newest, older = rows
+        for want in ("A command went unanswered", "rm -rf dist", "Held because: Deletes files and folders for good",
+                     "Nobody answered in time", "no answer", "Asked by"):
+            self.assertIn(want, newest["text"])
+        self.assertEqual(newest["actors"], ["store", "ai"])  # who answered (nobody), then the AI that asked
+        for want in ("Denied a command", "rm -rf build", "Reason given: wrong folder, this is the real build", "You", "Asked by"):
+            self.assertIn(want, older["text"])
+        self.assertEqual(older["actors"], ["person", "ai"])
+
+    def test_2_changes_and_decisions_merge_by_time_page_together_and_follow_the_filters(self):
+        from tests.e2e.test_log_e2e import write_sample
+        write_sample(self.data)  # 54 changes, all older than the decision below
+        self.open_review()
+        hook = FakeHook(self, command="sudo rm -rf /var/cache/x", session="sess-log-3")
+        self.wait_cards(1)
+        self.page.click(".gate-card [data-role=deny]")
+        self.assertEqual(hook.wait()["decision"], "deny")
+        self.open_log()
+        first = self.page.evaluate("document.querySelector('#log-slot .logrow').classList.contains('gate-row')")
+        self.assertTrue(first)  # the newest row is the decision
+        self.page.click("#log-slot button:has-text('Show older changes')")
+        self.page.wait_for_function("() => !document.querySelector('#log-slot .log-more')", timeout=10000)
+        keys = self.page.evaluate("[...document.querySelectorAll('#log-slot .logrow')].map(r => r.dataset.gseq ? 'g' + r.dataset.gseq : r.dataset.seq)")
+        self.assertGreaterEqual(len(keys), 55)  # 54 changes and the decisions, each once
+        self.assertEqual(len(keys), len(set(keys)))
+        self.page.click("#log-slot [data-v=ai]")
+        self.page.wait_for_function("() => !document.querySelector('#log-slot .gate-row')", timeout=10000)  # the AI filter lists changes by an AI only
+        self.page.click("#log-slot [data-v=person]")
+        self.page.wait_for_function("() => document.querySelector('#log-slot .gate-row')", timeout=10000)  # a person's decision stays under People
+
+
 class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
     engine = "firefox"
 
@@ -279,6 +335,14 @@ class FirefoxGateCardsTest(GateCards, unittest.TestCase):
 
 
 class WebKitGateCardsTest(GateCards, unittest.TestCase):
+    engine = "webkit"
+
+
+class FirefoxGateLogTest(GateLog, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateLogTest(GateLog, unittest.TestCase):
     engine = "webkit"
 
 

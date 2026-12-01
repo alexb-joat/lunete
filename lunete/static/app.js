@@ -2545,7 +2545,10 @@ setInterval(() => { if (currentTab === "alerts" && !document.hidden && GATE.stat
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
    first, a page at a time, filtered by who. A refused change shows who sent it and why it was refused, never what it
    would have changed. The demo shows a made-up log. */
-const LOG = { who: "", rows: [], next: null, state: "idle", error: "", ask: 0, more: false, focusSeq: null };
+/* Two lists meet here: the change log (`changes`, paged by `before`) and the approvals decided at the gate (`gate`, paged by
+   `gate_before`; the server keeps them apart, see lunete/gate.py log_rows). LOG.rows is what is shown: both lists merged by
+   time, down to the older of the two pages' last rows, so a page never shows a gap that the other list would have filled. */
+const LOG = { who: "", rows: [], changes: [], gate: [], next: null, gnext: null, state: "idle", error: "", ask: 0, more: false, focusSeq: null };
 const LOG_WHO = [["", "Everyone"], ["person", "People"], ["ai", "AI"], ["connector", "Connectors"]];
 const LOG_EMPTY = {
   "": "Nothing has changed yet. When you, an AI or a connector changes an item, the change shows here: who made it, what changed and why.",
@@ -2565,24 +2568,41 @@ function demoLog() {
     { seq: 1, at: t - 27 * 60 * m, kind: "item.create", who: me, what: "created line “acme-shop”" },
   ];
 }
+const logKey = r => r.kind === "gate" ? "g" + r.seq : String(r.seq);
+function logMerged() {
+  const all = [...LOG.changes, ...LOG.gate].sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || (b.kind === "gate") - (a.kind === "gate") || b.seq - a.seq);
+  const edges = [];
+  if (LOG.next != null && LOG.changes.length) edges.push(LOG.changes[LOG.changes.length - 1].at ?? 0);
+  if (LOG.gnext != null && LOG.gate.length) edges.push(LOG.gate[LOG.gate.length - 1].at ?? 0);
+  const cutoff = edges.length ? Math.max(...edges) : -1;
+  return all.filter(r => (r.at ?? 0) >= cutoff);
+}
+const demoGate = () => [{ seq: 1, at: Date.now() - 12 * 60_000, kind: "gate", who: { kind: "person", name: "You" }, what: "rm -rf build", outcome: "denied",
+  why: "Deletes files and folders for good. There's no recycle bin. Reason: this is the real build", session: "demo-session" }];
 async function loadLog(more) {
   const ask = ++LOG.ask, who = LOG.who;
-  LOG.state = "loading"; LOG.more = more; LOG.focusSeq = null; if (!more) { LOG.rows = []; LOG.next = null; }
+  LOG.state = "loading"; LOG.more = more; LOG.focusSeq = null; if (!more) { LOG.rows = []; LOG.changes = []; LOG.gate = []; LOG.next = null; LOG.gnext = null; }
   renderLog();
   try {
     let page;
-    if (mode === "demo") page = { changes: demoLog().filter(c => !who || c.who.kind === who), next: null };
+    if (mode === "demo") page = { changes: demoLog().filter(c => !who || c.who.kind === who), next: null, gate: demoGate().filter(c => !who || c.who.kind === who), gate_next: null };
     else {
       const q = new URLSearchParams({ limit: "50" });
       if (who) q.set("who", who);
       if (more && LOG.next != null) q.set("before", String(LOG.next));
+      if (more && LOG.gnext != null) q.set("gate_before", String(LOG.gnext));
       const r = await fetch("/api/log?" + q, { cache: "no-store" }), body = await r.json();
       if (!r.ok) throw new Error(body.error || `the server answered ${r.status}`);
       page = body;
     }
     if (ask !== LOG.ask) return;  // the filter changed while this page was on its way
-    if (more && page.changes.length) LOG.focusSeq = page.changes[0].seq;  // the first older row takes the button's focus
-    LOG.rows = more ? [...LOG.rows, ...page.changes] : page.changes; LOG.next = page.next; LOG.state = "ready";
+    const shownBefore = new Set(LOG.rows.map(logKey)), merge = (have, rows) => [...have, ...rows.filter(r => !have.some(x => x.seq === r.seq))];
+    // a list that had no more pages is not asked again, so its cursor stays null (the server answers its newest page when none is given)
+    const moreChanges = !more || LOG.next != null, moreGate = !more || LOG.gnext != null;
+    if (moreChanges) { LOG.changes = more ? merge(LOG.changes, page.changes) : page.changes; LOG.next = page.next; }
+    if (moreGate) { LOG.gate = more ? merge(LOG.gate, page.gate || []) : (page.gate || []); LOG.gnext = page.gate_next ?? null; }
+    LOG.rows = logMerged(); LOG.state = "ready";
+    if (more) { const first = LOG.rows.find(r => !shownBefore.has(logKey(r))); if (first) LOG.focusSeq = logKey(first); }  // the first older row takes the button's focus
   } catch (e) {
     if (ask !== LOG.ask) return;
     LOG.state = "error"; LOG.error = e.message || String(e); if (more) LOG.focusSeq = "retry";
@@ -2598,7 +2618,22 @@ function logWhen(ms) {
   return `${day}, ${hm}`;
 }
 const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+/* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
+   and the reason typed on Deny, and the AI mark for the session that asked. */
+const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn" };
+function gateLogRow(c) {
+  const [rule, typed] = String(c.why || "").split(" Reason: ");
+  return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
+    h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: GATE_VERB[c.outcome] || "A command was held" })),
+    c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
+    h("div", { class: "s" }, h("code", { class: "gate-cmd", text: c.what })),
+    rule ? h("div", { class: "s" }, h("b", { text: "Held because: " }), rule) : null,
+    typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
+    c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
+    c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
+}
 function logRow(c) {
+  if (c.kind === "gate") return gateLogRow(c);
   return h("li", { class: "logrow" + (c.refused ? " refused" : ""), "data-seq": c.seq },
     h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: firstUp(c.what) })),
     c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
@@ -2619,7 +2654,7 @@ function renderLog() {
   else if (!LOG.rows.length && LOG.state !== "ready") body = h("div", { class: "panel empty", role: "status", text: "Reading the log…" });
   else if (!LOG.rows.length) body = h("div", { class: "panel empty", role: "status", text: LOG_EMPTY[LOG.who] });
   else body = [h("ol", { class: "log-list", "aria-label": "Changes, newest first" }, ...LOG.rows.map(logRow)),
-    failed || (LOG.next != null ? h("div", { class: "log-more" }, h("button", { type: "button", class: "btn", disabled: LOG.state === "loading", onclick: () => loadLog(true) },
+    failed || (LOG.next != null || LOG.gnext != null ? h("div", { class: "log-more" }, h("button", { type: "button", class: "btn", disabled: LOG.state === "loading", onclick: () => loadLog(true) },
       LOG.state === "loading" ? "Reading…" : "Show older changes")) : null)];
   const active = document.activeElement, mine = !active || active === document.body || slot.contains(active);
   const had = slot.contains(active) ? active.dataset.v : undefined;  // keep focus on the filter it was on ("" is Everyone)
@@ -2628,14 +2663,14 @@ function renderLog() {
   else if (mine && LOG.focusSeq != null) {
     // "Show older changes" was redrawn away: the first older row (or the retry) takes the focus, so a keyboard or
     // screen-reader user goes on from where the new rows start, not from the top of the page.
-    const row = LOG.focusSeq !== "retry" && slot.querySelector(`.logrow[data-seq="${LOG.focusSeq}"]`);
+    const f = String(LOG.focusSeq), row = f !== "retry" && slot.querySelector(f.startsWith("g") ? `.logrow[data-gseq="${f.slice(1)}"]` : `.logrow[data-seq="${f}"]`);
     const to = row || (failed && failed.querySelector("button"));
     if (row) row.tabIndex = -1;
     if (to) to.focus();
     LOG.focusSeq = null;
   }
 }
-VIEWS.log = { label: "Log", tip: "Who changed what, and why: every change to Lunete's items, newest first, with each AI change marked.", onShow: () => loadLog(false) };
+VIEWS.log = { label: "Log", tip: "Who changed what, and why: every change to Lunete's items and every risky command you allowed or denied, newest first, with each AI change marked.", onShow: () => loadLog(false) };
 
 function alertsSection(draft, set) {
   const out = Object.entries(ALERT_SOURCES).map(([k, s]) => field(s.label, s.tip + (k === "system_log" && AL.syslog && !AL.syslog.available ? ` Unavailable here: ${AL.syslog.why}.` : ""),

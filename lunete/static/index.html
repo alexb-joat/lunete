@@ -436,6 +436,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 /* A long AI name or model wraps inside its mark instead of pushing the row past a phone's edge. */
 .logrow .chip.mark { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .logrow .s { grid-column: 1 / -1; font-size: calc(var(--u) * 13); color: var(--muted); overflow-wrap: anywhere; }
+.logrow .gate-cmd { font-family: var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; } .logrow .asked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .logrow .s b { color: var(--text); font-weight: var(--w-strong); }
 .logrow time { font-size: calc(var(--u) * 12); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .logrow.refused { box-shadow: inset 4px 0 0 var(--danger); }
@@ -844,7 +845,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div class="title">
         <div class="eyebrow">Log</div>
         <h2>Who changed what, and why</h2>
-        <p>Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed and the reason given. Changes that were refused stay here too. Reading this log changes nothing.</p>
+        <p>Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed and the reason given. Changes that were refused stay here too. So does every risky command Claude Code asked about: who answered it (or that nobody did), the rule that held it and the reason given. Reading this log changes nothing.</p>
       </div>
     </div>
     <div id="log-slot"></div>
