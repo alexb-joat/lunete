@@ -7,3 +7,5 @@ dist/
 .arcade/
 .hlidskjalv/
 .lunete/
+# Unattended runs write their review notes here; they never belong in the repo.
+/REVIEW.md
