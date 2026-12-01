@@ -174,7 +174,7 @@ class GateCards(GateHarness):
         self.page.click(".gate-card [data-role=allow]")
         self.assertEqual(hook.wait()["decision"], "allow")
         self.wait_cards(0)
-        self.shows("Lunete won't stop it")
+        self.shows("Lunete won't stop this command")  # the same words whether the stream's event or the reply to Allow gets there first
 
     def test_a_second_session_is_its_own_card_and_a_same_session_item_is_queued(self):
         self.open_review()

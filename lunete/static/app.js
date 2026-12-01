@@ -2394,7 +2394,7 @@ function gateNote(id, text) {
 function gateEnded(item, action, message) {
   const what = `“${gateShort(item.command, 70)}”`;
   gateNote(item.id, {
-    allowed: `You allowed ${what}. ${message || "Lunete won't stop it; Claude Code's own checks still apply."}`,
+    allowed: `You allowed ${what}. ${message || "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused."}`,
     denied: `You denied ${what}. ${message || "Claude was told."}`,
     "no answer": `Nobody answered ${what} in time. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused."),
     gone: `${what} is no longer waiting: Claude Code stopped asking before you answered.`,
