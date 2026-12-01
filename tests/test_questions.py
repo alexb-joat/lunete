@@ -63,6 +63,27 @@ class UnansweredQuestionTest(unittest.TestCase):
         self.assertEqual(sources.unanswered_question(self.t)["question"], "Which database should it use?")
         self.assertIsNone(sources.unanswered_question(self.dir / "missing.jsonl"))
 
+    def test_a_result_with_an_unhashable_tool_use_id_is_skipped_not_fatal(self):
+        bad = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["t1"], "content": "x"},
+                                                       {"type": "tool_result", "tool_use_id": {"a": 1}, "content": "x"}]}}
+        write(self.t, ask("t1"), bad)
+        self.assertEqual(sources.unanswered_question(self.t)["question"], "Which database should it use?")
+        write(self.t, ask("t1"), bad, answer("t1"))
+        self.assertIsNone(sources.unanswered_question(self.t))  # a real answer after it still counts
+
+    def test_a_question_followed_by_a_line_over_the_first_window_is_still_found(self):
+        huge = {"type": "assistant", "message": {"content": [{"type": "text", "text": "y" * (sources.QUESTION_TAIL * 3)}]}}
+        write(self.t, ask("t1", "Before the big one?"), huge)
+        self.assertGreater(self.t.stat().st_size, 2 * sources.QUESTION_TAIL)
+        self.assertEqual(sources.unanswered_question(self.t)["question"], "Before the big one?")
+        write(self.t, ask("t1", "Before the big one?"), huge, answer("t1"))  # and answered after it: none
+        self.assertIsNone(sources.unanswered_question(self.t))
+
+    def test_the_window_stops_growing_at_its_limit(self):
+        huge = {"type": "assistant", "message": {"content": [{"type": "text", "text": "y" * (sources.QUESTION_TAIL_MAX + 10)}]}}
+        write(self.t, ask("t1", "Too far back?"), huge)
+        self.assertIsNone(sources.unanswered_question(self.t))  # the documented limit: a line over 1 MiB hides it
+
     def test_only_the_end_of_a_big_transcript_is_read(self):
         filler = [{"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 500}]}}] * 400  # > 64 KB
         write(self.t, ask("old", "Long ago?"), *filler, ask("t1", "Now?"))

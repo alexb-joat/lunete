@@ -442,7 +442,8 @@ def claude_code_project_dir(root: Path, claude_home: Path | None = None) -> Path
     return home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(root))
 
 
-QUESTION_TAIL = 64 * 1024  # the most of a transcript read to find a question nobody has answered
+QUESTION_TAIL = 64 * 1024  # the first window of a transcript read to find a question nobody has answered
+QUESTION_TAIL_MAX = 1024 * 1024  # the window doubles until a whole question line is in it, but never past this
 QUESTION_MAX_AGE_S = 24 * 3600  # a transcript untouched for a day is a session that was left, not one waiting
 
 
@@ -458,18 +459,23 @@ def _epoch(v) -> float | None:
 def unanswered_question(path: Path) -> dict | None:
     """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
     with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
-    None when everything asked was answered, or the file can't be read. Only the last QUESTION_TAIL bytes are read, a
-    line that doesn't parse is skipped, and nothing but the question's own words is returned."""
+    None when everything asked was answered, or the file can't be read. The last QUESTION_TAIL bytes are read first; if
+    no whole line in them holds a question (a long line after it can push it out) the window doubles, up to
+    QUESTION_TAIL_MAX. A line that doesn't parse is skipped, and nothing but the question's own words is returned."""
     try:
         size = path.stat().st_size
+        window = QUESTION_TAIL
         with path.open("rb") as f:
-            f.seek(max(0, size - QUESTION_TAIL))
-            data = f.read(QUESTION_TAIL)
+            while True:
+                f.seek(max(0, size - window))
+                lines = f.read(window).split(b"\n")
+                if size > window:
+                    lines = lines[1:]  # the first line was cut in the middle
+                if size <= window or window >= QUESTION_TAIL_MAX or any(b"AskUserQuestion" in ln for ln in lines):
+                    break
+                window *= 2
     except OSError:
         return None
-    lines = data.split(b"\n")
-    if size > QUESTION_TAIL:
-        lines = lines[1:]  # the first line was cut in the middle
     pending: dict[str, dict] = {}
     cwd = None
     for raw in lines:
@@ -497,7 +503,8 @@ def unanswered_question(path: Path) -> dict | None:
         elif r.get("type") == "user":
             for b in blocks:
                 if b.get("type") == "tool_result":
-                    pending.pop(b.get("tool_use_id"), None)
+                    if isinstance(b.get("tool_use_id"), str):  # a list or object there can't match, and can't be hashed
+                        pending.pop(b["tool_use_id"], None)
     return list(pending.values())[-1] if pending else None
 
 
