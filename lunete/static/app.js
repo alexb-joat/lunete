@@ -2697,10 +2697,24 @@ const GATE_COMMANDS = [
 ];
 const waitText = v => v >= 120 ? `${+(v / 60).toFixed(1)} minutes` : `${v} seconds`;
 function copyButton(text) { return h("button", { type: "button", class: "btn small", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy"); }
+const GATE_MARGIN = 30;  // seconds the hook's limit holds beyond Lunete's wait (gate_hook.CLIENT_MARGIN_S)
 function approvalsSection(draft, set) {
   const box = h("div", { class: "approvals" }, h("p", { class: "muted", text: "Loading…" }));
+  /* Beside the slider: a wait longer than the limit written into the installed hook needs gate remove, then gate install. */
+  const overNote = h("p", { class: "risk caution", "data-over-limit": "", hidden: true });
+  let hookState = null;
+  const checkLimit = wait => {
+    const limit = hookState && hookState.hook === "installed" ? hookState.limit : undefined;
+    const over = limit === null || (typeof limit === "number" && wait + GATE_MARGIN > limit);
+    overNote.hidden = !over;
+    overNote.textContent = !over ? "" : limit === null
+      ? "The installed hook has no time limit of its own, so a longer wait can outlive Claude Code's timeout. Run gate remove, then gate install."
+      : `The installed hook gives up after ${limit} s. A wait of ${waitText(wait)} needs gate remove, then gate install, or Claude Code takes over before you can answer.`;
+  };
   const paint = st => {
     const other = st.other_gate;
+    hookState = st;
+    checkLimit(draft.approvals.wait_seconds);
     fill(box,
       h("div", { class: "approvals-state" },
         h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
@@ -2724,7 +2738,7 @@ function approvalsSection(draft, set) {
       h("div", { class: "approvals-cmds" }, ...GATE_COMMANDS.map(([what, cmd, note]) => h("div", { class: "approvals-cmd" },
         h("div", {}, h("b", { text: what + ": " }), cmdCode(cmd), h("small", { class: "muted", text: note })), copyButton(cmd))))),
     field("How long Lunete waits", "How long a command waits for you before Claude Code takes over. The hook's own time limit is fixed when it is installed, so after changing this, run gate remove and then gate install.",
-      rangeCtl(10, 1800, 10, draft.approvals.wait_seconds, waitText, v => set("approvals.wait_seconds", v))),
+      h("div", {}, rangeCtl(10, 1800, 10, draft.approvals.wait_seconds, waitText, v => { set("approvals.wait_seconds", v); checkLimit(v); }), overNote)),
   ];
 }
 

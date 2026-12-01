@@ -969,7 +969,7 @@ class InstallTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {n: "" for n in names}):  # set but empty counts as not set
             self.assertNotIn("--home", gi.hook_command(self.home))
         with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
-            command = gi.hook_command(self.home)
+            command = gi.hook_command(self.home, gi.hook_limit(self.home))
             self.assertIn("gate check --home", command)
             self.assertIn(str(self.home.resolve()), command)
             self.assertNotIn("LUNETE_HOME=", command)  # no VAR=value prefix: that is no command on Windows

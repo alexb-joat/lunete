@@ -61,9 +61,21 @@ class Unanswered(Exception):
         self.cause = cause
 
 
-def ask(home: Path, body: dict) -> dict | None:
+def parse_limit(argv: list[str]) -> float | None:
+    """`--limit SECONDS` from the command line: the longest this hook may run. None when absent or not a usable number."""
+    if "--limit" not in argv or argv.index("--limit") + 1 >= len(argv):
+        return None
+    try:
+        value = float(argv[argv.index("--limit") + 1])
+    except ValueError:
+        return None
+    return value if 0 < value < float("inf") else None
+
+
+def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     """Ask the running Lunete. Returns the hook's JSON, or None when Lunete itself judged the command harmless.
-    Raises Unanswered(cause) when nobody could be asked."""
+    Raises Unanswered(cause) when nobody could be asked. `limit` is the longest this may wait, whatever Lunete's own
+    wait is now: Claude Code kills a hook at its timeout and lets the command run, so the hook ends sooner itself."""
     import http.client
 
     from . import gate
@@ -73,7 +85,8 @@ def ask(home: Path, body: dict) -> dict | None:
     token = gate.read_token(home)
     if not token:
         raise Unanswered("token")
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=configured_wait(home) + CLIENT_MARGIN_S)
+    wait = configured_wait(home) + CLIENT_MARGIN_S
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=wait if limit is None else min(wait, limit))
     try:
         conn.request("POST", "/api/gate", json.dumps(body), {"Content-Type": "application/json", KEY_HEADER: token})
         resp = conn.getresponse()
@@ -100,7 +113,7 @@ def ask(home: Path, body: dict) -> dict | None:
     raise Unanswered("error")
 
 
-def check(raw: str, home_fn: Callable[[], Path], asker=ask) -> dict | None:
+def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> dict | None:
     """The hook's answer for one call as JSON on stdin, or None for 'no opinion'. May raise: run() catches."""
     call = json.loads(raw)
     if not isinstance(call, dict) or call.get("tool_name") != "Bash":
@@ -113,13 +126,13 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask) -> dict | None:
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
             "permission_mode": mode, "command": command}
     try:
-        return asker(home_fn(), body)
+        return asker(home_fn(), body) if limit is None else asker(home_fn(), body, limit=limit)
     except Unanswered as e:
         from . import gate
         return gate.fallback(mode, e.cause)
 
 
-def run(raw: str, home_fn: Callable[[], Path], asker=ask) -> str:
+def run(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> str:
     """What the hook prints: '' for no opinion, else one line of JSON. Never raises."""
     mode = None
     try:
@@ -128,7 +141,7 @@ def run(raw: str, home_fn: Callable[[], Path], asker=ask) -> str:
             mode = call.get("permission_mode") if isinstance(call, dict) else None
         except ValueError:
             pass
-        out = check(raw, home_fn, asker)
+        out = check(raw, home_fn, asker, limit)
         return "" if out is None else json.dumps(out)
     except Exception:  # a crash would let the call through: answer as if nobody could be asked
         from . import gate
@@ -138,7 +151,8 @@ def run(raw: str, home_fn: Callable[[], Path], asker=ask) -> str:
 def main(argv: list[str]) -> int:
     """`gate check` as Claude Code runs it: the call as JSON on stdin, the answer on stdout, exit 0 whatever happens.
     `--home DIR` names Lunete's data folder (written at install when LUNETE_HOME was set, so a Lunete with its own
-    folder is still found); without it the usual folder is used."""
+    folder is still found); without it the usual folder is used. `--limit SECONDS` (written at install) is the longest the
+    hook waits."""
     given = None
     if "--home" in argv and argv.index("--home") + 1 < len(argv):
         given = Path(argv[argv.index("--home") + 1]).expanduser()
@@ -148,7 +162,7 @@ def main(argv: list[str]) -> int:
             return given
         from .__main__ import data_home  # the heavy import, only once a command is risky enough to ask
         return data_home()
-    out = run(sys.stdin.read(), home_fn)
+    out = run(sys.stdin.read(), home_fn, limit=parse_limit(argv))
     if out:
         print(out)
     return 0

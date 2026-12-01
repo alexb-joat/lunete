@@ -76,13 +76,21 @@ def launcher() -> str:
             'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
 
 
-def hook_command(home: Path | None = None) -> str:
+def hook_limit(home: Path) -> int:
+    """The longest the installed hook waits: Lunete's wait now, plus the hook's margin. It is written into the hook
+    command, so a wait raised later in Settings can't outlive Claude Code's timeout (which lets the command run)."""
+    return int(gate_hook.configured_wait(home)) + gate_hook.CLIENT_MARGIN_S
+
+
+def hook_command(home: Path | None = None, limit: int | None = None) -> str:
     """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
     `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
     not work on Windows)."""
     argv = [sys.executable, "-c", launcher(), "gate", "check"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
+    if limit is not None:
+        argv += ["--limit", str(int(limit))]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
@@ -258,14 +266,15 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         text, data = _read(path)
         if (have := installed(data, path)) is not None:
             out(f"Already installed in {path}; nothing to change.")
-            if have.get("timeout") != hook_timeout(home):
+            if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
             return 0
         others = others_on_bash(data, path)
         first = "hooks" not in data
         _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
-            {"type": "command", "command": hook_command(home), "timeout": hook_timeout(home)}]})
+            {"type": "command", "command": hook_command(home, hook_limit(home)),
+             "timeout": hook_timeout(home)}]})
         after = (_splice(text, data) if first else None) or _dump(data, text)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -355,6 +364,21 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     return 0
 
 
+LIMIT_RE = re.compile(r"(?:^|\s)--limit\s+(\d+)(?:\s|$)")
+
+
+def limit_of(have: dict | None) -> int | None:
+    """The `--limit` written into an installed hook's command; None for a hook installed before the limit existed."""
+    m = LIMIT_RE.search(have["command"]) if have and isinstance(have.get("command"), str) else None
+    return int(m.group(1)) if m else None
+
+
+def over_limit(have: dict | None, wait: float) -> bool:
+    """True when Lunete's wait (plus the margin) is longer than the limit the installed hook was given."""
+    limit = limit_of(have)
+    return limit is not None and wait + gate_hook.CLIENT_MARGIN_S > limit
+
+
 def timeout_short(have: dict, wait: float) -> bool:
     """True when the installed hook's own time limit isn't longer than Lunete's wait plus a margin (a hook that times out
     lets the command through, so this is worth saying)."""
@@ -377,6 +401,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
         shown = "~" + shown[len(str(Path.home())):]
     return {"hook": hook, "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
+            "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
             "key": len(gate.read_token(home)) >= 40, "other_gate": other_gate(path, user_settings or user_settings_path()),
             "custom_home": bool(env("HOME"))}
 
@@ -396,6 +421,13 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         if have and timeout_short(have, wait):
             out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "
                 "times out lets the command through. Run `gate remove`, then `gate install`.")
+        if have and limit_of(have) is None:
+            out("  Warning: this hook has no time limit of its own (it was installed before hooks had one), so a longer wait "
+                "can outlive Claude Code's timeout. Run `gate remove`, then `gate install`.")
+        if have and over_limit(have, wait):
+            out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
+                f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "
+                "Run `gate remove`, then `gate install`.")
     if plugin := other_gate(path, user_settings or user_settings_path()):
         out("Note: " + other_gate_line(plugin))
     port = gate_hook.server_port(home)

@@ -544,6 +544,7 @@ def main(argv: list[str] | None = None) -> None:
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
     gt.add_argument("--home", default=None, metavar="DIR", help="check: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
+    gt.add_argument("--limit", type=float, default=None, metavar="SECONDS", help="check: the longest the hook waits (install writes it)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
 
@@ -595,7 +596,8 @@ def main(argv: list[str] | None = None) -> None:
         if args.action == "check":
             from . import gate_hook
             home_given = Path(args.home).expanduser() if args.home else None
-            out = gate_hook.run(sys.stdin.read(), (lambda: home_given) if home_given else data_home)  # never raises, always exits 0
+            out = gate_hook.run(sys.stdin.read(), (lambda: home_given) if home_given else data_home,
+                                limit=args.limit)  # never raises, always exits 0
             if out:
                 print(out)
         else:

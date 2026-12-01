@@ -57,5 +57,65 @@ class HookCommandTest(unittest.TestCase):
         self.assertTrue(gi.HOOK_RE.search("python3 -m lunete gate check"))  # an install made before this fix is still found
 
 
+class HookLimitTest(unittest.TestCase):
+    """Finding 2: Claude Code kills a hook at its timeout and lets the command run, so the hook must end sooner itself."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+        self.token = gate.ensure_token(self.home)
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 60}}))  # raised after install
+        self.srv = FakeLunete(lambda body: (time.sleep(6), (200, {"decision": "allow", "reason": "late"}))[1])
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        (self.home / "server.json").write_text(json.dumps({"port": self.srv.server_address[1]}))
+
+    def test_the_hook_never_waits_past_its_limit_and_gives_the_normal_fallback(self):
+        t = time.time()
+        text = gate_hook.run(json.dumps(hook_input(RM, "default")), lambda: self.home, limit=1.5)
+        self.assertLess(time.time() - t, 4)
+        out = json.loads(text)
+        self.assertEqual(kind_of(out), "ask")
+        self.assertEqual(out, gate.fallback("default", "timeout"))
+        text = gate_hook.run(json.dumps(hook_input(RM, "auto")), lambda: self.home, limit=1.5)
+        self.assertEqual(json.loads(text), gate.fallback("auto", "timeout"))  # deny where nobody sits at the terminal
+
+    def test_the_limit_on_the_command_line_is_honoured(self):
+        command = gi.hook_command(self.home) + " --limit 2"
+        t = time.time()
+        p = subprocess.run(shlex.split(command), input=json.dumps(hook_input(RM, "auto")), capture_output=True, text=True,
+                           env=hook_env(self.home), timeout=60, check=False)
+        self.assertLess(time.time() - t, 5.5)
+        self.assertEqual((p.returncode, json.loads(p.stdout)), (0, gate.fallback("auto", "timeout")))
+
+    def test_a_bad_limit_is_ignored_not_a_crash(self):
+        for given in ("", "x", "-5", "0", "nan", "inf"):
+            self.assertIsNone(gate_hook.parse_limit(["--limit", given]), given)
+        self.assertEqual(gate_hook.parse_limit(["--limit", "330"]), 330.0)
+        self.assertIsNone(gate_hook.parse_limit([]))
+        self.assertIsNone(gate_hook.parse_limit(["--limit"]))
+
+    def test_install_writes_the_limit_and_settings_says_when_the_wait_is_over_it(self):
+        settings = self.home / "claude-settings.json"
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 300}}))
+        said = []
+        self.assertEqual(gi.install(settings, self.home, yes=True, out=said.append, user_settings=self.home / "none.json"), 0)
+        hook = json.loads(settings.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertIn("--limit 330", hook["command"])  # Lunete's wait plus the hook's margin
+        self.assertGreater(hook["timeout"], 330)  # Claude Code's own timeout is longer than the hook's limit
+        now = gi.state(settings, self.home)
+        self.assertEqual((now["limit"], now["wait_over_limit"]), (330, False))
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 1800}}))
+        later = gi.state(settings, self.home)
+        self.assertEqual((later["limit"], later["wait_over_limit"]), (330, True))
+        said.clear()
+        gi.status(settings, self.home, out=said.append, user_settings=self.home / "none.json")
+        self.assertIn("gate remove", "\n".join(said))
+        self.assertIn("limit", "\n".join(said))
+        with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):  # --home and --limit sit side by side
+            command = gi.hook_command(self.home, limit=330)
+        self.assertIn("--home", command)
+        self.assertIn("--limit 330", command)
+
+
 if __name__ == "__main__":
     unittest.main()
