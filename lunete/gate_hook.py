@@ -25,7 +25,8 @@ from .risks import classify, holds
 LAST_RESORT = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}'
 
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
-KEY_HEADER = "X-Lunete-Gate"
+KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
+REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without it the reply is not believed
 
 
 def configured_wait(home: Path) -> float:
@@ -92,25 +93,28 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
         raise Unanswered("token")
     wait = configured_wait(home) + CLIENT_MARGIN_S
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=wait if limit is None else min(wait, limit))
+    payload = json.dumps(body).encode()
+    signature = gate.sign_request(token, payload)
     try:
-        conn.request("POST", "/api/gate", json.dumps(body), {"Content-Type": "application/json", KEY_HEADER: token})
+        conn.request("POST", "/api/gate", payload, {"Content-Type": "application/json", KEY_HEADER: signature})
         resp = conn.getresponse()
         raw = resp.read(65536)
+        mac = resp.getheader(REPLY_HEADER)
     except TimeoutError:
         raise Unanswered("timeout") from None
-    except OSError:  # refused, reset, no route: nothing answered
+    except (OSError, http.client.HTTPException):  # refused, reset, no route, or not HTTP at all: nothing answered
         raise Unanswered("down") from None
     finally:
         conn.close()
     if resp.status in (401, 403):
         raise Unanswered("token")
+    if resp.status != 200 or not gate.verify_reply(token, signature, raw, mac):
+        raise Unanswered("error")  # another program on the port, or a broken reply: never believed, whatever it says
     try:
         answer = json.loads(raw)
         kind = answer["decision"]
     except (ValueError, KeyError, TypeError):
         raise Unanswered("error") from None
-    if resp.status != 200:
-        raise Unanswered("error")
     if kind == "pass":
         return None
     if kind in ("allow", "deny", "ask") and isinstance(answer.get("reason"), str):

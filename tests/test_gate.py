@@ -66,19 +66,21 @@ class TokenTest(unittest.TestCase):
     def test_wrong_or_missing_token_is_refused(self):
         home = temp_home(self)
         t = gate.ensure_token(home)
-        self.assertTrue(gate.token_ok(home, t))
-        for bad in (None, "", "x", t[:-1], t + "a", 5, t.upper()):
-            self.assertFalse(gate.token_ok(home, bad), repr(bad))
+        body = b"{}"
+        g = gate.Gate(home)
+        self.assertTrue(g.authorise(gate.sign_request(t, body), body))
+        for bad in (None, "", "x", t, t[:-1], 5, gate.sign_request(t[:-1], body), gate.sign_request(t.upper(), body)):
+            self.assertFalse(g.authorise(bad, body), repr(bad))
         (home / "gate-token").unlink()
-        self.assertFalse(gate.token_ok(home, t))  # no token on disk: nothing matches, not even the old one
-        self.assertFalse(gate.token_ok(home, ""))
+        self.assertFalse(g.authorise(gate.sign_request(t, body), body))  # no token on disk: nothing matches, not even the old one
 
     def test_rotating_the_file_applies_at_once(self):
         home = temp_home(self)
         old = gate.ensure_token(home)
+        g = gate.Gate(home)
         (home / "gate-token").write_text("n" * 43)
-        self.assertFalse(gate.token_ok(home, old))
-        self.assertTrue(gate.token_ok(home, "n" * 43))
+        self.assertFalse(g.authorise(gate.sign_request(old, b"{}"), b"{}"))
+        self.assertTrue(g.authorise(gate.sign_request("n" * 43, b"{}"), b"{}"))
 
 
 class FallbackTest(unittest.TestCase):
@@ -228,22 +230,28 @@ class StoreTest(unittest.TestCase):
 
 
 class FakeLunete(http.server.ThreadingHTTPServer):
-    """Stands in for the running Lunete: answers POST /api/gate as told, records what the hook sent."""
+    """Stands in for the running Lunete: answers POST /api/gate as told, records what the hook sent. With `token` it
+    signs its answer the way the real one does; without, it is a stranger that happens to listen on the port."""
 
-    def __init__(self, answer):
-        self.answer, self.seen = answer, []
+    def __init__(self, answer, token=None):
+        self.answer, self.seen, self.raw_bodies, self.headers_seen = answer, [], [], []
 
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
             def do_POST(h):
-                body = json.loads(h.rfile.read(int(h.headers["Content-Length"])))
+                raw = h.rfile.read(int(h.headers["Content-Length"]))
+                body = json.loads(raw)
+                self.raw_bodies.append(raw)
+                self.headers_seen.append(dict(h.headers.items()))
                 self.seen.append((h.path, h.headers.get(gate_hook.KEY_HEADER), body))
                 status, payload = self.answer(body) if callable(self.answer) else self.answer
                 data = json.dumps(payload).encode()
                 h.send_response(status)
                 h.send_header("Content-Length", str(len(data)))
+                if token:
+                    h.send_header(gate_hook.REPLY_HEADER, gate.sign_reply(token, h.headers.get(gate_hook.KEY_HEADER, ""), data))
                 h.end_headers()
                 try:
                     h.wfile.write(data)
@@ -261,7 +269,7 @@ class HookTest(unittest.TestCase):
         self.token = gate.ensure_token(self.home)
 
     def lunete(self, answer):
-        srv = FakeLunete(answer)
+        srv = FakeLunete(answer, token=self.token)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         (self.home / "server.json").write_text(json.dumps({"port": srv.server_address[1]}))
@@ -305,7 +313,9 @@ class HookTest(unittest.TestCase):
         self.assertEqual(kind_of(out), "allow")
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
         path, key, body = srv.seen[0]
-        self.assertEqual((path, key), ("/api/gate", self.token))
+        self.assertEqual(path, "/api/gate")
+        self.assertNotEqual(key, self.token)  # a signature of the request, never the key itself
+        self.assertTrue(gate.verify_request(self.token, key, srv.raw_bodies[0]))
         self.assertEqual((body["command"], body["permission_mode"], body["session_id"]), (RM, "default", "s1"))
 
     def test_risky_and_denied_with_the_persons_reason(self):
@@ -326,7 +336,8 @@ class HookTest(unittest.TestCase):
         for args, env in ((("--home", str(self.home)), None), ((), {"LUNETE_HOME": str(self.home)})):
             p = self.check_command(asked, *args, home_env=env)
             self.assertEqual((p.returncode, kind_of(json.loads(p.stdout))), (0, "allow"), p.stderr[-300:])
-        self.assertEqual([k for _, k, _ in srv.seen], [self.token, self.token])
+        self.assertEqual([gate.verify_request(self.token, k, raw) for (_, k, _), raw in zip(srv.seen, srv.raw_bodies, strict=True)],
+                         [True, True])  # two signed requests, no key in either
         harmless = self.check_command(json.dumps(hook_input("ls -la")), "--home", str(self.home))
         self.assertEqual((harmless.returncode, harmless.stdout), (0, ""))
         self.assertEqual(len(srv.seen), 2)  # and the harmless one asked nobody
@@ -470,13 +481,17 @@ class ServerTest(unittest.TestCase):
         body = {"id": rid, "decision": decision, **({"reason": reason} if reason else {})}
         return self.request("POST", "/api/gate/decide", body, h)
 
+    def signed(self, body, token=None) -> dict:
+        """The headers the hook sends with this body: a signature made with the key, never the key."""
+        return {gate_hook.KEY_HEADER: gate.sign_request(token or self.token, json.dumps(body).encode())}
+
     def ask_in_background(self, command=RM, mode="default", session="s1", token=None):
         """The hook's request, on its own thread; the result lands in the returned dict."""
         out = {}
 
         def go():
-            out["answer"] = self.request("POST", "/api/gate", ask_body(command, mode, session),
-                                         {gate_hook.KEY_HEADER: token or self.token}, timeout=60)
+            body = ask_body(command, mode, session)
+            out["answer"] = self.request("POST", "/api/gate", body, self.signed(body, token), timeout=60)
         t = threading.Thread(target=go, daemon=True)
         t.start()
         self.addCleanup(t.join, 5)
@@ -499,19 +514,37 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, body["decision"], body["outcome"]), (200, "allow", "allowed"))
 
     def test_only_the_gate_token_asks_and_a_web_page_cannot(self):
-        for token in ("wrong", "", None):
+        for token in ("wrong", "", None, self.token):  # the key itself is no longer something to send
             h = {gate_hook.KEY_HEADER: token} if token is not None else {}
             self.assertEqual(self.request("POST", "/api/gate", ask_body(RM), h)[0], 401, token)
+        self.assertEqual(self.request("POST", "/api/gate", ask_body(RM), self.signed(ask_body(RM), "z" * 43))[0], 401)  # signed with another key
         self.assertEqual(self.request("POST", "/api/gate", ask_body(RM), {server.KEY_HEADER: self.key})[0], 401)  # a paired session isn't a token
-        self.assertEqual(self.request("POST", "/api/gate", ask_body(RM), {gate_hook.KEY_HEADER: self.token,
+        self.assertEqual(self.request("POST", "/api/gate", ask_body(RM), {**self.signed(ask_body(RM)),
                                                                           "Origin": "http://evil.example"})[0], 403)
-        self.assertEqual(self.request("POST", "/api/gate", [1], {gate_hook.KEY_HEADER: self.token})[0], 400)
+        self.assertEqual(self.request("POST", "/api/gate", [1], self.signed([1]))[0], 400)
         self.assertEqual(self.pending(), [])
         titles = [c.args[2] for c in self.alerter.raise_.call_args_list]  # the refusal is visible in Review
         self.assertIn("A request with a wrong approval key was refused", titles)
 
+    def test_the_reply_is_signed_for_that_request_and_a_recorded_request_is_refused_a_second_time(self):
+        body = json.dumps(ask_body("ls")).encode()
+        header = gate.sign_request(self.token, body)
+
+        def post():
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            c.request("POST", "/api/gate", body, {"Content-Type": "application/json", gate_hook.KEY_HEADER: header})
+            r = c.getresponse()
+            out = r.status, r.read(), r.getheader(gate_hook.REPLY_HEADER)
+            c.close()
+            return out
+        status, raw, mac = post()
+        self.assertEqual((status, json.loads(raw)), (200, {"decision": "pass"}))
+        self.assertTrue(gate.verify_reply(self.token, header, raw, mac))  # only the holder of the key can make this
+        self.assertFalse(gate.verify_reply(self.token, gate.sign_request(self.token, body), raw, mac))  # and not for another request
+        self.assertEqual(post()[0], 401)  # the same signed request again: refused
+
     def test_harmless_command_gets_pass_without_holding(self):
-        status, body = self.request("POST", "/api/gate", ask_body("ls"), {gate_hook.KEY_HEADER: self.token}, timeout=5)
+        status, body = self.request("POST", "/api/gate", ask_body("ls"), self.signed(ask_body("ls")), timeout=5)
         self.assertEqual((status, body), (200, {"decision": "pass"}))
 
     def test_deciding_needs_a_paired_browser_that_is_our_own_page(self):
@@ -522,7 +555,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.decide(rid, "allow", key="x" * 43)[0], 401)  # an unknown session
         self.assertEqual(self.decide(rid, "allow", origin=False)[0], 403)  # not from our page
         self.assertEqual(self.request("POST", "/api/gate/decide", {"id": rid, "decision": "allow"},
-                                      {gate_hook.KEY_HEADER: self.token, "Origin": f"http://127.0.0.1:{self.port}"})[0], 401)  # the gate token can't decide
+                                      {**self.signed({"id": rid, "decision": "allow"}),
+                                       "Origin": f"http://127.0.0.1:{self.port}"})[0], 401)  # the gate token can't decide
         self.assertEqual(self.decide(rid, "maybe")[0], 400)
         self.assertEqual(self.decide("nope", "allow")[0], 404)
         self.assertNotIn("answer", out)
@@ -643,7 +677,7 @@ class ServerTest(unittest.TestCase):
         c = socket.create_connection(("127.0.0.1", self.port))
         body = json.dumps(ask_body(RM)).encode()
         head = (f"POST /api/gate HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nContent-Type: application/json\r\n"
-                f"{gate_hook.KEY_HEADER}: {self.token}\r\nContent-Length: {len(body)}\r\n\r\n").encode()
+                f"{gate_hook.KEY_HEADER}: {gate.sign_request(self.token, body)}\r\nContent-Length: {len(body)}\r\n\r\n").encode()
         c.sendall(head + body)
         until(self, lambda: len(self.pending()) == 1)
         c.close()

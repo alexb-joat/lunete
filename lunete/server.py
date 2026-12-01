@@ -29,7 +29,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .auth import Owner
-from .gate import Gate, GateError, token_ok
+from .gate import REPLY_HEADER as GATE_REPLY_HEADER
+from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
 from .nodes import NodeError, Nodes, origin_of
 from .settings import Settings, SettingsError
@@ -257,8 +258,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def log_message(self, *args):  # keep the terminal quiet
             pass
 
-        def _headers(self, status: int, ctype: str, length: int | None = None):
+        def _headers(self, status: int, ctype: str, length: int | None = None, extra: dict | None = None):
             self.send_response(status)
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -455,19 +458,21 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
             if self.headers.get("Origin") is not None:
                 return self._json({"error": "only the Claude Code hook may ask here"}, HTTPStatus.FORBIDDEN)
-            if not token_ok(gate.home, self.headers.get(GATE_KEY_HEADER)):
-                refused("high", "A request with a wrong approval key was refused",
-                        "Something on this computer asked Lunete to hold a command without the key in the gate-token file. "
-                        "A hook installed for another data folder (or before the key was renewed) does this; so would anything guessing.",
-                        "gate-key")
-                return self._json({"error": "wrong key"}, HTTPStatus.UNAUTHORIZED)
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
             length = self.headers.get("Content-Length", "")
             if not length.isdigit() or int(length) > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            raw = self.rfile.read(int(length))
+            asked = self.headers.get(GATE_KEY_HEADER)  # the hook's signature of this very body, made with the key
+            if not gate.authorise(asked, raw):
+                refused("high", "A request with a wrong approval key was refused",
+                        "Something on this computer asked Lunete to hold a command without a valid signature from the key in the gate-token file. "
+                        "A hook installed for another data folder (or before the key was renewed) does this; so would anything guessing, or a recorded request sent again.",
+                        "gate-key")
+                return self._json({"error": "wrong key"}, HTTPStatus.UNAUTHORIZED)
             try:
-                body = json.loads(self.rfile.read(int(length)) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
             if not isinstance(body, dict) or not isinstance(body.get("command"), str):
@@ -477,11 +482,20 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             except GateError as e:
                 return self._json({"error": str(e)}, e.status)
             if req is None:  # the hook judged it risky, this Lunete's rules say harmless: leave it to Claude Code
-                return self._json({"decision": "pass"})
+                return self._gate_reply({"decision": "pass"}, asked)
             result = gate.wait(req, lambda: not self._peer_gone())
             if result["outcome"] == "gone":
                 return
-            self._json({k: result[k] for k in ("decision", "reason", "outcome") if k in result} | {"fallback": bool(result.get("fallback"))})
+            self._gate_reply({k: result[k] for k in ("decision", "reason", "outcome") if k in result}
+                             | {"fallback": bool(result.get("fallback"))}, asked)
+
+        def _gate_reply(self, obj, asked):
+            """An answer to the hook, signed with the key and bound to this request: the hook believes no reply without it
+            (another program may be answering on this port)."""
+            data = json.dumps(obj, ensure_ascii=False).encode()
+            mac = sign_reply(read_token(gate.home), asked, data)
+            self._headers(200, "application/json; charset=utf-8", len(data), {GATE_REPLY_HEADER: mac})
+            self.wfile.write(data)
 
         def _log(self, q):
             from . import changes as ch

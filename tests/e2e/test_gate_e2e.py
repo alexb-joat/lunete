@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 
+from lunete import gate
 from tests.e2e.test_e2e import ROOT, Dashboard
 from tests.e2e.test_start_e2e import harness
 
@@ -38,10 +39,13 @@ class FakeHook:
         body = {"session_id": session, "cwd": cwd, "permission_mode": mode, "tool_use_id": f"toolu_{session}_{time.time_ns()}",
                 "command": command}
 
+        payload = json.dumps(body).encode()
+        signature = gate.sign_request(token, payload)  # the hook sends a signature of its request, never the key
+
         def post():
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
             try:
-                conn.request("POST", "/api/gate", json.dumps(body), {"Content-Type": "application/json", "X-Lunete-Gate": token})
+                conn.request("POST", "/api/gate", payload, {"Content-Type": "application/json", "X-Lunete-Gate": signature})
                 resp = conn.getresponse()
                 self.status, self.answer = resp.status, json.loads(resp.read() or b"{}")
             except Exception as e:  # noqa: BLE001 -- reported by the test that waits for the answer

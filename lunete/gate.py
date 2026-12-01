@@ -73,10 +73,40 @@ def read_token(home: Path) -> str:
         return ""
 
 
-def token_ok(home: Path, given) -> bool:
-    """Constant-time comparison with the token on disk (re-read, so a new token applies at once)."""
-    have = read_token(home)
-    return isinstance(given, str) and len(have) >= 40 and hmac.compare_digest(given.encode(), have.encode())
+# The hook never sends the key. server.json outlives a stopped Lunete, so any program may be answering on that port: the
+# hook sends a signature of its own request (made with the key), and Lunete signs its reply the same way. A reply
+# without the right signature is treated as no answer, whatever it says, `pass` and `allow` included.
+SIGN_WINDOW_S = 120  # a signed request older (or newer) than this is refused
+REQUEST_HEADER = "X-Lunete-Gate"  # "<unix time>.<nonce>.<signature>"
+REPLY_HEADER = "X-Lunete-Gate-Reply"  # the signature of the reply body, bound to that request's header
+
+
+def _mac(token: str, label: bytes, text: str, data: bytes) -> str:
+    return hmac.new(token.encode(), label + b"\n" + text.encode() + b"\n" + data, "sha256").hexdigest()
+
+
+def sign_request(token: str, body: bytes, now: float | None = None) -> str:
+    """The value of the request header for this body: time, a fresh nonce and the signature of both and the body."""
+    stamp = f"{int(time.time() if now is None else now)}.{secrets.token_hex(8)}"
+    return f"{stamp}.{_mac(token, b'request', stamp, body)}"
+
+
+def verify_request(token: str, header, body: bytes, now: float | None = None) -> bool:
+    """Whether `header` is a signature of `body` made with `token`, fresh enough. Constant time."""
+    parts = header.split(".") if isinstance(header, str) else []
+    if len(parts) != 3 or not parts[0].isascii() or not parts[0].isdigit() or len(token) < 40:
+        return False
+    if abs((time.time() if now is None else now) - int(parts[0])) > SIGN_WINDOW_S:
+        return False
+    return hmac.compare_digest(_mac(token, b"request", ".".join(parts[:2]), body).encode(), parts[2].encode())
+
+
+def sign_reply(token: str, request_header: str, reply: bytes) -> str:
+    return _mac(token, b"reply", request_header, reply)
+
+
+def verify_reply(token: str, request_header: str, reply: bytes, mac) -> bool:
+    return isinstance(mac, str) and hmac.compare_digest(sign_reply(token, request_header, reply).encode(), mac.encode())
 
 
 def fallback(mode, cause: str = "error") -> dict:
@@ -145,6 +175,7 @@ class Gate:
         self._questions = questions  # sessions waiting on a question Claude asked (sources.py); the page lists them, nothing more
         self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
         self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
+        self._seen: dict[str, float] = {}  # nonces of signed requests already taken, until they are too old to be taken again
         ensure_token(self.home)
 
     # ----------------------------------------------------------------- settings
@@ -153,6 +184,20 @@ class Gate:
             return max(1.0, float(self._wait())) if self._wait else float(DEFAULT_WAIT_S)
         except Exception:
             return float(DEFAULT_WAIT_S)
+
+    def authorise(self, header, body: bytes) -> bool:
+        """Whether the hook's signed request is genuine: signed with the key on disk (re-read, so a new key applies at
+        once), fresh, and not seen before (a recorded request can't be replayed)."""
+        token = read_token(self.home)
+        if not verify_request(token, header, body):
+            return False
+        nonce, now = header.split(".")[1], time.time()
+        with self.cond:
+            self._seen = {n: t for n, t in self._seen.items() if now - t <= 2 * SIGN_WINDOW_S}
+            if nonce in self._seen:
+                return False
+            self._seen[nonce] = now
+        return True
 
     # ----------------------------------------------------------------- the store
     def _append(self, rec: dict) -> None:
