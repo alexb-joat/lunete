@@ -1,17 +1,22 @@
 """What a destructive `rm` would delete, measured read only, for the card in Review.
 
 Only `rm` gets a preview (the approvals plan, "Found 29 Nov"); every other rule shows none. The command is never run.
-The paths are worked out the way the shell would: `cd` words move the folder, `~` and `$HOME` are expanded, `*` `?` `[`
-are globbed. Anything that can't be told without running something (a command substitution, another variable, a brace
-list) gives no preview at all, rather than a guess. Symlinks are counted and never followed. The walk stops after
-MAX_SECONDS or MAX_ENTRIES entries, and then says so (`partial`: the numbers are "at least").
+The paths are worked out the way the shell would: `cd` words move the folder, `~` and exactly `$HOME` are expanded, an
+unquoted `*` `?` `[` is globbed. When the paths can't be told without running something, the preview is none at all,
+never a guess. That is the case for: a newline, a redirect, a subshell or group, backticks, a variable other than exactly
+`$HOME` or `${HOME}`, a quoted glob character, a brace list, a `cd` that may not reach the `rm` (`||`, a pipe, `&`),
+and no absolute working folder.
+
+One budget covers the whole preview, glob expansion included: MAX_SECONDS and MAX_ENTRIES. When it runs out the numbers
+are "at least" (`partial`). The work runs on a thread that is waited for only JOIN_SECONDS, so a hung network mount gives
+no preview instead of holding the request. Symlinks are counted and never followed.
 """
 
 from __future__ import annotations
 
 import glob
 import os
-import shlex
+import threading
 import time
 from pathlib import Path
 
@@ -22,65 +27,205 @@ RM_RULE = RULES[0][3]  # the one rule this preview belongs to: "Deletes files an
 MAX_NAMES = 10
 MAX_ENTRIES = 10_000
 MAX_SECONDS = 1.0
-SEPARATORS = {"&&", "||", ";", "|", "&", ";;", "(", ")", "|&"}
+JOIN_SECONDS = MAX_SECONDS + 0.5  # how long a request waits for the preview, however long the disk takes
 WRAPPERS = {"sudo", "command", "builtin", "exec", "nohup", "time", "env", "nice"}
+RESERVED = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for", "case", "esac", "in",
+            "select", "function", "[[", "coproc"}  # a word like these first in a command changes what runs: no guessing
+CD_LIKE = {"cd", "pushd", "popd", "chdir"}
+KEEPS_CD = {"&&", ";"}  # the only separators after which a `cd` still holds for the next command
 
 
 class Unknown(Exception):
     """The paths can't be told without running something."""
 
 
-def _words(command: str) -> list[list[str]]:
-    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lex.whitespace_split = True
-    segments, cur = [], []
-    for w in lex:
-        if w in SEPARATORS or (w and set(w) <= set("&|;()")):
-            segments.append(cur)
-            cur = []
+class Budget:
+    """Time and entries for one preview, shared by the glob expansion and the walk."""
+
+    def __init__(self, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES):
+        self.deadline = time.monotonic() + seconds
+        self.left = entries
+        self.partial = False
+
+    def spend(self, n: int = 1) -> bool:
+        """Take n entries; False (and `partial` from now on) when they or the time are used up."""
+        if self.partial or self.left < n or time.monotonic() > self.deadline:
+            self.partial = True
+            return False
+        self.left -= n
+        return True
+
+
+Word = list[tuple[str, bool]]  # (character, quoted): a quoted character is literal, never globbed or expanded
+
+
+def _home() -> str:
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home) or any(c in home for c in " \t*?[{"):
+        raise Unknown("home")
+    return home
+
+
+def _variable(command: str, i: int) -> tuple[str, int]:
+    """The text of the `$HOME` or `${HOME}` at command[i] and where it ends. Any other `$` raises Unknown."""
+    if command.startswith("${HOME}", i):
+        return _home(), i + len("${HOME}")
+    end = i + len("$HOME")
+    if command.startswith("$HOME", i) and not (end < len(command) and (command[end].isalnum() or command[end] == "_")):
+        return _home(), end
+    raise Unknown("variable")
+
+
+def _tokens(command: str) -> list[tuple[str, object]]:
+    """("word", Word) and ("op", "&&" | "||" | ";" | "|" | "&" | ...) in order, following the shell's quoting for the
+    small part of it that matters here. Raises Unknown for what changes the meaning in ways not followed."""
+    if any(c in command for c in "\n\r`"):
+        raise Unknown("newline or backtick")
+    toks: list[tuple[str, object]] = []
+    word: Word = []
+    started = False
+    i, n = 0, len(command)
+
+    def end_word():
+        nonlocal word, started
+        if started:
+            toks.append(("word", word))
+        word, started = [], False
+
+    while i < n:
+        c = command[i]
+        if c in " \t":
+            end_word()
+            i += 1
+        elif c in "<>":
+            raise Unknown("redirect")
+        elif c in "()":
+            raise Unknown("subshell")
+        elif c in ";&|":
+            end_word()
+            op = command[i:i + 2] if command[i:i + 2] in ("&&", "||", "|&", ";;") else c
+            toks.append(("op", op))
+            i += len(op)
+        elif c == "#" and not started:
+            break  # a comment runs to the end of the line
+        elif c == "\\":
+            if i + 1 >= n:
+                raise Unknown("backslash")
+            word.append((command[i + 1], True))
+            started, i = True, i + 2
+        elif c == "'":
+            j = command.find("'", i + 1)
+            if j < 0:
+                raise Unknown("unclosed quote")
+            word += [(ch, True) for ch in command[i + 1:j]]
+            started, i = True, j + 1
+        elif c == '"':
+            i, started = i + 1, True
+            while True:
+                if i >= n:
+                    raise Unknown("unclosed quote")
+                d = command[i]
+                if d == '"':
+                    i += 1
+                    break
+                if d == "\\" and i + 1 < n and command[i + 1] in '$`"\\':
+                    word.append((command[i + 1], True))
+                    i += 2
+                elif d == "$":
+                    text, i = _variable(command, i)
+                    word += [(ch, True) for ch in text]
+                else:
+                    word.append((d, True))
+                    i += 1
+        elif c == "$":
+            text, i = _variable(command, i)
+            word += [(ch, True) for ch in text]
+            started = True
         else:
-            cur.append(w)
-    segments.append(cur)
+            word.append((c, False))
+            started, i = True, i + 1
+    end_word()
+    return toks
+
+
+def _text(word: Word) -> str:
+    return "".join(ch for ch, _ in word)
+
+
+def _resolve(word: Word) -> tuple[str, bool]:
+    """(the word as the shell passes it before globbing, whether it is a pattern). Raises Unknown."""
+    if any(q and ch in "*?[" for ch, q in word):
+        raise Unknown("quoted glob")
+    unquoted = {ch for ch, q in word if not q}
+    if "{" in unquoted and "}" in unquoted:
+        raise Unknown("brace list")
+    text = _text(word)
+    if word and word[0] == ("~", False):
+        if len(word) > 1 and word[1] != ("/", False):
+            raise Unknown("another user's home")  # ~user, ~+, ~-
+        text = _home() + text[1:]
+    return text, any(ch in "*?[" for ch, q in word if not q)
+
+
+def _segments(toks) -> list[list[Word]]:
+    segments: list[list[Word]] = [[]]
+    for kind, value in toks:
+        if kind == "op":
+            segments.append([])
+        else:
+            segments[-1].append(value)
     return [s for s in segments if s]
 
 
-def _expand(word: str) -> str:
-    if "`" in word or "$(" in word or ("{" in word and "," in word):
-        raise Unknown(word)
-    home = os.path.expanduser("~")
-    for var in ("${HOME}", "$HOME"):
-        word = word.replace(var, home)
-    if "$" in word:
-        raise Unknown(word)
-    return os.path.expanduser(word)
-
-
-def operands(command: str, cwd: str) -> list[str]:
-    """Absolute paths named by the `rm` words of `command`, as the shell would pass them. Raises Unknown."""
-    here = Path(cwd or "/")
+def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
+    """Absolute paths named by the `rm` words of `command`, as the shell would pass them. Raises Unknown. Glob
+    expansion takes from `budget` (a new one when none is given); when it runs out, the paths found so far are returned."""
+    if not cwd or not os.path.isabs(cwd):
+        raise Unknown("no working folder")
+    budget = budget or Budget()
+    toks = _tokens(command)
+    segments = _segments(toks)
+    if any(kind == "op" and value not in KEEPS_CD for kind, value in toks) and any(
+            os.path.basename(_text(s[0])) in CD_LIKE for s in segments if s):
+        raise Unknown("a cd that may not reach the rm")
+    here = Path(cwd)
     found: list[str] = []
-    for seg in _words(command):
+    for seg in segments:
         i = 0
-        while i < len(seg) and (seg[i] in WRAPPERS or ("=" in seg[i] and not seg[i].startswith(("-", "/", ".")))):
+        while i < len(seg) and (_text(seg[i]) in WRAPPERS or ("=" in _text(seg[i]) and not _text(seg[i]).startswith(("-", "/", ".")))):
+            if _text(seg[i]).startswith("HOME="):
+                raise Unknown("HOME is changed")
             i += 1
         if i >= len(seg):
             continue
-        prog, args = os.path.basename(seg[i]), seg[i + 1:]
-        if prog == "cd":
-            if len(args) != 1 or args[0] == "-":
+        if _text(seg[i]) in RESERVED:
+            raise Unknown("a shell keyword")
+        prog, args = os.path.basename(_text(seg[i])), seg[i + 1:]
+        if prog in CD_LIKE:
+            if prog != "cd" or len(args) != 1 or _text(args[0]) == "-":
                 raise Unknown("cd")
-            here = Path(os.path.normpath(os.path.join(here, _expand(args[0]))))
+            target, is_pattern = _resolve(args[0])
+            if is_pattern:
+                raise Unknown("cd to a pattern")
+            here = Path(os.path.normpath(os.path.join(here, target)))
         elif prog == "rm":
             flags_done = False
             for a in args:
-                if not flags_done and a == "--":
+                text = _text(a)
+                if not flags_done and text == "--":
                     flags_done = True
-                elif not flags_done and a.startswith("-") and a != "-":
+                elif not flags_done and text.startswith("-") and text != "-":
                     continue
                 else:
-                    path = os.path.normpath(os.path.join(here, _expand(a)))
-                    if any(c in a for c in "*?["):
-                        found += sorted(glob.glob(path)) or [path]  # no match: the shell passes the pattern itself
+                    target, is_pattern = _resolve(a)
+                    path = os.path.normpath(os.path.join(here, target))
+                    if is_pattern:
+                        matches = []
+                        for m in glob.iglob(path):
+                            if not budget.spend():
+                                break
+                            matches.append(m)
+                        found += sorted(matches) or ([] if budget.partial else [path])  # no match: the shell passes the pattern itself
                     else:
                         found.append(path)
     return list(dict.fromkeys(found))
@@ -97,10 +242,12 @@ def _shown(path: str, cwd: str) -> str:
     return redact(shown, limit=200)
 
 
-def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES) -> dict:
+def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES,
+            budget: Budget | None = None) -> dict:
     """{names, more, items, bytes, partial, missing}: up to MAX_NAMES of the things named, how many more, and everything
     inside them (files, folders and links each count one; bytes are file sizes, links count their own length)."""
-    t0, items, size, partial = time.monotonic(), 0, 0, False
+    budget = budget or Budget(seconds, entries)
+    items, size = 0, 0
     names, missing, total = [], [], 0
     for p in paths:
         try:
@@ -112,17 +259,16 @@ def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries
         is_dir = os.path.isdir(p) and not os.path.islink(p)
         if len(names) < MAX_NAMES:
             names.append(_shown(p, cwd) + ("/" if is_dir else ""))
-        items += 1
+        items += 1  # (a path from a glob was paid for when it was expanded; the others are few, as long as the command)
         size += st.st_size if not is_dir else 0
-        if not is_dir or partial:  # (once stopped, the rest are only named)
+        if not is_dir or not budget.spend():  # once the budget is spent, the rest are only named and counted
             continue
         stack = [p]
-        while stack and not partial:
+        while stack and not budget.partial:
             try:
                 with os.scandir(stack.pop()) as it:
                     for e in it:
-                        if items >= entries or time.monotonic() - t0 > seconds:
-                            partial = True
+                        if not budget.spend():
                             break
                         items += 1
                         try:
@@ -134,14 +280,31 @@ def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries
                             pass
             except OSError:
                 pass
-    return {"names": names, "more": max(0, total - len(names)), "items": items, "bytes": size, "partial": partial,
+    return {"names": names, "more": max(0, total - len(names)), "items": items, "bytes": size, "partial": budget.partial,
             "missing": missing[:5]}
 
 
-def preview(command: str, cwd: str) -> dict | None:
-    """The measurement for a command whose rules include the destructive `rm`; None when it can't be told."""
+def _preview(command: str, cwd: str, seconds: float, entries: int) -> dict | None:
+    budget = Budget(seconds, entries)
     try:
-        paths = operands(command, cwd)
+        paths = operands(command, cwd, budget)
     except (Unknown, ValueError, OSError):
         return None
-    return measure(paths, cwd) if paths else None
+    return measure(paths, cwd, budget=budget) if paths else None
+
+
+def preview(command: str, cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES,
+            join: float | None = None) -> dict | None:
+    """The measurement for a command whose rules include the destructive `rm`; None when it can't be told, or when the
+    disk didn't answer in time (the work is left to finish on its own thread, and its result is dropped)."""
+    box: list[dict | None] = []
+
+    def work():
+        try:
+            box.append(_preview(command, cwd, seconds, entries))
+        except Exception:
+            box.append(None)
+    worker = threading.Thread(target=work, daemon=True, name="gate-preview")
+    worker.start()
+    worker.join(JOIN_SECONDS if join is None else join)
+    return box[0] if box and not worker.is_alive() else None

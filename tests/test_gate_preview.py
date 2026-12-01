@@ -3,6 +3,8 @@
 import os
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -94,6 +96,118 @@ class PreviewTest(unittest.TestCase):
         self.assertIsNone(gate.Request({"command": "rm -rf $(cat x)", "cwd": str(self.cwd), "session_id": "s"}, 5).view(True)["preview"])
         with mock.patch.object(gate, "preview", side_effect=RuntimeError("bug")):  # a bug in the measuring never blocks the request
             self.assertIsNone(gate.Request({"command": "rm -rf build", "cwd": str(self.cwd), "session_id": "s"}, 5).view(True)["preview"])
+
+
+class ShellMeaningTest(unittest.TestCase):
+    """Finding 5: the preview names what the shell would pass to rm, or nothing. Never a guess."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="lunete-preview-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.cwd = self.dir / "shop"
+        (self.cwd / "build").mkdir(parents=True)
+        (self.cwd / "build" / "a.txt").write_text("x")
+        (self.cwd / "other").mkdir()
+        (self.cwd / "a-star").mkdir()
+        (self.dir / "tmp").mkdir()
+
+    def names(self, command, cwd=None):
+        p = gate_preview.preview(command, str(self.cwd) if cwd is None else cwd)
+        return None if p is None else p["names"] + p["missing"]
+
+    def test_a_redirect_gives_no_preview_rather_than_the_target_of_the_redirect(self):
+        self.assertEqual(self.names("rm -rf build"), ["build/"])  # the plain command still previews
+        for cmd in ("rm -rf build 2>/dev/null", "rm -rf build > /dev/null", "rm -rf build >> log.txt", "rm -rf build &> out",
+                    "rm -rf build 2>&1", "rm -rf build < input", "rm -rf build <<EOF", "rm -rf build 1>/dev/null 2>&1"):
+            self.assertIsNone(self.names(cmd), cmd)
+
+    def test_a_newline_gives_no_preview_because_the_shell_runs_each_line_in_turn(self):
+        for cmd in (f"rm -rf build\ncd {self.dir / 'tmp'}\nrm -rf *", "rm -rf build\n", "rm -rf build\r\nls", "ls\nrm -rf build"):
+            self.assertIsNone(self.names(cmd), repr(cmd))
+
+    def test_a_subshell_or_backticks_give_no_preview(self):
+        for cmd in (f"(cd {self.dir / 'tmp'} && true); rm -rf x", "(rm -rf build)", "rm -rf $(echo build)", "rm -rf `echo build`",
+                    "echo `date`; rm -rf build", "rm -rf build; (ls)", "f() { rm -rf build; }; f", "{ cd /tmp; rm -rf x; }"):
+            self.assertIsNone(self.names(cmd), cmd)
+
+    def test_no_working_folder_gives_no_preview_rather_than_a_folder_called_build_at_the_root(self):
+        for cwd in ("", "build", "relative/dir"):
+            self.assertIsNone(self.names("rm -rf build", cwd), repr(cwd))
+        self.assertIsNone(gate_preview.preview("rm -rf build", None))
+
+    def test_a_variable_other_than_exactly_home_gives_no_preview(self):
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            for cmd in ("rm -rf $HOMEX/z", "rm -rf ${HOMEX}/z", "rm -rf $HOME_X/z", "rm -rf $HOME2", "rm -rf $USER", "rm -rf ${HOME:-x}/z",
+                        "rm -rf $HOME$X", "HOME=/tmp rm -rf ~/x", "rm -rf $'build'", "rm -rf $1"):
+                self.assertIsNone(self.names(cmd), cmd)
+            self.assertEqual(self.names("rm -rf '$HOME/shop/build'"), ["$HOME/shop/build"])  # single quotes: a literal name, not the home folder
+            self.assertEqual(self.names("rm -rf $HOME/shop/build", "/elsewhere"), ["~/shop/build/"])  # exactly $HOME, and ${HOME}, still do
+            self.assertEqual(self.names('rm -rf "${HOME}/shop/build"', "/elsewhere"), ["~/shop/build/"])
+
+    def test_a_quoted_glob_gives_no_preview_and_is_never_globbed(self):
+        for cmd in ("rm -rf 'a*'", 'rm -rf "a*"', r"rm -rf a\*", "rm -rf 'a?' b", "rm -rf '[ab]'"):
+            self.assertIsNone(self.names(cmd), cmd)
+        self.assertEqual(self.names("rm -rf a-*"), ["a-star/"])  # an unquoted one is the shell's to expand
+
+    def test_a_cd_that_may_not_reach_the_rm_gives_no_preview(self):
+        tmp = self.dir / "tmp"
+        for cmd in (f"cd {tmp} || rm -rf x", f"cd {tmp} | rm -rf x", f"cd {tmp} & rm -rf x", f"pushd {tmp} && rm -rf x"):
+            self.assertIsNone(self.names(cmd), cmd)
+        (tmp / "x").mkdir()
+        self.assertEqual(self.names(f"cd {tmp} && rm -rf x"), [f"{tmp}/x/"])  # a cd that does reach the rm still counts
+        self.assertEqual(self.names(f"cd {tmp}; rm -rf x"), [f"{tmp}/x/"])
+
+    def test_a_comment_ends_the_command(self):
+        self.assertEqual(self.names("rm -rf build # and then *"), ["build/"])
+
+
+class BudgetTest(unittest.TestCase):
+    """Finding 6: one time and entry budget for the whole preview, glob expansion included, on a thread that can be left behind."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="lunete-preview-"))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for a in range(12):
+            for b in range(12):
+                (self.dir / f"d{a:02}" / f"e{b:02}").mkdir(parents=True)
+
+    def test_a_glob_over_a_big_tree_stops_at_the_entry_cap_and_says_at_least(self):
+        seen = []
+        real = gate_preview.glob.iglob
+
+        def counting(pattern, **kw):
+            for m in real(pattern, **kw):
+                seen.append(m)
+                yield m
+        with mock.patch.object(gate_preview.glob, "iglob", counting):
+            p = gate_preview.preview("rm -rf d*/e*", str(self.dir), entries=20)
+        self.assertTrue(p["partial"])  # the card says "at least"
+        self.assertLessEqual(p["items"], 20)
+        self.assertLessEqual(len(seen), 25)  # the expansion itself stopped, it didn't list all 144 first
+        self.assertLessEqual(len(p["names"]), 10)
+
+    def test_the_expansion_stops_at_the_time_cap_too(self):
+        ticks = iter([0.0, 0.0, 0.0, 5.0])
+        with mock.patch.object(gate_preview.time, "monotonic", lambda: next(ticks, 9.0)):
+            p = gate_preview.preview("rm -rf d*/e*", str(self.dir), seconds=1.0)
+        self.assertTrue(p is None or p["partial"])
+
+    def test_a_hung_mount_gives_no_preview_and_the_request_is_not_held_up(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hangs(*a, **kw):
+            release.wait(20)
+            return []
+        with mock.patch.object(gate_preview, "operands", hangs):
+            t = time.time()
+            self.assertIsNone(gate_preview.preview("rm -rf build", str(self.dir), join=0.3))
+            self.assertLess(time.time() - t, 2)
+        with mock.patch.object(gate_preview, "operands", hangs), mock.patch.object(gate_preview, "JOIN_SECONDS", 0.3):
+            t = time.time()
+            request = gate.Request({"command": "rm -rf build", "cwd": str(self.dir), "session_id": "s"}, 5)
+            self.assertLess(time.time() - t, 2)  # a hold starts on time
+            self.assertIsNone(request.preview)
 
 
 if __name__ == "__main__":
