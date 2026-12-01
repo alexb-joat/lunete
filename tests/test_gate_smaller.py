@@ -61,5 +61,32 @@ class SymlinkedSettingsTest(unittest.TestCase):
         self.assertFalse(self.target.exists())  # what install made is gone, the user's link is not
 
 
+class RemoveKeepsUsersGroupsTest(unittest.TestCase):
+    """Finding 9."""
+
+    def test_a_group_the_user_left_with_an_empty_hooks_list_survives_remove(self):
+        home = temp_home(self)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "settings.json"
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}}, indent=2) + "\n")
+        gi.install(path, home, yes=True, out=quiet)
+        path.write_text(path.read_text() + "\n")  # no longer exactly as install left it: remove edits the file
+        self.assertEqual(gi.remove(path, home, out=quiet), 0)
+        data = json.loads(path.read_text())
+        self.assertEqual(data["hooks"]["PreToolUse"], [{"matcher": "Edit", "hooks": []}])
+
+    def test_our_own_group_goes_and_an_empty_PreToolUse_is_dropped(self):
+        home = temp_home(self)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "settings.json"
+        path.write_text('{"theme": "dark"}\n')
+        gi.install(path, home, yes=True, out=quiet)
+        path.write_text(path.read_text() + "\n")
+        gi.remove(path, home, out=quiet)
+        self.assertEqual(json.loads(path.read_text()), {"theme": "dark"})
+
+
 if __name__ == "__main__":
     unittest.main()

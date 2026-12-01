@@ -328,10 +328,14 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             restore = None
         else:
             untouched = False
+            emptied = []  # groups our removal left empty; a group the user left empty on purpose stays
             for g in _groups(data, path):  # edit out our entry and nothing else
                 if isinstance(g, dict) and isinstance(g.get("hooks"), list):
-                    g["hooks"] = [h for h in g["hooks"] if not _is_ours(h)]
-            pre = [g for g in data["hooks"]["PreToolUse"] if not (isinstance(g, dict) and g.get("hooks") == [])]
+                    kept = [h for h in g["hooks"] if not _is_ours(h)]
+                    if not kept and g["hooks"]:
+                        emptied.append(g)
+                    g["hooks"] = kept
+            pre = [g for g in data["hooks"]["PreToolUse"] if not any(g is e for e in emptied)]
             if pre:
                 data["hooks"]["PreToolUse"] = pre
             else:
