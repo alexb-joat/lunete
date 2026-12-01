@@ -457,6 +457,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(self.httpd.shutdown)
         (self.home / "server.json").write_text(json.dumps({"port": self.port}))
         self.key = self.pair()
+        self.paired = {server.KEY_HEADER: self.key}
         self.token = gate.read_token(self.home)
 
     def request(self, method, path, body=None, headers=None, timeout=15):
@@ -697,7 +698,7 @@ class ServerTest(unittest.TestCase):
         self.answer(f"export API_KEY={SECRET} && rm -rf build", "deny", "wrong folder")
         self.answer("git push --force origin main", "allow")
         self.answer("sudo reboot", "timeout")
-        status, body = self.request("GET", "/api/log")
+        status, body = self.request("GET", "/api/log", headers=self.paired)
         self.assertEqual((status, body["changes"], body["exists"]), (200, [], False))  # no change store here: only the gate rows
         rows = body["gate"]
         self.assertEqual([(r["outcome"], r["who"]["name"]) for r in rows], [("no answer", "no answer"), ("allowed", "You"), ("denied", "You")])
@@ -711,14 +712,14 @@ class ServerTest(unittest.TestCase):
             self.assertIsInstance(r["at"], int)
             self.assertEqual(r["kind"], "gate")
         # filters and paging
-        self.assertEqual([r["outcome"] for r in self.request("GET", "/api/log?who=person")[1]["gate"]], ["allowed", "denied"])
-        self.assertEqual(self.request("GET", "/api/log?who=ai")[1]["gate"], [])
-        self.assertEqual(self.request("GET", "/api/log?item=abc")[1]["gate"], [])
-        page = self.request("GET", "/api/log?limit=2")[1]
+        self.assertEqual([r["outcome"] for r in self.request("GET", "/api/log?who=person", headers=self.paired)[1]["gate"]], ["allowed", "denied"])
+        self.assertEqual(self.request("GET", "/api/log?who=ai", headers=self.paired)[1]["gate"], [])
+        self.assertEqual(self.request("GET", "/api/log?item=abc", headers=self.paired)[1]["gate"], [])
+        page = self.request("GET", "/api/log?limit=2", headers=self.paired)[1]
         self.assertEqual((len(page["gate"]), page["gate_next"]), (2, 2))
-        older = self.request("GET", f"/api/log?gate_before={page['gate_next']}")[1]
+        older = self.request("GET", f"/api/log?gate_before={page['gate_next']}", headers=self.paired)[1]
         self.assertEqual([r["outcome"] for r in older["gate"]], ["denied"])
-        self.assertEqual(self.request("GET", "/api/log?gate_before=x")[0], 400)
+        self.assertEqual(self.request("GET", "/api/log?gate_before=x", headers=self.paired)[0], 400)
 
     def test_the_gate_rows_sit_beside_the_change_log(self):
         from lunete import graph
@@ -736,7 +737,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(httpd.shutdown)
         self.answer(RM, "deny")
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        c.request("GET", "/api/log?limit=2")
+        c.request("GET", "/api/log?limit=2", headers={server.KEY_HEADER: self.key})  # the gate rows are for a paired page
         body = json.loads(c.getresponse().read())
         c.close()
         self.assertEqual([r["seq"] for r in body["changes"]], [6, 5])
@@ -751,6 +752,61 @@ class ServerTest(unittest.TestCase):
         actions = [e["action"] for e in self.hub.events if e["type"] == "gate"]
         self.assertEqual(actions, ["request", "allowed"])
         self.assertNotIn(SECRET, json.dumps(list(self.hub.events)))
+
+    def read_stream(self, seconds=1.0) -> str:
+        """What /api/events sends an unpaired reader in the first moments, as text."""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=seconds)
+        c.request("GET", "/api/events?after=0")
+        r = c.getresponse()
+        data = b""
+        end = time.time() + seconds
+        try:
+            while time.time() < end:
+                chunk = r.fp.read1(65536)
+                if not chunk:
+                    break
+                data += chunk
+        except (TimeoutError, OSError):
+            pass
+        c.close()
+        return data.decode("utf-8", "replace")
+
+    def test_an_unpaired_page_reads_no_gate_data_from_the_stream_the_state_or_the_log(self):
+        """Finding 7: the command, folder, preview and typed reason are for a paired page only."""
+        build = self.home / "private-folder-name"
+        (build / "inner").mkdir(parents=True)
+        command = "rm -rf private-folder-name"
+        body = ask_body(command, "default", "sess-private") | {"cwd": str(self.home)}
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("a", self.request("POST", "/api/gate", body, self.signed(body), timeout=60)),
+                             daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        until(self, lambda: len(self.pending()) == 1)
+        item = self.pending()[0]
+        self.assertEqual((item["command"], item["cwd"]), (command, str(self.home)))  # a paired page does get all of it
+        self.assertEqual(item["preview"]["names"], ["private-folder-name/"])
+        status, state = self.request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        stream = self.read_stream()
+        events = [e for e in state["events"] if e["type"] == "gate"]
+        self.assertEqual([(e["action"], e["item"]) for e in events], [("request", {"id": item["id"], "session": "sess-private"})])
+        for where, text in (("state", json.dumps(state)), ("events", stream)):
+            for secret in ("private-folder-name", str(self.home), "rm -rf", item["tool_use_id"]):
+                self.assertNotIn(secret, text, f"{where} shows {secret!r}")
+            self.assertIn(item["id"], text)  # an unpaired page still sees that something waits, and which request
+        self.decide(item["id"], "deny", "private reason text")
+        until(self, lambda: "a" in out)
+        status, log = self.request("GET", "/api/log")  # not paired
+        self.assertEqual(status, 200)
+        self.assertEqual(log.get("gate", []), [])
+        self.assertNotIn("private reason text", json.dumps(log))
+        self.assertNotIn("private-folder-name", json.dumps(log))
+        _, paired = self.request("GET", "/api/log", headers={server.KEY_HEADER: self.key})
+        self.assertEqual([(r["outcome"], r["what"]) for r in paired["gate"]], [("denied", command)])
+        self.assertIn("private reason text", json.dumps(paired["gate"]))  # the typed reason reaches a paired reader
+        _, after = self.request("GET", "/api/state")
+        self.assertNotIn("private reason text", json.dumps(after))
 
 
 class InstallTest(unittest.TestCase):

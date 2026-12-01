@@ -508,7 +508,9 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "item must be an item id"}, HTTPStatus.BAD_REQUEST)
             limit = int(one["limit"]) if one["limit"] else ch.PAGE
             more = {}
-            if gate is not None:  # approvals decided at the gate: person-only rows, not about any item (see gate.log_rows)
+            # Approvals decided at the gate: person-only rows, not about any item (see gate.log_rows). They hold the
+            # command and the typed reason, so only a paired reader gets them.
+            if gate is not None and owner is not None and owner.check(session_key(self.headers)):
                 rows = ({"rows": [], "next": None} if one["item"] or one["who"] not in (None, "person") else
                         gate.log_rows(before=int(one["gate_before"]) if one["gate_before"] else None,
                                       limit=min(limit, ch.MAX_PAGE) or ch.PAGE, person_only=one["who"] == "person"))

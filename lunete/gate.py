@@ -226,7 +226,9 @@ class Gate:
         self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
                       "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
                       "rules": [t for _, t in req.rules], "severity": req.severity})
-        self.publish({"type": "gate", "action": "request", "item": req.view(head)})
+        # The Hub's stream and /api/state are readable without pairing, so an event says only which request, never what:
+        # a paired page fetches the rest from GET /api/gate.
+        self.publish({"type": "gate", "action": "request", "item": {"id": req.id, "session": req.session_id}})
         return req
 
     def wait(self, req: Request, alive: Callable[[], bool] | None = None) -> dict:
@@ -265,7 +267,7 @@ class Gate:
             req.result = result
             self.items.remove(req)
             nxt = next((r for r in self.items if r.session_id == req.session_id), None)
-            head = nxt.view(True) if nxt else None
+            head = {"id": nxt.id, "session": nxt.session_id} if nxt else None
             self.cond.notify_all()
         self._append({"event": "outcome", "id": req.id, "outcome": outcome, "by": by, "typed": reason,
                       "command": req.command, "rules": [t for _, t in req.rules], "mode": req.mode,

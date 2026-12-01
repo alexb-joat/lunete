@@ -2378,7 +2378,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
    what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), error: "", shell: null, groups: new Map(), questions: [] };
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -2409,12 +2409,12 @@ function gateEvent(ev) {
   const it = ev.item || {};
   if (GATE.state !== "ready") { if (OWNER.key && GATE.state !== "loading") loadGate(); return; }
   if (ev.action === "request" || ev.action === "next") {
-    const i = GATE.items.findIndex(x => x.id === it.id);
-    if (i >= 0) GATE.items[i] = it; else GATE.items.push(it);
-  } else {
-    const old = gateRemove(it.id);
-    if (old) gateEnded(old, ev.action);
+    loadGate();  // the event says only which request: the stream is readable unpaired, so what it holds comes from GET /api/gate
+    return;
   }
+  GATE.gone.add(it.id);  // a list fetched before this answer must not bring the request back
+  const old = gateRemove(it.id);
+  if (old) gateEnded(old, ev.action);
   paintGate();
 }
 async function loadGate() {
@@ -2425,7 +2425,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = j.pending || []; GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.state = "ready"; }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -2592,7 +2592,7 @@ async function loadLog(more) {
       if (who) q.set("who", who);
       if (more && LOG.next != null) q.set("before", String(LOG.next));
       if (more && LOG.gnext != null) q.set("gate_before", String(LOG.gnext));
-      const r = await fetch("/api/log?" + q, { cache: "no-store" }), body = await r.json();
+      const r = await fetch("/api/log?" + q, { cache: "no-store", headers: OWNER.key ? { "X-Lunete-Key": OWNER.key } : {} }), body = await r.json();  // paired: the approvals' rows come with the key
       if (!r.ok) throw new Error(body.error || `the server answered ${r.status}`);
       page = body;
     }
