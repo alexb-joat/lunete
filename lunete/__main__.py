@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import sys
+
+if __name__ == "__main__" and sys.argv[1:3] == ["gate", "check"]:
+    # Claude Code runs `python3 -m lunete gate check` before every Bash command: answer it before the rest of Lunete
+    # is imported (about 60 ms against 120 to 160), and leave everything below untouched for every other command.
+    from .gate_hook import main as _gate_check
+
+    sys.exit(_gate_check(sys.argv[3:]))
+
 import argparse
 import json
 import os
 import platform
 import re
-import sys
 import time
 import webbrowser
 from pathlib import Path, PureWindowsPath
@@ -534,6 +542,7 @@ def main(argv: list[str] | None = None) -> None:
     gt.add_argument("action", choices=["install", "remove", "status", "check"])
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
+    gt.add_argument("--home", default=None, metavar="DIR", help="check: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
 
@@ -584,7 +593,8 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "gate":
         if args.action == "check":
             from . import gate_hook
-            out = gate_hook.run(sys.stdin.read(), data_home)  # never raises, always exits 0: see gate_hook
+            home_given = Path(args.home).expanduser() if args.home else None
+            out = gate_hook.run(sys.stdin.read(), (lambda: home_given) if home_given else data_home)  # never raises, always exits 0
             if out:
                 print(out)
         else:

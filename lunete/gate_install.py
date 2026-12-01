@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import gate, gate_hook
+from . import env, gate, gate_hook
 
 HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)")  # how Lunete's own entry is recognised, and only it
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
@@ -65,8 +65,13 @@ def user_settings_path() -> Path:
     return default_settings_path()
 
 
-def hook_command() -> str:
+def hook_command(home: Path | None = None) -> str:
+    """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
+    `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
+    not work on Windows)."""
     argv = [sys.executable, "-m", "lunete", "gate", "check"]
+    if home is not None and env("HOME"):
+        argv += ["--home", str(Path(home).expanduser().resolve())]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
@@ -223,6 +228,17 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
+def _quote(arg: str) -> str:
+    return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
+
+
+def _remove_command(path: Path) -> str:
+    """The `gate remove` that acts on this settings file: a bare one acts on the default file only."""
+    if path.resolve() == default_settings_path().resolve():
+        return "python3 -m lunete gate remove"
+    return f"python3 -m lunete gate remove --settings {_quote(str(path))}"
+
+
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
             user_settings: Path | None = None) -> int:
     """0 done (or already so), 1 refused or not confirmed."""
@@ -238,7 +254,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         others = others_on_bash(data, path)
         first = "hooks" not in data
         _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
-            {"type": "command", "command": hook_command(), "timeout": hook_timeout(home)}]})
+            {"type": "command", "command": hook_command(home), "timeout": hook_timeout(home)}]})
         after = (_splice(text, data) if first else None) or _dump(data, text)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -257,16 +273,16 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         out("Nothing was written. Run again with --yes to write it.")
         return 1
     gate.ensure_token(home)
-    backup = None
+    backup, made_dir = None, not path.parent.exists()
     if text is not None:
         backup = path.with_name(f"{path.name}.lunete-backup-{time.strftime('%Y%m%d-%H%M%S')}")
         backup.write_bytes(path.read_bytes())
     _write(path, after.encode("utf-8"))
     st = _state(home)
     st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
-                                           "existed": text is not None, "at": time.time()}
+                                           "existed": text is not None, "made_dir": made_dir, "at": time.time()}
     _save_state(home, st)
-    out(f"Installed. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `python3 -m lunete gate remove`.")
+    out(f"Installed. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
     return 0
 
@@ -313,6 +329,12 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         return 0
     if restore is None:
         path.unlink()
+        if rec.get("made_dir"):  # `install` made the folder (a project's .claude): leave no empty one behind
+            try:
+                path.parent.rmdir()  # only an empty folder goes
+                out(f"Also removed the empty folder {path.parent}, which `gate install` made.")
+            except OSError:
+                pass
     else:
         _write(path, restore)
     st["installs"].pop(str(path.resolve()), None)

@@ -82,7 +82,7 @@ def fallback(mode, cause: str = "error") -> dict:
     """The hook's answer when no person could be asked. Never `allow`."""
     why = CAUSES.get(cause, CAUSES["error"])
     if mode in ASK_MODES:
-        return decision("ask", f"{why}, so Claude Code is asking you here.")
+        return decision("ask", f"{why}, so Claude Code decides: it asks you in the terminal, or refuses where it can't ask.")
     return decision("deny", f"{why}, so nobody could approve this; start Lunete or run it yourself.")
 
 

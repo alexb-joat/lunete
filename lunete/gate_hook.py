@@ -9,13 +9,15 @@ a hook that crashes or times out lets the call through, so every failure here be
 
 from __future__ import annotations
 
-import http.client
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import gate
 from .risks import classify, holds
+
+# Claude Code runs this before every Bash command, so a harmless one must cost almost nothing: the heavier modules
+# (`gate`, `http.client`, the data folder lookup in __main__) are imported only on the path that needs them.
 
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
 KEY_HEADER = "X-Lunete-Gate"
@@ -27,6 +29,7 @@ def configured_wait(home: Path) -> float:
         data = json.loads((Path(home) / "settings.json").read_text(encoding="utf-8"))
         return max(1.0, float(data["approvals"]["wait_seconds"]))
     except (OSError, ValueError, KeyError, TypeError):
+        from . import gate
         return float(gate.DEFAULT_WAIT_S)
 
 
@@ -40,6 +43,7 @@ def server_port(home: Path) -> int | None:
 
 def answers(port: int) -> bool:
     """True if an HTTP server replies on 127.0.0.1:port; a bare TCP connect can lie, a reply can't."""
+    import http.client
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         conn.request("GET", "/api/gate")  # a paired page's list: unpaired it answers 401, which is all this needs
@@ -60,6 +64,9 @@ class Unanswered(Exception):
 def ask(home: Path, body: dict) -> dict | None:
     """Ask the running Lunete. Returns the hook's JSON, or None when Lunete itself judged the command harmless.
     Raises Unanswered(cause) when nobody could be asked."""
+    import http.client
+
+    from . import gate
     port = server_port(home)
     if port is None:
         raise Unanswered("down")
@@ -108,6 +115,7 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask) -> dict | None:
     try:
         return asker(home_fn(), body)
     except Unanswered as e:
+        from . import gate
         return gate.fallback(mode, e.cause)
 
 
@@ -123,4 +131,24 @@ def run(raw: str, home_fn: Callable[[], Path], asker=ask) -> str:
         out = check(raw, home_fn, asker)
         return "" if out is None else json.dumps(out)
     except Exception:  # a crash would let the call through: answer as if nobody could be asked
+        from . import gate
         return json.dumps(gate.fallback(mode, "error"))
+
+
+def main(argv: list[str]) -> int:
+    """`gate check` as Claude Code runs it: the call as JSON on stdin, the answer on stdout, exit 0 whatever happens.
+    `--home DIR` names Lunete's data folder (written at install when LUNETE_HOME was set, so a Lunete with its own
+    folder is still found); without it the usual folder is used."""
+    given = None
+    if "--home" in argv and argv.index("--home") + 1 < len(argv):
+        given = Path(argv[argv.index("--home") + 1]).expanduser()
+
+    def home_fn() -> Path:
+        if given is not None:
+            return given
+        from .__main__ import data_home  # the heavy import, only once a command is risky enough to ask
+        return data_home()
+    out = run(sys.stdin.read(), home_fn)
+    if out:
+        print(out)
+    return 0

@@ -1,5 +1,6 @@
 """The approval gate: token, store, fallback, the hook, the server endpoints, the Log rows and install/remove."""
 
+import ast
 import http.client
 import http.server
 import json
@@ -29,6 +30,7 @@ from tests.test_lunete import free_port
 
 SECRET = "sk-ant-api03-SUPERSECRETVALUE1234567890abcdef"
 RM = "rm -rf build"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def temp_home(case: unittest.TestCase) -> Path:
@@ -85,7 +87,8 @@ class FallbackTest(unittest.TestCase):
             out = gate.fallback(mode, "down")
             self.assertEqual(kind_of(out), "ask", mode)
             self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
-            self.assertIn("Claude Code is asking you here", out["hookSpecificOutput"]["permissionDecisionReason"])
+            self.assertIn("so Claude Code decides: it asks you in the terminal, or refuses where it can't ask",
+                          out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def test_deny_in_auto_bypass_and_unknown_modes(self):
         for mode in ("auto", "bypassPermissions", "dontAsk", "someNewMode", None, 5, ""):
@@ -310,6 +313,35 @@ class HookTest(unittest.TestCase):
         out = self.out(RM, "bypassPermissions")
         self.assertEqual(kind_of(out), "deny")
         self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], "A person denied this in Lunete: wrong folder")
+
+    def check_command(self, stdin, *args, home_env=None):
+        """`python3 -m lunete gate check`, as Claude Code runs it: its own environment, not ours."""
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "PYTHONPATH": str(ROOT), **(home_env or {})}
+        return subprocess.run([sys.executable, "-m", "lunete", "gate", "check", *args], input=stdin, capture_output=True, text=True,
+                              env=env, cwd=self.home, timeout=60, check=False)
+
+    def test_check_with_home_finds_a_lunete_with_its_own_data_folder(self):
+        srv = self.lunete((200, {"decision": "allow", "reason": "A person allowed this in Lunete. Lunete won't stop it."}))
+        asked = json.dumps(hook_input(RM))
+        for args, env in ((("--home", str(self.home)), None), ((), {"LUNETE_HOME": str(self.home)})):
+            p = self.check_command(asked, *args, home_env=env)
+            self.assertEqual((p.returncode, kind_of(json.loads(p.stdout))), (0, "allow"), p.stderr[-300:])
+        self.assertEqual([k for _, k, _ in srv.seen], [self.token, self.token])
+        harmless = self.check_command(json.dumps(hook_input("ls -la")), "--home", str(self.home))
+        self.assertEqual((harmless.returncode, harmless.stdout), (0, ""))
+        self.assertEqual(len(srv.seen), 2)  # and the harmless one asked nobody
+
+    def test_check_imports_only_what_it_needs(self):
+        """The hook runs before every Bash command: the rest of Lunete must not be imported for a harmless one."""
+        probe = ("import runpy, sys\nsys.argv = ['lunete', 'gate', 'check']\n"
+                 "try:\n    runpy.run_module('lunete', run_name='__main__')\nexcept SystemExit as e:\n    print('exit', e.code)\n"
+                 "print(sorted(m for m in sys.modules if m.startswith('lunete')))\n")
+        p = subprocess.run([sys.executable, "-c", probe], input=json.dumps(hook_input("ls -la")), capture_output=True, text=True,
+                           env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT)}, cwd=self.home, timeout=60, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr[-300:])
+        self.assertIn("exit 0", p.stdout)
+        loaded = set(ast.literal_eval(p.stdout.splitlines()[-1]))
+        self.assertEqual(loaded - {"lunete", "lunete.__main__", "lunete.gate_hook", "lunete.risks"}, set())
 
     def test_lunete_says_harmless_passes_silently(self):
         self.lunete((200, {"decision": "pass"}))
@@ -884,6 +916,54 @@ class InstallTest(unittest.TestCase):
         self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}))
         status_(self.path, self.home, out=self.out)
         self.assertIn("Warning: the hook's timeout is not longer than Lunete's wait", self.text())
+
+    def test_the_undo_hint_names_the_settings_file_it_acted_on(self):
+        self.install()
+        self.assertIn(f"Undo it with `python3 -m lunete gate remove --settings {self.path}`", self.text())
+        self.assertEqual(self.remove(), 0)
+        self.said.clear()
+        with mock.patch.object(gi, "default_settings_path", lambda: self.path):  # the default file: a bare remove acts on it
+            self.assertEqual(self.install(), 0)
+        self.assertIn("Undo it with `python3 -m lunete gate remove`.", self.text())
+
+    def test_the_hook_carries_a_data_folder_chosen_with_lunete_home(self):
+        names = ("LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME")
+        with mock.patch.dict(os.environ, {n: "" for n in names}):  # set but empty counts as not set
+            self.assertNotIn("--home", gi.hook_command(self.home))
+        with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
+            command = gi.hook_command(self.home)
+            self.assertIn("gate check --home", command)
+            self.assertIn(str(self.home.resolve()), command)
+            self.assertNotIn("LUNETE_HOME=", command)  # no VAR=value prefix: that is no command on Windows
+            self.assertEqual(self.install(), 0)
+            written = self.hooks()[0]["hooks"][0]["command"]
+            self.assertEqual(written, command)
+            self.assertTrue(gi.HOOK_RE.search(written))  # it is still recognised as Lunete's own
+            self.said.clear()
+            self.assertEqual(self.install(), 0)
+            self.assertIn("Already installed", self.text())
+            self.assertEqual(self.remove(), 0)
+
+    def test_remove_also_deletes_the_claude_folder_install_made_when_it_is_empty(self):
+        made = self.dir / "project" / ".claude" / "settings.json"
+        self.assertEqual(install_(made, self.home, out=self.out, yes=True), 0)
+        self.assertTrue(made.is_file())
+        self.assertEqual(remove_(made, self.home, out=self.out), 0)
+        self.assertFalse(made.parent.exists())  # the file and the empty .claude folder are both gone
+        self.assertIn("Also removed the empty folder", self.text())
+        self.assertTrue(made.parent.parent.is_dir())  # only the one folder install made
+        # a folder that was already there stays, and so does one that holds something else by now
+        there = self.dir / "there" / ".claude"
+        there.mkdir(parents=True)
+        self.assertEqual(install_(there / "settings.json", self.home, out=self.out, yes=True), 0)
+        self.assertEqual(remove_(there / "settings.json", self.home, out=self.out), 0)
+        self.assertTrue(there.is_dir())
+        own = self.dir / "own" / ".claude" / "settings.json"
+        self.assertEqual(install_(own, self.home, out=self.out, yes=True), 0)
+        (own.parent / "notes.txt").write_text("mine")
+        self.assertEqual(remove_(own, self.home, out=self.out), 0)
+        self.assertFalse(own.exists())
+        self.assertTrue((own.parent / "notes.txt").is_file())
 
     def test_the_command_line_with_a_temporary_settings_file(self):
         env = {**os.environ, "LUNETE_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.dir / "nope")}
