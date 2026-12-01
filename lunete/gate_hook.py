@@ -29,6 +29,27 @@ def configured_wait(home: Path) -> float:
         return float(gate.DEFAULT_WAIT_S)
 
 
+def server_port(home: Path) -> int | None:
+    """The port the last started Lunete wrote to server.json (it outlives a stopped server: see answers())."""
+    try:
+        return int(json.loads((Path(home) / "server.json").read_text(encoding="utf-8"))["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def answers(port: int) -> bool:
+    """True if an HTTP server replies on 127.0.0.1:port; a bare TCP connect can lie, a reply can't."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", "/api/gate")  # a paired page's list: unpaired it answers 401, which is all this needs
+        conn.getresponse().read(1)
+        return True
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
 class Unanswered(Exception):
     def __init__(self, cause: str):
         super().__init__(cause)
@@ -38,10 +59,9 @@ class Unanswered(Exception):
 def ask(home: Path, body: dict) -> dict | None:
     """Ask the running Lunete. Returns the hook's JSON, or None when Lunete itself judged the command harmless.
     Raises Unanswered(cause) when nobody could be asked."""
-    try:
-        port = int(json.loads((Path(home) / "server.json").read_text(encoding="utf-8"))["port"])
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Unanswered("down") from None
+    port = server_port(home)
+    if port is None:
+        raise Unanswered("down")
     token = gate.read_token(home)
     if not token:
         raise Unanswered("token")

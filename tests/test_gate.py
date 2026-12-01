@@ -17,7 +17,11 @@ from pathlib import Path
 from unittest import mock
 
 from lunete import gate, gate_hook, server
+from lunete import gate_install as gi
 from lunete.auth import Owner, issue_pair_code, totp_code
+from lunete.gate_install import install as install_
+from lunete.gate_install import remove as remove_
+from lunete.gate_install import status as status_
 from lunete.server import AlertsContext, Hub, serve
 from lunete.settings import Settings
 from tests.test_lunete import free_port
@@ -633,6 +637,197 @@ class ServerTest(unittest.TestCase):
         actions = [e["action"] for e in self.hub.events if e["type"] == "gate"]
         self.assertEqual(actions, ["request", "allowed"])
         self.assertNotIn(SECRET, json.dumps(list(self.hub.events)))
+
+
+class InstallTest(unittest.TestCase):
+    """install, remove and status, only ever on temporary files."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+        self.dir = temp_home(self)
+        self.path = self.dir / "settings.json"
+        self.said = []
+
+    def out(self, *a):
+        self.said.append(" ".join(str(x) for x in a))
+
+    def text(self):
+        return "\n".join(self.said)
+
+    def install(self, **kw):
+        kw.setdefault("yes", True)
+        return install_(self.path, self.home, out=self.out, **kw)
+
+    def remove(self, **kw):
+        return remove_(self.path, self.home, out=self.out, **kw)
+
+    def hooks(self):
+        return json.loads(self.path.read_text())["hooks"]["PreToolUse"]
+
+    def test_install_shows_the_diff_backs_up_and_writes_one_bash_hook(self):
+        original = '{\n  "model": "haiku",\n  "permissions": {"allow": ["Bash(ls)"]}\n}\n'
+        self.path.write_text(original)
+        self.assertEqual(self.install(), 0)
+        self.assertIn('+        "matcher": "Bash"', self.text())  # the exact diff was printed first ...
+        self.assertNotIn('-  "model"', self.text())  # ... and shows only the hook: the rest of the file isn't reformatted
+        self.assertIn('+  "permissions": {"allow": ["Bash(ls)"]},', self.text())  # (a comma is the only thing that changes)
+        self.assertIn("-m lunete gate check", self.text())
+        groups = self.hooks()
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["matcher"], "Bash")
+        hook = groups[0]["hooks"][0]
+        self.assertEqual(hook["type"], "command")
+        self.assertTrue(gi.HOOK_RE.search(hook["command"]))
+        self.assertGreater(hook["timeout"], 300 + gate_hook.CLIENT_MARGIN_S)  # longer than Lunete's wait: a timed-out hook lets a call through
+        saved = json.loads(self.path.read_text())
+        self.assertEqual((saved["model"], saved["permissions"]), ("haiku", {"allow": ["Bash(ls)"]}))
+        backups = [p for p in self.dir.iterdir() if ".lunete-backup-" in p.name]
+        self.assertEqual([b.read_text() for b in backups], [original])
+        self.assertGreaterEqual(len(gate.read_token(self.home)), 40)  # the key the hook needs now exists
+
+    def test_install_then_remove_leaves_the_file_byte_for_byte_as_it_was(self):
+        for original in (b'{\n  "model": "haiku"\n}\n', b'{"a":1,\r\n\t"b": [1,2]}', b"  {  }", b"\xef\xbb\xbf{}\n"):
+            self.path.write_bytes(original)
+            self.said.clear()
+            if original.startswith(b"\xef"):  # a BOM isn't JSON text to the standard parser: refused, and untouched
+                self.assertEqual(self.install(), 1)
+                self.assertEqual(self.path.read_bytes(), original)
+                continue
+            self.assertEqual(self.install(), 0)
+            self.assertNotEqual(self.path.read_bytes(), original)
+            self.assertEqual(self.remove(), 0)
+            self.assertEqual(self.path.read_bytes(), original, original)
+
+    def test_a_file_that_didnt_exist_is_made_and_removed_again(self):
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.install(), 0)
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.remove(), 0)
+        self.assertFalse(self.path.exists())
+        self.assertEqual([p.name for p in self.dir.iterdir()], [])
+
+    def test_remove_after_an_unrelated_edit_keeps_that_edit(self):
+        self.path.write_text('{\n  "model": "haiku"\n}\n')
+        self.install()
+        data = json.loads(self.path.read_text())
+        data["model"] = "opus"
+        data["env"] = {"A": "1"}
+        data["hooks"]["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "command": "mine.sh"}]})
+        data["hooks"]["Stop"] = [{"hooks": [{"type": "command", "command": "bye.sh"}]}]
+        self.path.write_text(json.dumps(data, indent=2) + "\n")
+        self.assertEqual(self.remove(), 0)
+        left = json.loads(self.path.read_text())
+        self.assertEqual((left["model"], left["env"]), ("opus", {"A": "1"}))
+        self.assertEqual(left["hooks"]["PreToolUse"], [{"matcher": "Write", "hooks": [{"type": "command", "command": "mine.sh"}]}])
+        self.assertEqual(left["hooks"]["Stop"][0]["hooks"][0]["command"], "bye.sh")
+        self.assertNotIn("-m lunete gate check", self.path.read_text())
+        self.assertIn("as you left it", self.text())
+
+    def test_remove_only_takes_our_entry_out_of_a_shared_group(self):
+        ours = {"type": "command", "command": gi.hook_command(), "timeout": 500}
+        theirs = {"type": "command", "command": "guard.sh"}
+        self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [theirs, ours]}]}}))
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.hooks(), [{"matcher": "Bash", "hooks": [theirs]}])
+
+    def test_remove_with_nothing_installed_changes_nothing(self):
+        self.path.write_text('{"model":"x"}')
+        before = self.path.read_bytes()
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn("nothing to remove", self.text())
+        self.assertEqual(remove_(self.dir / "absent.json", self.home, out=self.out), 0)
+        self.assertFalse((self.dir / "absent.json").exists())
+
+    def test_invalid_json_and_odd_shapes_are_refused_untouched(self):
+        for bad in (b"{not json", b"[1, 2]", b'{"hooks": 5}', b'{"hooks": {"PreToolUse": {"a": 1}}}', b"\xff\xfe"):
+            self.path.write_bytes(bad)
+            self.said.clear()
+            self.assertEqual(self.install(), 1, bad)
+            self.assertEqual(self.remove(), 1, bad)
+            self.assertEqual(self.path.read_bytes(), bad)
+            self.assertIn("Nothing changed", self.text())
+        self.path.write_bytes(b"{not json")
+        self.said.clear()
+        self.install()
+        self.assertIn("isn't valid JSON", self.text())
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["settings.json"])  # no backup, no temp file left
+
+    def test_another_hook_on_bash_is_shown_and_both_will_run(self):
+        self.path.write_text(json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "other-guard --strict"}]},
+            {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "not-bash.sh"}]},
+            {"matcher": "", "hooks": [{"type": "command", "command": "everything.sh"}]},
+            {"matcher": "^(Bash|Read)$", "hooks": [{"type": "command", "command": "regex.sh"}]}]}}, indent=2))
+        self.assertEqual(self.install(), 0)
+        said = self.text()
+        for cmd in ("other-guard --strict", "everything.sh", "regex.sh"):
+            self.assertIn(cmd, said)
+        self.assertNotIn("not-bash.sh", said.split("Another hook")[1])
+        self.assertIn("Both will run, one after another", said)
+        self.assertEqual(len(self.hooks()), 5)  # theirs untouched, ours appended
+
+    def test_dry_run_and_no_yes_write_nothing(self):
+        self.path.write_text("{}")
+        self.assertEqual(self.install(dry_run=True), 0)
+        self.assertEqual(self.install(yes=False), 1)  # not confirmed
+        self.assertEqual(self.install(yes=False, confirm=lambda q: False), 1)
+        self.assertEqual(self.path.read_text(), "{}")
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["settings.json"])
+        self.assertFalse((self.home / "gate-token").exists())
+        self.assertEqual(self.install(yes=False, confirm=lambda q: True), 0)  # a typed yes
+        self.assertIn("matcher", self.path.read_text())
+
+    def test_install_twice_is_one_hook_and_remove_dry_run_writes_nothing(self):
+        self.install()
+        before = self.path.read_bytes()
+        self.assertEqual(self.install(), 0)
+        self.assertIn("Already installed", self.text())
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.remove(dry_run=True), 0)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_status_says_installed_answering_and_key(self):
+        self.status = lambda: (self.said.clear(), status_(self.path, self.home, out=self.out), self.text())[2]
+        said = self.status()
+        self.assertIn("not installed", said)
+        self.assertIn("Lunete: not answering", said)
+        self.assertIn("Key: missing", said)
+        self.install()
+        (self.home / "server.json").write_text(json.dumps({"port": free_port()}))
+        said = self.status()
+        self.assertIn(f"installed in {self.path}", said)
+        self.assertIn("Lunete: not answering", said)
+        self.assertIn("Key: present", said)
+        self.assertNotIn(gate.read_token(self.home), said)  # status never prints the key
+        srv = FakeLunete((401, {}))
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        (self.home / "server.json").write_text(json.dumps({"port": srv.server_address[1]}))
+        self.assertIn("answering on port", self.status())
+
+    def test_status_warns_when_the_hook_would_time_out_before_lunete_gives_up(self):
+        hook = {"type": "command", "command": gi.hook_command(), "timeout": 60}
+        self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}))
+        status_(self.path, self.home, out=self.out)
+        self.assertIn("Warning: the hook's timeout is not longer than Lunete's wait", self.text())
+
+    def test_the_command_line_with_a_temporary_settings_file(self):
+        env = {**os.environ, "LUNETE_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.dir / "nope")}
+        original = b'{\n  "model": "haiku"\n}\n'
+        self.path.write_bytes(original)
+
+        def lunete(*args):
+            return subprocess.run([sys.executable, "-m", "lunete", "gate", *args, "--settings", str(self.path)],
+                                  capture_output=True, text=True, env=env, timeout=60, check=False, stdin=subprocess.DEVNULL)
+        p = lunete("install")
+        self.assertEqual((p.returncode, self.path.read_bytes()), (1, original))  # no --yes, no terminal: not written
+        self.assertIn("--yes", p.stdout)
+        self.assertEqual(lunete("install", "--yes").returncode, 0)
+        self.assertIn("installed in", lunete("status").stdout)
+        self.assertEqual(lunete("remove").returncode, 0)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse((self.dir / "nope").exists())  # the default location was never looked at
 
 
 if __name__ == "__main__":

@@ -1,0 +1,311 @@
+"""`gate install | remove | status`: put Lunete's one hook into Claude Code's settings file, and take it out again.
+
+Nothing here runs unless the person types it. `install` shows the exact change first, keeps a backup and writes one
+PreToolUse hook matched on Bash. `remove` takes out only Lunete's hook, so edits made since survive; when the file is
+still exactly as `install` left it, the original bytes come back, or the file goes if there was none.
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from . import gate, gate_hook
+
+HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)")  # how Lunete's own entry is recognised, and only it
+TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
+STATE = "gate-install.json"
+
+
+class InstallError(Exception):
+    """Something the person has to fix first; the message names the file and the fix."""
+
+
+def default_settings_path() -> Path:
+    base = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(base).expanduser() if base else Path.home() / ".claude") / "settings.json"
+
+
+def hook_command() -> str:
+    argv = [sys.executable, "-m", "lunete", "gate", "check"]
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
+def hook_timeout(home: Path) -> int:
+    return int(gate_hook.configured_wait(home)) + TIMEOUT_EXTRA_S
+
+
+def _read(path: Path) -> tuple[str | None, dict]:
+    """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, {}
+    except (OSError, UnicodeDecodeError) as e:
+        raise InstallError(f"{path} can't be read ({e}); fix its permissions and run this again") from None
+    if not text.strip():
+        return text, {}
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise InstallError(f"{path} isn't valid JSON ({e}); Lunete won't edit a file it can't read. "
+                           "Fix it (or move it aside) and run this again") from None
+    if not isinstance(data, dict):
+        raise InstallError(f"{path} should hold one JSON object, not {type(data).__name__}; fix it and run this again")
+    return text, data
+
+
+def _groups(data: dict, path: Path, create: bool = False) -> list:
+    hooks = data.get("hooks")
+    if hooks is None:
+        if not create:
+            return []
+        hooks = data["hooks"] = {}
+    if not isinstance(hooks, dict):
+        raise InstallError(f'"hooks" in {path} should be an object; fix it and run this again')
+    pre = hooks.get("PreToolUse")
+    if pre is None:
+        if not create:
+            return []
+        pre = hooks["PreToolUse"] = []
+    if not isinstance(pre, list):
+        raise InstallError(f'"hooks.PreToolUse" in {path} should be a list; fix it and run this again')
+    return pre
+
+
+def _commands(group) -> list[str]:
+    inner = group.get("hooks") if isinstance(group, dict) else None
+    return [h.get("command") or f"({h.get('type', 'hook')})" if isinstance(h, dict) else "(hook)"
+            for h in inner] if isinstance(inner, list) else []
+
+
+def _is_ours(h) -> bool:
+    return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(HOOK_RE.search(h["command"]))
+
+
+def matches_bash(matcher) -> bool:
+    """Whether a PreToolUse matcher covers the Bash tool (docs: empty or * is all; letters, digits, _ - space , | is
+    an exact list; anything else is an unanchored regular expression)."""
+    if matcher in (None, "", "*"):
+        return True
+    if not isinstance(matcher, str):
+        return False
+    if re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
+        return "Bash" in [m.strip() for m in re.split(r"[|,]", matcher)]
+    try:
+        return re.search(matcher, "Bash") is not None
+    except re.error:
+        return False
+
+
+def others_on_bash(data: dict, path: Path) -> list[str]:
+    """Commands of other hooks that also run before Bash, in the words of what they are."""
+    found = []
+    for g in _groups(data, path):
+        if isinstance(g, dict) and matches_bash(g.get("matcher")):
+            found += [c for c, h in zip(_commands(g), g.get("hooks") or [], strict=False) if not _is_ours(h)]
+    return found
+
+
+def installed(data: dict, path: Path) -> dict | None:
+    for g in _groups(data, path):
+        for h in (g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []):
+            if _is_ours(h):
+                return h
+    return None
+
+
+def _indent(text: str | None) -> int | str:
+    m = re.search(r"^([ \t]+)\S", text or "", re.M)
+    return m.group(1) if m else 2
+
+
+def _dump(data: dict, text: str | None) -> str:
+    return json.dumps(data, indent=_indent(text), ensure_ascii=False) + ("\n" if text is None or text.endswith("\n") else "")
+
+
+def _splice(text: str | None, data: dict) -> str | None:
+    """The settings with the new "hooks" key added at the end of the object and every other byte left alone, so the
+    diff shows only the hook. None when it isn't that simple (the file has no object to extend, or has "hooks" already);
+    the result is checked to parse to exactly `data`."""
+    if text is None or not text.rstrip().endswith("}"):
+        return None
+    ind = _indent(text)
+    block = json.dumps({"hooks": data["hooks"]}, indent=ind, ensure_ascii=False)
+    member = block[block.index("\n") + 1:block.rindex("\n")]
+    body = text.rstrip()
+    head = body[:-1].rstrip()
+    if head.endswith("{"):
+        return None
+    out = head + ",\n" + member + "\n}" + text[len(body):]
+    try:
+        return out if json.loads(out) == data else None
+    except ValueError:
+        return None
+
+
+def _diff(path: Path, before: str | None, after: str) -> str:
+    return "".join(difflib.unified_diff((before or "").splitlines(True), after.splitlines(True),
+                                        f"{path} (now)", f"{path} (after)", n=2))
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _state(home: Path) -> dict:
+    try:
+        st = json.loads((home / STATE).read_text(encoding="utf-8"))
+        return st if isinstance(st.get("installs"), dict) else {"installs": {}}
+    except (OSError, ValueError, AttributeError):
+        return {"installs": {}}
+
+
+def _save_state(home: Path, st: dict) -> None:
+    from .auth import write_private
+    write_private(home / STATE, json.dumps(st, indent=2))
+
+
+def _write(path: Path, data: bytes) -> None:
+    """Atomically, keeping the file's permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print) -> int:
+    """0 done (or already so), 1 refused or not confirmed."""
+    path, home = Path(path), Path(home)
+    try:
+        text, data = _read(path)
+        if (have := installed(data, path)) is not None:
+            out(f"Already installed in {path}; nothing to change.")
+            if have.get("timeout") != hook_timeout(home):
+                out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
+                    "Run `gate remove`, then `gate install`, to update it.")
+            return 0
+        others = others_on_bash(data, path)
+        first = "hooks" not in data
+        _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
+            {"type": "command", "command": hook_command(), "timeout": hook_timeout(home)}]})
+        after = (_splice(text, data) if first else None) or _dump(data, text)
+    except InstallError as e:
+        out(f"Nothing changed. {e}.")
+        return 1
+    out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
+    out(_diff(path, text, after).rstrip("\n"))
+    if others:
+        out("Another hook already runs before Bash commands: " + "; ".join(others))
+        out("Both will run, one after another; if they disagree, a deny beats an ask, and an ask beats an allow.")
+    if dry_run:
+        out("Dry run: nothing was written.")
+        return 0
+    if not yes and not (confirm and confirm("Write this change? [y/N] ")):
+        out("Nothing was written. Run again with --yes to write it.")
+        return 1
+    gate.ensure_token(home)
+    backup = None
+    if text is not None:
+        backup = path.with_name(f"{path.name}.lunete-backup-{time.strftime('%Y%m%d-%H%M%S')}")
+        backup.write_bytes(path.read_bytes())
+    _write(path, after.encode("utf-8"))
+    st = _state(home)
+    st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
+                                           "existed": text is not None, "at": time.time()}
+    _save_state(home, st)
+    out(f"Installed. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `python3 -m lunete gate remove`.")
+    out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
+    return 0
+
+
+def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
+    path, home = Path(path), Path(home)
+    try:
+        text, data = _read(path)
+        if installed(data, path) is None:
+            out(f"Lunete's hook isn't in {path}; nothing to remove.")
+            return 0
+        st = _state(home)
+        rec = st["installs"].get(str(path.resolve()))
+        # Exactly as `install` left it: the original comes back byte for byte, or the file goes if install made it.
+        untouched = rec is not None and _sha(path.read_bytes()) == rec.get("after_sha256")
+        backup = Path(rec["backup"]) if untouched and rec.get("backup") else None
+        if untouched and backup is not None and backup.is_file():
+            restore: bytes | None = backup.read_bytes()
+        elif untouched and not rec["existed"]:
+            restore = None
+        else:
+            untouched = False
+            for g in _groups(data, path):  # edit out our entry and nothing else
+                if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+                    g["hooks"] = [h for h in g["hooks"] if not _is_ours(h)]
+            pre = [g for g in data["hooks"]["PreToolUse"] if not (isinstance(g, dict) and g.get("hooks") == [])]
+            if pre:
+                data["hooks"]["PreToolUse"] = pre
+            else:
+                del data["hooks"]["PreToolUse"]
+                if not data["hooks"]:
+                    del data["hooks"]
+            restore = _dump(data, text).encode("utf-8")
+    except InstallError as e:
+        out(f"Nothing changed. {e}.")
+        return 1
+    if restore is None:
+        out(f"{path} was made by `gate install` and holds nothing else: it will be deleted.")
+    else:
+        out(f"This is the change to {path}:")
+        out(_diff(path, text, restore.decode("utf-8", "replace")).rstrip("\n"))
+    if dry_run:
+        out("Dry run: nothing was written.")
+        return 0
+    if restore is None:
+        path.unlink()
+    else:
+        _write(path, restore)
+    st["installs"].pop(str(path.resolve()), None)
+    _save_state(home, st)
+    out("Removed Lunete's hook. " + ("The file is exactly as it was before `gate install`." if untouched else
+                                     "Everything else in the file is as you left it."))
+    return 0
+
+
+def status(path: Path, home: Path, out=print) -> int:
+    path, home = Path(path), Path(home)
+    try:
+        _, data = _read(path)
+        have = installed(data, path)
+    except InstallError as e:
+        out(f"Hook: unknown. {e}.")
+        have = None
+    else:
+        out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
+            + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
+        wait = gate_hook.configured_wait(home)
+        if have and not (isinstance(have.get("timeout"), int | float) and have["timeout"] > wait + gate_hook.CLIENT_MARGIN_S):
+            out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "
+                "times out lets the command through. Run `gate remove`, then `gate install`.")
+    port = gate_hook.server_port(home)
+    out("Lunete: " + (f"answering on port {port}" if port and gate_hook.answers(port) else
+                      "not answering. Risky commands will fall back to Claude Code's own prompt (or be refused in auto and bypass modes)"))
+    out("Key: " + ("present" if len(gate.read_token(home)) >= 40 else "missing (made by `gate install` or the next `watch`)"))
+    return 0

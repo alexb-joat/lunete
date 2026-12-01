@@ -527,9 +527,15 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("sessions", help="list saved sessions")
 
-    gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command",
-                        description="check: the hook itself, run by Claude Code with the call as JSON on stdin; not for typing.")
-    gt.add_argument("action", choices=["check"])
+    gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command: install | remove | status",
+                        description="install: add the Claude Code hook (shows the change first, keeps a backup). "
+                                    "remove: take out only that hook. status: is it installed, does Lunete answer. "
+                                    "check: the hook itself, run by Claude Code with the call as JSON on stdin; not for typing.")
+    gt.add_argument("action", choices=["install", "remove", "status", "check"])
+    gt.add_argument("--settings", default=None, metavar="FILE",
+                    help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
+    gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
+    gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
 
     g = sub.add_parser("graph", help="the change log behind Lunete's items: check (read-only) | rebuild",
                        description="check: verify the hash chain and that replaying the log gives the view (read-only). "
@@ -576,10 +582,22 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "hook":
         print(HOOKS[args.shell].strip())
     elif args.cmd == "gate":
-        from . import gate_hook
-        out = gate_hook.run(sys.stdin.read(), data_home)  # never raises, always exits 0: see gate_hook
-        if out:
-            print(out)
+        if args.action == "check":
+            from . import gate_hook
+            out = gate_hook.run(sys.stdin.read(), data_home)  # never raises, always exits 0: see gate_hook
+            if out:
+                print(out)
+        else:
+            from . import gate_install as gi
+            target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()
+            home = data_home()
+            if args.action == "install":
+                ask = (lambda q: input(q).strip().lower() in ("y", "yes")) if sys.stdin.isatty() else None
+                sys.exit(gi.install(target, home, yes=args.yes, dry_run=args.dry_run, confirm=ask))
+            elif args.action == "remove":
+                sys.exit(gi.remove(target, home, dry_run=args.dry_run))
+            else:
+                sys.exit(gi.status(target, home))
     elif args.cmd == "graph":
         sys.exit(graph_cli(args))
     elif args.cmd == "sessions":
