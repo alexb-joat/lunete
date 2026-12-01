@@ -38,6 +38,12 @@ def classify(cmd: str) -> list[tuple[str, str]]:
     return [(level, text) for rx, level, text in _COMPILED if rx.search(cmd)]
 
 
+def holds(found: list[tuple[str, str]]) -> bool:
+    """Whether the approval gate holds a command with these matches: danger rules only. Caution rules (a secret in a
+    command, `git add -A`, an install) still run, and still show in Review afterwards."""
+    return any(level == "danger" for level, _ in found)
+
+
 def severity(found: list[tuple[str, str]]) -> str | None:
     if not found:
         return None

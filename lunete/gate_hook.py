@@ -2,8 +2,9 @@
 
 Claude Code sends the call as JSON on stdin. This prints Claude Code's answer as JSON on stdout and always exits 0:
 a hook that crashes or times out lets the call through, so every failure here becomes `gate.fallback()` instead.
-- Not Bash, or harmless by `risks.classify`: prints nothing and opens no connection (the normal flow runs).
-- Risky: asks the running Lunete (port from `server.json`, key from `gate-token`) and waits for a person.
+- Not Bash, or no danger rule matches by `risks.classify` (a caution rule runs, and shows in Review after): prints
+  nothing and opens no connection (the normal flow runs).
+- Danger: asks the running Lunete (port from `server.json`, key from `gate-token`) and waits for a person.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import gate
-from .risks import classify
+from .risks import classify, holds
 
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
 KEY_HEADER = "X-Lunete-Gate"
@@ -99,8 +100,8 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask) -> dict | None:
         return None
     tool_input = call.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not classify(command):
-        return None  # harmless: no network, no wait
+    if not isinstance(command, str) or not holds(classify(command)):
+        return None  # harmless, or only a caution rule: no network, no wait
     mode = call.get("permission_mode")
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
             "permission_mode": mode, "command": command}

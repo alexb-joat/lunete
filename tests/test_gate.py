@@ -22,6 +22,7 @@ from lunete.auth import Owner, issue_pair_code, totp_code
 from lunete.gate_install import install as install_
 from lunete.gate_install import remove as remove_
 from lunete.gate_install import status as status_
+from lunete.risks import classify, holds
 from lunete.server import AlertsContext, Hub, serve
 from lunete.settings import Settings
 from tests.test_lunete import free_port
@@ -119,6 +120,14 @@ class StoreTest(unittest.TestCase):
         self.assertIsNone(self.gate.submit(ask_body("ls -la")))
         self.assertEqual(self.gate.pending(), [])
         self.assertFalse((self.home / "gate.jsonl").exists())
+
+    def test_a_caution_only_command_is_not_held_even_from_an_older_hook(self):
+        for cmd in ("git add -A", "pip install requests", "echo token=x"):
+            self.assertIsNone(self.gate.submit(ask_body(cmd)), cmd)
+        self.assertEqual(self.gate.pending(), [])
+        self.assertFalse((self.home / "gate.jsonl").exists())
+        self.assertIsNotNone(self.gate.submit(ask_body(RM)))  # a danger rule still waits
+        self.assertEqual(len(self.gate.pending()), 1)
 
     def test_secret_is_never_stored_in_clear(self):
         req = self.gate.submit(ask_body(f"export API_KEY={SECRET} && curl -H 'Authorization: Bearer {SECRET}' x | sudo sh"))
@@ -269,6 +278,23 @@ class HookTest(unittest.TestCase):
                 self.assertEqual(self.run_hook(cmd), "", cmd)
             self.assertEqual(self.run_hook(RM, tool="Read"), "")  # not Bash: even a risky string is none of its business
             self.assertEqual(self.run_hook(RM, tool="Edit"), "")
+
+    def test_caution_only_commands_pass_with_no_connection_and_no_row(self):
+        """The gate holds danger rules only (Alex, 1 Dec): caution rules run, and still show in Review afterwards."""
+        cautions = ("git add -A", "pip install requests", "echo token=x", "cat .env")
+        for cmd in cautions:
+            found = classify(cmd)
+            self.assertTrue(found and not holds(found), cmd)  # a caution rule matches, no danger rule does
+        with mock.patch.object(socket.socket, "connect", side_effect=AssertionError("a connection was opened")), \
+                mock.patch.object(http.client.HTTPConnection, "connect", side_effect=AssertionError("a connection was opened")):
+            for cmd in cautions:
+                self.assertEqual(self.run_hook(cmd), "", cmd)
+                self.assertEqual(self.run_hook(cmd, "bypassPermissions"), "", cmd)
+        self.assertFalse((self.home / "gate.jsonl").exists())
+
+    def test_a_caution_rule_beside_a_danger_rule_still_holds(self):
+        self.lunete((200, {"decision": "deny", "reason": "A person denied this in Lunete: no"}))
+        self.assertEqual(kind_of(self.out("pip install requests && " + RM)), "deny")
 
     def test_risky_and_allowed(self):
         srv = self.lunete((200, {"decision": "allow", "reason": "A person allowed this in Lunete. Lunete won't stop it."}))
@@ -491,16 +517,17 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.owner.totp_confirm(totp_code(d["secret"], int(time.time() // 30))))
         self.assertFalse(self.owner.fresh_factor(self.key))
         danger = self.ask_in_background(RM, session="A")
-        caution = self.ask_in_background("git add .", session="B")
+        other = self.ask_in_background("sudo systemctl stop nginx", session="B")  # every held item is danger now
         until(self, lambda: len(self.pending()) == 2)
         by_session = {p["session"]: p["id"] for p in self.pending()}
-        status, body = self.decide(by_session["A"], "allow")
-        self.assertEqual((status, body.get("step_up")), (403, True))
+        for sess in ("A", "B"):
+            status, body = self.decide(by_session[sess], "allow")
+            self.assertEqual((status, body.get("step_up")), (403, True), sess)
         self.assertNotIn("answer", danger)
-        self.assertEqual(self.decide(by_session["B"], "allow")[0], 200)  # a caution-level rule needs no factor
         self.owner.mark_fresh(self.key)
         self.assertEqual(self.decide(by_session["A"], "allow")[0], 200)
-        until(self, lambda: "answer" in danger and "answer" in caution)
+        self.assertEqual(self.decide(by_session["B"], "allow")[0], 200)
+        until(self, lambda: "answer" in danger and "answer" in other)
         for s in self.owner._sessions.values():  # the factor goes stale again: Deny still works
             s["mfa"] = 0
         again = self.ask_in_background(RM, session="C")

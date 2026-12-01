@@ -1,8 +1,9 @@
 """The approval gate's engine: a Claude Code hook stops a risky Bash command and asks Lunete.
 
 How it fits together
-- `python3 -m lunete gate check` is the hook (gate_hook.py). It runs `risks.classify` itself; a harmless command
-  passes with no network. A risky one is sent to the running Lunete with the gate token and waits for a person.
+- `python3 -m lunete gate check` is the hook (gate_hook.py). It runs `risks.classify` itself; a command with no danger
+  rule passes with no network (caution rules run, and show in Review after). A danger one is sent to the running
+  Lunete with the gate token and waits for a person.
 - The gate token (`<home>/gate-token`, mode 0600) lets the hook *ask*. It can never decide anything: deciding
   needs a paired browser (server.py, `POST /api/gate/decide`).
 - This module holds the pending requests (in memory), writes every request and outcome to `<home>/gate.jsonl`
@@ -26,7 +27,7 @@ from pathlib import Path
 
 from .auth import write_private
 from .redact import redact
-from .risks import classify, severity
+from .risks import classify, holds, severity
 
 TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
 LOG_FILE = "gate.jsonl"
@@ -159,9 +160,10 @@ class Gate:
         return next((r for r in self.items if r.session_id == req.session_id), None) is req
 
     def submit(self, body: dict) -> Request | None:
-        """Take a request from the hook. None when the command is harmless (the server judges again itself)."""
+        """Take a request from the hook. None when the gate doesn't hold the command: harmless, or only a caution rule
+        (the server judges again itself, so a hook from an older install can't hold a caution command either)."""
         req = Request(body, self.wait_s())
-        if not req.rules:
+        if not holds(req.rules):
             return None
         with self.cond:
             if len(self.items) >= MAX_PENDING:
