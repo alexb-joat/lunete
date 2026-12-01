@@ -346,6 +346,7 @@ const EV = {
   checkout: { c: "var(--warn)", why: "The project moved to a commit that isn't newer than the last one (reset, rebase, amend or checkout). Nothing new was saved." },
   alert: { c: "var(--sev-high)", why: "Something happened that you didn't do yourself. Check it; mark it seen in Review." },
   ai_call: { c: "var(--ai)", why: "Trioditis picked this model for this step. Local models are free and private; cloud models cost money per token." },
+  gate: { c: "var(--sev-high)", why: "A risky command was held until a person answered. Waiting ones are at the top of Review; answered ones are in the Log." },
 };
 /* The one mark for who did something: a person, an AI (with its model when known), a connector, or Lunete itself. Every
    place that says who did a thing draws it with this, so the AI mark looks the same everywhere. `who` is
@@ -375,9 +376,17 @@ function whoOf(ev) {
     case "commit": return ev.mine === true ? { kind: "person", name: "You" } : null;
     case "alert": return ev.data && ev.data.actor && ACTOR[ev.data.actor.kind] ? ev.data.actor
       : ev.source === "ai_commands" ? { kind: "ai", name: (ev.ev && ev.ev.agent) || "", model: ev.ev && ev.ev.model } : null;
+    case "gate": return ev.action === "request" || ev.action === "next" ? { kind: "ai", name: "Claude Code" }
+      : ev.action === "allowed" || ev.action === "denied" ? { kind: "person", name: "You" } : null;
     default: return null;
   }
 }
+/* What each approval event says, in one line (see isGate: the feed doesn't draw them, but a title is never missing). */
+const GATE_LINES = {
+  request: "A risky command is waiting for you in Review", next: "A risky command is waiting for you in Review",
+  allowed: "You allowed a risky command", denied: "You denied a risky command",
+  "no answer": "A risky command went unanswered", gone: "A waiting command was withdrawn",
+};
 function eventView(ev) {
   const name = ev.path ? base(ev.path) : "";
   const folder = ev.path ? (dirOf(ev.path) || "project root") : "";
@@ -397,6 +406,7 @@ function eventView(ev) {
       for (const r of ex.risks) chips.push(h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn"), tip: { title: r.level === "danger" ? "Careful" : "Heads-up", body: r.text, tone: r.level === "danger" ? "danger" : "warn" } }, r.level === "danger" ? "Careful" : "Heads-up"));
       break;
     }
+    case "gate": title = GATE_LINES[ev.action] || "A risky command was asked about"; sub = ev.item && ev.item.command ? ev.item.command : ""; where = "Approval"; break;
     case "commit": title = `Save point: “${ev.message}”`; sub = `${ev.files_changed || 0} files · +${ev.insertions || 0} −${ev.deletions || 0}`
       + (ev.mine === false ? " · someone else's" : "") + (ev.skipped ? ` · and ${ev.skipped} earlier` : ""); where = "commit " + ev.sha; break;
     case "branch": title = `Switched to branch ${ev.branch}`; sub = `from ${ev.previous}`; break;
@@ -675,7 +685,12 @@ function capNote(snap) {
       " The rest of the folder isn't watched. Leave big folders out (data, logs, caches) and every file is watched."),
     h("button", { type: "button", onclick: () => openSettings("sources") }, "Skip folders in Settings"));
 }
-function startWorld(snap, events) {
+/* Approval events (a risky command waiting, answered or ended) belong to Review's "Waiting on you" cards and the Log,
+   not to the Activity feed, the replay or the details: what is waiting right now comes from GET /api/gate, so an old
+   gate event carries no state worth drawing. They never reach eventView in practice; it still has a case for them. */
+const isGate = ev => ev.type === "gate";
+function startWorld(snap, all) {
+  const events = all.filter(ev => !isGate(ev));
   world = newWorld(snap); worldView.clear(); liveEvents = [...events];
   $("#project").textContent = snap.project + (snap.branch ? ` · ${snap.branch}` : "");
   sourceChips(snap); capNote(snap);
@@ -683,6 +698,7 @@ function startWorld(snap, events) {
   worldView.render(world);
 }
 function liveEvent(ev) {
+  if (isGate(ev)) return gateEvent(ev);
   applyEvent(world, ev); liveEvents.push(ev); alertEvent(ev, true);
   if (liveEvents.length > 5000) liveEvents.splice(0, 1000);  // a day-long run must not grow without limit
   worldView.render(world); worldView.add(ev, true); worldView.flash(ev);
@@ -776,7 +792,7 @@ async function openSession(id) {
   if (id === "demo") evs = demoSession();
   else { try { evs = await (await fetch("/api/session?id=" + encodeURIComponent(id))).json(); } catch { return; } }
   if (!Array.isArray(evs) || !evs.length || evs[0].type !== "snapshot") return;
-  rp.snapshot = evs[0]; rp.events = evs.slice(1); rp.world = null; rp.applied = 0;
+  rp.snapshot = evs[0]; rp.events = evs.slice(1).filter(e => !isGate(e)); rp.world = null; rp.applied = 0;
   const range = $("#rp-range"); range.max = rp.events.length; range.value = 0;
   const marks = $("#rp-marks"); marks.replaceChildren();
   rp.events.forEach((e, i) => marks.append(h("i", { style: `left:${rp.events.length > 1 ? (i / (rp.events.length - 1)) * 100 : 0}%;--c:${(EV[e.type] || EV.command).c}` })));
@@ -2352,6 +2368,9 @@ function renderAlerts() {
   fill(slot, sources, bar, body);
 }
 VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: renderAlerts };
+
+/* =========================================================== waiting on you */
+function gateEvent() {}  // Review's cards (step 4) take the events from here
 
 /* =========================================================== the change log */
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
