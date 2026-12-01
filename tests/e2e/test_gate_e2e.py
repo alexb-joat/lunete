@@ -322,6 +322,63 @@ class GateLog(GateHarness):
         self.page.wait_for_function("() => document.querySelector('#log-slot .gate-row')", timeout=10000)  # a person's decision stays under People
 
 
+@harness
+class GateSettings(GateHarness):
+    """Step 7: Settings, Watching, Approvals."""
+    BLOCK = ".approvals"
+
+    def open_approvals(self):
+        self.page.click("#open-settings")
+        self.page.click(".set-nav button:has-text('Watching')")
+        self.page.wait_for_selector(f"{self.BLOCK} .approvals-state", timeout=15000)
+
+    def gate_cli(self, *args):
+        env = {"PATH": self.env["PATH"], "HOME": self.env["HOME"], "PYTHONPATH": str(ROOT), "LUNETE_HOME": str(self.data),
+               "CLAUDE_CONFIG_DIR": str(self.home / ".claude")}  # the temporary settings file, never the real one
+        return subprocess.run([sys.executable, "-m", "lunete", "gate", *args], env=env, capture_output=True, text=True,
+                              cwd=self.tmp, timeout=60, check=False, stdin=subprocess.DEVNULL)
+
+    def test_1_the_block_renders_and_the_wait_saves_and_survives_a_reload(self):
+        self.pair()
+        self.open_approvals()
+        text = self.page.locator(".set-pane").inner_text()
+        for want in ("APPROVALS", "Hook not installed", "Lunete waits", "5 minutes", "present", "python3 -m lunete gate install",
+                     "python3 -m lunete gate remove", "python3 -m lunete gate status", "How long Lunete waits",
+                     "run gate remove and then gate install", "This page never changes Claude Code's settings"):
+            self.assertIn(want, text)
+        self.assertEqual(self.page.locator(".approvals-cmd button:has-text('Copy')").count(), 3)
+        slider = ".field:has(b:text-is('How long Lunete waits')) input[type=range]"
+        self.page.eval_on_selector(slider, "el => { el.value = 90; el.dispatchEvent(new Event('input', { bubbles: true })); }")
+        self.assertIn("90 seconds", self.page.locator(".field:has(b:text-is('How long Lunete waits')) output").inner_text())
+        deadline = time.time() + 15
+        while self.api("GET", "/api/settings")[1]["settings"]["approvals"]["wait_seconds"] != 90:
+            self.assertLess(time.time(), deadline, "the wait was never saved")
+            time.sleep(0.2)
+        self.page.reload()
+        self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
+        self.open_approvals()
+        self.assertIn("90 seconds", self.page.locator(".field:has(b:text-is('How long Lunete waits')) output").inner_text())
+        state = self.page.locator(f"{self.BLOCK} .kv").inner_text()
+        self.assertIn("Lunete waits", state)
+        self.assertIn("90 seconds", state)  # the running Lunete's own wait, read back from the server
+
+    def test_2_the_state_follows_the_settings_file_it_reads(self):
+        self.pair()
+        self.open_approvals()
+        self.assertEqual(self.page.get_attribute(f"{self.BLOCK} [data-hook]", "data-hook"), "not installed")
+        self.page.keyboard.press("Escape")
+        done = self.gate_cli("install", "--yes")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((self.home / ".claude" / "settings.json").is_file())
+        self.page.reload()
+        self.page.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
+        self.open_approvals()
+        self.assertEqual(self.page.get_attribute(f"{self.BLOCK} [data-hook]", "data-hook"), "installed")
+        self.assertIn("Hook installed", self.page.locator(f"{self.BLOCK} .approvals-state").inner_text())
+        self.assertEqual(self.gate_cli("remove").returncode, 0)
+        self.assertFalse((self.home / ".claude" / "settings.json").exists())  # put back as it was: there was no file
+
+
 class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
     engine = "firefox"
 
@@ -335,6 +392,14 @@ class FirefoxGateCardsTest(GateCards, unittest.TestCase):
 
 
 class WebKitGateCardsTest(GateCards, unittest.TestCase):
+    engine = "webkit"
+
+
+class FirefoxGateSettingsTest(GateSettings, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateSettingsTest(GateSettings, unittest.TestCase):
     engine = "webkit"
 
 

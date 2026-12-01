@@ -331,6 +331,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._log(q)
             elif url.path == "/api/gate":  # read only: the commands waiting for a person; a paired page only
                 self._gate_pending()
+            elif url.path == "/api/gate/state":  # read only: is the hook installed, the wait, the key; a paired page only
+                self._gate_state()
             elif url.path == "/api/sessions":
                 self._json(list_sessions(sessions))
             elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
@@ -407,6 +409,14 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
             self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "questions": gate.questions()})
+
+        def _gate_state(self):
+            if gate is None or owner is None:
+                return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
+            if not owner.check(session_key(self.headers)):
+                return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
+            from . import gate_install
+            self._json(gate_install.state(gate_install.default_settings_path(), gate.home, wait=gate.wait_s()))
 
         def _gate_decide(self, body, step_up_needed):
             """A paired person's Allow or Deny (every do_POST check and Owner.check already passed). Allow on a rule at

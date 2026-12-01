@@ -556,6 +556,15 @@ class ServerTest(unittest.TestCase):
         self.gate._questions = None
         self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["questions"], [])
 
+    def test_the_state_for_settings_is_for_a_paired_page_only(self):
+        mine = temp_home(self) / "settings.json"
+        with mock.patch.object(gi, "default_settings_path", lambda: mine), mock.patch.object(gi, "user_settings_path", lambda: mine):
+            self.assertEqual(self.request("GET", "/api/gate/state")[0], 401)
+            status, body = self.request("GET", "/api/gate/state", headers={server.KEY_HEADER: self.key})
+        self.assertEqual((status, body["hook"], body["wait_seconds"], body["key"]), (200, "not installed", 30, True))
+        self.assertNotIn(self.token, json.dumps(body))
+        self.assertFalse(mine.exists())
+
     def test_danger_allow_needs_a_fresh_second_factor_deny_never_does(self):
         d = self.owner.totp_begin("t")
         self.assertTrue(self.owner.totp_confirm(totp_code(d["secret"], int(time.time() // 30))))
@@ -922,6 +931,23 @@ class InstallTest(unittest.TestCase):
         self.said.clear()
         self.assertEqual(self.install(dry_run=True), 0)
         self.assertNotIn("Another tool", self.text())
+
+    def test_state_for_settings_reads_only_and_never_holds_the_key(self):
+        before = gi.state(self.path, self.home)
+        self.assertEqual((before["hook"], before["wait_seconds"], before["key"], before["other_gate"], before["timeout_short"]),
+                         ("not installed", 300, False, None, False))
+        self.assertFalse(self.path.exists())  # reading made nothing
+        self.install()
+        after = gi.state(self.path, self.home)
+        self.assertEqual((after["hook"], after["key"], after["timeout"], after["timeout_short"]), ("installed", True, 420, False))
+        self.assertNotIn(gate.read_token(self.home), json.dumps(after))
+        self.user.write_text(json.dumps({"enabledPlugins": {"blast-radius@example-market": True}}))
+        self.assertEqual(gi.state(self.path, self.home)["other_gate"], "blast-radius@example-market")
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 600}}))
+        again = gi.state(self.path, self.home)  # the wait changed after install: the hook's time limit is now too short
+        self.assertEqual((again["wait_seconds"], again["timeout_short"]), (600, True))
+        self.path.write_text("{not json")
+        self.assertEqual(gi.state(self.path, self.home)["hook"], "unknown")
 
     def test_status_warns_when_the_hook_would_time_out_before_lunete_gives_up(self):
         hook = {"type": "command", "command": gi.hook_command(), "timeout": 60}

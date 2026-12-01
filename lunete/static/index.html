@@ -423,6 +423,9 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .gate-qlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .gate-q { padding: calc(var(--sp) * 10) calc(var(--sp) * 12); border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); display: grid; gap: 6px; min-width: 0; }
 .gate-q p { margin: 0; } .gate-qtext { overflow-wrap: anywhere; }
+.approvals { display: grid; gap: 8px; } .approvals p { margin: 0; } .approvals-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.approvals-cmds { display: grid; gap: 10px; } .approvals-cmd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.approvals-cmd > div { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; } .approvals-cmd small { display: block; }
 @media (max-width: 640px) { .gate-queued { margin-left: 8px; } }
 .chip.byai { color: var(--ai); background: var(--ai-soft); border-color: transparent; }
 

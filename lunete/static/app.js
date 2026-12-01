@@ -1980,7 +1980,8 @@ function openSettings(section = "appearance") {
   const sections = [
     ["appearance", "Appearance", (d, s) => [...setSub("Department and look", deptSection(d, s)), ...setSub("Look", lookSection(d, s)), ...setSub("Layout", layoutSection(d, s))]],
     ["watching", "Watching", (d, s) => [...setSub("Features", featuresSection(d, s)), ...setSub("Sources", sourcesSection(d, s)),
-      ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Review", alertsSection(d, s)) : [])]],
+      ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Review", alertsSection(d, s)) : []),
+      ...(typeof approvalsSection === "function" ? setSub("Approvals", approvalsSection(d, s)) : [])]],
     ["pairing", "Pairing", null], ["sync", "Sync", null], ["computer", "This computer", null],
   ];
   const list = h("nav", { class: "set-nav", "aria-label": "Settings sections" }), pane = h("div", { class: "set-pane" }), banner = h("div");
@@ -2684,6 +2685,47 @@ function alertsSection(draft, set) {
     }, "On")),
     field("Sound", "A short tone for pop-up alerts.", toggleCtl(draft.alerts.sound, v => set("alerts.sound", v), "On")));
   return out;
+}
+
+/* Settings, Watching, Approvals. The page never writes Claude Code's settings: it reads where things stand (GET /api/gate/state,
+   read only) and shows the commands the person runs themselves. The wait is Lunete's own setting; the hook's time limit in
+   Claude Code's settings is fixed when it is installed, so a changed wait needs `gate remove` and then `gate install`. */
+const GATE_COMMANDS = [
+  ["Switch it on", "python3 -m lunete gate install", "Shows the exact change to Claude Code's settings first, keeps a backup, writes one hook."],
+  ["Take it out", "python3 -m lunete gate remove", "Takes out only Lunete's hook; everything else in the file stays as you left it."],
+  ["See where it stands", "python3 -m lunete gate status", "Is the hook in, does Lunete answer, is the key there."],
+];
+const waitText = v => v >= 120 ? `${+(v / 60).toFixed(1)} minutes` : `${v} seconds`;
+function copyButton(text) { return h("button", { type: "button", class: "btn small", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy"); }
+function approvalsSection(draft, set) {
+  const box = h("div", { class: "approvals" }, h("p", { class: "muted", text: "Loading…" }));
+  const paint = st => {
+    const other = st.other_gate;
+    fill(box,
+      h("div", { class: "approvals-state" },
+        h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
+        h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
+      kv([["Lunete waits", waitText(st.wait_seconds), "Then Claude Code takes over (it asks in the terminal, or refuses where it can't ask)."],
+          ["Key", st.key ? "present" : "missing", st.key ? null : "Made by gate install, or the next time Lunete starts."]]),
+      st.timeout_short ? h("p", { class: "risk caution", text: `The hook's own time limit (${st.timeout} s) is not longer than Lunete's wait. A hook that times out lets the command through. Run gate remove, then gate install.` }) : null,
+      other ? h("p", { class: "risk caution", text: `Another tool also holds risky commands: the plugin ${other} is on in your Claude Code settings. Both will ask for the same command, one after the other. Pick one: turn it off with "claude plugin disable ${other}" (or the /plugin menu inside Claude Code), or take Lunete's hook out with gate remove.` }) : null,
+      st.custom_home ? h("p", { class: "muted", text: "This Lunete uses its own data folder: run these commands with the same LUNETE_HOME it was started with." }) : null);
+  };
+  if (mode === "demo") fill(box, h("p", { class: "muted", text: "Shows where approvals stand on your computer. Not available in the example." }));
+  else if (!OWNER.key) fill(box, h("p", { class: "muted", text: "Pair this browser to see where approvals stand." }));
+  else fetch("/api/gate/state", { cache: "no-store", headers: { "X-Lunete-Key": OWNER.key } }).then(async r => {
+    if (r.status === 404) return fill(box, h("p", { class: "muted", text: "Approvals are off in this Lunete." }));
+    if (!r.ok) throw new Error(`the server answered ${r.status}`);
+    paint(await r.json());
+  }).catch(e => fill(box, h("p", { class: "muted", text: `Couldn't read where approvals stand: ${e.message || e}. Nothing was changed.` })));
+  return [
+    field("Risky commands", "Off until you switch it on. Then Claude Code stops before a command that deletes for good, runs as administrator, downloads and runs a script or overwrites history, and waits for you in Review. Everything else runs as before.", box),
+    field("Commands", "Run these in a terminal. This page never changes Claude Code's settings.",
+      h("div", { class: "approvals-cmds" }, ...GATE_COMMANDS.map(([what, cmd, note]) => h("div", { class: "approvals-cmd" },
+        h("div", {}, h("b", { text: what + ": " }), cmdCode(cmd), h("small", { class: "muted", text: note })), copyButton(cmd))))),
+    field("How long Lunete waits", "How long a command waits for you before Claude Code takes over. The hook's own time limit is fixed when it is installed, so after changing this, run gate remove and then gate install.",
+      rangeCtl(10, 1800, 10, draft.approvals.wait_seconds, waitText, v => set("approvals.wait_seconds", v))),
+  ];
 }
 
 /* =========================================================== boot */

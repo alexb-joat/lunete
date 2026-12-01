@@ -344,6 +344,32 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     return 0
 
 
+def timeout_short(have: dict, wait: float) -> bool:
+    """True when the installed hook's own time limit isn't longer than Lunete's wait plus a margin (a hook that times out
+    lets the command through, so this is worth saying)."""
+    return not (isinstance(have.get("timeout"), int | float) and have["timeout"] > wait + gate_hook.CLIENT_MARGIN_S)
+
+
+def state(path: Path, home: Path, user_settings: Path | None = None, wait: float | None = None) -> dict:
+    """What Settings shows, read only: is the hook in this settings file, what Lunete waits, is the key there, and is
+    another tool also holding commands. Never writes anything and never contains the key itself."""
+    path, home = Path(path), Path(home)
+    try:
+        _, data = _read(path)
+        have = installed(data, path)
+        hook = "installed" if have else "not installed"
+    except InstallError:
+        have, hook = None, "unknown"
+    wait = gate_hook.configured_wait(home) if wait is None else wait  # the running Lunete's own wait, when it says it
+    shown = str(path)
+    if shown.startswith(str(Path.home()) + os.sep):
+        shown = "~" + shown[len(str(Path.home())):]
+    return {"hook": hook, "settings_file": shown, "timeout": have.get("timeout") if have else None,
+            "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
+            "key": len(gate.read_token(home)) >= 40, "other_gate": other_gate(path, user_settings or user_settings_path()),
+            "custom_home": bool(env("HOME"))}
+
+
 def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
@@ -356,7 +382,7 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
             + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
         wait = gate_hook.configured_wait(home)
-        if have and not (isinstance(have.get("timeout"), int | float) and have["timeout"] > wait + gate_hook.CLIENT_MARGIN_S):
+        if have and timeout_short(have, wait):
             out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "
                 "times out lets the command through. Run `gate remove`, then `gate install`.")
     if plugin := other_gate(path, user_settings or user_settings_path()):
