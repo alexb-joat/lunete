@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from lunete.alerts import Acks, Alerter
 from lunete.auth import Owner
+from lunete.gate import Gate
 from lunete.nodes import Nodes, real_http_get
 from lunete.server import AlertsContext, Hub, serve
 from lunete.settings import Settings
@@ -128,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     hub = Hub("fixture", [], None, {})
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
     ctx = AlertsContext(alerter, home / "alerts.jsonl", Acks(home / "acks.json"))
-    httpd = serve(hub, home, args.port, None, owner, settings, None, ctx, nodes=nodes)
+    httpd = serve(hub, home, args.port, None, owner, settings, None, ctx, nodes=nodes, gate=Gate(home, publish=hub.publish))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     if args.ninshubur == "up":
         threading.Thread(target=stub_ninshubur(args.ninshubur_port, args.port).serve_forever, daemon=True).start()
