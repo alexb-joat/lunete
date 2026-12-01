@@ -13,18 +13,23 @@ from __future__ import annotations
 
 import http.client
 import json
+import subprocess
+import sys
 import threading
 import time
 import unittest
 
-from tests.e2e.test_e2e import Dashboard
+from tests.e2e.test_e2e import ROOT, Dashboard
 from tests.e2e.test_start_e2e import harness
 
 RM = "rm -rf build"
+PENDING = "fetch('/api/gate', {headers: {'X-Lunete-Key': OWNER.key}}).then(r => r.json()).then(j => j.pending)"
+ACTIVITY_ROWS = "[...document.querySelectorAll('#world-slot .entries .entry')].map(e => e.querySelector('.t')?.textContent.trim() ?? '')"
+CARDS = "document.querySelectorAll('.gate-card')"
 
 
 class FakeHook:
-    """One held request, as the hook makes it. `.answer` is Lunete's reply once a person (or the wait) has answered."""
+    """One held request, as the hook makes it. `.wait()` is Lunete's reply once a person (or the wait) has answered."""
 
     def __init__(self, test, command=RM, session="sess-a", mode="default", cwd="/work/shop"):
         self.answer, self.status, self.error = None, None, None
@@ -56,12 +61,49 @@ class FakeHook:
         return self.answer
 
 
-PENDING = "fetch('/api/gate', {headers: {'X-Lunete-Key': OWNER.key}}).then(r => r.json()).then(j => j.pending)"
-ACTIVITY_ROWS ="[...document.querySelectorAll('#world-slot .entries .entry')].map(e => e.querySelector('.t')?.textContent.trim() ?? '')"
+class GateHarness(Dashboard):
+    """Dashboard's Lunete and browser, plus what talking to the gate needs. Each test leaves nothing waiting."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.drain)
+
+    def api(self, method, path, body=None):
+        from lunete.auth import issue_pair_code
+        port = int(self.url.rstrip("/").rsplit(":", 1)[1])
+        origin = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"}
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        if not getattr(type(self), "_key", None):
+            c.request("POST", "/api/pair", json.dumps({"code": issue_pair_code(self.data)}), origin)
+            type(self)._key = json.loads(c.getresponse().read())["token"]
+        c.request(method, path, json.dumps(body) if body is not None else None, {**origin, "X-Lunete-Key": type(self)._key})
+        r = c.getresponse()
+        out = r.status, json.loads(r.read() or b"{}")
+        c.close()
+        return out
+
+    def drain(self):
+        """Deny whatever a test left waiting, so the next test starts with an empty list."""
+        for _ in range(20):
+            pending = self.api("GET", "/api/gate")[1].get("pending", [])
+            if not pending:
+                return
+            for p in pending:
+                if not p["queued"]:
+                    self.api("POST", "/api/gate/decide", {"id": p["id"], "decision": "deny"})
+            time.sleep(0.1)
+
+    def open_review(self):
+        self.pair("review")
+        self.page.wait_for_function("() => document.querySelector('#gate-h') && !document.querySelector('.gate-lead')?.textContent.startsWith('Reading')",
+                                    timeout=15000)
+
+    def wait_cards(self, n: int):
+        self.page.wait_for_function(f"n => {CARDS}.length === n", arg=n, timeout=15000)
 
 
 @harness
-class GateActivity(Dashboard):
+class GateActivity(GateHarness):
     """Step 3: an approval event is not a row in Activity, and nothing there is untitled."""
 
     def test_a_gate_request_adds_no_row_to_activity(self):
@@ -78,11 +120,146 @@ class GateActivity(Dashboard):
         self.assertEqual(hook.wait()["decision"], "deny")
 
 
+@harness
+class GateCards(GateHarness):
+    def test_a_card_shows_the_command_in_plain_words_at_the_top_of_review(self):
+        shop = self.tmp / "shop"
+        (shop / "build" / "deep").mkdir(parents=True)
+        (shop / "build" / "a.txt").write_text("x" * 2000)
+        self.open_review()
+        title = self.page.title()
+        hook = FakeHook(self, cwd=str(shop))
+        self.wait_cards(1)
+        card = self.page.locator(".gate-card")
+        text = card.inner_text()
+        for want in (RM, "Deletes files. No recycle bin", "Deletes files and folders for good", "Careful", "wants to run this command",
+                     "This session is paused until you answer.", "If nobody answers, Claude Code takes over", "shop",
+                     "It would delete", "build/", "3 items", "Allow means Lunete won't stop it"):
+            self.assertIn(want, text)
+        self.assertTrue((shop / "build" / "a.txt").exists())  # measuring deleted nothing
+        top = self.page.evaluate("() => ({ card: document.querySelector('.gate-card').getBoundingClientRect().top,"
+                                 " alerts: document.querySelector('#alerts-slot').getBoundingClientRect().top })")
+        self.assertLess(top["card"], top["alerts"])  # above everything else in Review
+        self.assertEqual(self.page.title(), title)  # no count in the tab title
+        self.assertTrue(self.page.evaluate("document.querySelector('#alerts-n').hidden"))  # and no badge
+        self.assertNotRegex(self.page.locator("#gate-slot").inner_text(), r"\b\d+\s*(s|sec|seconds|min)\b")  # no countdown
+        hook.thread.join(0)
+
+    def test_a_mode_that_cannot_ask_says_the_command_is_refused(self):
+        self.open_review()
+        FakeHook(self, mode="bypassPermissions")
+        self.wait_cards(1)
+        self.assertIn("If nobody answers, the command is refused.", self.page.locator(".gate-card").inner_text())
+
+    def test_deny_with_a_reason_returns_deny_carrying_it(self):
+        self.open_review()
+        hook = FakeHook(self)
+        self.wait_cards(1)
+        self.page.fill(".gate-reason", "wrong folder, this is the real build")
+        self.page.click(".gate-card [data-role=deny]")
+        answer = hook.wait()
+        self.assertEqual(answer["decision"], "deny")
+        self.assertEqual(answer["reason"], "A person denied this in Lunete: wrong folder, this is the real build")
+        self.wait_cards(0)
+        self.shows("You denied")  # a short line says what happened
+
+    def test_allow_returns_allow_and_says_lunete_wont_stop_it(self):
+        self.open_review()
+        hook = FakeHook(self)
+        self.wait_cards(1)
+        self.page.click(".gate-card [data-role=allow]")
+        self.assertEqual(hook.wait()["decision"], "allow")
+        self.wait_cards(0)
+        self.shows("Lunete won't stop it")
+
+    def test_a_second_session_is_its_own_card_and_a_same_session_item_is_queued(self):
+        self.open_review()
+        a1 = FakeHook(self, command="rm -rf build", session="sess-a")
+        self.wait_cards(1)
+        b1 = FakeHook(self, command="sudo systemctl stop nginx", session="sess-b")
+        self.wait_cards(2)
+        a2 = FakeHook(self, command="rm -rf dist", session="sess-a")
+        self.page.wait_for_selector(".gate-queued")
+        self.assertEqual(self.page.evaluate(f"{CARDS}.length"), 2)  # the second item of sess-a is no card ...
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-queued button, .gate-queued input').length"), 0)  # ... has no buttons
+        self.assertIn("rm -rf dist", self.page.locator(".gate-queued").inner_text())
+        self.assertIn("waiting behind", self.page.locator(".gate-queued").inner_text())
+        texts = self.page.evaluate(f"[...{CARDS}].map(c => c.innerText)")
+        self.assertTrue(any("rm -rf build" in t for t in texts) and any("systemctl stop nginx" in t for t in texts), texts)
+        self.page.click(".gate-card[aria-label*='rm -rf build'] [data-role=deny]")  # answering the first brings the queued one forward
+        self.assertEqual(a1.wait()["decision"], "deny")
+        self.page.wait_for_function("() => !document.querySelector('.gate-queued') && document.querySelectorAll('.gate-card').length === 2", timeout=15000)
+        self.assertIn("rm -rf dist", self.page.locator("#gate-slot").inner_text())
+        self.page.click(".gate-card[aria-label*='rm -rf dist'] [data-role=allow]")
+        self.assertEqual(a2.wait()["decision"], "allow")
+        self.page.click(".gate-card[aria-label*='nginx'] [data-role=deny]")
+        self.assertEqual(b1.wait()["decision"], "deny")
+        self.wait_cards(0)
+
+    def test_a_allows_and_d_denies_the_focused_card(self):
+        self.open_review()
+        first, second = FakeHook(self, session="sess-a"), FakeHook(self, command="rm -rf dist", session="sess-b")
+        self.wait_cards(2)
+        self.page.locator(".gate-card[aria-label*='rm -rf dist']").focus()
+        self.page.keyboard.press("d")
+        self.assertEqual(second.wait()["decision"], "deny")
+        self.wait_cards(1)
+        self.page.keyboard.press("a")  # focus left with the card that went: no card has it, so nothing is allowed by accident
+        time.sleep(0.5)
+        self.assertEqual(self.page.evaluate(f"{CARDS}.length"), 1)
+        self.assertTrue(first.thread.is_alive())
+        self.page.locator(".gate-card").focus()
+        self.page.keyboard.press("a")
+        self.assertEqual(first.wait()["decision"], "allow")
+
+    def test_typing_a_reason_with_a_or_d_in_it_answers_nothing(self):
+        self.open_review()
+        hook = FakeHook(self)
+        self.wait_cards(1)
+        self.page.click(".gate-reason")
+        self.page.keyboard.type("add a dash")
+        self.assertEqual(self.page.input_value(".gate-reason"), "add a dash")
+        self.assertTrue(hook.thread.is_alive())
+
+    def test_a_request_answered_elsewhere_leaves_its_card_with_a_line(self):
+        self.open_review()
+        hook = FakeHook(self)
+        self.wait_cards(1)
+        item = self.api("GET", "/api/gate")[1]["pending"][0]
+        self.assertEqual(self.api("POST", "/api/gate/decide", {"id": item["id"], "decision": "deny"})[0], 200)  # another page
+        self.assertEqual(hook.wait()["decision"], "deny")
+        self.wait_cards(0)
+        self.shows("You denied")
+
+    def test_a_caution_only_command_never_reaches_lunete(self):
+        self.open_review()
+        env = {"PATH": self.env["PATH"], "HOME": self.env["HOME"], "PYTHONPATH": str(ROOT)}
+        for command in ("git add -A", "pip install requests", "echo token=x"):
+            call = json.dumps({"session_id": "c", "cwd": "/tmp", "permission_mode": "default", "hook_event_name": "PreToolUse",
+                               "tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": "toolu_c"})
+            p = subprocess.run([sys.executable, "-m", "lunete", "gate", "check", "--home", str(self.data)], input=call, env=env,
+                               capture_output=True, text=True, cwd=self.tmp, timeout=60, check=False)
+            self.assertEqual((p.returncode, p.stdout), (0, ""), command)  # the real hook answers nothing: Claude Code goes on
+        status, body = self.api("GET", "/api/gate")
+        self.assertEqual((status, body["pending"]), (200, []))
+        time.sleep(0.5)
+        self.assertEqual(self.page.evaluate(f"{CARDS}.length"), 0)
+        self.assertFalse((self.data / "gate.jsonl").exists() and "git add" in (self.data / "gate.jsonl").read_text())
+
+
 class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
     engine = "firefox"
 
 
 class WebKitGateActivityTest(GateActivity, unittest.TestCase):
+    engine = "webkit"
+
+
+class FirefoxGateCardsTest(GateCards, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateCardsTest(GateCards, unittest.TestCase):
     engine = "webkit"
 
 

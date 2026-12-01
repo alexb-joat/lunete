@@ -396,6 +396,30 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .alert time { font-size: calc(var(--u) * 11); color: var(--muted); }
 .alert-list.compact .alert { padding-block: 6px; } .alert-list.compact .alert .meta { margin-top: 2px; }
 @media (max-width: 640px) { .alert { grid-template-columns: minmax(0, 1fr); } .alert .sev { flex-direction: row; align-items: center; } }
+/* ---------- waiting on you (a risky command held until a person answers) */
+.gate { display: grid; gap: 10px; margin: 12px 0 20px; }
+.gate-head h3 { margin: 0; font-size: calc(var(--u) * 17); } .gate-head h3:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.gate-lead { margin: 0; }
+.gate-cards { display: grid; gap: 12px; }
+.gate-group { display: grid; gap: 6px; }
+.gate-card { display: grid; gap: 8px; min-width: 0; padding: calc(var(--sp) * 12) calc(var(--sp) * 14); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--sev-high) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--sev-high) 40%, var(--line)); box-shadow: inset 4px 0 0 var(--sev-high); }
+.gate-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gate-card p, .gate-card ul { margin: 0; } .gate-card .cmd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible; }
+.gate-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; } .gate-top .chip { max-width: 100%; overflow-wrap: anywhere; }
+.gate-plain { font-weight: var(--w-strong); }
+.gate-rules { list-style: none; padding: 0; display: grid; gap: 4px; } .gate-rules li { overflow-wrap: anywhere; }
+.gate-preview { padding: 8px 10px; border-radius: var(--radius-s); background: var(--bg); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.gate-names { font: calc(var(--um) * 13)/1.6 var(--mono); white-space: pre-wrap; }
+.gate-state { font-size: calc(var(--u) * 13); } .gate-fine, .gate-cut { font-size: calc(var(--u) * 12.5); }
+.gate-cut { color: var(--warn); }
+.gate-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gate-actions .btn { min-height: 40px; } .gate-actions .btn kbd { margin-left: 4px; }
+.gate-reason { flex: 1 1 220px; min-width: 0; min-height: 40px; }
+.gate-queued { padding: 6px 10px; margin-left: 16px; border-radius: var(--radius-s); border: 1px dashed var(--line); opacity: .7; overflow-wrap: anywhere; }
+.gate-queued code { font-family: var(--mono); }
+.gate-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: calc(var(--u) * 13); } .gate-notes li:not(.gate-clear) { padding: 6px 10px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+@media (max-width: 640px) { .gate-queued { margin-left: 8px; } }
 .chip.byai { color: var(--ai); background: var(--ai-soft); border-color: transparent; }
 
 /* ---------- the change log: one row per change, who first, then what and why, the time on the right */
@@ -807,6 +831,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
         <p>New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, sudo and logins. Most severe first.</p>
       </div>
     </div>
+    <section id="gate-slot" class="gate" aria-labelledby="gate-h"></section>
     <div id="alerts-slot"></div>
   </section>
 

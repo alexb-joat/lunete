@@ -1255,7 +1255,7 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
     if (r.status === 401) this.forget();
-    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; throw err; }
+    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.status = r.status; throw err; }
     return data;
   },
   async init() {
@@ -1509,7 +1509,8 @@ async function savePrefs(change) {
 /* Keys, then what they do. A key is its name, or the arrow drawn and named. */
 const SHORTCUTS = () => [[["1 – 9"], "Open the views, in the order of the navigation bar"],
   [[icon("back", "Left arrow"), icon("arrow", "Right arrow"), "Home", "End"], "Move between views while the view bar has focus"],
-  [["Enter", "Space"], "Open the details of a file, entry or chip"], [["/"], "Search the alerts"], [["?"], "Show these shortcuts"], [["Esc"], "Close a dialog"]];
+  [["Enter", "Space"], "Open the details of a file, entry or chip"], [["/"], "Search the alerts"], [["A"], "Allow the command in the focused card under Waiting on you (Review)"],
+  [["D"], "Deny the command in the focused card under Waiting on you (Review)"], [["?"], "Show these shortcuts"], [["Esc"], "Close a dialog"]];
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
     h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what })))))));
@@ -1519,6 +1520,8 @@ document.addEventListener("keydown", e => {
   const el = document.activeElement;
   if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || el.closest(".xterm"))) return;
   if (document.querySelector(".modal-back, .help-menu, .setup:not([hidden])")) return;
+  const card = el && el.closest && el.closest(".gate-card[data-id]");  // A and D answer the card that has focus, never another
+  if (card && /^[ad]$/i.test(e.key) && !e.shiftKey) { e.preventDefault(); gateKey(card, e.key.toLowerCase() === "a" ? "allow" : "deny"); return; }
   if (/^[1-9]$/.test(e.key)) {
     const v = visibleViews()[Number(e.key) - 1];
     if (v) { e.preventDefault(); showTab(v); }
@@ -2367,10 +2370,163 @@ function renderAlerts() {
   else body = h("div", { class: "alert-list" + (P.view === "compact" ? " compact" : "") }, ...shown.map(a => alertCard(a, P.view === "compact")));
   fill(slot, sources, bar, body);
 }
-VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: renderAlerts };
+VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
 
 /* =========================================================== waiting on you */
-function gateEvent() {}  // Review's cards (step 4) take the events from here
+/* A risky command (a rule at danger level: lunete/risks.py) is held by the Claude Code hook until a person answers here.
+   The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
+   POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
+   what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), error: "", shell: null, groups: new Map() };
+const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
+const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
+const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(1)} GB`;
+const gateFallbackLine = mode => GATE_ASK_MODES.includes(mode)
+  ? "If nobody answers, Claude Code takes over: it asks you in the terminal, or refuses where it can't ask."
+  : "If nobody answers, the command is refused.";
+
+function gateNote(id, text) {
+  if (GATE.noted.has(id)) return;
+  GATE.noted.add(id); GATE.notes.unshift({ id, text, at: Date.now() }); GATE.notes.length = Math.min(GATE.notes.length, 5);
+}
+function gateEnded(item, action, message) {
+  const what = `“${gateShort(item.command, 70)}”`;
+  gateNote(item.id, {
+    allowed: `You allowed ${what}. ${message || "Lunete won't stop it; Claude Code's own checks still apply."}`,
+    denied: `You denied ${what}. ${message || "Claude was told."}`,
+    "no answer": `Nobody answered ${what} in time. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused."),
+    gone: `${what} is no longer waiting: Claude Code stopped asking before you answered.`,
+  }[action] || `${what} is no longer waiting.`);
+}
+function gateRemove(id) {
+  const i = GATE.items.findIndex(x => x.id === id);
+  return i < 0 ? null : GATE.items.splice(i, 1)[0];
+}
+/* The hook's request arrived, moved to the front of its session, or ended. */
+function gateEvent(ev) {
+  const it = ev.item || {};
+  if (GATE.state !== "ready") { if (OWNER.key && GATE.state !== "loading") loadGate(); return; }
+  if (ev.action === "request" || ev.action === "next") {
+    const i = GATE.items.findIndex(x => x.id === it.id);
+    if (i >= 0) GATE.items[i] = it; else GATE.items.push(it);
+  } else {
+    const old = gateRemove(it.id);
+    if (old) gateEnded(old, ev.action);
+  }
+  paintGate();
+}
+async function loadGate() {
+  if (mode === "demo" || !OWNER.key) { GATE.state = mode === "demo" ? "off" : "unpaired"; return paintGate(); }
+  GATE.state = GATE.state === "ready" ? "ready" : "loading";
+  try {
+    const r = await fetch("/api/gate", { cache: "no-store", headers: { "X-Lunete-Key": OWNER.key } });
+    if (r.status === 404) GATE.state = "off";
+    else if (r.status === 401) GATE.state = "unpaired";
+    else if (!r.ok) throw new Error(`the server answered ${r.status}`);
+    else { const j = await r.json(); GATE.items = j.pending || []; GATE.wait = j.wait_seconds; GATE.state = "ready"; }
+  } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
+  paintGate();
+}
+async function gateDecide(item, decision) {
+  if (GATE.busy.has(item.id) || item.queued) return;
+  GATE.busy.add(item.id); paintGate();
+  const reason = decision === "deny" ? (GATE.reasons.get(item.id) || "").trim() : "";
+  try {
+    const r = await withStepUp(() => OWNER.post("/api/gate/decide", { id: item.id, decision, ...(reason ? { reason } : {}) }));
+    gateRemove(item.id); gateEnded(item, r.outcome, r.message);
+  } catch (e) {
+    if (e.status === 404) { gateRemove(item.id); gateNote(item.id, `“${gateShort(item.command, 70)}” had already ended, so your answer wasn't needed.`); }
+    else if (e.status === 409) { toast(e.message); loadGate(); }
+    else if (!e.stepUp) toast("Not sent: " + e.message);
+  }
+  GATE.busy.delete(item.id); paintGate();
+}
+function gateKey(card, decision) {
+  const it = GATE.items.find(x => x.id === card.dataset.id);
+  if (it && !it.queued) gateDecide(it, decision);
+}
+
+function gateCard(it) {
+  const ex = explainCommand(it.command), { line } = cmdLine(it.command), id = it.id;
+  const reason = h("input", { type: "text", class: "gate-reason", maxlength: "300", "data-role": "reason", placeholder: "Reason for Claude (optional)",
+    "aria-label": "Why you are denying it (Claude reads this)", value: GATE.reasons.get(id) || "", oninput: e => GATE.reasons.set(id, e.target.value) });
+  const allow = h("button", { type: "button", class: "btn", "data-role": "allow", onclick: () => gateDecide(it, "allow"),
+    tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
+  const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
+    tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
+  const p = it.preview;
+  const preview = !p ? null : h("div", { class: "gate-preview" },
+    p.names.length
+      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
+         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
+         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
+  return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
+    h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
+      h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, gateProject(it.cwd)),
+      h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
+    line,
+    it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,
+    h("p", { class: "gate-plain", text: ex.summary }),
+    h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
+    preview,
+    h("p", { class: "gate-state" }, "This session is paused until you answer."),
+    h("p", { class: "gate-state muted", text: gateFallbackLine(it.mode) }),
+    h("div", { class: "gate-actions" }, allow, deny, reason),
+    h("p", { class: "gate-fine muted", text: "Allow means Lunete won't stop it; Claude Code's own checks still apply. Deny tells Claude you refused, with your reason." }));
+}
+function gateGroup(items) {
+  const head = items.find(x => !x.queued) || null, behind = items.filter(x => x !== head);
+  return h("div", { class: "gate-group" }, head ? gateCard(head) : null, ...behind.map(q => h("div", { class: "gate-queued", "data-id": q.id },
+    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", { text: gateShort(q.command, 160) }))));
+}
+function gateShell() {
+  if (GATE.shell) return GATE.shell;
+  const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
+    cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }) };
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes);
+  return s;
+}
+function paintGate() {
+  const slot = $("#gate-slot"); if (!slot) return;
+  const s = gateShell();
+  slot.hidden = GATE.state === "off";
+  const ready = GATE.state === "ready", n = GATE.items.length;
+  s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
+    : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
+    : GATE.state === "loading" ? "Reading what is waiting…"
+    : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
+    : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
+  // one group per session, oldest first; a group is redrawn only when its items change
+  const bySession = new Map();
+  for (const it of [...GATE.items].sort((a, b) => a.created - b.created)) bySession.set(it.session, [...(bySession.get(it.session) || []), it]);
+  const had = slot.contains(document.activeElement) ? document.activeElement : null;
+  const hadRole = had && had.dataset.role, hadId = had && had.closest(".gate-card") ? had.closest(".gate-card").dataset.id : null;
+  const hadSession = had && had.closest(".gate-group") ? [...GATE.groups].find(([, g]) => g.el.contains(had)) : null;
+  const next = new Map();
+  for (const [sess, items] of bySession) {
+    const sig = JSON.stringify(items.map(x => [x.id, x.queued, x.preview]));
+    const old = GATE.groups.get(sess);
+    next.set(sess, old && old.sig === sig ? old : { sig, el: gateGroup(items), headId: (items.find(x => !x.queued) || {}).id });
+  }
+  const shown = [...next.values()].map(g => g.el), now = [...s.cards.children];
+  if (shown.length !== now.length || shown.some((el, i) => el !== now[i])) s.cards.replaceChildren(...shown);  // untouched groups keep their focus
+  GATE.groups = next;
+  for (const [id, el] of [...slot.querySelectorAll(".gate-card[data-id]")].map(c => [c.dataset.id, c])) {
+    const busy = GATE.busy.has(id);
+    el.querySelectorAll("button").forEach(b => { b.disabled = busy; });
+    el.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+  if (hadSession && !slot.contains(document.activeElement)) {
+    // The card it was on was redrawn: keep the place. If the command was answered, go to the heading, never to the next card:
+    // a second press of A would answer a command nobody has read.
+    const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
+    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
+  }
+  fill(s.notes, ...GATE.notes.map(x => h("li", { text: x.text })),
+    GATE.notes.length ? h("li", { class: "gate-clear" }, h("button", { type: "button", class: "btn small", onclick: () => { GATE.notes = []; paintGate(); } }, "Clear")) : null);
+}
 
 /* =========================================================== the change log */
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
@@ -2497,7 +2653,7 @@ function startTabOf(hash) {
 const startTab = startTabOf(location.hash);
 if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);
 boot().then(async () => {
-  await loadPrefs(); await loadAlerts();
+  await loadPrefs(); await loadAlerts(); loadGate();
   showTab(startTab || PREFS.layout.default_view);
   if (!PREFS.setup_done) openSetup();
   else if (typeof startTourOnce === "function") startTourOnce();

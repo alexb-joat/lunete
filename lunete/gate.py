@@ -26,6 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .auth import write_private
+from .gate_preview import RM_RULE, preview
 from .redact import redact
 from .risks import classify, holds, severity
 
@@ -115,6 +116,12 @@ class Request:
         self.truncated = len(command) > SHOWN_COMMAND
         self.created = time.time()
         self.deadline = self.created + wait_s
+        self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
+        if any(text == RM_RULE for _, text in self.rules):
+            try:
+                self.preview = preview(command, self.cwd)
+            except Exception:
+                self.preview = None
         self.wait_s = wait_s
         self.result: dict | None = None
 
@@ -124,7 +131,7 @@ class Request:
                 "command": self.command, "truncated": self.truncated, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
-                "queued": not head}
+                "queued": not head, "preview": self.preview}
 
 
 class Gate:
