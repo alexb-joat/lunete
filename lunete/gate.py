@@ -331,11 +331,11 @@ class Gate:
                 continue
             outcome = str(rec.get("outcome"))
             rules = rec.get("rules") or []
-            why = "".join(str(x) for x in rules[:1]) + (f" Reason: {rec['typed']}" if rec.get("typed") else "")
+            why = "".join(str(x) for x in rules[:1])  # the rule that held it; the typed reason is its own field
             rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
                          "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
                          "what": str(rec.get("command", "")), "outcome": outcome, "why": why,
-                         "session": rec.get("session", "")})
+                         "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", "")})
         rows.reverse()
         page, rest = rows[:limit], rows[limit:]
         return {"rows": page, "next": page[-1]["seq"] if rest else None}

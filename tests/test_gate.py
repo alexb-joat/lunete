@@ -223,7 +223,8 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(rows[1]["who"], {"kind": "person", "name": "You"})
         self.assertEqual(rows[0]["who"]["name"], "no answer")
         self.assertEqual(rows[1]["what"], RM)
-        self.assertEqual(rows[1]["why"], "Deletes files and folders for good. There's no recycle bin. Reason: wrong folder")
+        self.assertEqual(rows[1]["why"], "Deletes files and folders for good. There's no recycle bin.")
+        self.assertEqual((rows[1]["reason"], rows[0]["reason"]), ("wrong folder", ""))
         self.assertEqual(self.gate.log_rows(limit=1)["next"], 2)
         self.assertEqual(self.gate.log_rows(before=2)["rows"][0]["seq"], 1)
         self.assertEqual([r["outcome"] for r in self.gate.log_rows(person_only=True)["rows"]], ["denied"])
@@ -705,7 +706,8 @@ class ServerTest(unittest.TestCase):
         denied = rows[2]
         self.assertNotIn(SECRET, json.dumps(body))
         self.assertEqual(denied["what"], "export API_KEY=••• && rm -rf build")
-        self.assertEqual(denied["why"], "Deletes files and folders for good. There's no recycle bin. Reason: wrong folder")
+        self.assertEqual(denied["why"], "Deletes files and folders for good. There's no recycle bin.")
+        self.assertEqual(denied["reason"], "wrong folder")
         self.assertEqual(rows[1]["why"], "Overwrites history on GitHub. Other people's work can be lost.")
         self.assertEqual(rows[0]["why"], "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed.")
         for r in rows:

@@ -2576,10 +2576,10 @@ function logMerged() {
   if (LOG.next != null && LOG.changes.length) edges.push(LOG.changes[LOG.changes.length - 1].at ?? 0);
   if (LOG.gnext != null && LOG.gate.length) edges.push(LOG.gate[LOG.gate.length - 1].at ?? 0);
   const cutoff = edges.length ? Math.max(...edges) : -1;
-  return all.filter(r => (r.at ?? 0) >= cutoff);
+  return all.filter(r => r.at == null || r.at >= cutoff);  // a row with no time can't be placed against the edge: show it
 }
 const demoGate = () => [{ seq: 1, at: Date.now() - 12 * 60_000, kind: "gate", who: { kind: "person", name: "You" }, what: "rm -rf build", outcome: "denied",
-  why: "Deletes files and folders for good. There's no recycle bin. Reason: this is the real build", session: "demo-session" }];
+  why: "Deletes files and folders for good. There's no recycle bin.", reason: "this is the real build", session: "demo-session" }];
 async function loadLog(more) {
   const ask = ++LOG.ask, who = LOG.who;
   LOG.state = "loading"; LOG.more = more; LOG.focusSeq = null; if (!more) { LOG.rows = []; LOG.changes = []; LOG.gate = []; LOG.next = null; LOG.gnext = null; }
@@ -2623,7 +2623,7 @@ const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
    and the reason typed on Deny, and the AI mark for the session that asked. */
 const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn" };
 function gateLogRow(c) {
-  const [rule, typed] = String(c.why || "").split(" Reason: ");
+  const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
     h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: GATE_VERB[c.outcome] || "A command was held" })),
     c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),

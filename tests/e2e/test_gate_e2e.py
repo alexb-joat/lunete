@@ -326,6 +326,34 @@ class GateLog(GateHarness):
         self.page.wait_for_function("() => document.querySelector('#log-slot .gate-row')", timeout=10000)  # a person's decision stays under People
 
 
+    def test_3_a_reason_that_contains_the_word_reason_is_shown_whole(self):
+        self.open_review()
+        hook = FakeHook(self, cwd="/work/shop", session="sess-log-4")
+        self.wait_cards(1)
+        typed = "no. Reason: it deletes the build. Reason: twice"
+        self.page.fill(".gate-reason", typed)
+        self.page.click(".gate-card [data-role=deny]")
+        self.assertEqual(hook.wait()["decision"], "deny")
+        self.open_log()
+        text = self.page.inner_text("#log-slot .logrow.gate-row")
+        self.assertIn("Reason given: " + typed, text)
+        self.assertIn("Held because: Deletes files and folders for good. There's no recycle bin.", text)
+
+    def test_4_a_change_with_no_time_still_shows_while_older_decisions_are_unread(self):
+        self.open_review()
+        self.open_log()
+        rows = self.page.evaluate("""() => {
+            const keep = [LOG.changes, LOG.gate, LOG.next, LOG.gnext];
+            const mk = (kind, seq, at) => ({ kind, seq, at, who: { kind: "person", name: "You" }, what: "x", outcome: "denied" });
+            LOG.changes = [mk("change", 5, 3000), mk("change", 4, null)]; LOG.next = null;
+            LOG.gate = [mk("gate", 9, 4000), mk("gate", 8, 1000)]; LOG.gnext = 7;  // older decisions are still to be read
+            const out = logMerged().map(r => r.kind + r.seq);
+            [LOG.changes, LOG.gate, LOG.next, LOG.gnext] = keep;
+            return out;
+        }""")
+        self.assertEqual(sorted(rows), ["change4", "change5", "gate8", "gate9"])
+
+
 @harness
 class GateSettings(GateHarness):
     """Step 7: Settings, Watching, Approvals."""
