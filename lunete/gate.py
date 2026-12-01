@@ -1,0 +1,278 @@
+"""The approval gate's engine: a Claude Code hook stops a risky Bash command and asks Lunete.
+
+How it fits together
+- `python3 -m lunete gate check` is the hook (gate_hook.py). It runs `risks.classify` itself; a harmless command
+  passes with no network. A risky one is sent to the running Lunete with the gate token and waits for a person.
+- The gate token (`<home>/gate-token`, mode 0600) lets the hook *ask*. It can never decide anything: deciding
+  needs a paired browser (server.py, `POST /api/gate/decide`).
+- This module holds the pending requests (in memory), writes every request and outcome to `<home>/gate.jsonl`
+  (masked commands only) and answers the Log.
+- One request per session is asked at a time. Claude Code runs a session's hooks one after another, so a second
+  risky call can only arrive after the first is answered; if one does arrive, it queues behind the first.
+- Nothing here ever returns `allow` by default. When nobody can answer (Lunete down, a bad token, the wait
+  runs out, any error) `fallback()` decides: `ask` where a person sits at the terminal, `deny` everywhere else.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from .auth import write_private
+from .redact import redact
+from .risks import classify, severity
+
+TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
+LOG_FILE = "gate.jsonl"
+DEFAULT_WAIT_S = 300
+MAX_PENDING = 100
+SHOWN_COMMAND = 4000  # characters of the masked command kept and shown: a risky tail must not be cut off silently
+MAX_REASON = 300
+PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
+
+# Modes where a person sits at the terminal and Claude Code's own prompt shows the hook's reason: `ask` is safe there.
+# Everything else (auto, bypassPermissions, dontAsk, a mode this version doesn't know, no mode at all) gets `deny`:
+# in `auto`, an `ask` was measured running `rm -rf build` with no person involved (docs/design/gate-facts.md, row 8).
+ASK_MODES = ("default", "acceptEdits", "plan")
+
+CAUSES = {  # why nobody could answer, as the first half of the reason
+    "down": "Lunete isn't running",
+    "token": "Lunete didn't accept this hook's key",
+    "timeout": "Nobody answered in Lunete in time",
+    "error": "Lunete's approval check failed",
+    "gone": "The hook stopped waiting",
+}
+
+
+def token_path(home: Path) -> Path:
+    return Path(home) / TOKEN_FILE
+
+
+def ensure_token(home: Path) -> str:
+    """The gate token, made (mode 0600) when it doesn't exist yet."""
+    t = read_token(home)
+    if len(t) >= 40:
+        return t
+    t = secrets.token_urlsafe(32)
+    write_private(token_path(home), t)
+    return t
+
+
+def read_token(home: Path) -> str:
+    try:
+        return token_path(home).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def token_ok(home: Path, given) -> bool:
+    """Constant-time comparison with the token on disk (re-read, so a new token applies at once)."""
+    have = read_token(home)
+    return isinstance(given, str) and len(have) >= 40 and hmac.compare_digest(given.encode(), have.encode())
+
+
+def fallback(mode, cause: str = "error") -> dict:
+    """The hook's answer when no person could be asked. Never `allow`."""
+    why = CAUSES.get(cause, CAUSES["error"])
+    if mode in ASK_MODES:
+        return decision("ask", f"{why}, so Claude Code is asking you here.")
+    return decision("deny", f"{why}, so nobody could approve this; start Lunete or run it yourself.")
+
+
+def decision(kind: str, reason: str) -> dict:
+    """The hook's stdout JSON for PreToolUse (code.claude.com/docs/en/hooks)."""
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": kind,
+                                   "permissionDecisionReason": reason}}
+
+
+class GateError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class Request:
+    """One risky command waiting for a person."""
+
+    def __init__(self, body: dict, wait_s: float):
+        command = str(body.get("command") or "")
+        self.id = secrets.token_hex(8)
+        self.session_id = str(body.get("session_id") or "")[:100]
+        self.cwd = str(body.get("cwd") or "")[:500]
+        self.tool_use_id = str(body.get("tool_use_id") or "")[:100]
+        self.mode = body.get("permission_mode") if isinstance(body.get("permission_mode"), str) else None
+        self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
+        self.severity = severity(self.rules)
+        self.danger = any(level == "danger" for level, _ in self.rules)
+        self.command = redact(command, limit=SHOWN_COMMAND)
+        self.truncated = len(command) > SHOWN_COMMAND
+        self.created = time.time()
+        self.deadline = self.created + wait_s
+        self.wait_s = wait_s
+        self.result: dict | None = None
+
+    def view(self, head: bool) -> dict:
+        """What a paired page may see. No token, no raw command."""
+        return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "tool_use_id": self.tool_use_id,
+                "command": self.command, "truncated": self.truncated, "mode": self.mode,
+                "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
+                "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
+                "queued": not head}
+
+
+class Gate:
+    def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
+                 publish: Callable[[dict], None] | None = None):
+        self.home = Path(home)
+        self.log_path = self.home / LOG_FILE
+        self.cond = threading.Condition()
+        self.items: list[Request] = []  # unanswered, oldest first
+        self._wait = wait
+        self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
+        self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
+        ensure_token(self.home)
+
+    # ----------------------------------------------------------------- settings
+    def wait_s(self) -> float:
+        try:
+            return max(1.0, float(self._wait())) if self._wait else float(DEFAULT_WAIT_S)
+        except Exception:
+            return float(DEFAULT_WAIT_S)
+
+    # ----------------------------------------------------------------- the store
+    def _append(self, rec: dict) -> None:
+        line = json.dumps({"ts": round(time.time(), 3), **rec}, ensure_ascii=False) + "\n"
+        try:
+            fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass  # the answer matters more than its record; the in-memory state and the Hub event still exist
+
+    def _head(self, req: Request) -> bool:
+        return next((r for r in self.items if r.session_id == req.session_id), None) is req
+
+    def submit(self, body: dict) -> Request | None:
+        """Take a request from the hook. None when the command is harmless (the server judges again itself)."""
+        req = Request(body, self.wait_s())
+        if not req.rules:
+            return None
+        with self.cond:
+            if len(self.items) >= MAX_PENDING:
+                raise GateError("too many requests are waiting; answer or clear some in Lunete", 429)
+            self.items.append(req)
+            head = self._head(req)
+        self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
+                      "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
+                      "rules": [t for _, t in req.rules], "severity": req.severity})
+        self.publish({"type": "gate", "action": "request", "item": req.view(head)})
+        return req
+
+    def wait(self, req: Request, alive: Callable[[], bool] | None = None) -> dict:
+        """Hold until a person answers, the deadline passes or the caller hangs up. Returns the hook's answer:
+        {"decision": allow | deny | ask, "reason": ..., "outcome": allowed | denied | no answer | gone}."""
+        while True:
+            with self.cond:
+                if req.result is not None:
+                    return req.result
+                left = req.deadline - time.time()
+                if left > 0:
+                    self.cond.wait(min(left, self.poll_s))
+                    if req.result is not None:
+                        return req.result
+                    left = req.deadline - time.time()
+            if left <= 0:
+                return self._finish(req, "no answer", None, None)
+            if alive is not None and not alive():
+                return self._finish(req, "gone", None, None)
+
+    def _finish(self, req: Request, outcome: str, reason: str | None, by: str | None) -> dict:
+        with self.cond:
+            if req.result is not None:  # a person answered while the deadline passed: the answer stands
+                return req.result
+            if outcome == "allowed":
+                result = {"decision": "allow", "outcome": outcome,
+                          "reason": f"{PERSON} allowed this in Lunete. Lunete won't stop it; Claude Code's own checks still apply."}
+            elif outcome == "denied":
+                result = {"decision": "deny", "outcome": outcome,
+                          "reason": f"{PERSON} denied this in Lunete: {reason or req.rules[0][1]}"}
+            else:
+                cause = "timeout" if outcome == "no answer" else "gone"
+                out = fallback(req.mode, cause)["hookSpecificOutput"]
+                result = {"decision": out["permissionDecision"], "reason": out["permissionDecisionReason"],
+                          "outcome": outcome, "fallback": True}
+            req.result = result
+            self.items.remove(req)
+            nxt = next((r for r in self.items if r.session_id == req.session_id), None)
+            head = nxt.view(True) if nxt else None
+            self.cond.notify_all()
+        self._append({"event": "outcome", "id": req.id, "outcome": outcome, "by": by, "typed": reason,
+                      "command": req.command, "rules": [t for _, t in req.rules], "mode": req.mode,
+                      "session": req.session_id, "severity": req.severity})
+        self.publish({"type": "gate", "action": outcome, "item": {"id": req.id, "session": req.session_id}})
+        if head:  # the next request of that session is now the one being asked
+            self.publish({"type": "gate", "action": "next", "item": head})
+        return result
+
+    def decide(self, rid, decision, reason=None) -> dict:
+        """A person's answer. Raises GateError for an unknown, already answered or still queued request."""
+        if decision not in ("allow", "deny"):
+            raise GateError("decision must be allow or deny")
+        if reason is not None and not isinstance(reason, str):
+            raise GateError("reason must be text")
+        reason = (reason or "").strip()[:MAX_REASON] or None
+        with self.cond:
+            req = next((r for r in self.items if r.id == rid), None)
+            if req is None:
+                raise GateError("no such request: it was answered, timed out or Lunete restarted", 404)
+            if not self._head(req):
+                raise GateError("this session is still waiting on an earlier request; answer that one first", 409)
+        return self._finish(req, "allowed" if decision == "allow" else "denied",
+                            redact(reason, limit=MAX_REASON) if reason else None, "person")
+
+    def get(self, rid) -> Request | None:
+        with self.cond:
+            return next((r for r in self.items if r.id == rid), None)
+
+    def pending(self) -> list[dict]:
+        with self.cond:
+            return [r.view(self._head(r)) for r in self.items]
+
+    # ----------------------------------------------------------------- the Log
+    def log_rows(self, *, before: int | None = None, limit: int = 50, person_only: bool = False) -> dict:
+        """Outcomes as Log rows, newest first: {"rows": [...], "next": seq or None}. `seq` counts outcomes from 1."""
+        outcomes = []
+        try:
+            with self.log_path.open(encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(rec, dict) and rec.get("event") == "outcome":
+                        outcomes.append(rec)
+        except OSError:
+            pass
+        rows = []
+        for seq, rec in enumerate(outcomes, 1):
+            if before is not None and seq >= before:
+                continue
+            person = rec.get("by") == "person"
+            if person_only and not person:
+                continue
+            outcome = str(rec.get("outcome"))
+            rules = rec.get("rules") or []
+            why = "".join(str(x) for x in rules[:1]) + (f" Reason: {rec['typed']}" if rec.get("typed") else "")
+            rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
+                         "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
+                         "what": str(rec.get("command", "")), "outcome": outcome, "why": why,
+                         "session": rec.get("session", "")})
+        rows.reverse()
+        page, rest = rows[:limit], rows[limit:]
+        return {"rows": page, "next": page[-1]["seq"] if rest else None}
