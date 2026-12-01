@@ -475,19 +475,25 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
 
         def _log(self, q):
             from . import changes as ch
-            one = {k: (q.get(k) or [None])[0] for k in ("before", "limit", "who", "item")}
-            for k in ("before", "limit"):
+            one = {k: (q.get(k) or [None])[0] for k in ("before", "limit", "who", "item", "gate_before")}
+            for k in ("before", "limit", "gate_before"):
                 # ASCII digits only and short: isdigit() takes "²", and a huge number overflows SQLite's integer.
                 if one[k] is not None and not re.fullmatch(r"[0-9]{1,15}", one[k]):
                     return self._json({"error": f"{k} must be a number"}, HTTPStatus.BAD_REQUEST)
             if one["item"] is not None and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", one["item"]):
                 return self._json({"error": "item must be an item id"}, HTTPStatus.BAD_REQUEST)
+            limit = int(one["limit"]) if one["limit"] else ch.PAGE
+            more = {}
+            if gate is not None:  # approvals decided at the gate: person-only rows, not about any item (see gate.log_rows)
+                rows = ({"rows": [], "next": None} if one["item"] or one["who"] not in (None, "person") else
+                        gate.log_rows(before=int(one["gate_before"]) if one["gate_before"] else None,
+                                      limit=min(limit, ch.MAX_PAGE) or ch.PAGE, person_only=one["who"] == "person"))
+                more = {"gate": rows["rows"], "gate_next": rows["next"]}
             if changes is None:
-                return self._json({"changes": [], "next": None, "exists": False})
+                return self._json({"changes": [], "next": None, "exists": False, **more})
             try:
-                self._json(ch.read(changes, before=int(one["before"]) if one["before"] else None,
-                                   limit=int(one["limit"]) if one["limit"] else ch.PAGE, who_kind=one["who"],
-                                   item=one["item"]))
+                self._json({**ch.read(changes, before=int(one["before"]) if one["before"] else None,
+                                      limit=limit, who_kind=one["who"], item=one["item"]), **more})
             except ch.LogError as e:
                 status = HTTPStatus.BAD_REQUEST if str(e).startswith("who=") else HTTPStatus.INTERNAL_SERVER_ERROR
                 self._json({"error": str(e)}, status)
