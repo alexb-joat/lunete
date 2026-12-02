@@ -10,6 +10,7 @@ const TOUR = [
   { view: "live", at: () => $("#world-slot .changed"), title: "Changed files", text: () => `Every file you or your AI helper create, edit or delete this session, newest first, with the lines added and removed. A row glows when it changes; ${touchy() ? "tap it twice" : "click it"} for its history.` },
   { view: "live", at: () => $("#world-slot .log"), title: "Activity log", text: () => `Every edit, command, save point and AI step lands here, newest first. ${touchy() ? "Tap" : "Hover over"} an entry to see what it means.` },
   { at: () => $("#tab-alerts"), title: "Review", text: "What waits for a person, things you didn't do yourself: a risky command an AI ran, a startup file that changed, a refused request. The number counts the ones you haven't seen." },
+  { view: "alerts", at: () => { const s = $("#gate-slot"); return s && !s.hidden ? s : null; }, title: "Waiting on you", text: "When approvals are on, a risky command Claude Code is about to run stops here until you answer. Allow or Deny it, with a reason if you like, or press A or D. Switch approvals on in Settings, Approvals." },
   { at: () => $("#open-settings"), title: "Settings", text: "Light or dark, text size, layout, what Lunete watches, pairing this browser, and sync between your computers." },
   { at: () => $("#open-help"), title: "Help", text: "This tour, the keyboard shortcuts and what each view does, whenever you need them." },
 ];
@@ -33,7 +34,7 @@ function startTour() {
   const dims = [0, 1, 2, 3].map(() => h("div", { class: "tour-dim", "aria-hidden": "true" }));  // above, below, left, right of the spotlight
   document.body.append(layer, ...dims, hole, cloud);
   document.documentElement.classList.add("tour-on");
-  tour = { i: 0, steps, cloud, hole, layer, dims, count, title, text, back, next, prevFocus: document.activeElement };
+  tour = { i: 0, startTab: currentTab, steps, cloud, hole, layer, dims, count, title, text, back, next, prevFocus: document.activeElement };
   addEventListener("keydown", tourKeys, true);
   addEventListener("resize", placeTour);
   addEventListener("scroll", placeTour, true);
@@ -111,8 +112,9 @@ function endTour(done) {
   removeEventListener("scroll", placeTour, true);
   for (const el of [tour.layer, ...tour.dims, tour.hole, tour.cloud]) el.remove();
   document.documentElement.classList.remove("tour-on");
-  const back = tour.prevFocus;
+  const back = tour.prevFocus, startTab = tour.startTab;
   tour = null;
+  if (startTab && currentTab !== startTab) showTab(startTab);  // a view step may have moved the page to another tab
   if (done) store.set("tour", { done: true, at: Date.now() });
   if (back && back.focus && back.isConnected) back.focus();
 }

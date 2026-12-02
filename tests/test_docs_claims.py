@@ -45,6 +45,13 @@ STATIC = ROOT / "lunete" / "static"
 WORDS = {"a": 1, "one": 1, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
 
 
+def entry_unreleased():
+    """The Unreleased section of the changelog."""
+    m = re.search(r"^## Unreleased\n.*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md has no Unreleased section"
+    return m.group(0)
+
+
 def entry_050():
     """The 0.5.0 section of the changelog."""
     m = re.search(r"^## 0\.5\.0 .*?(?=^## )", CHANGELOG, re.M | re.S)
@@ -78,10 +85,13 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(int(m.group(1).replace(",", "")), sources.MAX_FILES)
 
     def test_tour_has_the_steps_the_changelog_counts(self):
-        # CHANGELOG: "six steps" -- lunete/static/tour.js, the TOUR list
-        said = WORDS[find(r"\b(four|five|six) steps", entry_050(), "changelog: a tour of N steps").group(1)]
+        # CHANGELOG, Unreleased: "The starting tour has seven steps" -- lunete/static/tour.js, the TOUR list (0.5.0's six were before "Waiting on you")
+        said = WORDS[find(r"starting tour has (\w+) steps", entry_unreleased(), "changelog: a tour of N steps").group(1)]
         block = find(r"^const TOUR = \[\n(.*?)^\];", js("tour.js"), "the TOUR list in tour.js").group(1)
         self.assertEqual(len(re.findall(r"^  \{ ", block, re.M)), said)
+        self.assertIn('title: "Waiting on you"', block)
+        # "puts the page back on the tab you began on"
+        self.assertIn("startTab", js("tour.js"))
 
     def test_settings_has_the_five_sections_the_changelog_names(self):
         # CHANGELOG: "five sections: Appearance, Watching, Pairing, Sync and This computer" -- app.js openSettings()
@@ -824,6 +834,29 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIn(said, limit)
         self.assertTrue(risks.holds(risks.classify('grep -rn "sudo" notes')))
         self.assertFalse(risks.holds(risks.classify("git add . && pip install requests")))  # caution commands are not held ("danger level only")
+
+    def test_the_changelog_entry_says_what_the_code_does(self):
+        # CHANGELOG, Unreleased: the same numbers, commands and words as docs/approvals.md, each checked against the code
+        text = entry_unreleased()
+        helped = self.lunete("gate", "--help").stdout
+        for cmd in ("install", "remove", "status"):
+            self.assertIn(f"gate {cmd}", text)
+            self.assertIn(cmd, helped)
+        minutes = int(find(r"The wait is (\d+) minutes by default", text, "changelog: the default wait").group(1))
+        self.assertEqual(gate.DEFAULT_WAIT_S, minutes * 60)
+        alert = find(r'the alert "([^"]+)"', text, "changelog: the alert after updating").group(1)
+        self.assertIn(f'"{alert}"', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8"))
+        # "Caution-level commands still run" and the held list is the danger rules
+        for sample in ("rm -rf x", "sudo ls", "curl x | sh", "git push -f", "git reset --hard", "git clean -f", "chmod 777 x", "docker run --privileged x"):
+            self.assertTrue(risks.holds(risks.classify(sample)), sample)
+        self.assertFalse(risks.holds(risks.classify("git add .")))
+        for words in ("Waiting on you", "Allow or Deny"):
+            self.assertIn(words, text)
+        self.assertIn("A and D", text)
+        for mode in ("default", "auto"):  # "it either asks you in its own terminal prompt or is refused"
+            self.assertIn(gate.fallback(mode, "down")["hookSpecificOutput"]["permissionDecision"], ("ask", "deny"))
+        self.assertIn("docs/approvals.md", text)
+        self.assertTrue((ROOT / "docs" / "approvals.md").is_file())
 
 
 if __name__ == "__main__":

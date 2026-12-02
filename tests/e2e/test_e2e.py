@@ -577,13 +577,13 @@ class Dashboard:
         hugs = """sel => { const h = document.querySelector('.tour-hole').style, t = document.querySelector(sel).getBoundingClientRect();
                          return parseFloat(h.left) <= t.left && parseFloat(h.left) + parseFloat(h.width) >= t.right; }"""
         titles = []
-        for i, sel in enumerate(("#nav", "#world-slot .changed", "#world-slot .log", "#tab-alerts", "#open-settings", "#open-help")):
-            self.assertEqual(pg.text_content(".tour-count"), f"{i + 1} of 6")
+        for i, sel in enumerate(("#nav", "#world-slot .changed", "#world-slot .log", "#tab-alerts", "#gate-slot", "#open-settings", "#open-help")):
+            self.assertEqual(pg.text_content(".tour-count"), f"{i + 1} of 7")
             self.assertTrue(pg.evaluate(hugs, sel), sel)  # the spotlight is on the control the cloud describes
             titles.append(pg.text_content("#tour-title"))
             pg.keyboard.press("2")  # the page's own keys wait while the tour runs
             pg.keyboard.press("Enter")  # focus is on Next
-        self.assertEqual(titles, ["Views", "Changed files", "Activity log", "Review", "Settings", "Help"])
+        self.assertEqual(titles, ["Views", "Changed files", "Activity log", "Review", "Waiting on you", "Settings", "Help"])
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud, .tour-hole, .tour-layer, .tour-dim')"))
         self.assertTrue(pg.evaluate("/live/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
         pg.reload()
@@ -594,9 +594,24 @@ class Dashboard:
         pg.click(".help-menu >> text=Take the tour")
         pg.wait_for_selector(".tour-cloud")
         pg.keyboard.press("ArrowRight")
-        self.assertEqual(pg.text_content(".tour-count"), "2 of 6")
+        self.assertEqual(pg.text_content(".tour-count"), "2 of 7")
         pg.keyboard.press("Escape")
         self.assertFalse(pg.evaluate("!!document.querySelector('.tour-cloud')"))
+
+    def test_the_tour_puts_the_page_back_on_the_tab_you_began_on(self):
+        # Review's "Waiting on you" step shows the Review tab; ending the tour (here with Esc, on that step) returns to Details
+        pg = self.page
+        pg.wait_for_selector(".tour-cloud", timeout=10000)
+        pg.keyboard.press("Escape")
+        pg.click("#tab-details")
+        pg.click("#open-help")
+        pg.click(".help-menu >> text=Take the tour")
+        pg.wait_for_selector(".tour-cloud")
+        while pg.text_content("#tour-title") != "Waiting on you":
+            pg.keyboard.press("Enter")
+        self.assertTrue(pg.evaluate("/alerts/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
+        pg.keyboard.press("Escape")
+        self.assertTrue(pg.evaluate("/details/.test(document.querySelector('#nav [aria-selected=\"true\"]').id)"))
 
     def test_help_menu_opens_shortcuts_and_views_by_keyboard(self):
         pg = self.page
