@@ -468,7 +468,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if not gate.authorise(asked, raw):
                 refused("high", "A request with a wrong approval key was refused",
                         "Something on this computer asked Lunete to hold a command without a valid signature from the key in the gate-token file. "
-                        "A hook installed for another data folder (or before the key was renewed) does this; so would anything guessing, or a recorded request sent again.",
+                        "A hook installed for another data folder (or before the key was renewed) does this; "
+                        "so would anything guessing, or a recorded request sent again.",
                         "gate-key")
                 return self._json({"error": "wrong key"}, HTTPStatus.UNAUTHORIZED)
             try:

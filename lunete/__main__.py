@@ -15,7 +15,8 @@ if __name__ == "__main__" and sys.argv[1:3] == ["gate", "check"]:
 
         _code = _gate_check(sys.argv[3:])
     except Exception:
-        print('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
+        # One literal, matching gate_hook.LAST_RESORT: tests/test_gate_fixes.py looks for the whole text in this file.
+        print('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')  # noqa: E501
         _code = 0
     sys.exit(_code)
 

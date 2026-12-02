@@ -22,7 +22,8 @@ from .risks import classify, holds
 # What the hook prints when nothing better can be built, not even the usual fallback (gate.py, or this module's own
 # import, is what broke). A deny, because a hook that crashes exits 1 and Claude Code lets the command run
 # (docs/design/gate-facts.md rows A and D: a deny blocks, even in bypass mode). The same text sits in __main__.py.
-LAST_RESORT = '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}'
+LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '
+               '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
 
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
 KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
@@ -179,7 +180,7 @@ def main(argv: list[str]) -> int:
         try:
             print(out)
         except Exception:  # a closed stdout: nothing left to say it to
-            pass
+            return 0
     return 0
 
 

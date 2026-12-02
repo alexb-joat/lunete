@@ -222,7 +222,6 @@ class Gate:
             if len(self.items) >= MAX_PENDING:
                 raise GateError("too many requests are waiting; answer or clear some in Lunete", 429)
             self.items.append(req)
-            head = self._head(req)
         self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
                       "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
                       "rules": [t for _, t in req.rules], "severity": req.severity})
