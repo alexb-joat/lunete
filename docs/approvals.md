@@ -1,0 +1,114 @@
+# Approvals
+
+Lunete can stop a risky command before Claude Code runs it, and wait for you to say yes or no. It is **off until you switch it on**. This page says what it holds, what you see, what happens when nobody answers, and what it does not cover.
+
+[← Back to the README](../README.md)
+
+[Switch it on and off](#switch-it-on-and-off) · [What gets held](#what-gets-held) · [What you see and do](#what-you-see-and-do) · [When nobody can answer](#when-nobody-can-answer) · [The wait](#the-wait) · [After updating Lunete](#after-updating-lunete) · [The Log](#the-log) · [Another tool that holds commands](#another-tool-that-holds-the-same-commands) · [Known limits](#known-limits) · [Privacy](#privacy)
+
+---
+
+## Switch it on and off
+
+Approvals work through one entry in Claude Code's settings file (`~/.claude/settings.json`): a *hook*, a small command Claude Code runs before every Bash command. Lunete never writes that file from the page. You do it with three commands:
+
+```bash
+python3 -m lunete gate install    # show the change, ask, back up the file, then write the hook
+python3 -m lunete gate remove     # take out Lunete's hook, and only that
+python3 -m lunete gate status     # is it in, does Lunete answer, is the key there
+```
+
+- **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hook. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
+- **`gate remove`** takes out only Lunete's entry. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entry and leaves everything else as you left it. `--dry-run` shows the change first.
+- **`gate status`** says whether the hook is in the file, whether Lunete answers right now, and whether the key is there.
+
+All three take `--settings FILE` if your Claude Code settings are somewhere else (by default `settings.json` in `$CLAUDE_CONFIG_DIR`, or `~/.claude`). Settings → Watching → Approvals in the page shows the same state and the same three commands, to copy.
+
+## What gets held
+
+Only commands at the **danger** level, and only commands Claude Code runs through its Bash tool. These ten kinds:
+
+| The command | In plain words |
+|---|---|
+| `rm` with its recursive and force flags (`rm -rf`, `rm -fr`, `rm --recursive --force`…) | Deletes files and folders for good. There's no recycle bin. |
+| `Remove-Item … -Recurse` (PowerShell) | Deletes a folder and everything in it. |
+| `rd /s` or `rmdir /s` (Windows) | Deletes a folder and everything in it. |
+| `sudo` | Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed. |
+| `curl`, `wget`, `iwr` or `Invoke-WebRequest` piped into `sh`, `bash`, `zsh` or `iex` | Downloads a script and runs it straight away, unseen. |
+| `git push --force` (or `-f`) | Overwrites history on GitHub. Other people's work can be lost. |
+| `git reset --hard` | Throws away every unsaved change. |
+| `git clean -f` | Deletes files Git isn't tracking, which may include your work. |
+| `chmod 777` or `chmod a+w` | Lets every user on the computer change these files. |
+| `--privileged` (a container) | Gives a container full control of your computer. |
+
+Every other command runs as before, with no wait and no network. **Caution** commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held: they run, and show in [Review](guide.md#review) afterwards, as they did before approvals.
+
+## What you see and do
+
+When a held command is asked about, **Review** shows it at the top, under **Waiting on you**:
+
+- the command, with secrets masked, and what it means in plain words;
+- the project it is for, and the rule that held it;
+- for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything;
+- **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
+
+Press **A** to allow or **D** to deny the card that has your focus. **Deny** tells Claude you refused, with your reason if you wrote one.
+
+**Allow** means *Lunete won't stop it*. Claude Code's own checks still apply, so it may still be refused (for example its guard against deleting the folder you're working in).
+
+If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)), **Allow** asks for a fresh code; **Deny** never does. A browser that isn't paired sees no commands and no buttons: pair it first.
+
+The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too. Nothing on the page counts down, rings or puts a number on the tab: look at Review while Claude works.
+
+Below the cards, **Waiting on a question** lists questions Claude asked in a session and is waiting on. Lunete can't answer those for you: answer them in VS Code.
+
+## When nobody can answer
+
+If Lunete isn't running, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
+
+| Claude Code's mode | What happens to the held command |
+|---|---|
+| `default`, `acceptEdits`, `plan` | Claude Code asks you in its own terminal prompt, with Lunete's reason in it. Where nobody can be asked (a headless `claude -p`), it is refused. |
+| `auto`, `bypassPermissions`, `dontAsk`, and any mode Lunete doesn't recognise | Refused, with "nobody could approve this; start Lunete or run it yourself". |
+
+`auto` is refused on purpose: in that mode Claude Code's own classifier would answer a question meant for you, and it was measured letting `rm -rf` through.
+
+## The wait
+
+A held command waits **5 minutes** by default. Change it in Settings → Watching → Approvals (from 10 seconds to 30 minutes), or `approvals.wait_seconds` in `~/.lunete/settings.json`. When it runs out, the table above applies.
+
+The hook's own time limit is written into Claude Code's settings when you install it, so a **longer** wait only takes effect after:
+
+```bash
+python3 -m lunete gate remove
+python3 -m lunete gate install
+```
+
+`gate status` and Settings both warn when the wait is longer than the installed hook allows. A shorter wait works without reinstalling.
+
+## After updating Lunete
+
+A hook installed by a Lunete from before requests were signed is refused by a newer one: Review shows the alert **A request with a wrong approval key was refused**, and the command falls back as in [When nobody can answer](#when-nobody-can-answer). After you update Lunete, run `python3 -m lunete gate remove` and then `python3 -m lunete gate install`. The same alert also appears when anything else on this computer asks Lunete without the right signature.
+
+## The Log
+
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when the wait ran out. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. Only a paired browser sees these rows.
+
+## Another tool that holds the same commands
+
+If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, one after the other. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. Both `gate install` and `gate status` tell you when they recognise a plugin of that kind switched on (they know one by name), print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. They can't see every tool, so if you run another, check it yourself. Lunete only reads these files and never changes the other tool.
+
+## Known limits
+
+- **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
+- **Claude Code only.** Another AI helper isn't asked.
+- **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone, and a waiting command raises no pop-up or sound.
+- **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
+- **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
+- **A long question line.** The "Waiting on a question" list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
+
+## Privacy
+
+- The hook sends the command only to the Lunete on this computer (`127.0.0.1`); nothing leaves the computer. Lunete masks secrets in it before showing or saving it.
+- The hook and Lunete share a key in `~/.lunete/gate-token`, readable only by you. The key itself is never sent: the hook signs each request with it and Lunete signs each answer, and an answer without the right signature is not believed.
+- Lunete keeps the masked commands and their outcomes in `~/.lunete/gate.jsonl`.

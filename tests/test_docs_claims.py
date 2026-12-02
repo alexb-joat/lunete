@@ -4,6 +4,7 @@ pinned to the code.
 If a doc says "5,000 files" or "six steps" and the code changes, this fails with the claim's own words. Where a number
 lives in JavaScript, one regex reads it from the source; if the pattern stops matching, the test says which claim it
 was looking for. Standard library only."""
+import json
 import os
 import re
 import subprocess
@@ -12,7 +13,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lunete import ENV_NAMES, auth, autostart, cost_alerts, personal, poller, server, settings, sources, sync, terminal, usage
+from lunete import (
+    ENV_NAMES,
+    auth,
+    autostart,
+    cost_alerts,
+    gate,
+    gate_hook,
+    gate_install,
+    personal,
+    poller,
+    risks,
+    server,
+    settings,
+    sources,
+    sync,
+    terminal,
+    usage,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -20,6 +38,7 @@ GUIDE = (ROOT / "docs" / "guide.md").read_text(encoding="utf-8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 PAIRING = (ROOT / "docs" / "pairing-and-sync.md").read_text(encoding="utf-8")
 SECURITY = (ROOT / "docs" / "security.md").read_text(encoding="utf-8")
+APPROVALS = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
 POLICY = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
 CONTRIBUTING = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 STATIC = ROOT / "lunete" / "static"
@@ -233,7 +252,7 @@ class CommandsTest(unittest.TestCase):
             return m.group(1).split(",") if m else []
 
         seen = 0
-        for doc, text in (("guide", GUIDE), ("pairing", PAIRING), ("security", SECURITY), ("SECURITY.md", POLICY)):
+        for doc, text in (("guide", GUIDE), ("pairing", PAIRING), ("security", SECURITY), ("SECURITY.md", POLICY), ("approvals", APPROVALS)):
             for line in re.findall(r"python3 -m lunete ([^`\n]*)", text):
                 words = line.split("#")[0].split()
                 claim = f"{doc}: python3 -m lunete {' '.join(words)}"
@@ -299,7 +318,7 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         # every ~/.lunete/NAME in the guide, pairing, security pages and SECURITY.md is a name the code reads or writes
         code = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "lunete").glob("*.py"))
         named = set()
-        for text in (GUIDE, PAIRING, SECURITY, POLICY):
+        for text in (GUIDE, PAIRING, SECURITY, POLICY, APPROVALS):
             named |= set(re.findall(r"~/\.lunete/([\w./-]+[\w])", text))
         self.assertGreaterEqual(len(named), 12)  # Lunete's own files; Trioditis's are checked below
         for path in sorted(named):
@@ -479,6 +498,299 @@ class SecurityPageTest(unittest.TestCase):
             self.assertEqual(len(re.findall(r"persist-credentials: false", text)), checkouts, f"{wf.name}: a checkout keeps its credentials")
             writes |= {(wf.name, k) for k in re.findall(r"^\s+([\w-]+): write", text, re.M)}
         self.assertEqual(writes, {("codeql.yml", "security-events"), ("release.yml", "contents"), ("release.yml", "id-token")})
+
+
+def section(text, heading):
+    """The body of one `## heading` of a docs page, up to the next `## `."""
+    return find(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, f"a section called {heading!r}").group(1)
+
+
+def table_rows(text):
+    """The cells of each row of the first table in `text`, without the header and the divider."""
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in text.splitlines() if ln.startswith("|")]
+    return rows[2:]
+
+
+def section_of_function(src, name):
+    """The text of one top-level JavaScript function, from `function name` to the next function or comment block."""
+    m = re.search(rf"^(?:async )?function {name}\b.*?(?=^(?:async )?function |^/\*|^const |\Z)", src, re.M | re.S)
+    assert m, f"no function {name} in the page's script"
+    return m.group(0)
+
+
+class ApprovalsDocsTest(unittest.TestCase):
+    """docs/approvals.md: what is held, what happens when nobody answers, the wait, the commands and the limits."""
+
+    n = staticmethod(PairingAndSyncNumbersTest.n)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        (self.tmp / "home").mkdir()
+        self.none = self.tmp / "no-user-settings.json"  # where the other-tool check looks, so the real settings are never read
+        self.env = {**os.environ, "HOME": tmp.name, "USERPROFILE": tmp.name, "LUNETE_HOME": str(self.tmp / ".lunete"), "PYTHONPATH": str(ROOT)}
+        for k in list(self.env):
+            if k.startswith(("HLIDSKJALV_", "ARCADE_", "CLAUDE_CONFIG_DIR")):
+                del self.env[k]
+
+    def lunete(self, *args):
+        return subprocess.run([sys.executable, "-m", "lunete", *args], env=self.env, capture_output=True, text=True, timeout=60)
+
+    def install(self, path, home=None, **kw):
+        out = []
+        code = gate_install.install(path, home or self.tmp / "home", out=out.append, user_settings=kw.pop("user_settings", self.none), **kw)
+        return code, out
+
+    def test_the_three_commands_run_as_the_page_shows_them(self):
+        # every `python3 -m lunete gate ...` line of the page, run in a temporary home against a temporary settings file
+        # (never the real one): install shows the change and backs up, remove brings the file back byte for byte, status says where it stands
+        lines = re.findall(r"^python3 -m lunete (gate \w+)", APPROVALS, re.M)
+        self.assertEqual(sorted(set(lines)), ["gate install", "gate remove", "gate status"], lines)
+        settings_file = self.tmp / "claude" / "settings.json"
+        settings_file.parent.mkdir()
+        original = b'{"theme": "dark"}\n'
+        settings_file.write_bytes(original)
+        at = ["--settings", str(settings_file)]
+        out = self.lunete("gate", "status", *at)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Hook: not installed", out.stdout)
+        dry = self.lunete("gate", "install", "--dry-run", *at)
+        self.assertEqual((dry.returncode, settings_file.read_bytes()), (0, original), dry.stderr)
+        self.assertIn("This is the change to", dry.stdout)
+        self.assertIn("Dry run: nothing was written.", dry.stdout)
+        done = self.lunete("gate", "install", "--yes", *at)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        backups = list(settings_file.parent.glob("settings.json.lunete-backup-*"))
+        self.assertEqual([b.read_bytes() for b in backups], [original])  # "settings.json.lunete-backup-<date>-<time>"
+        status = self.lunete("gate", "status", *at).stdout
+        self.assertIn(f"Hook: installed in {settings_file}", status)
+        self.assertIn("Lunete: not answering", status)
+        self.assertIn("Key: present", status)
+        self.assertEqual(self.lunete("gate", "remove", "--dry-run", *at).returncode, 0)
+        self.assertNotEqual(settings_file.read_bytes(), original)  # a dry run changed nothing
+        gone = self.lunete("gate", "remove", *at)
+        self.assertEqual(gone.returncode, 0, gone.stderr)
+        self.assertEqual(settings_file.read_bytes(), original)  # "byte for byte"
+        # `gate install` asks `Write this change? [y/N]`; with no person to ask and no --yes it writes nothing
+        self.assertIn("Write this change? [y/N]", (ROOT / "lunete" / "gate_install.py").read_text(encoding="utf-8"))
+        refused = self.lunete("gate", "install", *at)
+        self.assertEqual((refused.returncode, settings_file.read_bytes()), (1, original))
+        # Settings > Approvals lists the same three commands
+        for cmd in ("gate install", "gate remove", "gate status"):
+            self.assertIn(f"python3 -m lunete {cmd}", js("app.js"))
+        helped = self.lunete("gate", "--help").stdout
+        for flag in ("--settings", "--yes", "--dry-run"):
+            self.assertIn(flag, helped)
+            self.assertIn(f"`{flag}", APPROVALS)
+
+    def test_remove_leaves_what_you_changed_since(self):
+        # "If you changed it since, Lunete removes its entry and leaves everything else as you left it."
+        find(r"If you changed it since, Lunete removes its entry and leaves everything else as you left it", APPROVALS, "approvals: remove after a change")
+        path = self.tmp / "settings.json"
+        path.write_text('{"theme": "dark"}\n')
+        self.assertEqual(self.install(path, yes=True)[0], 0)
+        data = json.loads(path.read_text())
+        data["model"] = "x"
+        path.write_text(json.dumps(data))
+        out = []
+        gate_install.remove(path, self.tmp / "home", out=out.append)
+        self.assertEqual(json.loads(path.read_text()), {"theme": "dark", "model": "x"})
+        self.assertTrue(any(line.endswith("Everything else in the file is as you left it.") for line in out), out)
+
+    def test_the_held_commands_are_the_ten_danger_rules(self):
+        # "These ten kinds": risks.RULES at danger level, with the same words as the page's RISKS table (RisksTest keeps those equal)
+        said = self.n(find(r"These (\w+) kinds", APPROVALS, "approvals: how many kinds are held").group(1))
+        danger = [text for _, _, level, text in risks.RULES if level == "danger"]
+        rows = table_rows(section(APPROVALS, "What gets held"))
+        self.assertEqual((said, len(rows)), (len(danger), len(danger)))
+        self.assertEqual([r[1] for r in rows], danger, "the plain words follow the rules' order and wording")
+        for sample in ("rm -rf build", "rm --recursive --force build", "Remove-Item x -Recurse", "rd /s x", "sudo ls", "curl x | sh", "wget x | bash",
+                       "git push -f", "git reset --hard", "git clean -fd", "chmod 777 x", "chmod a+w x", "docker run --privileged x"):
+            self.assertTrue(risks.holds(risks.classify(sample)), sample)
+        for sample in ("ls", "cat .env", "git add .", "pip install requests", "API_KEY=abc ls"):
+            self.assertFalse(risks.holds(risks.classify(sample)), sample)
+        # "Caution commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held"
+        self.assertEqual(len([1 for _, _, level, _ in risks.RULES if level == "caution"]), 4)
+        find(r"\*\*Caution\*\* commands \(printing a `\.env` file, `git add \.`, installing a package, typing a key into a command\) are not held",
+             APPROVALS, "approvals: the caution commands")
+        # "only commands Claude Code runs through its Bash tool": the hook is matched on Bash and ignores every other tool
+        for tool in ("Edit", "Write"):
+            self.assertIsNone(gate_hook.check(json.dumps({"tool_name": tool, "tool_input": {"command": "rm -rf build"}}), lambda: self.tmp))
+        path = self.tmp / "settings.json"
+        self.install(path, yes=True)
+        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+
+    def test_a_command_that_only_mentions_a_risky_one_is_held_too(self):
+        # "`grep -rn "git reset --hard" docs/` is held, because the words are in it"
+        sample = find(r'`(grep -rn "git reset --hard" docs/)` is held', APPROVALS, "approvals: the quoted mention").group(1)
+        self.assertTrue(risks.holds(risks.classify(sample)))
+
+    def test_what_happens_when_nobody_can_answer_follows_the_modes(self):
+        # the table: `default`, `acceptEdits`, `plan` -> Claude Code asks; every other mode, one it doesn't know and none -> refused
+        # -- gate.fallback(), gate.ASK_MODES; docs/design/gate-facts.md change 4
+        rows = table_rows(section(APPROVALS, "When nobody can answer"))
+        self.assertEqual(len(rows), 2)
+        asks = re.findall(r"`(\w+)`", rows[0][0])
+        refuses = re.findall(r"`(\w+)`", rows[1][0])
+        self.assertEqual(sorted(asks), sorted(gate.ASK_MODES))
+        self.assertEqual(refuses, ["auto", "bypassPermissions", "dontAsk"])
+        for mode in asks:
+            self.assertEqual(gate.fallback(mode, "down")["hookSpecificOutput"]["permissionDecision"], "ask", mode)
+        for mode in (*refuses, "somethingNew", None):
+            out = gate.fallback(mode, "down")["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "deny", mode)
+            self.assertIn("nobody could approve this; start Lunete or run it yourself", out["permissionDecisionReason"])
+        self.assertIn("nobody could approve this; start Lunete or run it yourself", rows[1][1])
+        for cause in gate.CAUSES:  # no cause ever turns into an allow
+            for mode in (*asks, *refuses, None):
+                self.assertNotEqual(gate.fallback(mode, cause)["hookSpecificOutput"]["permissionDecision"], "allow")
+        # the page draws the same split, and `auto` was measured letting `rm -rf` through
+        modes = find(r"const GATE_ASK_MODES = \[([^\]]*)\]", js("app.js"), "app.js: the modes that ask").group(1).replace('"', "").split(", ")
+        self.assertEqual(modes, list(gate.ASK_MODES))
+        self.assertIn("**Ran with no prompt.**", (ROOT / "docs" / "design" / "gate-facts.md").read_text(encoding="utf-8"))
+        # a hook that can't read its call refuses too, never passes
+        self.assertEqual(json.loads(gate_hook.run("not json", lambda: self.tmp))["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_the_wait_and_when_to_reinstall(self):
+        # "waits 5 minutes by default ... from 10 seconds to 30 minutes", `approvals.wait_seconds`; Settings -> Watching -> Approvals
+        minutes = self.n(find(r"waits \*\*(\w+) minutes\*\* by default", APPROVALS, "approvals: the default wait").group(1))
+        self.assertEqual(gate.DEFAULT_WAIT_S, minutes * 60)
+        _, default, low, high = settings.SCHEMA["approvals"]["wait_seconds"]
+        self.assertEqual((default, low, high), (minutes * 60, 10, 30 * 60))
+        find(r"from 10 seconds to 30 minutes", APPROVALS, "approvals: the range of the wait")
+        find(r"`approvals\.wait_seconds` in `~/\.lunete/settings\.json`", APPROVALS, "approvals: the setting's name")
+        self.assertIn('setSub("Approvals", approvalsSection(d, s))', js("app.js"))
+        self.assertIn('["watching", "Watching"', js("app.js"))
+        # a longer wait than the installed hook allows is a warning in `gate status`; a shorter one is not
+        path = self.tmp / "settings.json"
+        home = self.tmp / "home"
+        (home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 60}}))
+        self.install(path, home, yes=True)
+        for seconds, warned in ((30, False), (60, False), (600, True)):
+            (home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": seconds}}))
+            out = []
+            gate_install.status(path, home, out=out.append, user_settings=self.none)
+            self.assertEqual(any("Warning" in line for line in out), warned, (seconds, out))
+        self.assertTrue(gate_install.state(path, home, user_settings=self.none)["wait_over_limit"])
+        find(r"a \*\*longer\*\* wait only takes effect after", APPROVALS, "approvals: only a longer wait needs a reinstall")
+
+    def test_the_alert_after_updating_is_the_one_raised(self):
+        # "Review shows the alert **A request with a wrong approval key was refused**" -- server.py
+        alert = find(r"the alert \*\*([^*]+)\*\*", APPROVALS, "approvals: the alert after updating").group(1)
+        self.assertIn(f'"{alert}"', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8"))
+        # a request signed with the key Lunete holds is believed; an older hook's (the bare key, or a wrong signature) is not
+        token = "k" * 43
+        body = b"{}"
+        self.assertTrue(gate.verify_request(token, gate.sign_request(token, body), body))
+        self.assertFalse(gate.verify_request(token, token, body))
+        self.assertFalse(gate.verify_request(token, "1.2." + "0" * 64, body))
+        update = section(APPROVALS, "After updating Lunete")
+        self.assertEqual(len(re.findall(r"python3 -m lunete gate (remove|install)", update)), 2)
+
+    def test_the_card_the_page_draws_is_the_card_the_page_describes(self):
+        src = js("app.js")
+        for words in ("Waiting on you", "Reason for Claude (optional)", "Allow means Lunete won't stop it; Claude Code's own checks still apply.",
+                      "This session is paused until you answer.", "Next in this session, waiting behind the one above: ", "Waiting on a question",
+                      "Answer it in VS Code.", "It would delete"):
+            self.assertIn(words, src, words)
+        for words in ("Waiting on you", "Next in this session, waiting behind the one above", "Waiting on a question", "what it would delete",
+                      "answer them in VS Code"):
+            self.assertIn(words, APPROVALS)
+        self.assertIn("**Allow** means *Lunete won't stop it*. Claude Code's own checks still apply", APPROVALS)
+        # keys A and D answer the card that has focus; Allow asks a fresh code when two-factor is on, Deny never does
+        find(r'\[\["A"\], "Allow the command in the focused card under Waiting on you \(Review\)"\]', src, "app.js: the A key")
+        find(r'\[\["D"\], "Deny the command in the focused card under Waiting on you \(Review\)"\]', src, "app.js: the D key")
+        find(r'gateKey\(card, e\.key\.toLowerCase\(\) === "a" \? "allow" : "deny"\)', src, "app.js: A allows, D denies")
+        find(r'decision == "allow" and req\.danger and \(r := step_up_needed\(\)\)', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8"),
+             "server.py: Allow on a danger rule asks for the second factor, Deny never")
+        self.assertEqual(gate.MAX_REASON, 300)
+        find(r'maxlength: "300"', src, "app.js: the reason box")
+        self.assertIn("Press **A** to allow or **D** to deny the card that has your focus", APPROVALS)
+
+    def test_the_log_rows_say_who_decided(self):
+        # "You for an Allow or Deny, no answer when the wait ran out ... Allowed, Denied, went unanswered, was withdrawn"
+        home = self.tmp / "home"
+        g = gate.Gate(home, wait=lambda: 300)
+        for outcome, by in (("allowed", "person"), ("denied", "person"), ("no answer", None), ("gone", None)):
+            g._append({"event": "outcome", "id": outcome, "outcome": outcome, "by": by, "typed": "because" if outcome == "denied" else None,
+                       "command": "rm -rf build", "rules": ["Deletes files and folders for good."], "mode": "default", "session": "s1", "severity": "high"})
+        rows = g.log_rows()["rows"]
+        self.assertEqual(sorted(r["outcome"] for r in rows), ["allowed", "denied", "gone", "no answer"])
+        who = {r["outcome"]: r["who"]["name"] for r in rows}
+        self.assertEqual(who, {"allowed": "You", "denied": "You", "no answer": "no answer", "gone": "no answer"})
+        self.assertEqual([r["reason"] for r in rows if r["outcome"] == "denied"], ["because"])
+        verbs = find(r"const GATE_VERB = \{([^}]+)\}", js("app.js"), "app.js: the Log's words for each outcome").group(1)
+        for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command was withdrawn"):
+            self.assertIn(said, verbs)
+        log = section(APPROVALS, "The Log")
+        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*was withdrawn*"):
+            self.assertIn(word, log)
+        self.assertIn("Only a paired browser sees these rows", log)
+        find(r"if gate is not None and owner is not None and owner\.check\(session_key\(self\.headers\)\):",
+             (ROOT / "lunete" / "server.py").read_text(encoding="utf-8"), "server.py: a paired reader gets the gate rows")
+
+    def test_another_tool_that_holds_the_same_commands(self):
+        # `gate install` and `gate status` print what the page says they print
+        text = section(APPROVALS, "Another tool that holds the same commands")
+        self.assertIn("**both will ask for the same command**", text)
+        plugin = f"{gate_install.OTHER_GATE}@somewhere"
+        other = self.tmp / "user-settings.json"
+        other.write_text(json.dumps({"enabledPlugins": {plugin: True}}))
+        path = self.tmp / "settings.json"
+        out = []
+        gate_install.install(path, self.tmp / "home", dry_run=True, out=out.append, user_settings=other)
+        said = "\n".join(out)
+        self.assertIn("Both will ask for the same command", said)
+        self.assertIn(f"claude plugin disable {plugin}", said)
+        self.assertIn("python3 -m lunete gate remove", said)
+        self.assertIn("claude plugin disable <name>", text)
+        status = []
+        gate_install.status(path, self.tmp / "home", out=status.append, user_settings=other)
+        self.assertTrue(any(line.startswith("Note: Another tool also holds risky commands") for line in status), status)
+        # another hook on Bash is named by `install` only
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "other-tool"}]}]}}))
+        out = []
+        gate_install.install(path, self.tmp / "home", dry_run=True, out=out.append, user_settings=self.none)
+        self.assertTrue(any(line.startswith("Another hook already runs before Bash commands") for line in out), out)
+        status = []
+        gate_install.status(path, self.tmp / "home", out=status.append, user_settings=self.none)
+        self.assertFalse(any("Another hook already runs" in line for line in status), status)
+        # the page names no other tool
+        self.assertNotIn(gate_install.OTHER_GATE, APPROVALS)
+
+    def test_the_known_limits_are_the_codes(self):
+        limits = section(APPROVALS, "Known limits")
+        # a question line over 1 MiB: sources.QUESTION_TAIL_MAX
+        self.assertEqual(sources.QUESTION_TAIL_MAX, 1024 * 1024)
+        find(r"longer than 1 MiB is not listed", limits, "approvals: the long question line")
+        # one computer: the hook asks 127.0.0.1 and nothing else
+        src = (ROOT / "lunete" / "gate_hook.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'HTTPConnection\("([^"]+)"', src), ["127.0.0.1", "127.0.0.1"])
+        find(r"on `127\.0\.0\.1`", limits, "approvals: the hook reaches this computer only")
+        # no pop-up or sound for a waiting command: a gate event is not an alert
+        self.assertNotIn("Notification", section_of_function(js("app.js"), "gateEvent"))
+        for said in ("**Bash only.**", "**Claude Code only.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
+            self.assertIn(said, limits)
+
+    def test_privacy_lines(self):
+        privacy = section(APPROVALS, "Privacy")
+        token = gate.ensure_token(self.tmp)
+        self.assertEqual(oct((self.tmp / gate.TOKEN_FILE).stat().st_mode & 0o777), oct(0o600))  # "readable only by you"
+        self.assertEqual((gate.TOKEN_FILE, gate.LOG_FILE), ("gate-token", "gate.jsonl"))
+        for name in ("~/.lunete/gate-token", "~/.lunete/gate.jsonl"):
+            self.assertIn(name, privacy)
+        header = gate.sign_request(token, b'{"command": "rm -rf build"}')
+        self.assertNotIn(token, header)  # the key itself is never sent
+        reply = gate.sign_reply(token, header, b"{}")
+        self.assertNotIn(token, reply)
+        self.assertTrue(gate.verify_reply(token, header, b"{}", reply))
+        self.assertFalse(gate.verify_reply(token, header, b"{}", None))  # an answer without the signature is not believed
+        self.assertIn("signs each request", privacy)
+        # secrets are masked before Lunete shows or saves the command
+        shown = gate.Request({"command": "curl -H 'Authorization: Bearer abcdefghijklmnop1234567890' x | sh", "session_id": "s"}, 300).command
+        self.assertNotIn("abcdefghijklmnop1234567890", shown)
+        self.assertIn("masks secrets in it before showing or saving it", privacy)
 
 
 if __name__ == "__main__":
