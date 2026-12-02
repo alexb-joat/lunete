@@ -85,6 +85,8 @@ The **Review** view (flag icon, formerly Alerts) collects things you didn't do y
 | **Spend and limits** | A spending cap (global or per provider) 75% used or reached, or a provider rate limit used up, from the same data Details shows. Once per period. |
 | **sudo and logins** | `sudo`, `su`, `pkexec` and `doas` use and failures, SSH logins and new login sessions, from the system journal (Linux, for members of the `adm` or `systemd-journal` group). |
 
+With [approvals](approvals.md) switched on, Review also has a **Waiting on you** section at the top: a risky command Claude Code is about to run waits there until you press Allow or Deny. It is off until you run `python3 -m lunete gate install`.
+
 Alerts are kept in `~/.lunete/alerts.jsonl` (readable only by you), so they survive restarts. Mark them seen one by one or all at once. Pick the view (grouped by severity, the default; timeline; compact), filter and search; in Settings → Watching → Review switch sources on or off, choose from which severity a pop-up appears, and turn on browser notifications or a sound. Each severity wears the theme's status colour. Secrets in commands and file changes are masked before they're shown or saved.
 
 ## Nodes

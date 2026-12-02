@@ -31,9 +31,10 @@
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
 | **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |
-| **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when |
+| **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when; with approvals on, every Allow and Deny too |
+| **Approvals** | Off until you run `python3 -m lunete gate install`: a risky command Claude Code is about to run waits at the top of Review until you press Allow or Deny. See [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md) |
 
-Made for people who are new to coding and work with an AI helper in VS Code. Lunete only **watches**: it never changes your files. The one thing it can do besides is start or stop a background service you switch on the Nodes tab, after a preview. A real terminal inside the page is there if you want it (`--terminal`).
+Made for people who are new to coding and work with an AI helper in VS Code. Lunete **watches**, and never changes your project's files. Besides watching it does two things, each only when you switch it on: start or stop a background service on the Nodes tab, after a preview, and hold a risky command from Claude Code until you allow or deny it. A real terminal inside the page is there if you want it (`--terminal`).
 
 ## Start in 2 minutes
 
@@ -54,16 +55,18 @@ On Windows: `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\
 - **Nodes looks at this computer only:** to see what is running it asks `systemctl --user` (Linux, read only) and sends HTTP requests to a few ports on `127.0.0.1` and `localhost`; nothing it reads there leaves your computer.
 - **File contents never leave:** only names and line counts; secret-looking files aren't read and secrets in commands are masked.
 - **Read-only:** it never runs anything from your project; Git runs with hooks off.
+- **Approvals stay on this computer:** a held command goes from Claude Code's hook to the Lunete on `127.0.0.1` only, signed with a key only you can read (the key itself is never sent); nothing leaves the computer.
 
 ## Known limits
 
 - **One folder per run,** and up to 5,000 files in it (build and library folders and `.claude/worktrees/` are skipped first; past that the page says how many were left out).
 - **AI steps come from two places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log and Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`. A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
+- **Approvals hold Bash commands from Claude Code, on this computer, at danger level only:** not Edit or Write, not another AI helper, and nothing goes to a phone. A command that only mentions a risky one inside quotes, like a search pattern, is held too. When nobody can answer, a command is never let through silently: Claude Code asks you in its terminal, or refuses. The rest is in [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md#known-limits).
 - **Windows without symlink rights:** settings and history stay in `~/.hlidskjalv` instead of moving to `~/.lunete`. Everything still works.
 
 ## More
 
-[Guide](https://github.com/alexb-joat/lunete/blob/main/docs/guide.md) (AI steps and cost, Review, Nodes, Log, terminal, customizing, start at login) · [Pairing and sync](https://github.com/alexb-joat/lunete/blob/main/docs/pairing-and-sync.md) · [Security](https://github.com/alexb-joat/lunete/blob/main/docs/security.md) · [Changelog](https://github.com/alexb-joat/lunete/blob/main/CHANGELOG.md) · [Contributing](https://github.com/alexb-joat/lunete/blob/main/CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](https://github.com/alexb-joat/lunete/blob/main/SECURITY.md)
+[Guide](https://github.com/alexb-joat/lunete/blob/main/docs/guide.md) (AI steps and cost, Review, Nodes, Log, terminal, customizing, start at login) · [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md) · [Pairing and sync](https://github.com/alexb-joat/lunete/blob/main/docs/pairing-and-sync.md) · [Security](https://github.com/alexb-joat/lunete/blob/main/docs/security.md) · [Changelog](https://github.com/alexb-joat/lunete/blob/main/CHANGELOG.md) · [Contributing](https://github.com/alexb-joat/lunete/blob/main/CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](https://github.com/alexb-joat/lunete/blob/main/SECURITY.md)
 
 [GNU AGPL-3.0-or-later](https://github.com/alexb-joat/lunete/blob/main/LICENSE). Copyright (C) 2026 Alex Bubnov.
 

@@ -792,6 +792,39 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertNotIn("abcdefghijklmnop1234567890", shown)
         self.assertIn("masks secrets in it before showing or saving it", privacy)
 
+    def test_the_readme_and_guide_say_approvals_are_opt_in_and_link_the_page(self):
+        # README: the "What you get" row, the sentence about what Lunete does besides watching, the Privacy and Known limits lines
+        self.assertTrue((ROOT / "docs" / "approvals.md").is_file())
+        link = "https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md"
+        self.assertGreaterEqual(README.count(link), 3)  # the row, the known limits line (#known-limits) and More
+        self.assertIn(f"{link}#known-limits", README)
+        self.assertIn("(approvals.md)", GUIDE)
+        row = find(r"^\| \*\*Approvals\*\* \| (.*) \|$", README, "README: the Approvals row").group(1)
+        self.assertIn("Off until you run `python3 -m lunete gate install`", row)
+        self.assertIn("waits at the top of Review until you press Allow or Deny", row)
+        self.assertNotIn("only **watches**", README)  # the old sentence: it is no longer all Lunete does
+        sentence = find(r"Lunete \*\*watches\*\*, and never changes your project's files\. [^\n]+", README,
+                        "README: what Lunete does besides watching").group(0)
+        self.assertIn("each only when you switch it on", sentence)
+        self.assertIn("hold a risky command from Claude Code until you allow or deny it", sentence)
+        # the command exists (it is also the one the guide names)
+        out = self.lunete("gate", "--help")
+        self.assertIn("install", re.search(r"\{([a-z,]+)\}", out.stdout).group(1).split(","))
+        self.assertIn("`python3 -m lunete gate install`", GUIDE)
+        # Privacy: the hook's only connection is to 127.0.0.1 (CommandsTest and NamesTest check the code); the key is signed with, never sent
+        privacy = find(r"^- \*\*Approvals stay on this computer:\*\* ([^\n]+)", README, "README Privacy: approvals").group(1)
+        self.assertIn("`127.0.0.1` only", privacy)
+        self.assertIn("the key itself is never sent", privacy)
+        self.assertIn("a key only you can read", privacy)
+        # Known limits: Bash only, Claude Code only, this computer, danger level only, a quoted mention is held, never silently let through
+        limit = find(r"^- \*\*Approvals hold Bash commands from Claude Code, on this computer, at danger level only:\*\* ([^\n]+)", README,
+                     "README Known limits: approvals").group(1)
+        for said in ("not Edit or Write", "not another AI helper", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
+                     "never let through silently", "Claude Code asks you in its terminal, or refuses"):
+            self.assertIn(said, limit)
+        self.assertTrue(risks.holds(risks.classify('grep -rn "sudo" notes')))
+        self.assertFalse(risks.holds(risks.classify("git add . && pip install requests")))  # caution commands are not held ("danger level only")
+
 
 if __name__ == "__main__":
     unittest.main()
