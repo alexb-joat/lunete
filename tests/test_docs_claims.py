@@ -744,7 +744,10 @@ class ApprovalsDocsTest(unittest.TestCase):
         # `gate install` and `gate status` print what the page says they print
         text = section(APPROVALS, "Another tool that holds the same commands")
         self.assertIn("**both will ask for the same command**", text)
-        plugin = f"{gate_install.OTHER_GATE}@somewhere"
+        plugin = "other-holder@somewhere"
+        (self.tmp / "home").mkdir(exist_ok=True)
+        (self.tmp / "home" / "settings.json").write_text(json.dumps({"approvals": {"other_gates": ["other-holder"]}}))
+        self.assertIn("`approvals.other_gates`", text)
         other = self.tmp / "user-settings.json"
         other.write_text(json.dumps({"enabledPlugins": {plugin: True}}))
         path = self.tmp / "settings.json"
@@ -766,8 +769,8 @@ class ApprovalsDocsTest(unittest.TestCase):
         status = []
         gate_install.status(path, self.tmp / "home", out=status.append, user_settings=self.none)
         self.assertFalse(any("Another hook already runs" in line for line in status), status)
-        # the page names no other tool
-        self.assertNotIn(gate_install.OTHER_GATE, APPROVALS)
+        # the code names no other tool: Lunete knows one only from your own settings
+        self.assertEqual(settings.SCHEMA["approvals"]["other_gates"][1], [])
 
     def test_the_known_limits_are_the_codes(self):
         limits = section(APPROVALS, "Known limits")

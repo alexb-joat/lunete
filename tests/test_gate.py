@@ -982,8 +982,9 @@ class InstallTest(unittest.TestCase):
         (self.home / "server.json").write_text(json.dumps({"port": srv.server_address[1]}))
         self.assertIn("answering on port", self.status())
 
-    def test_the_other_gate_line_when_blast_radius_is_on(self):
-        plugin = "blast-radius@example-market"
+    def test_the_other_gate_line_when_a_listed_plugin_is_on(self):
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"other_gates": ["other-holder"]}}))
+        plugin = "other-holder@example-market"
         self.user.write_text(json.dumps({"enabledPlugins": {"other@x": True, plugin: True}}))
         self.assertEqual(self.install(dry_run=True), 0)
         said = self.text()
@@ -998,19 +999,21 @@ class InstallTest(unittest.TestCase):
         self.assertIn(f"Note: Another tool also holds risky commands: the plugin {plugin}", self.text())
 
     def test_the_other_gate_line_reads_the_target_file_too(self):
-        self.path.write_text(json.dumps({"enabledPlugins": {"blast-radius": True}}))
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"other_gates": ["other-holder"]}}))
+        self.path.write_text(json.dumps({"enabledPlugins": {"other-holder": True}}))
         self.install()
-        self.assertIn("the plugin blast-radius is on", self.text())
+        self.assertIn("the plugin other-holder is on", self.text())
 
     def test_no_other_gate_line_when_it_is_off_absent_or_the_file_is_broken(self):
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"other_gates": ["other-holder"]}}))
         cases = {
-            "off": json.dumps({"enabledPlugins": {"blast-radius@example-market": False}}),
-            "another name": json.dumps({"enabledPlugins": {"blast-radius-lite@example-market": True, "not-blast-radius": True}}),
-            "string value": json.dumps({"enabledPlugins": {"blast-radius@example-market": "true"}}),
+            "off": json.dumps({"enabledPlugins": {"other-holder@example-market": False}}),
+            "another name": json.dumps({"enabledPlugins": {"other-holder-lite@example-market": True, "not-other-holder": True}}),
+            "string value": json.dumps({"enabledPlugins": {"other-holder@example-market": "true"}}),
             "no plugins": json.dumps({"model": "haiku"}),
-            "plugins not an object": json.dumps({"enabledPlugins": ["blast-radius"]}),
+            "plugins not an object": json.dumps({"enabledPlugins": ["other-holder"]}),
             "not an object": "[1, 2]",
-            "invalid JSON": '{"enabledPlugins": {"blast-radius@example-market": tru',
+            "invalid JSON": '{"enabledPlugins": {"other-holder@example-market": tru',
             "empty": "",
         }
         for name, content in cases.items():
@@ -1019,6 +1022,12 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(self.install(dry_run=True), 0, name)
             status_(self.path, self.home, out=self.out)
             self.assertNotIn("Another tool", self.text(), name)
+        self.user.write_text(json.dumps({"enabledPlugins": {"other-holder@example-market": True}}))
+        for lunete_settings in ("{not json", json.dumps({"approvals": {"other_gates": "other-holder"}}), json.dumps({})):
+            (self.home / "settings.json").write_text(lunete_settings)
+            self.said.clear()
+            self.assertEqual(self.install(dry_run=True), 0, lunete_settings)
+            self.assertNotIn("Another tool", self.text(), lunete_settings)
         self.user.unlink()  # no user file at all
         self.said.clear()
         self.assertEqual(self.install(dry_run=True), 0)
@@ -1033,8 +1042,10 @@ class InstallTest(unittest.TestCase):
         after = gi.state(self.path, self.home)
         self.assertEqual((after["hook"], after["key"], after["timeout"], after["timeout_short"]), ("installed", True, 420, False))
         self.assertNotIn(gate.read_token(self.home), json.dumps(after))
-        self.user.write_text(json.dumps({"enabledPlugins": {"blast-radius@example-market": True}}))
-        self.assertEqual(gi.state(self.path, self.home)["other_gate"], "blast-radius@example-market")
+        self.user.write_text(json.dumps({"enabledPlugins": {"other-holder@example-market": True}}))
+        self.assertIsNone(gi.state(self.path, self.home)["other_gate"])  # Lunete knows no other tool until you list it
+        (self.home / "settings.json").write_text(json.dumps({"approvals": {"other_gates": ["other-holder"]}}))
+        self.assertEqual(gi.state(self.path, self.home)["other_gate"], "other-holder@example-market")
         (self.home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": 600}}))
         again = gi.state(self.path, self.home)  # the wait changed after install: the hook's time limit is now too short
         self.assertEqual((again["wait_seconds"], again["timeout_short"]), (600, True))

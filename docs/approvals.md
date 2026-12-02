@@ -96,7 +96,7 @@ Every outcome is a row in the **Log**, with who decided: **You** for an Allow or
 
 ## Another tool that holds the same commands
 
-If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, one after the other. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. Both `gate install` and `gate status` tell you when they recognise a plugin of that kind switched on (they know one by name), print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. They can't see every tool, so if you run another, check it yourself. Lunete only reads these files and never changes the other tool.
+If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, one after the other. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. If you list a plugin's name in `approvals.other_gates` in `~/.lunete/settings.json` (for example `"approvals": {"other_gates": ["my-guard"]}`, the part before `@`), `gate install`, `gate status` and Settings tell you whenever that plugin is switched on, print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. The list is empty until you fill it, so Lunete knows no other tool by itself. Lunete only reads these files and never changes the other tool.
 
 ## Known limits
 

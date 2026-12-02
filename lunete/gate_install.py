@@ -36,13 +36,24 @@ def default_settings_path() -> Path:
     return (Path(base).expanduser() if base else Path.home() / ".claude") / "settings.json"
 
 
-OTHER_GATE = "blast-radius"  # another tool that also holds risky commands; Lunete only says so, it never touches it
+def other_gate_names(home: Path) -> list[str]:
+    """`approvals.other_gates` from Lunete's settings file: plugin names of other tools that also hold risky commands.
+    Missing or unreadable counts as none."""
+    try:
+        names = json.loads((Path(home) / "settings.json").read_text(encoding="utf-8"))["approvals"]["other_gates"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
 
 
-def other_gate(*files: Path) -> str | None:
-    """The id, as the person's own file spells it (for example `blast-radius@<marketplace>`), of an enabled plugin
-    named blast-radius in `enabledPlugins` of any of these Claude Code settings files, read only. A file that is
-    missing, unreadable or not valid JSON counts as having none: this is a courtesy line, never a reason to fail."""
+def other_gate(home: Path, *files: Path) -> str | None:
+    """The id, as the person's own file spells it (for example `<name>@<marketplace>`), of an enabled plugin whose
+    name is in `approvals.other_gates`, from `enabledPlugins` of any of these Claude Code settings files, read only.
+    A file that is missing, unreadable or not valid JSON counts as having none: this is a courtesy line, never a
+    reason to fail."""
+    names = set(other_gate_names(home))
+    if not names:
+        return None
     for path in files:
         try:
             plugins = json.loads(Path(path).read_text(encoding="utf-8")).get("enabledPlugins")
@@ -50,7 +61,7 @@ def other_gate(*files: Path) -> str | None:
             continue
         if isinstance(plugins, dict):
             for key, on in plugins.items():
-                if on is True and isinstance(key, str) and key.split("@", 1)[0] == OTHER_GATE:
+                if on is True and isinstance(key, str) and key.split("@", 1)[0] in names:
                     return key
     return None
 
@@ -282,7 +293,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
-    if plugin := other_gate(path, user_settings or user_settings_path()):
+    if plugin := other_gate(home, path, user_settings or user_settings_path()):
         out(other_gate_line(plugin))
     out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
     out(_diff(path, text, after).rstrip("\n"))
@@ -409,7 +420,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     return {"hook": hook, "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
-            "key": len(gate.read_token(home)) >= 40, "other_gate": other_gate(path, user_settings or user_settings_path()),
+            "key": len(gate.read_token(home)) >= 40, "other_gate": other_gate(home, path, user_settings or user_settings_path()),
             "custom_home": bool(env("HOME"))}
 
 
@@ -435,7 +446,7 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
                 f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "
                 "Run `gate remove`, then `gate install`.")
-    if plugin := other_gate(path, user_settings or user_settings_path()):
+    if plugin := other_gate(home, path, user_settings or user_settings_path()):
         out("Note: " + other_gate_line(plugin))
     port = gate_hook.server_port(home)
     out("Lunete: " + (f"answering on port {port}" if port and gate_hook.answers(port) else

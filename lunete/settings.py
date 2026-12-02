@@ -96,6 +96,9 @@ SCHEMA: dict = {
         # How long a risky command waits for a person's Allow or Deny (see gate.py) before the hook falls back.
         # `gate install` sets the hook's own timeout in Claude Code's settings from this: install again after changing it.
         "wait_seconds": ("int", 300, 10, 1800),
+        # Plugin names (the part before `@`) of other tools that also hold risky commands. When one of them is on in
+        # Claude Code's settings, `gate install`, `gate status` and the page say both will ask. Empty: no such line.
+        "other_gates": ("names", [], 20),
     },
     "usage": {
         "fresh_threshold": ("int", 150_000, 10_000, 1_000_000),
@@ -156,7 +159,7 @@ def _leaf(spec: tuple, value, where: str):
     elif kind == "names":
         if isinstance(value, list) and len(value) <= spec[2] and all(isinstance(v, str) and NAME.match(v) and v not in (".", "..") for v in value):
             return list(dict.fromkeys(value))
-        raise SettingsError(f"{where}: must be a list of up to {spec[2]} folder names (no slashes)")
+        raise SettingsError(f"{where}: must be a list of up to {spec[2]} names (no slashes)")
     elif kind == "local_url":
         from .nodes import clean_url
         if value is None or value == "" or (isinstance(value, str) and clean_url(value)):

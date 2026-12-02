@@ -7,6 +7,8 @@
 - **Only dangerous commands are held** (a forced recursive delete, `sudo`, a download piped into a shell, a forced push, `git reset --hard`, `git clean -f`, `chmod 777`, `--privileged`). Caution-level commands still run and show in Review afterwards.
 - **When nobody can answer** (Lunete is closed, the wait runs out, something fails) the command is never silently run: by Claude Code's permission mode, it either asks you in its own terminal prompt or is refused. The wait is 5 minutes by default, changed in Settings, Approvals; a longer wait needs `gate remove` and `gate install` again.
 - **Every outcome is a row in the Log,** with who decided. The hook signs each request and Lunete signs its reply, so another program on this computer can't answer for you; after updating Lunete from an earlier build, run `gate remove` and `gate install` again, or the old hook's request is refused with the alert "A request with a wrong approval key was refused".
+- **If another tool also holds risky commands,** put its plugin name in `approvals.other_gates` in `~/.lunete/settings.json`: `gate install`, `gate status` and Settings then say when it is on, because both would ask for the same command. The list starts empty.
+- **Hint text in text boxes is easier to read:** it uses each theme's muted text colour at full strength (at least 5.4:1 in all six themes, Firefox and WebKit), and the reason box on a held command looks like the other fields.
 - **The starting tour has seven steps:** a new one points at "Waiting on you". The tour puts the page back on the tab you began on.
 
 ## 0.6.0 (2026-12-01)

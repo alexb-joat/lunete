@@ -120,6 +120,8 @@ body {
   font-family: var(--sans); font-size: calc(var(--fs) * var(--fz)); line-height: var(--lh); letter-spacing: var(--track); font-weight: var(--w-body);
 }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* Browsers dim placeholders on their own (Firefox to 54% opacity), which put them under 4.5:1; the theme's muted text passes. */
+::placeholder { color: var(--muted); opacity: 1; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .wrap { max-width: 1320px; margin: 0 auto; padding-inline: 16px; padding-block: 0 48px; }
 html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none !important; transition: none !important; }
@@ -415,7 +417,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .gate-cut { color: var(--warn); }
 .gate-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .gate-actions .btn { min-height: 40px; } .gate-actions .btn kbd { margin-left: 4px; }
-.gate-reason { flex: 1 1 220px; min-width: 0; min-height: 40px; }
+.gate-reason { flex: 1 1 220px; min-width: 0; min-height: 40px; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; }
 .gate-queued { padding: 6px 10px; margin-left: 16px; border-radius: var(--radius-s); border: 1px dashed var(--line); opacity: .7; overflow-wrap: anywhere; }
 .gate-queued code { font-family: var(--mono); }
 .gate-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: calc(var(--u) * 13); } .gate-notes li:not(.gate-clear) { padding: 6px 10px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
