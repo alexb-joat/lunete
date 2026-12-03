@@ -2,14 +2,25 @@
 
 ## 0.7.0 (2026-12-03)
 
+Minor: adds Approvals, so Lunete can hold a risky Claude Code command until you say yes or no.
+
+**Added**
+
 - **Approvals: Lunete can hold a risky Claude Code command until you say yes or no.** It is off until you switch it on with `python3 -m lunete gate install`, which shows the exact change to Claude Code's settings file before it writes and saves a backup. `python3 -m lunete gate remove` takes out only Lunete's entry, and `gate status` says whether it is on and whether Lunete answers. Lunete still only watches until you do. Read [Approvals](docs/approvals.md) first.
 - **Review has a "Waiting on you" section.** A held command shows with its secrets masked, what it means in plain words, the rule that held it and, for a forced delete, what it would delete. Allow or Deny, with a reason on Deny that Claude reads; the keys A and D answer the card in focus, and Allow asks for a fresh authenticator code when two-factor is on. Allow means Lunete won't stop it: Claude Code's own checks still apply.
 - **Only dangerous commands are held** (a forced recursive delete, `sudo`, a download piped into a shell, a forced push, `git reset --hard`, `git clean -f`, `chmod 777`, `--privileged`). Caution-level commands still run and show in Review afterwards.
 - **When nobody can answer** (Lunete is closed, the wait runs out, something fails) the command is never silently run: by Claude Code's permission mode, it either asks you in its own terminal prompt or is refused. The wait is 5 minutes by default, changed in Settings, Approvals; a longer wait needs `gate remove` and `gate install` again.
 - **Every outcome is a row in the Log,** with who decided. The hook signs each request and Lunete signs its reply, so another program on this computer can't answer for you; after updating Lunete from an earlier build, run `gate remove` and `gate install` again, or the old hook's request is refused with the alert "A request with a wrong approval key was refused".
 - **If another tool also holds risky commands,** put its plugin name in `approvals.other_gates` in `~/.lunete/settings.json`: `gate install`, `gate status` and Settings then say when it is on, because both would ask for the same command. The list starts empty.
+
+**Changed**
+
 - **Hint text in text boxes is easier to read:** it uses each theme's muted text colour at full strength (at least 5.4:1 in all six themes, Firefox and WebKit), and the reason box on a held command looks like the other fields.
 - **The starting tour has seven steps:** a new one points at "Waiting on you". The tour puts the page back on the tab you began on.
+
+**Docs**
+
+- [RELEASING.md](RELEASING.md) says when a release is made and which number it gets: a minor only when a named milestone is finished, a patch only for a bug someone hit or a security fix, and the number read off these headings. The release workflow checks it on every tag.
 
 ## 0.6.0 (2026-12-01)
 
