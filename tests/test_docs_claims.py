@@ -59,6 +59,13 @@ def entry_050():
     return m.group(0)
 
 
+def release_070():
+    """The 0.7.0 section of the changelog, where these claims were made (they were Unreleased until then)."""
+    m = re.search(r"^## 0\.7\.0 .*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md has no 0.7.0 section"
+    return m.group(0)
+
+
 def release_060():
     """The 0.6.0 section of the changelog, where these claims were made (they were Unreleased until then)."""
     m = re.search(r"^## 0\.6\.0 .*?(?=^## )", CHANGELOG, re.M | re.S)
@@ -85,8 +92,8 @@ class NumbersTest(unittest.TestCase):
         self.assertEqual(int(m.group(1).replace(",", "")), sources.MAX_FILES)
 
     def test_tour_has_the_steps_the_changelog_counts(self):
-        # CHANGELOG, Unreleased: "The starting tour has seven steps" -- lunete/static/tour.js, the TOUR list (0.5.0's six were before "Waiting on you")
-        said = WORDS[find(r"starting tour has (\w+) steps", entry_unreleased(), "changelog: a tour of N steps").group(1)]
+        # CHANGELOG, 0.7.0: "The starting tour has seven steps" -- lunete/static/tour.js, the TOUR list (0.5.0's six were before "Waiting on you")
+        said = WORDS[find(r"starting tour has (\w+) steps", release_070(), "changelog: a tour of N steps").group(1)]
         block = find(r"^const TOUR = \[\n(.*?)^\];", js("tour.js"), "the TOUR list in tour.js").group(1)
         self.assertEqual(len(re.findall(r"^  \{ ", block, re.M)), said)
         self.assertIn('title: "Waiting on you"', block)
@@ -839,8 +846,8 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertFalse(risks.holds(risks.classify("git add . && pip install requests")))  # caution commands are not held ("danger level only")
 
     def test_the_changelog_entry_says_what_the_code_does(self):
-        # CHANGELOG, Unreleased: the same numbers, commands and words as docs/approvals.md, each checked against the code
-        text = entry_unreleased()
+        # CHANGELOG, 0.7.0: the same numbers, commands and words as docs/approvals.md, each checked against the code
+        text = release_070()
         helped = self.lunete("gate", "--help").stdout
         for cmd in ("install", "remove", "status"):
             self.assertIn(f"gate {cmd}", text)

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-03)
 
 - **Approvals: Lunete can hold a risky Claude Code command until you say yes or no.** It is off until you switch it on with `python3 -m lunete gate install`, which shows the exact change to Claude Code's settings file before it writes and saves a backup. `python3 -m lunete gate remove` takes out only Lunete's entry, and `gate status` says whether it is on and whether Lunete answers. Lunete still only watches until you do. Read [Approvals](docs/approvals.md) first.
 - **Review has a "Waiting on you" section.** A held command shows with its secrets masked, what it means in plain words, the rule that held it and, for a forced delete, what it would delete. Allow or Deny, with a reason on Deny that Claude reads; the keys A and D answer the card in focus, and Allow asks for a fresh authenticator code when two-factor is on. Allow means Lunete won't stop it: Claude Code's own checks still apply.
