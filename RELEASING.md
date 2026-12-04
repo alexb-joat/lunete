@@ -34,8 +34,9 @@ The strongest heading sets the grade, and the number must match it exactly: a pa
 1. `python scripts/release_grade.py --next` prints the number `## Unreleased` needs, and why.
 2. Set the version in both `lunete/__init__.py` and `pyproject.toml`. Rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and write the grade line.
 3. `python scripts/release_grade.py --tag vX.Y.Z` must print `OK`.
-4. Merge through a PR with CI green. Then `git tag -a vX.Y.Z -m "Lunete X.Y.Z: …" && git push origin vX.Y.Z`.
-5. `.github/workflows/release.yml` checks that the tag, both version fields and the changelog agree, and runs the same grade check. It builds the sdist and wheel with hash-pinned tools, installs the wheel in a clean venv, runs `--version` and checks that `graph check` writes nothing. Then it creates the GitHub release from the changelog section and attaches the files. A tag also publishes to PyPI by trusted publishing (no token exists), while the repository variable `PYPI_PUBLISH` is `true`. To dry-run it (build, check and print `--next`), run it by hand from the Actions tab.
+4. **Soak.** The release commit has run in the maintainer's daily use for at least three days, with no new crash, privacy or security failure or wrong view, and no such bug open ([TESTING.md](TESTING.md)). A security fix may skip the wait.
+5. Merge through a PR with CI green. Then `git tag -a vX.Y.Z -m "Lunete X.Y.Z: …" && git push origin vX.Y.Z`.
+6. `.github/workflows/release.yml` checks that the tag, both version fields and the changelog agree, and runs the same grade check. It builds the sdist and wheel with hash-pinned tools, installs the wheel in a clean venv, runs `--version` and checks that `graph check` writes nothing. Then it creates the GitHub release from the changelog section and attaches the files. A tag also publishes to PyPI by trusted publishing (no token exists), while the repository variable `PYPI_PUBLISH` is `true`. To dry-run it (build, check and print `--next`), run it by hand from the Actions tab.
 
 ## Releases before this policy
 
