@@ -67,14 +67,15 @@ class CheckMatchesCI(unittest.TestCase):
             check.Step("pass", ["python", "-c", "pass"], ci=""),
             check.Step("fail1", ["python", "-c", "raise SystemExit(3)"], ci=""),
             check.Step("fail2", ["python", "-c", "print('boom'); raise SystemExit(1)"], ci=""),
-            check.Step("absent", ["no-such-program-xyz"], ci="", hint="install it"),
-            check.Step("nomodule", ["python", "-c", "pass"], ci="", modules=["no_such_module_xyz"]),
+            check.Step("absent", ["no-such-program-xyz"], ci="", when="full", hint="install it"),
+            check.Step("nomodule", ["python", "-c", "pass"], ci="", when="full", modules=["no_such_module_xyz"]),
+            check.Step("required", ["no-such-program-xyz"], ci=""),  # a default step that cannot run fails the push
         ]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(check.main([], steps=steps), 2)
+            self.assertEqual(check.main(["--full"], steps=steps), 3)
         text = out.getvalue()
-        for expected in ("ok    pass", "FAIL  fail1", "boom", "skip  absent", "install it", "skip  nomodule"):
+        for expected in ("ok    pass", "FAIL  fail1", "boom", "skip  absent", "install it", "skip  nomodule", "FAIL  required"):
             self.assertIn(expected, text)
 
 
