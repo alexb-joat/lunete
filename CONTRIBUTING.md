@@ -12,8 +12,9 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
    it rewrites the higher-contrast lines from it (`tests/test_theme_floors.py` checks every theme's contrast floors).
 4. **Check** before pushing:
    ```bash
-   python3 -m unittest discover -s tests -t .
-   pip install --require-hashes --no-deps -r requirements-dev.txt && ruff check .   # lint (rules in pyproject.toml)
+   pip install --require-hashes --no-deps -r requirements-dev.txt   # once: the ruff version CI runs
+   python3 scripts/check.py    # CI's steps on your machine: unit tests and ruff (--full adds the browser tests)
+   git config core.hooksPath .githooks   # once per clone: runs the check before every push
    ```
    If the page changed, run the browser tests too (Firefox and WebKit, as CI does):
    ```bash
