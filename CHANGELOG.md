@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- Closing or reloading a Lunete tab while it loads no longer prints a long `BrokenPipeError` traceback in the terminal or the service log. Real errors still print theirs.
+
 ## 0.7.0 (2026-12-03)
 
 Minor: adds Approvals, so Lunete can hold a risky Claude Code command until you say yes or no.

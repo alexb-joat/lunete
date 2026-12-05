@@ -581,6 +581,26 @@ class TerminalTest(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_client_gone_mid_response_logs_nothing(self):
+        # live log, 3 Dec: a tab closed during a restart printed a 30-line BrokenPipeError traceback
+        httpd = serve(Hub("demo", [], None, {}), Path(tempfile.mkdtemp()), free_port())
+        try:
+            for gone in (BrokenPipeError(32, "Broken pipe"), ConnectionResetError(104, "reset"), ConnectionAbortedError()):
+                with mock.patch("sys.stderr") as err:
+                    try:
+                        raise gone
+                    except OSError:
+                        httpd.handle_error(None, ("127.0.0.1", 1))
+                self.assertFalse(err.write.called, type(gone).__name__)
+            with mock.patch("sys.stderr") as err:  # a real bug still prints its traceback
+                try:
+                    raise ValueError("real bug")
+                except ValueError:
+                    httpd.handle_error(None, ("127.0.0.1", 1))
+            self.assertIn("real bug", "".join(c.args[0] for c in err.write.call_args_list))
+        finally:
+            httpd.server_close()
+
     def test_vendor_files_only_from_allowlist(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         c.request("GET", "/static/vendor/xterm.js", headers={"Host": f"127.0.0.1:{self.port}"})

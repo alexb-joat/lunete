@@ -17,6 +17,7 @@ import re
 import secrets
 import select
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -785,14 +786,27 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
     return Handler
 
 
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class Server(ThreadingHTTPServer):
+    """A browser that closes a tab or reloads mid-response is normal, not an error: say nothing.
+    Anything else still prints its traceback, so real bugs stay visible in the log."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None) -> ThreadingHTTPServer:
+          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None) -> Server:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
-    httpd = ThreadingHTTPServer(("127.0.0.1", port),
-                                make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
-                                             sso, nodes, changes, gate))
+    httpd = Server(("127.0.0.1", port),
+                   make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
+                                sso, nodes, changes, gate))
     httpd.daemon_threads = True
     return httpd
