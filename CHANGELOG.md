@@ -4,6 +4,7 @@
 
 **Fixed**
 
+- A setting you add to `~/.lunete/settings.json` by hand while Lunete runs (such as `approvals.other_gates`, which has no switch on the page) is no longer dropped by the next save from Settings.
 - Closing or reloading a Lunete tab while it loads no longer prints a long `BrokenPipeError` traceback in the terminal or the service log. Real errors still print theirs.
 
 ## 0.7.0 (2026-12-03)

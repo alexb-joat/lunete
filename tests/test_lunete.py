@@ -762,6 +762,24 @@ class SettingsTest(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_a_hand_edit_made_while_running_survives_a_save_from_the_page(self):
+        # live, 5 Dec: approvals.other_gates was added to the file by hand (it has no switch on the page) while Lunete
+        # ran; the next save from the page wrote the copy Lunete loaded at start and dropped it
+        self.s.update({"look": {"theme": "tide"}})
+        on_disk = json.loads(self.path.read_text(encoding="utf-8"))
+        on_disk["approvals"]["other_gates"] = ["blast-radius"]
+        self.path.write_text(json.dumps(on_disk), encoding="utf-8")
+        data, _ = self.s.update({"look": {"mode": "dark"}})
+        self.assertEqual(data["approvals"]["other_gates"], ["blast-radius"])
+        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("tide", "dark"))
+        self.assertEqual(Settings(self.path).data["approvals"]["other_gates"], ["blast-radius"])
+
+    def test_a_save_over_an_unreadable_file_keeps_what_lunete_holds(self):
+        self.s.update({"look": {"theme": "ledger"}})
+        self.path.write_text("{ half a file", encoding="utf-8")
+        data, _ = self.s.update({"look": {"mode": "dark"}})
+        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("ledger", "dark"))  # not reset to defaults
+
     def test_server_options_need_restart(self):
         self.assertTrue(self.s.update({"features": {"terminal": True}})[1])
 
