@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -288,20 +289,28 @@ class Tail:
         self.path = path
         self.offset = 0
         self.skipping = False  # inside a line longer than one read: drop it
-        if path and path.exists():
-            self.offset = path.stat().st_size  # only new lines
+        if path:
+            try:
+                self.offset = path.stat().st_size  # only new lines
+            except OSError:
+                pass  # no file yet, or it went away just now: read from the start when it comes
 
     def lines(self) -> list[str]:
-        if not self.path or not self.path.exists():
+        """The whole lines added since the last call. A file that is gone, or can't be read right now, gives none:
+        one bad log must not make its poller lose what the other logs said in the same pass."""
+        if not self.path:
             return []
-        size = self.path.stat().st_size
-        if size < self.offset:
-            self.offset, self.skipping = 0, False
-        if size == self.offset:
+        try:
+            size = self.path.stat().st_size
+            if size < self.offset:
+                self.offset, self.skipping = 0, False
+            if size == self.offset:
+                return []
+            with self.path.open("rb") as f:
+                f.seek(self.offset)
+                data = f.read(READ_MAX)
+        except OSError:
             return []
-        with self.path.open("rb") as f:
-            f.seek(self.offset)
-            data = f.read(READ_MAX)
         if self.skipping:
             nl = data.find(b"\n")
             if nl < 0:
@@ -316,7 +325,9 @@ class Tail:
                 self.skipping = True
             return []
         self.offset += end + 1
-        return data[: end + 1].decode("utf-8", "replace").splitlines()
+        # Split on "\n" only: str.splitlines() also cuts at U+2028, U+2029 and U+0085, which JSON leaves unescaped inside
+        # a string, so one event would arrive as two broken halves.
+        return [ln[:-1] if ln.endswith("\r") else ln for ln in data[:end].decode("utf-8", "replace").split("\n")]
 
 
 class CommandWatcher:
@@ -347,6 +358,8 @@ def load_prices(path: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):  # valid JSON, but not a table of models
+        return {}
     return {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
 
 
@@ -366,33 +379,41 @@ class TrioditisWatcher:
                 continue
             if not isinstance(r, dict):
                 continue
-            usage = r.get("usage") or {}
-            tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
-            model = r.get("model")
-            cost = None
-            if r.get("local"):
-                cost = 0.0
-            elif model in self.prices and isinstance(tin, int) and isinstance(tout, int):
-                cost = price_call(self.prices[model], tin, tout)
-            events.append({
-                "type": "ai_call",
-                "route": str(r.get("route") or "?")[:40],
-                "model": str(model or "none")[:60],
-                "local": r.get("local"),
-                "status": r.get("status"),
-                "latency_ms": r.get("latency_ms"),
-                "tokens_in": tin if isinstance(tin, int) else None,
-                "tokens_out": tout if isinstance(tout, int) else None,
-                "cost": cost,
-                "sensitive": [str(s)[:30] for s in (r.get("sensitive") or [])][:10],
-                "fallbacks": len(r.get("failed_attempts") or []),
-                "reasons": [redact(str(x))[:160] for x in (r.get("reasons") or [])][:20],
-                "attempts": [_attempt(a) for a in (r.get("failed_attempts") or [])][:10],
-                # Trioditis 0.4+: the calling tool, and why no model answered
-                "client": r["client"] if isinstance(r.get("client"), str) and _CLIENT.fullmatch(r["client"]) else None,
-                "error": r["error"] if r.get("error") in _ERRORS else None,
-            })
+            try:
+                events.append(self._event(r))
+            except (TypeError, AttributeError, ValueError):
+                continue  # a line of the wrong shape: skip it, keep the lines after it
         return events
+
+    def _event(self, r: dict) -> dict:
+        usage = r.get("usage") if isinstance(r.get("usage"), dict) else {}
+        tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        model = r.get("model")
+        attempts, reasons, sensitive = (x if isinstance(x, list) else [] for x in
+                                        (r.get("failed_attempts"), r.get("reasons"), r.get("sensitive")))
+        cost = None
+        if r.get("local"):
+            cost = 0.0
+        elif isinstance(model, str) and model in self.prices and isinstance(tin, int) and isinstance(tout, int):
+            cost = price_call(self.prices[model], tin, tout)
+        return {
+            "type": "ai_call",
+            "route": str(r.get("route") or "?")[:40],
+            "model": str(model or "none")[:60],
+            "local": r.get("local"),
+            "status": r.get("status"),
+            "latency_ms": r.get("latency_ms"),
+            "tokens_in": tin if isinstance(tin, int) else None,
+            "tokens_out": tout if isinstance(tout, int) else None,
+            "cost": cost,
+            "sensitive": [str(s)[:30] for s in sensitive][:10],
+            "fallbacks": len(attempts),
+            "reasons": [redact(str(x))[:160] for x in reasons][:20],
+            "attempts": [_attempt(a) for a in attempts][:10],
+            # Trioditis 0.4+: the calling tool, and why no model answered
+            "client": r["client"] if isinstance(r.get("client"), str) and _CLIENT.fullmatch(r["client"]) else None,
+            "error": r["error"] if isinstance(r.get("error"), str) and r["error"] in _ERRORS else None,
+        }
 
 
 _CLIENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
@@ -408,9 +429,10 @@ def price_call(p: dict, tin: int, tout: int) -> float | None:
     if isinstance(tier, dict) and isinstance(tier.get("threshold"), (int, float)) and tin > tier["threshold"]:
         rates = tier
     try:
-        return round((tin * float(rates.get("input", 0)) + tout * float(rates.get("output", 0))) / 1e6, 6)
-    except (TypeError, ValueError):
+        cost = round((tin * float(rates.get("input", 0)) + tout * float(rates.get("output", 0))) / 1e6, 6)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return cost if math.isfinite(cost) else None  # NaN and Infinity aren't JSON: the page couldn't read the event
 
 
 def _attempt(a) -> dict:
@@ -566,9 +588,11 @@ class ClaudeCodeWatcher:
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
-        model = (r.get("message") or {}).get("model")
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+        model = msg.get("model")
         model = model[:60] if isinstance(model, str) and model and not model.startswith("<") else None
-        out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in (r.get("message") or {}).get("content") or []
+        content = msg.get("content") if isinstance(msg.get("content"), list) else []
+        out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in content
                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash"]
         turn = self._event(r, subagent)
         if turn and worktree:
@@ -578,9 +602,10 @@ class ClaudeCodeWatcher:
     def _command(self, block: dict, cwd, subagent: bool, worktree: str | None = None, model: str | None = None) -> dict | None:
         """A shell command the AI ran (its Bash tool), with the model that ran it when the transcript names one.
         Masked like typed commands; never its output."""
-        bid, inp = block.get("id"), block.get("input") or {}
+        bid = block.get("id")
+        inp = block.get("input") if isinstance(block.get("input"), dict) else {}
         cmd = inp.get("command")
-        if not bid or bid in self.seen or not isinstance(cmd, str) or not cmd.strip():
+        if not isinstance(bid, str) or not bid or bid in self.seen or not isinstance(cmd, str) or not cmd.strip():
             return None
         self.seen[bid] = None
         where = "?"
@@ -616,20 +641,20 @@ class ClaudeCodeWatcher:
                                   "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
     def _event(self, r: dict, subagent: bool) -> dict | None:
-        msg = r.get("message") or {}
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
         mid, model = msg.get("id"), msg.get("model")
         # One message is split over several lines (one per content block); count it once.
         # "<synthetic>" marks messages Claude Code wrote itself (errors, notices), not a model call.
-        if not mid or not isinstance(model, str) or model.startswith("<") or mid in self.seen:
+        if not isinstance(mid, str) or not mid or not isinstance(model, str) or model.startswith("<") or mid in self.seen:
             return None
         self.seen[mid] = None
         if len(self.seen) > self.MAX_SEEN:
             for old in list(self.seen)[: self.MAX_SEEN // 2]:
                 del self.seen[old]
-        usage = msg.get("usage") or {}
+        usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
         tin, tout = usage.get("input_tokens"), usage.get("output_tokens")
-        written = usage.get("cache_creation_input_tokens") or 0
-        cached = usage.get("cache_read_input_tokens") or 0
+        written, cached = (n if isinstance(n, int) and not isinstance(n, bool) else 0
+                           for n in (usage.get("cache_creation_input_tokens"), usage.get("cache_read_input_tokens")))
         return {
             "type": "ai_call",
             "route": "claude-code" + (" (subagent)" if subagent else ""),
@@ -678,5 +703,8 @@ class ClaudeCodeWatcher:
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
             for line in self.tails[p].lines():
-                events.extend(self._events(line, sub, worktree))
+                try:
+                    events.extend(self._events(line, sub, worktree))
+                except (TypeError, AttributeError, ValueError):
+                    continue  # a line of the wrong shape: skip it, keep the turns after it
         return events
