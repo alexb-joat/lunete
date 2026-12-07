@@ -495,11 +495,15 @@ QUESTION_TAIL_MAX = 1024 * 1024  # the window doubles until a whole question lin
 QUESTION_MAX_AGE_S = 24 * 3600  # a transcript untouched for a day is a session that was left, not one waiting
 
 
+# A transcript line that holds the question tool's own call: the tool's name as a JSON value of "name", not words that mention it.
+_ASK_CALL = re.compile(rb'"name"\s*:\s*"AskUserQuestion"')
+
+
 def _epoch(v) -> float | None:
     if isinstance(v, str):
         try:
             return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):  # a date no clock can hold: no time, not a failed poll
             return None
     return None
 
@@ -519,7 +523,7 @@ def unanswered_question(path: Path) -> dict | None:
                 lines = f.read(window).split(b"\n")
                 if size > window:
                     lines = lines[1:]  # the first line was cut in the middle
-                if size <= window or window >= QUESTION_TAIL_MAX or any(b"AskUserQuestion" in ln for ln in lines):
+                if size <= window or window >= QUESTION_TAIL_MAX or any(_ASK_CALL.search(ln) for ln in lines):
                     break
                 window *= 2
     except OSError:
