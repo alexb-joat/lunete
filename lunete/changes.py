@@ -120,8 +120,9 @@ def what(kind: str, target, patch: dict, title: str | None = None) -> str:
 
 
 def _target_id(target):
+    """The item a change aimed at, as its id string; None for anything else (a damaged row can hold any JSON there)."""
     if isinstance(target, dict):
-        return target.get("from")
+        target = target.get("from")
     return target if isinstance(target, str) else None
 
 
