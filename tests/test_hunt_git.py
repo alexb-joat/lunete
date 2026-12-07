@@ -181,21 +181,51 @@ class GitOddStatesTest(unittest.TestCase):
         [ev] = self.poll(w)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", ev["message"])
 
-    @unittest.expectedFailure
     def test_a_folder_inside_a_repository_is_still_watched(self):
-        # Open question for the maintainer (see the hunt brief): GitWatcher.available() wants a .git in the watched
-        # folder itself, so a project that is a subfolder of a repository (a monorepo package) gets no Git events.
+        # A project that is a subfolder of a repository (a monorepo package) sees the repository's commits.
         self.commit("a")
         sub = self.root / "pkg"
         sub.mkdir()
         w = GitWatcher(sub)
         w.prime()
         self.commit("b")
-        w.next_check = 0
-        with mock.patch.dict(os.environ, self.env):
-            evs = w.poll()
-        self.assertEqual([e["type"] for e in evs], ["commit"])
+        self.assertEqual([e["type"] for e in self.poll(w)], ["commit"])
 
+    def sub_commit(self, msg):
+        self.n += 1
+        (self.root / "pkg").mkdir(exist_ok=True)
+        (self.root / "pkg" / f"p{self.n}.txt").write_text(f"{self.n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+
+    def test_folder_only_lists_just_the_commits_that_change_the_folder(self):
+        self.sub_commit("start")
+        w = GitWatcher(self.root / "pkg", folder_only=True)
+        w.prime()
+        self.commit("elsewhere")
+        self.assertEqual(self.poll(w), [])
+        self.sub_commit("here")
+        self.commit("elsewhere again")
+        self.assertEqual([(e["type"], e["message"]) for e in self.poll(w)], [("commit", "here")])
+
+    def test_folder_only_counts_only_its_own_commits_after_a_big_pull(self):
+        self.sub_commit("start")
+        w = GitWatcher(self.root / "pkg", folder_only=True)
+        w.prime()
+        for i in range(GitWatcher.MAX_NEW + 3):
+            self.sub_commit(f"here {i}")
+            self.commit(f"elsewhere {i}")
+        evs = self.poll(w)
+        self.assertEqual(len(evs), GitWatcher.MAX_NEW)
+        self.assertEqual(evs[0]["skipped"], 3)
+        self.assertTrue(all(e["message"].startswith("here") for e in evs))
+
+    def test_folder_only_at_the_top_of_the_repository_changes_nothing(self):
+        self.commit("a")
+        w = GitWatcher(self.root, folder_only=True)
+        w.prime()
+        self.git("commit", "-q", "--allow-empty", "-m", "empty")
+        self.assertEqual([e["message"] for e in self.poll(w)], ["empty"])
 
 if __name__ == "__main__":
     unittest.main()

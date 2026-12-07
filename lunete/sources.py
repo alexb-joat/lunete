@@ -213,8 +213,10 @@ class GitWatcher:
     # Switch those off so a cloned repo can't execute anything through us.
     SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, folder_only: bool = False):
         self.root = root
+        self.folder_only = folder_only  # in a folder inside a bigger repository: list only the commits that change it
+        self.prefix: str | None = None  # where root sits in its repository ("pkg/", "" at the top); read when first needed
         self.git = which("git")
         self.head: str | None = None
         self.branch: str | None = None
@@ -234,7 +236,17 @@ class GitWatcher:
         return r.stdout.strip() if r.returncode == 0 else None
 
     def available(self) -> bool:
-        return self.git is not None and (self.root / ".git").exists()
+        # The repository may sit in a folder above (a package inside a bigger repository): Git looks upward the same
+        # way, and every command here runs with -C root.
+        return self.git is not None and any((p / ".git").exists() for p in (self.root, *self.root.parents))
+
+    def _only(self) -> tuple[str, ...]:
+        """The path filter for commit lists: this folder, when folder_only is on and the folder isn't the repository's top."""
+        if not self.folder_only:
+            return ()
+        if self.prefix is None:
+            self.prefix = self._run("rev-parse", "--show-prefix")  # None if git didn't answer: asked again next time
+        return ("--", ".") if self.prefix else ()
 
     def prime(self) -> None:
         if self.available():
@@ -269,13 +281,15 @@ class GitWatcher:
         if head and head != self.head:
             old = self.head
             if old is None:  # the very first commit of a new repository
-                events.append(self._commit(head, first=True))
+                if not self._only() or self._run("rev-list", "-1", head, *self._only()):
+                    events.append(self._commit(head, first=True))
             elif switched:
                 pass  # the branch event says it: those commits weren't made just now
             elif self._run("merge-base", "--is-ancestor", old, head) is not None:
                 # HEAD moved forward: every new commit since the last look, oldest first
-                total = int(self._run("rev-list", "--count", f"{old}..{head}") or 0)
-                shas = (self._run("rev-list", "--reverse", f"--max-count={self.MAX_NEW}", f"{old}..{head}") or "").split()
+                total = int(self._run("rev-list", "--count", f"{old}..{head}", *self._only()) or 0)
+                shas = (self._run("rev-list", "--reverse", f"--max-count={self.MAX_NEW}", f"{old}..{head}", *self._only())
+                        or "").split()
                 for i, sha in enumerate(shas):
                     ev = self._commit(sha)
                     if i == 0 and total > len(shas):

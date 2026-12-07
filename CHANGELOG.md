@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+**Added**
+
+- *Git: this folder only* in Settings → Watching: when the folder you watch sits inside a bigger repository, list only the commits that change it.
+
 **Fixed**
 
+- Watching a folder inside a Git repository (a package in a monorepo) now shows the repository's commits and branch switches. Before, it showed none unless `.git` was in the watched folder itself.
 - A commit message that isn't UTF-8 no longer stops the Git source, and a tag with the same name as your branch no longer shows as a branch switch.
 - A file whose name isn't valid UTF-8 now shows on the map instead of stopping the live view's updates.
 - AI steps are no longer lost when a log line holds a Unicode line separator or a field of the wrong type, or when a log can't be read for a moment.

@@ -175,7 +175,7 @@ def watch(args, argv: list[str]) -> None:
               or prefs["sources"]["trioditis_log"])
     sb_path = Path(sb_log).expanduser().resolve() if sb_log else None
     files = FileWatcher(root, skip_dirs=set(prefs["sources"]["skip_dirs"]))
-    git = GitWatcher(root)
+    git = GitWatcher(root, folder_only=prefs["sources"]["git_folder_only"])
     cmds = CommandWatcher(root, home / "commands.log")
     ai = TrioditisWatcher(sb_path, trioditis_prices(home))
     claude_code = ClaudeCodeWatcher(root) if prefs["sources"]["claude_code"] else None

@@ -83,6 +83,8 @@ SCHEMA: dict = {
         # Folder names (anywhere in the tree) the file watcher leaves out, on top of its built-in list
         # (.git, node_modules, .venv, build…). For projects with more than 5,000 files.
         "skip_dirs": ("names", [], 50),
+        # In a folder inside a bigger repository: list only the commits that change this folder (off: every commit).
+        "git_folder_only": ("bool", False),
     },
     "nodes": {
         # Where `ninshubur serve` listens, if not on this default (http://127.0.0.1:8790/). This computer only.
@@ -109,7 +111,7 @@ SCHEMA: dict = {
 }
 
 # Changing these only takes effect after a restart (POST /api/restart).
-RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "skip_dirs")}
+RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "skip_dirs"), ("sources", "git_folder_only")}
 
 
 class SettingsError(ValueError):
