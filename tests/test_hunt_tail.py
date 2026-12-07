@@ -189,6 +189,53 @@ class OddLinesTest(unittest.TestCase):
         self.assertEqual(ev["cmd"], "echo a b")
 
 
+class SeededFuzzTest(unittest.TestCase):
+    """Random JSON in every field the watchers read (fixed seed): no exception, and every event can be sent as JSON."""
+
+    @staticmethod
+    def junk(rnd, depth=0):
+        pick = rnd.randrange(9 if depth < 2 else 7)
+        if pick == 7:
+            return [SeededFuzzTest.junk(rnd, depth + 1)]
+        if pick == 8:
+            return {k: SeededFuzzTest.junk(rnd, depth + 1) for k in ("id", "model", "usage")[: rnd.randrange(4)]}
+        return [None, True, rnd.randrange(-5, 10**9), rnd.random() * 1e3, "", "abc\u2028"[: rnd.randrange(1, 6)], {"a": 1}][pick]
+
+    def test_trioditis_and_claude_code_lines(self):
+        import random
+        rnd = random.Random(20261207)
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        log = d / "d.jsonl"
+        log.write_text("")
+        tw = TrioditisWatcher(log, {"m": {"input": 1, "output": 2, "long_context": {"threshold": 5, "input": 2}}})
+        proj = d / "p"
+        proj.mkdir()
+        cw = ClaudeCodeWatcher(proj, d / "h")
+        cw.dir.mkdir(parents=True)
+        tr = cw.dir / "s.jsonl"
+        tr.write_text("")
+        cw = ClaudeCodeWatcher(proj, d / "h")
+        tkeys = ["route", "model", "usage", "local", "status", "latency_ms", "failed_attempts", "reasons", "sensitive", "client", "error"]
+        lines_t, lines_c = [], []
+        for i in range(400):
+            lines_t.append(json.dumps({k: (self.junk(rnd) if rnd.random() < 0.6 else {"model": "m"}.get(k)) for k in tkeys}
+                                      | ({"model": "m", "usage": {"prompt_tokens": rnd.randrange(10), "completion_tokens": 3}} if i % 3 == 0 else {})))
+            block = {"type": rnd.choice(["tool_use", "text"]),
+                     "name": "Bash", "id": self.junk(rnd) if rnd.random() < 0.5 else f"b{i}", "input": self.junk(rnd)}
+            msg = {"id": self.junk(rnd) if rnd.random() < 0.5 else f"m{i}", "model": self.junk(rnd) if rnd.random() < 0.3 else "claude-x",
+                   "usage": self.junk(rnd), "content": [block, self.junk(rnd)] if rnd.random() < 0.8 else self.junk(rnd)}
+            lines_c.append(json.dumps({"type": "assistant", "cwd": self.junk(rnd), "message": msg if rnd.random() < 0.9 else self.junk(rnd)}))
+        with log.open("a") as f:
+            f.write("\n".join(lines_t) + "\n")
+        with tr.open("a") as f:
+            f.write("\n".join(lines_c) + "\n")
+        for events in (tw.poll(), cw.poll()):
+            self.assertTrue(events)
+            for ev in events:
+                json.dumps(ev, allow_nan=False).encode("utf-8")
+
+
 class PricesTest(unittest.TestCase):
     def test_a_prices_file_that_is_not_an_object_reads_as_no_prices(self):
         with tempfile.TemporaryDirectory() as d:
