@@ -62,6 +62,12 @@ def _read_text(path: Path) -> tuple[bytes, int, list[str] | None] | None:
     return digest, data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), None
 
 
+def _shown(rel: str) -> str:
+    """A file name the page can receive. A name that isn't valid UTF-8 (a Latin-1 name from an old disk) reaches Python
+    with lone surrogates in it, which can't be written as UTF-8 and would stop the event from being sent."""
+    return rel.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _line_delta(old: list[str], new: list[str]) -> tuple[int, int]:
     """Lines added and removed, as a multiset difference: linear, and exact enough for a map tile."""
     o, n = Counter(old), Counter(new)
@@ -83,6 +89,7 @@ class FileWatcher:
         self.info: dict[str, tuple[bytes, int]] = {}  # text files: (digest, line count)
         self.cache: OrderedDict[str, list[str]] = OrderedDict()
         self.truncated = False
+        self.raw: dict[str, str] = {}  # shown name -> real name, for the few names that aren't valid UTF-8
         self.total = 0  # files seen by the last full count (the snapshot), cap or not
 
     def _scan(self, count: bool = False) -> dict[str, tuple[int, int]]:
@@ -116,6 +123,10 @@ class FileWatcher:
                 except OSError:
                     continue
                 rel = Path(full).relative_to(self.root).as_posix()
+                shown = _shown(rel)
+                if shown != rel:
+                    self.raw[shown] = rel
+                    rel = shown
                 found[rel] = (st.st_mtime_ns, st.st_size)
                 total += 1
         if count:
@@ -126,7 +137,7 @@ class FileWatcher:
         """Read a file, record its digest and line count, cache its lines if small."""
         if is_sensitive(rel):
             return None
-        got = _read_text(self.root / rel)
+        got = _read_text(self.root / self.raw.get(rel, rel))
         if got is None:
             self.info.pop(rel, None)
             self.cache.pop(rel, None)
@@ -145,6 +156,7 @@ class FileWatcher:
     def _forget(self, rel: str) -> int:
         """Drop everything held for a file; returns its last known line count."""
         self.cache.pop(rel, None)
+        self.raw.pop(rel, None)
         return self.info.pop(rel, (b"", 0))[1]
 
     def snapshot(self) -> list[dict]:
@@ -183,7 +195,7 @@ class FileWatcher:
                     continue  # touched but no content change (e.g. saved twice)
             events.append(ev)
         for rel in self.state.keys() - now.keys():
-            if self.truncated and os.path.lexists(self.root / rel):
+            if self.truncated and os.path.lexists(self.root / self.raw.get(rel, rel)):
                 self._forget(rel)  # still there, just past the cap now (a new file came earlier in the walk)
                 continue
             removed = self._forget(rel)
