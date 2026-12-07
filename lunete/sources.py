@@ -220,13 +220,14 @@ class GitWatcher:
         self.branch: str | None = None
         self.me: str | None = None  # git config user.email, read once
         self.next_check = 0.0
+        self.fresh = True  # False when the first look failed, so the first HEAD seen later is a baseline, not a first commit
 
     def _run(self, *args: str) -> str | None:
         if not self.git:
             return None
         try:
             r = subprocess.run([self.git, *self.SAFE, "-C", str(self.root), *args],
-                               capture_output=True, text=True, timeout=5,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
         except (OSError, subprocess.SubprocessError):
             return None
@@ -238,7 +239,17 @@ class GitWatcher:
     def prime(self) -> None:
         if self.available():
             self.head = self._run("rev-parse", "HEAD")
-            self.branch = self._run("rev-parse", "--abbrev-ref", "HEAD")
+            self.branch = self._branch(self.head)
+            # No HEAD yet is a repository with no commits only if Git answered; a timeout looks the same from here.
+            self.fresh = self.head is not None or self._run("symbolic-ref", "-q", "HEAD") is not None
+
+    def _branch(self, head: str | None) -> str | None:
+        """The checked-out branch's own name, "HEAD" when detached. Not `rev-parse --abbrev-ref`, which answers
+        "heads/main" once a tag is also called main."""
+        ref = self._run("symbolic-ref", "-q", "HEAD")
+        if ref:
+            return ref.removeprefix("refs/heads/")
+        return "HEAD" if head else None
 
     MAX_NEW = 20  # commits reported at once (a big pull says how many more there were)
 
@@ -247,8 +258,11 @@ class GitWatcher:
             return []
         self.next_check = time.monotonic() + 2.0
         events = []
-        branch = self._run("rev-parse", "--abbrev-ref", "HEAD")
         head = self._run("rev-parse", "HEAD")
+        branch = self._branch(head)
+        if self.head is None and not self.fresh and head:
+            self.head, self.branch, self.fresh = head, branch, True  # the first look failed: this is where we are, not news
+            return []
         switched = bool(branch and self.branch and branch != self.branch)
         if switched:
             events.append({"type": "branch", "branch": self._label(branch, head), "previous": self._label(self.branch, self.head)})
