@@ -4,6 +4,12 @@
 
 **Fixed**
 
+- A commit message that isn't UTF-8 no longer stops the Git source, and a tag with the same name as your branch no longer shows as a branch switch.
+- A file whose name isn't valid UTF-8 now shows on the map instead of stopping the live view's updates.
+- AI steps are no longer lost when a log line holds a Unicode line separator or a field of the wrong type, or when a log can't be read for a moment.
+- A source keeps polling when its error output is closed, when one event can't be sent, or when the system clock is set back; a hung source still shows "stalled".
+- The Log page loads even when a damaged change holds an id of the wrong type.
+- A waiting question is still found when a later line only mentions the question tool by name.
 - A setting you add to `~/.lunete/settings.json` by hand while Lunete runs (such as `approvals.other_gates`, which has no switch on the page) is no longer dropped by the next save from Settings.
 - Closing or reloading a Lunete tab while it loads no longer prints a long `BrokenPipeError` traceback in the terminal or the service log. Real errors still print theirs.
 
