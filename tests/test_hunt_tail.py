@@ -203,7 +203,7 @@ class SeededFuzzTest(unittest.TestCase):
 
     def test_trioditis_and_claude_code_lines(self):
         import random
-        rnd = random.Random(20261207)
+        rnd = random.Random(20261207)  # noqa: S311 - a fixed seed for a repeatable test
         d = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, d, True)
         log = d / "d.jsonl"
