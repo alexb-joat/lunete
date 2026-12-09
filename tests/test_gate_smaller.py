@@ -45,7 +45,10 @@ class SymlinkedSettingsTest(unittest.TestCase):
         os.symlink(self.target, self.link)
         self.assertEqual(gi.install(self.link, self.home, yes=True, out=quiet), 0)
         self.assertTrue(self.link.is_symlink())
-        self.assertEqual(Path(os.readlink(self.link)), self.target)
+        pointing = os.readlink(self.link)
+        if os.name == "nt":
+            pointing = pointing.removeprefix("\\\\?\\")  # Windows answers with the extended-length prefix, the same place
+        self.assertEqual(Path(pointing), self.target)  # untouched: still the target the link was made with
         self.assertIn("gate check", self.target.read_text())
         self.assertIsNotNone(gi.installed(json.loads(self.target.read_text()), self.link))
         self.assertEqual(gi.remove(self.link, self.home, out=quiet), 0)
