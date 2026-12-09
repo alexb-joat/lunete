@@ -83,6 +83,8 @@ SCHEMA: dict = {
         # Folder names (anywhere in the tree) the file watcher leaves out, on top of its built-in list
         # (.git, node_modules, .venv, build…). For projects with more than 5,000 files.
         "skip_dirs": ("names", [], 50),
+        # In a folder inside a bigger repository: list only the commits that change this folder (off: every commit).
+        "git_folder_only": ("bool", False),
     },
     "nodes": {
         # Where `ninshubur serve` listens, if not on this default (http://127.0.0.1:8790/). This computer only.
@@ -109,7 +111,7 @@ SCHEMA: dict = {
 }
 
 # Changing these only takes effect after a restart (POST /api/restart).
-RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "skip_dirs")}
+RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "skip_dirs"), ("sources", "git_folder_only")}
 
 
 class SettingsError(ValueError):
@@ -213,15 +215,16 @@ class Settings:
         self.path = path
         self.data = self._load()
 
-    def _load(self) -> dict:
-        """Saved settings over defaults. Anything invalid in the file falls back to its default."""
+    def _load(self, unreadable: dict | None = None) -> dict:
+        """Saved settings over defaults. Anything invalid in the file falls back to its default; a file that can't be
+        read at all gives `unreadable` (defaults if not given)."""
         base = defaults()
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return base
+            return base if unreadable is None else unreadable
         if not isinstance(raw, dict):
-            return base
+            return base if unreadable is None else unreadable
         raw.pop("version", None)
         src = raw.get("sources")
         if isinstance(src, dict) and "switchboard_log" in src and "trioditis_log" not in src:
@@ -244,8 +247,10 @@ class Settings:
         return base
 
     def update(self, change: dict) -> tuple[dict, bool]:
-        """Apply and save a change. Returns (settings, whether a restart is needed)."""
-        after = merge(self.data, change)
+        """Apply and save a change. Returns (settings, whether a restart is needed).
+        The file is read again first, so a key someone edited by hand while Lunete ran (approvals.other_gates has no
+        switch on the page) survives a save from the page. If the file can't be read, the copy in memory is used."""
+        after = merge(self._load(unreadable=self.data), change)
         restart = _restart_needed(self.data, after)
         write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
         self.data = after

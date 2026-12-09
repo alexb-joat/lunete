@@ -12,8 +12,9 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
    it rewrites the higher-contrast lines from it (`tests/test_theme_floors.py` checks every theme's contrast floors).
 4. **Check** before pushing:
    ```bash
-   python3 -m unittest discover -s tests -t .
-   pip install --require-hashes --no-deps -r requirements-dev.txt && ruff check .   # lint (rules in pyproject.toml)
+   pip install --require-hashes --no-deps -r requirements-dev.txt   # once: the ruff version CI runs
+   python3 scripts/check.py    # CI's steps on your machine: unit tests and ruff (--full adds the browser tests)
+   git config core.hooksPath .githooks   # once per clone: runs the check before every push
    ```
    If the page changed, run the browser tests too (Firefox and WebKit, as CI does):
    ```bash
@@ -23,6 +24,7 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
    and look at it yourself: `LUNETE_HOME=$(mktemp -d) python3 -m lunete watch <some folder> --no-open --port 8799`.
    If it changed what the README or guide pictures show, re-shoot them from sample data with
    `python tests/e2e/screenshots.py` (writes `docs/img/*.png`; pass a folder to compare first).
+   [TESTING.md](TESTING.md) has how bugs are hunted between releases.
 5. **Open a pull request** and fill in the template. CI, CodeQL and dependency review run automatically; for
    first-time contributors a maintainer approves the run first.
 

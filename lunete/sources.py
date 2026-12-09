@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -61,6 +62,12 @@ def _read_text(path: Path) -> tuple[bytes, int, list[str] | None] | None:
     return digest, data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0), None
 
 
+def _shown(rel: str) -> str:
+    """A file name the page can receive. A name that isn't valid UTF-8 (a Latin-1 name from an old disk) reaches Python
+    with lone surrogates in it, which can't be written as UTF-8 and would stop the event from being sent."""
+    return rel.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _line_delta(old: list[str], new: list[str]) -> tuple[int, int]:
     """Lines added and removed, as a multiset difference: linear, and exact enough for a map tile."""
     o, n = Counter(old), Counter(new)
@@ -82,6 +89,7 @@ class FileWatcher:
         self.info: dict[str, tuple[bytes, int]] = {}  # text files: (digest, line count)
         self.cache: OrderedDict[str, list[str]] = OrderedDict()
         self.truncated = False
+        self.raw: dict[str, str] = {}  # shown name -> real name, for the few names that aren't valid UTF-8
         self.total = 0  # files seen by the last full count (the snapshot), cap or not
 
     def _scan(self, count: bool = False) -> dict[str, tuple[int, int]]:
@@ -115,6 +123,10 @@ class FileWatcher:
                 except OSError:
                     continue
                 rel = Path(full).relative_to(self.root).as_posix()
+                shown = _shown(rel)
+                if shown != rel:
+                    self.raw[shown] = rel
+                    rel = shown
                 found[rel] = (st.st_mtime_ns, st.st_size)
                 total += 1
         if count:
@@ -125,7 +137,7 @@ class FileWatcher:
         """Read a file, record its digest and line count, cache its lines if small."""
         if is_sensitive(rel):
             return None
-        got = _read_text(self.root / rel)
+        got = _read_text(self.root / self.raw.get(rel, rel))
         if got is None:
             self.info.pop(rel, None)
             self.cache.pop(rel, None)
@@ -144,6 +156,7 @@ class FileWatcher:
     def _forget(self, rel: str) -> int:
         """Drop everything held for a file; returns its last known line count."""
         self.cache.pop(rel, None)
+        self.raw.pop(rel, None)
         return self.info.pop(rel, (b"", 0))[1]
 
     def snapshot(self) -> list[dict]:
@@ -182,7 +195,7 @@ class FileWatcher:
                     continue  # touched but no content change (e.g. saved twice)
             events.append(ev)
         for rel in self.state.keys() - now.keys():
-            if self.truncated and os.path.lexists(self.root / rel):
+            if self.truncated and os.path.lexists(self.root / self.raw.get(rel, rel)):
                 self._forget(rel)  # still there, just past the cap now (a new file came earlier in the walk)
                 continue
             removed = self._forget(rel)
@@ -200,32 +213,55 @@ class GitWatcher:
     # Switch those off so a cloned repo can't execute anything through us.
     SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, folder_only: bool = False):
         self.root = root
+        self.folder_only = folder_only  # in a folder inside a bigger repository: list only the commits that change it
+        self.prefix: str | None = None  # where root sits in its repository ("pkg/", "" at the top); read when first needed
         self.git = which("git")
         self.head: str | None = None
         self.branch: str | None = None
         self.me: str | None = None  # git config user.email, read once
         self.next_check = 0.0
+        self.fresh = True  # False when the first look failed, so the first HEAD seen later is a baseline, not a first commit
 
     def _run(self, *args: str) -> str | None:
         if not self.git:
             return None
         try:
             r = subprocess.run([self.git, *self.SAFE, "-C", str(self.root), *args],
-                               capture_output=True, text=True, timeout=5,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                                env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
         except (OSError, subprocess.SubprocessError):
             return None
         return r.stdout.strip() if r.returncode == 0 else None
 
     def available(self) -> bool:
-        return self.git is not None and (self.root / ".git").exists()
+        # The repository may sit in a folder above (a package inside a bigger repository): Git looks upward the same
+        # way, and every command here runs with -C root.
+        return self.git is not None and any((p / ".git").exists() for p in (self.root, *self.root.parents))
+
+    def _only(self) -> tuple[str, ...]:
+        """The path filter for commit lists: this folder, when folder_only is on and the folder isn't the repository's top."""
+        if not self.folder_only:
+            return ()
+        if self.prefix is None:
+            self.prefix = self._run("rev-parse", "--show-prefix")  # None if git didn't answer: asked again next time
+        return ("--", ".") if self.prefix else ()
 
     def prime(self) -> None:
         if self.available():
             self.head = self._run("rev-parse", "HEAD")
-            self.branch = self._run("rev-parse", "--abbrev-ref", "HEAD")
+            self.branch = self._branch(self.head)
+            # No HEAD yet is a repository with no commits only if Git answered; a timeout looks the same from here.
+            self.fresh = self.head is not None or self._run("symbolic-ref", "-q", "HEAD") is not None
+
+    def _branch(self, head: str | None) -> str | None:
+        """The checked-out branch's own name, "HEAD" when detached. Not `rev-parse --abbrev-ref`, which answers
+        "heads/main" once a tag is also called main."""
+        ref = self._run("symbolic-ref", "-q", "HEAD")
+        if ref:
+            return ref.removeprefix("refs/heads/")
+        return "HEAD" if head else None
 
     MAX_NEW = 20  # commits reported at once (a big pull says how many more there were)
 
@@ -234,21 +270,26 @@ class GitWatcher:
             return []
         self.next_check = time.monotonic() + 2.0
         events = []
-        branch = self._run("rev-parse", "--abbrev-ref", "HEAD")
         head = self._run("rev-parse", "HEAD")
+        branch = self._branch(head)
+        if self.head is None and not self.fresh and head:
+            self.head, self.branch, self.fresh = head, branch, True  # the first look failed: this is where we are, not news
+            return []
         switched = bool(branch and self.branch and branch != self.branch)
         if switched:
             events.append({"type": "branch", "branch": self._label(branch, head), "previous": self._label(self.branch, self.head)})
         if head and head != self.head:
             old = self.head
             if old is None:  # the very first commit of a new repository
-                events.append(self._commit(head, first=True))
+                if not self._only() or self._run("rev-list", "-1", head, *self._only()):
+                    events.append(self._commit(head, first=True))
             elif switched:
                 pass  # the branch event says it: those commits weren't made just now
             elif self._run("merge-base", "--is-ancestor", old, head) is not None:
                 # HEAD moved forward: every new commit since the last look, oldest first
-                total = int(self._run("rev-list", "--count", f"{old}..{head}") or 0)
-                shas = (self._run("rev-list", "--reverse", f"--max-count={self.MAX_NEW}", f"{old}..{head}") or "").split()
+                total = int(self._run("rev-list", "--count", f"{old}..{head}", *self._only()) or 0)
+                shas = (self._run("rev-list", "--reverse", f"--max-count={self.MAX_NEW}", f"{old}..{head}", *self._only())
+                        or "").split()
                 for i, sha in enumerate(shas):
                     ev = self._commit(sha)
                     if i == 0 and total > len(shas):
@@ -288,20 +329,28 @@ class Tail:
         self.path = path
         self.offset = 0
         self.skipping = False  # inside a line longer than one read: drop it
-        if path and path.exists():
-            self.offset = path.stat().st_size  # only new lines
+        if path:
+            try:
+                self.offset = path.stat().st_size  # only new lines
+            except OSError:
+                pass  # no file yet, or it went away just now: read from the start when it comes
 
     def lines(self) -> list[str]:
-        if not self.path or not self.path.exists():
+        """The whole lines added since the last call. A file that is gone, or can't be read right now, gives none:
+        one bad log must not make its poller lose what the other logs said in the same pass."""
+        if not self.path:
             return []
-        size = self.path.stat().st_size
-        if size < self.offset:
-            self.offset, self.skipping = 0, False
-        if size == self.offset:
+        try:
+            size = self.path.stat().st_size
+            if size < self.offset:
+                self.offset, self.skipping = 0, False
+            if size == self.offset:
+                return []
+            with self.path.open("rb") as f:
+                f.seek(self.offset)
+                data = f.read(READ_MAX)
+        except OSError:
             return []
-        with self.path.open("rb") as f:
-            f.seek(self.offset)
-            data = f.read(READ_MAX)
         if self.skipping:
             nl = data.find(b"\n")
             if nl < 0:
@@ -316,7 +365,9 @@ class Tail:
                 self.skipping = True
             return []
         self.offset += end + 1
-        return data[: end + 1].decode("utf-8", "replace").splitlines()
+        # Split on "\n" only: str.splitlines() also cuts at U+2028, U+2029 and U+0085, which JSON leaves unescaped inside
+        # a string, so one event would arrive as two broken halves.
+        return [ln[:-1] if ln.endswith("\r") else ln for ln in data[:end].decode("utf-8", "replace").split("\n")]
 
 
 class CommandWatcher:
@@ -347,6 +398,8 @@ def load_prices(path: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):  # valid JSON, but not a table of models
+        return {}
     return {k: v for k, v in data.items() if isinstance(v, dict) and not k.startswith("_")}
 
 
@@ -366,33 +419,41 @@ class TrioditisWatcher:
                 continue
             if not isinstance(r, dict):
                 continue
-            usage = r.get("usage") or {}
-            tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
-            model = r.get("model")
-            cost = None
-            if r.get("local"):
-                cost = 0.0
-            elif model in self.prices and isinstance(tin, int) and isinstance(tout, int):
-                cost = price_call(self.prices[model], tin, tout)
-            events.append({
-                "type": "ai_call",
-                "route": str(r.get("route") or "?")[:40],
-                "model": str(model or "none")[:60],
-                "local": r.get("local"),
-                "status": r.get("status"),
-                "latency_ms": r.get("latency_ms"),
-                "tokens_in": tin if isinstance(tin, int) else None,
-                "tokens_out": tout if isinstance(tout, int) else None,
-                "cost": cost,
-                "sensitive": [str(s)[:30] for s in (r.get("sensitive") or [])][:10],
-                "fallbacks": len(r.get("failed_attempts") or []),
-                "reasons": [redact(str(x))[:160] for x in (r.get("reasons") or [])][:20],
-                "attempts": [_attempt(a) for a in (r.get("failed_attempts") or [])][:10],
-                # Trioditis 0.4+: the calling tool, and why no model answered
-                "client": r["client"] if isinstance(r.get("client"), str) and _CLIENT.fullmatch(r["client"]) else None,
-                "error": r["error"] if r.get("error") in _ERRORS else None,
-            })
+            try:
+                events.append(self._event(r))
+            except (TypeError, AttributeError, ValueError):
+                continue  # a line of the wrong shape: skip it, keep the lines after it
         return events
+
+    def _event(self, r: dict) -> dict:
+        usage = r.get("usage") if isinstance(r.get("usage"), dict) else {}
+        tin, tout = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        model = r.get("model")
+        attempts, reasons, sensitive = (x if isinstance(x, list) else [] for x in
+                                        (r.get("failed_attempts"), r.get("reasons"), r.get("sensitive")))
+        cost = None
+        if r.get("local"):
+            cost = 0.0
+        elif isinstance(model, str) and model in self.prices and isinstance(tin, int) and isinstance(tout, int):
+            cost = price_call(self.prices[model], tin, tout)
+        return {
+            "type": "ai_call",
+            "route": str(r.get("route") or "?")[:40],
+            "model": str(model or "none")[:60],
+            "local": r.get("local"),
+            "status": r.get("status"),
+            "latency_ms": r.get("latency_ms"),
+            "tokens_in": tin if isinstance(tin, int) else None,
+            "tokens_out": tout if isinstance(tout, int) else None,
+            "cost": cost,
+            "sensitive": [str(s)[:30] for s in sensitive][:10],
+            "fallbacks": len(attempts),
+            "reasons": [redact(str(x))[:160] for x in reasons][:20],
+            "attempts": [_attempt(a) for a in attempts][:10],
+            # Trioditis 0.4+: the calling tool, and why no model answered
+            "client": r["client"] if isinstance(r.get("client"), str) and _CLIENT.fullmatch(r["client"]) else None,
+            "error": r["error"] if isinstance(r.get("error"), str) and r["error"] in _ERRORS else None,
+        }
 
 
 _CLIENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
@@ -408,9 +469,10 @@ def price_call(p: dict, tin: int, tout: int) -> float | None:
     if isinstance(tier, dict) and isinstance(tier.get("threshold"), (int, float)) and tin > tier["threshold"]:
         rates = tier
     try:
-        return round((tin * float(rates.get("input", 0)) + tout * float(rates.get("output", 0))) / 1e6, 6)
-    except (TypeError, ValueError):
+        cost = round((tin * float(rates.get("input", 0)) + tout * float(rates.get("output", 0))) / 1e6, 6)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return cost if math.isfinite(cost) else None  # NaN and Infinity aren't JSON: the page couldn't read the event
 
 
 def _attempt(a) -> dict:
@@ -447,11 +509,15 @@ QUESTION_TAIL_MAX = 1024 * 1024  # the window doubles until a whole question lin
 QUESTION_MAX_AGE_S = 24 * 3600  # a transcript untouched for a day is a session that was left, not one waiting
 
 
+# A transcript line that holds the question tool's own call: the tool's name as a JSON value of "name", not words that mention it.
+_ASK_CALL = re.compile(rb'"name"\s*:\s*"AskUserQuestion"')
+
+
 def _epoch(v) -> float | None:
     if isinstance(v, str):
         try:
             return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):  # a date no clock can hold: no time, not a failed poll
             return None
     return None
 
@@ -471,7 +537,7 @@ def unanswered_question(path: Path) -> dict | None:
                 lines = f.read(window).split(b"\n")
                 if size > window:
                     lines = lines[1:]  # the first line was cut in the middle
-                if size <= window or window >= QUESTION_TAIL_MAX or any(b"AskUserQuestion" in ln for ln in lines):
+                if size <= window or window >= QUESTION_TAIL_MAX or any(_ASK_CALL.search(ln) for ln in lines):
                     break
                 window *= 2
     except OSError:
@@ -566,9 +632,11 @@ class ClaudeCodeWatcher:
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
-        model = (r.get("message") or {}).get("model")
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+        model = msg.get("model")
         model = model[:60] if isinstance(model, str) and model and not model.startswith("<") else None
-        out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in (r.get("message") or {}).get("content") or []
+        content = msg.get("content") if isinstance(msg.get("content"), list) else []
+        out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in content
                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash"]
         turn = self._event(r, subagent)
         if turn and worktree:
@@ -578,9 +646,10 @@ class ClaudeCodeWatcher:
     def _command(self, block: dict, cwd, subagent: bool, worktree: str | None = None, model: str | None = None) -> dict | None:
         """A shell command the AI ran (its Bash tool), with the model that ran it when the transcript names one.
         Masked like typed commands; never its output."""
-        bid, inp = block.get("id"), block.get("input") or {}
+        bid = block.get("id")
+        inp = block.get("input") if isinstance(block.get("input"), dict) else {}
         cmd = inp.get("command")
-        if not bid or bid in self.seen or not isinstance(cmd, str) or not cmd.strip():
+        if not isinstance(bid, str) or not bid or bid in self.seen or not isinstance(cmd, str) or not cmd.strip():
             return None
         self.seen[bid] = None
         where = "?"
@@ -616,20 +685,20 @@ class ClaudeCodeWatcher:
                                   "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
     def _event(self, r: dict, subagent: bool) -> dict | None:
-        msg = r.get("message") or {}
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
         mid, model = msg.get("id"), msg.get("model")
         # One message is split over several lines (one per content block); count it once.
         # "<synthetic>" marks messages Claude Code wrote itself (errors, notices), not a model call.
-        if not mid or not isinstance(model, str) or model.startswith("<") or mid in self.seen:
+        if not isinstance(mid, str) or not mid or not isinstance(model, str) or model.startswith("<") or mid in self.seen:
             return None
         self.seen[mid] = None
         if len(self.seen) > self.MAX_SEEN:
             for old in list(self.seen)[: self.MAX_SEEN // 2]:
                 del self.seen[old]
-        usage = msg.get("usage") or {}
+        usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
         tin, tout = usage.get("input_tokens"), usage.get("output_tokens")
-        written = usage.get("cache_creation_input_tokens") or 0
-        cached = usage.get("cache_read_input_tokens") or 0
+        written, cached = (n if isinstance(n, int) and not isinstance(n, bool) else 0
+                           for n in (usage.get("cache_creation_input_tokens"), usage.get("cache_read_input_tokens")))
         return {
             "type": "ai_call",
             "route": "claude-code" + (" (subagent)" if subagent else ""),
@@ -678,5 +747,8 @@ class ClaudeCodeWatcher:
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
             for line in self.tails[p].lines():
-                events.extend(self._events(line, sub, worktree))
+                try:
+                    events.extend(self._events(line, sub, worktree))
+                except (TypeError, AttributeError, ValueError):
+                    continue  # a line of the wrong shape: skip it, keep the turns after it
         return events

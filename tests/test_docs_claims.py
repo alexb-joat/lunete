@@ -220,7 +220,7 @@ class NamesTest(unittest.TestCase):
         self.assertIn('HTTPConnection("127.0.0.1"', (ROOT / "lunete" / "gate_hook.py").read_text(encoding="utf-8"))
         self.assertIn('HTTPConnection("127.0.0.1"', (ROOT / "lunete" / "__main__.py").read_text(encoding="utf-8"))
         self.assertIn('u.hostname not in ("127.0.0.1", "localhost")', (ROOT / "lunete" / "nodes.py").read_text(encoding="utf-8"))
-        self.assertTrue(re.search(r'ThreadingHTTPServer\(\("127\.0\.0\.1", port\)', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8")),
+        self.assertTrue(re.search(r'Server\(\("127\.0\.0\.1", port\)', (ROOT / "lunete" / "server.py").read_text(encoding="utf-8")),
                         "README: it listens on 127.0.0.1")
 
 
@@ -462,7 +462,7 @@ class SecurityPageTest(unittest.TestCase):
         names = {server.NICE_HOST if n == "{NICE_HOST}" else server.OLD_NICE_HOST if n == "{OLD_NICE_HOST}" else n
                  for n in re.findall(r'f"([^"]+):\{port\}"', line)}
         self.assertEqual(names - {server.OLD_NICE_HOST}, set(said))  # the 0.4 name is accepted for one release, unadvertised
-        find(r'ThreadingHTTPServer\(\("127\.0\.0\.1", port\)', src, "security: it binds 127.0.0.1 only")
+        find(r'Server\(\("127\.0\.0\.1", port\)', src, "security: it binds 127.0.0.1 only")
 
     def test_every_outbound_host_is_in_the_table(self):
         # "These are the only connections the page or program can make" -- the hosts in sync.py, sso.py and the CSP
@@ -796,7 +796,9 @@ class ApprovalsDocsTest(unittest.TestCase):
     def test_privacy_lines(self):
         privacy = section(APPROVALS, "Privacy")
         token = gate.ensure_token(self.tmp)
-        self.assertEqual(oct((self.tmp / gate.TOKEN_FILE).stat().st_mode & 0o777), oct(0o600))  # "readable only by you"
+        if os.name == "posix":  # Windows has no mode bits: the folder's access list under the user's profile keeps it yours
+            self.assertEqual(oct((self.tmp / gate.TOKEN_FILE).stat().st_mode & 0o777), oct(0o600))  # "readable only by you"
+        self.assertTrue((self.tmp / gate.TOKEN_FILE).is_file())
         self.assertEqual((gate.TOKEN_FILE, gate.LOG_FILE), ("gate-token", "gate.jsonl"))
         for name in ("~/.lunete/gate-token", "~/.lunete/gate.jsonl"):
             self.assertIn(name, privacy)

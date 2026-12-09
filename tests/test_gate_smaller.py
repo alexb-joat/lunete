@@ -6,13 +6,25 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from lunete import __main__ as M
 from lunete import gate_install as gi
 from tests.test_gate import temp_home
 
 
 def quiet(*_a, **_k):
     return None
+
+
+class AskYesTest(unittest.TestCase):
+    def test_a_closed_input_is_a_no_not_a_traceback(self):
+        """Windows reports a NUL stdin as a terminal, and input() then finds the end of the file."""
+        with mock.patch("builtins.input", side_effect=EOFError), mock.patch("builtins.print"):
+            self.assertIs(M.ask_yes("Write this change? [y/N] "), False)
+        for said, answer in (("y", True), (" YES ", True), ("n", False), ("", False)):
+            with mock.patch("builtins.input", return_value=said):
+                self.assertIs(M.ask_yes("?"), answer, said)
 
 
 class SymlinkedSettingsTest(unittest.TestCase):
@@ -33,7 +45,10 @@ class SymlinkedSettingsTest(unittest.TestCase):
         os.symlink(self.target, self.link)
         self.assertEqual(gi.install(self.link, self.home, yes=True, out=quiet), 0)
         self.assertTrue(self.link.is_symlink())
-        self.assertEqual(Path(os.readlink(self.link)), self.target)
+        pointing = os.readlink(self.link)
+        if os.name == "nt":
+            pointing = pointing.removeprefix("\\\\?\\")  # Windows answers with the extended-length prefix, the same place
+        self.assertEqual(Path(pointing), self.target)  # untouched: still the target the link was made with
         self.assertIn("gate check", self.target.read_text())
         self.assertIsNotNone(gi.installed(json.loads(self.target.read_text()), self.link))
         self.assertEqual(gi.remove(self.link, self.home, out=quiet), 0)

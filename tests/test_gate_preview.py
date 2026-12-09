@@ -31,11 +31,11 @@ class PreviewTest(unittest.TestCase):
         self.assertTrue((self.cwd / "build" / "a.txt").exists())  # nothing was deleted
 
     def test_it_follows_cd_tilde_globs_and_quotes_the_way_the_shell_does(self):
-        p = gate_preview.preview(f"cd {self.cwd} && rm -rf 'build' ./keep.*", str(self.dir))  # named from where the request came
+        p = gate_preview.preview(f"cd {self.cwd.as_posix()} && rm -rf 'build' ./keep.*", str(self.dir))  # named from where the request came
         self.assertEqual(sorted(p["names"]), ["shop/build/", "shop/keep.txt"])
-        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir), "USERPROFILE": str(self.dir)}):  # Windows' home is USERPROFILE
             for cmd in ("rm -rf ~/shop/build", "rm -rf $HOME/shop/build", "rm -rf ${HOME}/shop/build"):
-                q = gate_preview.preview(cmd, "/elsewhere")
+                q = gate_preview.preview(cmd, str(self.dir / "elsewhere"))
                 self.assertEqual(q["names"], ["~/shop/build/"], cmd)
         self.assertEqual(gate_preview.preview("rm -rf build/*", str(self.cwd))["names"], ["build/a.txt", "build/deep/"])
 
@@ -136,13 +136,13 @@ class ShellMeaningTest(unittest.TestCase):
         self.assertIsNone(gate_preview.preview("rm -rf build", None))
 
     def test_a_variable_other_than_exactly_home_gives_no_preview(self):
-        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir), "USERPROFILE": str(self.dir)}):
             for cmd in ("rm -rf $HOMEX/z", "rm -rf ${HOMEX}/z", "rm -rf $HOME_X/z", "rm -rf $HOME2", "rm -rf $USER", "rm -rf ${HOME:-x}/z",
                         "rm -rf $HOME$X", "HOME=/tmp rm -rf ~/x", "rm -rf $'build'", "rm -rf $1"):
                 self.assertIsNone(self.names(cmd), cmd)
             self.assertEqual(self.names("rm -rf '$HOME/shop/build'"), ["$HOME/shop/build"])  # single quotes: a literal name, not the home folder
-            self.assertEqual(self.names("rm -rf $HOME/shop/build", "/elsewhere"), ["~/shop/build/"])  # exactly $HOME, and ${HOME}, still do
-            self.assertEqual(self.names('rm -rf "${HOME}/shop/build"', "/elsewhere"), ["~/shop/build/"])
+            self.assertEqual(self.names("rm -rf $HOME/shop/build", str(self.dir / "elsewhere")), ["~/shop/build/"])  # exactly $HOME, and ${HOME}, still do
+            self.assertEqual(self.names('rm -rf "${HOME}/shop/build"', str(self.dir / "elsewhere")), ["~/shop/build/"])
 
     def test_a_quoted_glob_gives_no_preview_and_is_never_globbed(self):
         for cmd in ("rm -rf 'a*'", 'rm -rf "a*"', r"rm -rf a\*", "rm -rf 'a?' b", "rm -rf '[ab]'"):
@@ -150,12 +150,19 @@ class ShellMeaningTest(unittest.TestCase):
         self.assertEqual(self.names("rm -rf a-*"), ["a-star/"])  # an unquoted one is the shell's to expand
 
     def test_a_cd_that_may_not_reach_the_rm_gives_no_preview(self):
-        tmp = self.dir / "tmp"
+        tmp = (self.dir / "tmp").as_posix()  # the command is bash's, so its paths use "/" on Windows too
         for cmd in (f"cd {tmp} || rm -rf x", f"cd {tmp} | rm -rf x", f"cd {tmp} & rm -rf x", f"pushd {tmp} && rm -rf x"):
             self.assertIsNone(self.names(cmd), cmd)
-        (tmp / "x").mkdir()
+        (self.dir / "tmp" / "x").mkdir()
         self.assertEqual(self.names(f"cd {tmp} && rm -rf x"), [f"{tmp}/x/"])  # a cd that does reach the rm still counts
         self.assertEqual(self.names(f"cd {tmp}; rm -rf x"), [f"{tmp}/x/"])
+
+    def test_a_long_path_is_named_in_full_not_taken_for_a_key(self):
+        deep = self.dir / "a-folder-with-a-longish-name" / "and-another-one-inside-it" / "x"  # over 40 letters, dashes and slashes
+        deep.mkdir(parents=True)
+        shown = self.names(f"rm -rf {deep.as_posix()}")
+        self.assertEqual(shown, [deep.as_posix() + "/"])
+        self.assertNotIn("•••", str(shown))
 
     def test_a_comment_ends_the_command(self):
         self.assertEqual(self.names("rm -rf build # and then *"), ["build/"])

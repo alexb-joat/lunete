@@ -175,7 +175,7 @@ def watch(args, argv: list[str]) -> None:
               or prefs["sources"]["trioditis_log"])
     sb_path = Path(sb_log).expanduser().resolve() if sb_log else None
     files = FileWatcher(root, skip_dirs=set(prefs["sources"]["skip_dirs"]))
-    git = GitWatcher(root)
+    git = GitWatcher(root, folder_only=prefs["sources"]["git_folder_only"])
     cmds = CommandWatcher(root, home / "commands.log")
     ai = TrioditisWatcher(sb_path, trioditis_prices(home))
     claude_code = ClaudeCodeWatcher(root) if prefs["sources"]["claude_code"] else None
@@ -455,6 +455,15 @@ def _store_path(choice: str) -> Path:
     return personal.path(data_home()) if choice == "personal" else Path(choice).expanduser()
 
 
+def ask_yes(question: str) -> bool:
+    """A yes/no question at the terminal. When nothing can answer it (input closed: Windows says a NUL stdin is a terminal) it is a no."""
+    try:
+        return input(question).strip().lower() in ("y", "yes")
+    except EOFError:
+        print()
+        return False
+
+
 def graph_cli(args) -> int:
     from . import graph
     path = _store_path(args.store)
@@ -614,7 +623,7 @@ def main(argv: list[str] | None = None) -> None:
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()
             home = data_home()
             if args.action == "install":
-                ask = (lambda q: input(q).strip().lower() in ("y", "yes")) if sys.stdin.isatty() else None
+                ask = ask_yes if sys.stdin.isatty() else None
                 sys.exit(gi.install(target, home, yes=args.yes, dry_run=args.dry_run, confirm=ask))
             elif args.action == "remove":
                 sys.exit(gi.remove(target, home, dry_run=args.dry_run))

@@ -581,6 +581,26 @@ class TerminalTest(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_client_gone_mid_response_logs_nothing(self):
+        # live log, 3 Dec: a tab closed during a restart printed a 30-line BrokenPipeError traceback
+        httpd = serve(Hub("demo", [], None, {}), Path(tempfile.mkdtemp()), free_port())
+        try:
+            for gone in (BrokenPipeError(32, "Broken pipe"), ConnectionResetError(104, "reset"), ConnectionAbortedError()):
+                with mock.patch("sys.stderr") as err:
+                    try:
+                        raise gone
+                    except OSError:
+                        httpd.handle_error(None, ("127.0.0.1", 1))
+                self.assertFalse(err.write.called, type(gone).__name__)
+            with mock.patch("sys.stderr") as err:  # a real bug still prints its traceback
+                try:
+                    raise ValueError("real bug")
+                except ValueError:
+                    httpd.handle_error(None, ("127.0.0.1", 1))
+            self.assertIn("real bug", "".join(c.args[0] for c in err.write.call_args_list))
+        finally:
+            httpd.server_close()
+
     def test_vendor_files_only_from_allowlist(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         c.request("GET", "/static/vendor/xterm.js", headers={"Host": f"127.0.0.1:{self.port}"})
@@ -741,6 +761,24 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(Settings(self.path).data, data)
         if os.name == "posix":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_hand_edit_made_while_running_survives_a_save_from_the_page(self):
+        # live, 5 Dec: approvals.other_gates was added to the file by hand (it has no switch on the page) while Lunete
+        # ran; the next save from the page wrote the copy Lunete loaded at start and dropped it
+        self.s.update({"look": {"theme": "tide"}})
+        on_disk = json.loads(self.path.read_text(encoding="utf-8"))
+        on_disk["approvals"]["other_gates"] = ["blast-radius"]
+        self.path.write_text(json.dumps(on_disk), encoding="utf-8")
+        data, _ = self.s.update({"look": {"mode": "dark"}})
+        self.assertEqual(data["approvals"]["other_gates"], ["blast-radius"])
+        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("tide", "dark"))
+        self.assertEqual(Settings(self.path).data["approvals"]["other_gates"], ["blast-radius"])
+
+    def test_a_save_over_an_unreadable_file_keeps_what_lunete_holds(self):
+        self.s.update({"look": {"theme": "ledger"}})
+        self.path.write_text("{ half a file", encoding="utf-8")
+        data, _ = self.s.update({"look": {"mode": "dark"}})
+        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("ledger", "dark"))  # not reset to defaults
 
     def test_server_options_need_restart(self):
         self.assertTrue(self.s.update({"features": {"terminal": True}})[1])

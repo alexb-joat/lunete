@@ -8,6 +8,8 @@ and the page shows a "stalled" pill for a source that has been silent for STALL_
 
 from __future__ import annotations
 
+import contextlib
+import math
 import sys
 import threading
 import time
@@ -23,10 +25,12 @@ class Poller(threading.Thread):
         super().__init__(name=f"poll-{name}", daemon=True)
         self.source_name = name
         self.source = source
-        self.interval = max(float(interval), 0.05)
+        interval = float(interval)
+        self.interval = max(interval, 0.05) if math.isfinite(interval) else 1.0  # nan or inf would end the thread
         self.publish = publish
         self.warn = warn or (lambda msg: print(msg, file=sys.stderr))
         self.last_ok = time.time()  # starting counts: nothing is stalled at boot
+        self._ok_mono = time.monotonic()  # the same moment on the clock that never steps: the wall clock can be set back
         self.last_error: str | None = None
         self.error_at = 0.0
         self.polls = 0
@@ -41,30 +45,43 @@ class Poller(threading.Thread):
             self.stop.wait(self.interval)
 
     def once(self) -> int:
-        """One poll; publishes what it found. Never raises: an error is recorded and said once a minute."""
+        """One poll; publishes what it found. Never raises: an error is recorded and said once a minute.
+        An event that can't be published is an error, but the events after it still go out."""
         self.busy_since = time.time()
         n = 0
+        failed: Exception | None = None
         try:
             for ev in self.source.poll():
-                self.publish(ev)
-                n += 1
+                try:
+                    self.publish(ev)
+                    n += 1
+                except Exception as e:  # one bad event must not cost the rest of the batch
+                    failed = failed or e
             self.last_ok = time.time()
+            self._ok_mono = time.monotonic()
             self.last_error = None
         except Exception as e:  # one bad poll must not stop the source, let alone the others
-            self.errors += 1
-            self.last_error = f"{type(e).__name__}: {e}"[:200]
-            self.error_at = time.time()
-            if time.monotonic() - self._warned_at >= WARN_EVERY_S:
-                self._warned_at = time.monotonic()
-                self.warn(f"warning: {self.source_name}: {self.last_error}")
+            failed = e
         finally:
+            if failed is not None:
+                self._fail(failed)
             self.polls += 1
             self.busy_since = None
         return n
 
+    def _fail(self, e: Exception) -> None:
+        self.errors += 1
+        self.last_error = f"{type(e).__name__}: {e}"[:200]
+        self.error_at = time.time()
+        if time.monotonic() - self._warned_at >= WARN_EVERY_S:
+            self._warned_at = time.monotonic()
+            with contextlib.suppress(Exception):  # stderr is gone (closed pipe): the error is still in health(), the thread lives on
+                self.warn(f"warning: {self.source_name}: {self.last_error}")
+
     def health(self, now: float | None = None) -> dict:
-        now = time.time() if now is None else now
-        silent = now - self.last_ok
+        # Asked "now" with no time given, silence is measured on the monotonic clock: a wall clock set back an hour
+        # would otherwise make a source that hung read as healthy for that hour.
+        silent = time.monotonic() - self._ok_mono if now is None else now - self.last_ok
         return {
             "ok": round(self.last_ok, 3), "silent_s": round(max(silent, 0.0), 1),
             "stalled": silent > STALL_S,
