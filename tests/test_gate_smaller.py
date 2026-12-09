@@ -6,13 +6,25 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from lunete import __main__ as M
 from lunete import gate_install as gi
 from tests.test_gate import temp_home
 
 
 def quiet(*_a, **_k):
     return None
+
+
+class AskYesTest(unittest.TestCase):
+    def test_a_closed_input_is_a_no_not_a_traceback(self):
+        """Windows reports a NUL stdin as a terminal, and input() then finds the end of the file."""
+        with mock.patch("builtins.input", side_effect=EOFError), mock.patch("builtins.print"):
+            self.assertIs(M.ask_yes("Write this change? [y/N] "), False)
+        for said, answer in (("y", True), (" YES ", True), ("n", False), ("", False)):
+            with mock.patch("builtins.input", return_value=said):
+                self.assertIs(M.ask_yes("?"), answer, said)
 
 
 class SymlinkedSettingsTest(unittest.TestCase):
