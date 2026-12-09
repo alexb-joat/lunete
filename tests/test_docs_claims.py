@@ -796,7 +796,9 @@ class ApprovalsDocsTest(unittest.TestCase):
     def test_privacy_lines(self):
         privacy = section(APPROVALS, "Privacy")
         token = gate.ensure_token(self.tmp)
-        self.assertEqual(oct((self.tmp / gate.TOKEN_FILE).stat().st_mode & 0o777), oct(0o600))  # "readable only by you"
+        if os.name == "posix":  # Windows has no mode bits: the folder's access list under the user's profile keeps it yours
+            self.assertEqual(oct((self.tmp / gate.TOKEN_FILE).stat().st_mode & 0o777), oct(0o600))  # "readable only by you"
+        self.assertTrue((self.tmp / gate.TOKEN_FILE).is_file())
         self.assertEqual((gate.TOKEN_FILE, gate.LOG_FILE), ("gate-token", "gate.jsonl"))
         for name in ("~/.lunete/gate-token", "~/.lunete/gate.jsonl"):
             self.assertIn(name, privacy)

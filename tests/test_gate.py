@@ -33,6 +33,11 @@ RM = "rm -rf build"
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def system_env() -> dict:
+    """What a child Python needs from a stripped-down environment: on Windows it can't start without these."""
+    return {key: os.environ[key] for key in ("SYSTEMROOT", "TEMP", "TMP") if key in os.environ}
+
+
 def temp_home(case: unittest.TestCase) -> Path:
     d = Path(tempfile.mkdtemp(prefix="lunete-gate-test-"))
     case.addCleanup(shutil.rmtree, d, True)
@@ -139,7 +144,7 @@ class StoreTest(unittest.TestCase):
         self.assertIsNotNone(req)  # classify ran on the raw command: the risky parts still count
         self.assertIn("danger", [lv for lv, _ in req.rules])
         self.gate.decide(req.id, "deny")
-        seen = json.dumps(self.gate.pending()) + json.dumps(self.events) + (self.home / "gate.jsonl").read_text()
+        seen = json.dumps(self.gate.pending()) + json.dumps(self.events) + (self.home / "gate.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(SECRET, seen)
         self.assertNotIn("SUPERSECRETVALUE", seen)
         self.assertIn("•••", seen)
@@ -327,7 +332,7 @@ class HookTest(unittest.TestCase):
 
     def check_command(self, stdin, *args, home_env=None):
         """`python3 -m lunete gate check`, as Claude Code runs it: its own environment, not ours."""
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "PYTHONPATH": str(ROOT), **(home_env or {})}
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "PYTHONPATH": str(ROOT), **system_env(), **(home_env or {})}
         return subprocess.run([sys.executable, "-m", "lunete", "gate", "check", *args], input=stdin, capture_output=True, text=True,
                               env=env, cwd=self.home, timeout=60, check=False)
 
@@ -349,7 +354,7 @@ class HookTest(unittest.TestCase):
                  "try:\n    runpy.run_module('lunete', run_name='__main__')\nexcept SystemExit as e:\n    print('exit', e.code)\n"
                  "print(sorted(m for m in sys.modules if m.startswith('lunete')))\n")
         p = subprocess.run([sys.executable, "-c", probe], input=json.dumps(hook_input("ls -la")), capture_output=True, text=True,
-                           env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT)}, cwd=self.home, timeout=60, check=False)
+                           env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(ROOT), **system_env()}, cwd=self.home, timeout=60, check=False)
         self.assertEqual(p.returncode, 0, p.stderr[-300:])
         self.assertIn("exit 0", p.stdout)
         loaded = set(ast.literal_eval(p.stdout.splitlines()[-1]))

@@ -22,11 +22,11 @@ class FileWatcherEdgesTest(unittest.TestCase):
         self.root = Path(self.dir.name).resolve()
 
     def test_a_file_name_that_is_not_utf8_gives_an_event_the_page_can_encode(self):
-        bad = os.fsdecode(b"caf\xe9.txt")  # a Latin-1 name on a UTF-8 system
         try:
+            bad = os.fsdecode(b"caf\xe9.txt")  # a Latin-1 name on a UTF-8 system; Windows can't decode it
             (self.root / bad).write_text("hi\n")
-        except OSError:
-            self.skipTest("this file system refuses non-UTF-8 names")
+        except (OSError, UnicodeDecodeError):
+            self.skipTest("this system refuses non-UTF-8 names")
         w = FileWatcher(self.root)
         [f] = w.snapshot()
         json.dumps(f, ensure_ascii=False).encode("utf-8")
@@ -134,7 +134,9 @@ class FileWatcherEdgesTest(unittest.TestCase):
         self.assertEqual(ev["type"], "file_changed")
 
     def test_names_with_newlines_and_unicode_round_trip(self):
-        names = ["line\nbreak.txt", "日本語.txt", "emoji 😀.md", "a b.py"]
+        names = ["日本語.txt", "emoji 😀.md", "a b.py"]
+        if os.name != "nt":  # Windows refuses a newline in a file name
+            names.append("line\nbreak.txt")
         for n in names:
             (self.root / n).write_text("x\n")
         w = FileWatcher(self.root)
