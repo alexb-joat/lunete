@@ -157,6 +157,13 @@ class ShellMeaningTest(unittest.TestCase):
         self.assertEqual(self.names(f"cd {tmp} && rm -rf x"), [f"{tmp}/x/"])  # a cd that does reach the rm still counts
         self.assertEqual(self.names(f"cd {tmp}; rm -rf x"), [f"{tmp}/x/"])
 
+    def test_a_long_path_is_named_in_full_not_taken_for_a_key(self):
+        deep = self.dir / "a-folder-with-a-longish-name" / "and-another-one-inside-it" / "x"  # over 40 letters, dashes and slashes
+        deep.mkdir(parents=True)
+        shown = self.names(f"rm -rf {deep.as_posix()}")
+        self.assertEqual(shown, [deep.as_posix() + "/"])
+        self.assertNotIn("•••", str(shown))
+
     def test_a_comment_ends_the_command(self):
         self.assertEqual(self.names("rm -rf build # and then *"), ["build/"])
 
