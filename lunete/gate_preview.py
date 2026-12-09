@@ -240,6 +240,7 @@ def _shown(path: str, cwd: str) -> str:
     home = os.path.expanduser("~")
     if shown == home or shown.startswith(home + os.sep):
         shown = "~" + shown[len(home):]
+    shown = shown.replace(os.sep, "/")  # the shell here is bash (Git Bash on Windows): name things the way the command wrote them
     # One folder or file name at a time: the redactor takes any 40 characters of letters, digits, "/" and "-" for a key, so
     # a long path like macOS's /var/folders/xx/<random>/T/... would otherwise show as "/•••". A key in a name is still masked.
     shown = "".join(part if part in ("/", "\\") else redact(part, limit=10_000) for part in re.split(r"([/\\])", shown))
