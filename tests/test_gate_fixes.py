@@ -15,16 +15,18 @@ from unittest import mock
 
 from lunete import gate, gate_hook
 from lunete import gate_install as gi
-from tests.test_gate import RM, ROOT, FakeLunete, hook_input, kind_of, temp_home
+from tests.test_gate import RM, ROOT, FakeLunete, hook_input, kind_of, system_env, temp_home
 
 
 def hook_env(home) -> dict:
     """What Claude Code's hook gets: a plain environment, no PYTHONPATH, our own temp data folder."""
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "LUNETE_HOME": str(home)}
-    for key in ("SYSTEMROOT", "TEMP", "TMP"):  # Windows needs these to start Python at all
-        if key in os.environ:
-            env[key] = os.environ[key]
-    return env
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "LUNETE_HOME": str(home), **system_env()}
+
+
+def as_argv(command: str):
+    """The installed command split the way its platform's shell would: Windows gets the string itself (it was built with
+    list2cmdline, and shlex.split would eat its backslashes)."""
+    return command if os.name == "nt" else shlex.split(command)
 
 
 class HookCommandTest(unittest.TestCase):
@@ -33,7 +35,7 @@ class HookCommandTest(unittest.TestCase):
 
     def run_installed(self, command: str, stdin: str, cwd, **kw) -> subprocess.CompletedProcess:
         """The installed hook command, split the way a shell would, run in `cwd` as Claude Code runs it."""
-        return subprocess.run(shlex.split(command), input=stdin, capture_output=True, text=True, cwd=cwd,
+        return subprocess.run(as_argv(command), input=stdin, capture_output=True, text=True, cwd=cwd,
                               env=hook_env(self.home), timeout=kw.pop("timeout", 60), check=False)
 
     def test_a_lunete_folder_in_the_project_does_not_replace_the_hook(self):
@@ -84,7 +86,7 @@ class HookLimitTest(unittest.TestCase):
     def test_the_limit_on_the_command_line_is_honoured(self):
         command = gi.hook_command(self.home) + " --limit 2"
         t = time.time()
-        p = subprocess.run(shlex.split(command), input=json.dumps(hook_input(RM, "auto")), capture_output=True, text=True,
+        p = subprocess.run(as_argv(command), input=json.dumps(hook_input(RM, "auto")), capture_output=True, text=True,
                            env=hook_env(self.home), timeout=60, check=False)
         self.assertLess(time.time() - t, 5.5)
         self.assertEqual((p.returncode, json.loads(p.stdout)), (0, gate.fallback("auto", "timeout")))
