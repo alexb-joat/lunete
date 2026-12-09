@@ -144,7 +144,7 @@ class StoreTest(unittest.TestCase):
         self.assertIsNotNone(req)  # classify ran on the raw command: the risky parts still count
         self.assertIn("danger", [lv for lv, _ in req.rules])
         self.gate.decide(req.id, "deny")
-        seen = json.dumps(self.gate.pending()) + json.dumps(self.events) + (self.home / "gate.jsonl").read_text()
+        seen = json.dumps(self.gate.pending()) + json.dumps(self.events) + (self.home / "gate.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(SECRET, seen)
         self.assertNotIn("SUPERSECRETVALUE", seen)
         self.assertIn("•••", seen)
