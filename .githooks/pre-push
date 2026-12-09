@@ -8,6 +8,18 @@
 # and mark it bare. The hook runs at the worktree's top, so git finds the
 # repo again without these.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+
+# core.hooksPath makes git skip the clone's own .git/hooks, so run its
+# pre-push here first, with the same refs and arguments; its refusal stops
+# the push before the checks.
+refs=$(cat)
+own="$(git rev-parse --git-common-dir 2>/dev/null)/hooks/pre-push"
+if [ -x "$own" ] && ! [ "$own" -ef "$0" ]; then  # not this file itself, if it was copied there
+  if [ -n "$refs" ]; then printf '%s\n' "$refs" | "$own" "$@" || exit 1
+  else "$own" "$@" < /dev/null || exit 1
+  fi
+fi
+
 py=python3
 if [ -x .venv/bin/python ]; then py=.venv/bin/python
 elif [ -x .venv/Scripts/python.exe ]; then py=.venv/Scripts/python.exe
