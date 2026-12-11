@@ -72,6 +72,6 @@ On Windows: `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\
 
 Lunete can sync over a network, so the AGPL's network clause applies: a modified version offered to others remotely must ship its modified source under the same licence. The earlier Hlidskjalv releases (v0.3.0, v0.4.0) remain under their original MIT terms.
 
-**Name:** "Lunete" is the project name, not part of the code licence. A fork must use a different name and must not imply endorsement by or affiliation with this project.
+**Name:** a modified version must use a name other than "Lunete" and must not imply endorsement by or affiliation with this project, and the licence grants no rights to the name. These are additional terms under section 7 of the AGPL, written out in [NOTICE](https://github.com/alexb-joat/lunete/blob/main/NOTICE).
 
 Not affiliated with VS Code, Cline, Anthropic, OpenAI or Ollama.

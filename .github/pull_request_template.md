@@ -7,6 +7,7 @@
 - [ ] `python -m unittest discover -s tests -t .` passes
 - [ ] Tests added or updated for the change
 - [ ] If the page changed: tried in Firefox and a second engine (Chromium or WebKit)
+- [ ] I have read [CLA.md](https://github.com/alexb-joat/lunete/blob/main/CLA.md) and agree to it for this and my later contributions
 
 ## Security (tick all that apply, explain below)
 

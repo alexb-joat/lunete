@@ -25,7 +25,7 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
    If it changed what the README or guide pictures show, re-shoot them from sample data with
    `python tests/e2e/screenshots.py` (writes `docs/img/*.png`; pass a folder to compare first).
    [TESTING.md](TESTING.md) has how bugs are hunted between releases.
-5. **Open a pull request** and fill in the template. CI, CodeQL and dependency review run automatically; for
+5. **Open a pull request**, fill in the template and tick the contributor agreement box (see below). CI, CodeQL and dependency review run automatically; for
    first-time contributors a maintainer approves the run first.
 
 ## Ground rules
@@ -41,6 +41,15 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
 - **Secrets.** Never commit keys, owner keys, pairing links or real session files, not even in tests. If one slips
   into a pushed commit, rotate it: forks keep history even after you delete it.
 - **Security issues** go to the Security tab ("Report a vulnerability"), not public issues.
+
+## How contributions are licensed
+
+- Lunete is under the [GNU AGPL-3.0-or-later](LICENSE) with the additional terms in [NOTICE](NOTICE), and your
+  contribution is distributed under them.
+- Code and documentation also need the [contributor agreement](CLA.md): you keep your copyright and give the maintainer
+  a licence to use, distribute and sublicense what you contribute. Read it, then tick its box in your first pull
+  request. It covers your later ones too.
+- A pull request without the tick is not merged. Reporting a bug or suggesting a change in an issue needs no agreement.
 
 ## Style
 

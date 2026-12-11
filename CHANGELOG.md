@@ -18,6 +18,11 @@
 - A setting you add to `~/.lunete/settings.json` by hand while Lunete runs (such as `approvals.other_gates`, which has no switch on the page) is no longer dropped by the next save from Settings.
 - Closing or reloading a Lunete tab while it loads no longer prints a long `BrokenPipeError` traceback in the terminal or the service log. Real errors still print theirs.
 
+**Docs**
+
+- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Lunete"). Before, it was only a sentence in the README.
+- Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
+
 ## 0.7.0 (2026-12-03)
 
 Minor: adds Approvals, so Lunete can hold a risky Claude Code command until you say yes or no.
