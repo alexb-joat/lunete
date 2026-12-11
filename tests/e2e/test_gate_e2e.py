@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """End-to-end: "Waiting on you" in Review, in real Firefox and WebKit, with a fake hook standing in for Claude Code.
 
 Off by default, like test_e2e.py (same harness, same requirements):

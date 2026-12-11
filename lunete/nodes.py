@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Nodes: the other programs connected to Lunete, their services, and what travels between them.
 
 The page draws what this module says, nothing else. A *registry* lists the nodes Lunete knows

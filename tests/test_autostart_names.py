@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Autostart under Lunete's own names, and the 0.5 login item it finds and moves.
 
 Every system command goes through a fake: these tests never run systemctl, launchctl or PowerShell."""

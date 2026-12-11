@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Every picture the README and the guide point at is there, is a real image, is small, and says what it shows.
 
 Covers `<img src>`, `<source srcset>` (the dark half of a light/dark pair) and `![alt](path)` in README.md and docs/*.md.

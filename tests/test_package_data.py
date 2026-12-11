@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The wheel carries what the app needs: every file under `lunete/static/` is named by a `package-data` pattern.
 
 setuptools only ships static files that a pattern in `pyproject.toml` matches, and `*` does not cross a folder, so a file in

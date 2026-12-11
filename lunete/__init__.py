@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Lunete: a local, live view of what you and your AI helper do in a project."""
 
 __version__ = "0.7.0"

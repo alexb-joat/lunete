@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Applying a change: judge it, then append it to the log and update the view, or log a refusal.
 
 `apply(store, envelope, channel)` is the one way to write a graph store (architecture section 4).

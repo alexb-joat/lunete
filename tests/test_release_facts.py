@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The version is written in three places; they must say the same thing, and the changelog must date it.
 
 `pyproject.toml` (what pip installs), `lunete/__init__.py` (what `lunete --version` prints) and the newest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Alerts: things you didn't do yourself, sorted by how much they matter.
 
 Every alert is an event {"type": "alert", "severity", "source", "title",

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Claude Code sessions working in the watched folder's git worktrees: the Live log and the usage report.
 
 Background agents and `claude --worktree` sessions work in <root>/.claude/worktrees/<name>

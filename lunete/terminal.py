@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Opt-in terminal: a real shell in the browser, over a WebSocket (stdlib only).
 
 Off unless switched on (`watch --terminal`, or Settings). A shell in a web

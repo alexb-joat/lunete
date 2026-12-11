@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """What a destructive `rm` would delete, measured read only, for the card in Review.
 
 Only `rm` gets a preview (the approvals plan, "Found 29 Nov"); every other rule shows none. The command is never run.

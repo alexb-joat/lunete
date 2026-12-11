@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """`gate install | remove | status`: put Lunete's one hook into Claude Code's settings file, and take it out again.
 
 Nothing here runs unless the person types it. `install` shows the exact change first, keeps a backup and writes one

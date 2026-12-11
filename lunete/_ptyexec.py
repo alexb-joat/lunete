@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Starts a shell on a pty: the child side of PosixShell, run as `python -I _ptyexec.py [--nnp] -- argv...`.
 
 This replaces preexec_fn. Python's own documentation says preexec_fn is not safe in the presence of

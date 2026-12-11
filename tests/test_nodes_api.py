@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The Nodes API over real HTTP: reading, the switch guard, the frame-src the page needs. systemctl is faked."""
 
 import http.client

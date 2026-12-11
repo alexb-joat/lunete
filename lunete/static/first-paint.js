@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 "use strict";
 /* Runs at the top of the page, before anything is drawn. It hides the page (html.wait, see index.html) until
    app.js has loaded the theme family's two font faces and lifts the class, so no text ever changes face on

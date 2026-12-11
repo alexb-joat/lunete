@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The icon lint: every icon on the page comes from one drawn set, lunete/static/icons.js, and keeps its rules.
 
 The rules are the design board's ICON_RULES: a 24 px grid with a 3 px margin, a 1.5 px stroke with round ends, outline

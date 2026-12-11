@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The 0.5 rename (Hlidskjalv -> Lunete): env var order, the one-time state-folder move, the alias.
 
 Every test runs in a temp HOME; the real ~/.hlidskjalv is never touched."""

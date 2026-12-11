@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Mask secrets in text before it is shown on screen or written to a session file."""
 
 from __future__ import annotations

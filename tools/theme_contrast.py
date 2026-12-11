@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Higher contrast for Lunete's six themes, computed from the theme blocks in lunete/static/index.html.
 
 Settings > Look > Higher contrast puts data-contrast="more" on <html>. What it changes is computed here, not

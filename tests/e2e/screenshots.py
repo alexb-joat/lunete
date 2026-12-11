@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Re-shoot the README and guide screenshots from a throwaway Lunete on a made-up project.
 
 Everything on screen is sample data written by this script: the "acme-shop" project, its AI steps,

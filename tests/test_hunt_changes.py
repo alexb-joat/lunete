@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt on the sources area: the change log read from a damaged store.
 
 Temporary folders only, no network. Each test says what a user would see if it failed.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Alerts from the cost layer: caps nearly or fully reached, rate limits exhausted.
 
 Polled every CHECK_EVERY_S from the same read-only sources the Details view

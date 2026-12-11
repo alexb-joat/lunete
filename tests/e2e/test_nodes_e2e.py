@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """End-to-end: the Nodes page in real Firefox and WebKit, against a Lunete with fixed state (tests/e2e/fixture_server.py).
 
 Off by default, like the other browser tests:

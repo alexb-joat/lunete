@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """One thread per event source, each on its own cadence, each with a health record.
 
 A source that is slow (a big folder scan, a journal that takes a second to answer)

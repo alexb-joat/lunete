@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Sign in with GitHub or Google as a way to pair a browser (OAuth 2.0 device flow, RFC 8628).
 
 Not an account system: you link your GitHub or Google identity once from a paired browser, and

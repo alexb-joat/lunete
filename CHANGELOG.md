@@ -21,6 +21,7 @@
 **Docs**
 
 - The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Lunete"). Before, it was only a sentence in the README.
+- Every source file of the project's own code now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE), as section 7 of the AGPL asks for added terms; a test keeps new files covered.
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
 
 ## 0.7.0 (2026-12-03)

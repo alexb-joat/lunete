@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Run CI's test and lint steps on this machine, in one command, before a push.
 
     python scripts/check.py            # unit tests and lint

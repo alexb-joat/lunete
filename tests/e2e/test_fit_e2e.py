@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """End-to-end: the working page fits any window, with the first-visit window open and without it.
 
 Ported from the design board's fit check: eleven window sizes from 320x568 to 2560x1440, and at each one

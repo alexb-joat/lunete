@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """End-to-end: one mark for who did something, the same in every place, in real Firefox and WebKit.
 
 Off by default, like test_e2e.py (same harness, same requirements):

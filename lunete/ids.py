@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Ids and clocks for the change log: UUIDv7 and a hybrid logical clock (standard library only).
 
 - uuid7(): RFC 9562 version 7. 48 bits of Unix milliseconds, then a 12-bit counter (the spec's

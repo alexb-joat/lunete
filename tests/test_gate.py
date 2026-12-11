@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """The approval gate: token, store, fallback, the hook, the server endpoints, the Log rows and install/remove."""
 
 import ast

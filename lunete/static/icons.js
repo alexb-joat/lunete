@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 "use strict";
 /* Lunete's icons: one drawn set on one grid with one stroke, the only source of icons on the page.
    The rules (the design board's ICON_RULES): a 24 px grid, a 3 px margin, stroke 1.5, corner radius 2, outline only,

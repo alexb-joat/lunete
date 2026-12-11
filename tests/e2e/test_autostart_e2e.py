@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """End-to-end: Settings › This computer in real Firefox and WebKit, on a computer that still has Lunete 0.5's login item.
 
 Off by default, like the other browser tests:

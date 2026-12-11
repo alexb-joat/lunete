@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Reading the change log: who changed what, when and why (the Log tab's data).
 
 Read only. The store file is opened with SQLite's `mode=ro`, so this module can't write the log, the view or

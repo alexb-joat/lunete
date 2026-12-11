@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """A Lunete with fixed Nodes state, for the browser tests and for looking at the Nodes page.
 
     python -m tests.e2e.fixture_server --home DIR --port N --ninshubur-port M [--ninshubur up|down]

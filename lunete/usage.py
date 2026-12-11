@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 """Cost and usage, for the Details view. All read-only, metadata only.
 
 Trioditis's files are in its own folder, found by trioditis_home(): ~/.trioditis

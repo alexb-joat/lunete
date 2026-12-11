@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
 "use strict";
 /* The starting tour and the Help menu. Loaded after app.js and built from its helpers (h, $, store, icon,
    showTab, showShortcuts, openModal). The tour puts a spotlight on one control at a time with a cloud that
