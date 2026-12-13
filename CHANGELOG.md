@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-13)
+
+Minor: adds *Git: this folder only*, so a folder inside a bigger repository can list only its own commits, and fixes the Git source for folders inside a repository.
 
 **Added**
 
