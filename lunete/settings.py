@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Settings in ~/.lunete/settings.json: one schema, validated on every write.
 
 The page reads them with GET /api/settings and changes them with POST

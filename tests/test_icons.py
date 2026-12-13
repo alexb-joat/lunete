@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The icon lint: every icon on the page comes from one drawn set, lunete/static/icons.js, and keeps its rules.
 
 The rules are the design board's ICON_RULES: a 24 px grid with a 3 px margin, a 1.5 px stroke with round ends, outline

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The numbers, names and commands the README, the guide, the pairing and security pages and the changelog state,
 pinned to the code.
 

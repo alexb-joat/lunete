@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Who may change things: sessions, pairing codes and the password.
 
 Everything Lunete shows is readable by any local process (it binds

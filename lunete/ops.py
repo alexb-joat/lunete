@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Applying a change: judge it, then append it to the log and update the view, or log a refusal.
 
 `apply(store, envelope, channel)` is the one way to write a graph store (architecture section 4).

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Start Lunete at login, and show exactly what starts and how.
 
 `python -m lunete autostart enable <folder> | disable | status`.

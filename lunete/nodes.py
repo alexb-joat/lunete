@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Nodes: the other programs connected to Lunete, their services, and what travels between them.
 
 The page draws what this module says, nothing else. A *registry* lists the nodes Lunete knows

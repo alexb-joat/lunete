@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Nodes: detection, links, switches. Everything outside the machine is faked: no systemd, no network."""
 
 import json

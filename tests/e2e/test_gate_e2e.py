@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: "Waiting on you" in Review, in real Firefox and WebKit, with a fake hook standing in for Claude Code.
 
 Off by default, like test_e2e.py (same harness, same requirements):

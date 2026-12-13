@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Opt-in terminal: a real shell in the browser, over a WebSocket (stdlib only).
 
 Off unless switched on (`watch --terminal`, or Settings). A shell in a web

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/release_grade.py keeps the CHANGELOG readable for the release check (RELEASING.md)."""
 
 import sys

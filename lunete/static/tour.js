@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 "use strict";
 /* The starting tour and the Help menu. Loaded after app.js and built from its helpers (h, $, store, icon,
    showTab, showShortcuts, openModal). The tour puts a spotlight on one control at a time with a cloud that

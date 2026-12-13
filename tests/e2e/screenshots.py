@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Re-shoot the README and guide screenshots from a throwaway Lunete on a made-up project.
 
 Everything on screen is sample data written by this script: the "acme-shop" project, its AI steps,

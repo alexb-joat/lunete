@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Higher contrast for Lunete's six themes, computed from the theme blocks in lunete/static/index.html.
 
 Settings > Look > Higher contrast puts data-contrast="more" on <html>. What it changes is computed here, not

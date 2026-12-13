@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Autostart under Lunete's own names, and the 0.5 login item it finds and moves.
 
 Every system command goes through a fake: these tests never run systemctl, launchctl or PowerShell."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Ids and clocks for the change log: UUIDv7 and a hybrid logical clock (standard library only).
 
 - uuid7(): RFC 9562 version 7. 48 bits of Unix milliseconds, then a 12-bit counter (the spec's

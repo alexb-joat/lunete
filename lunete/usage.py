@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Cost and usage, for the Details view. All read-only, metadata only.
 
 Trioditis's files are in its own folder, found by trioditis_home(): ~/.trioditis

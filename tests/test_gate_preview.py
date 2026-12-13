@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a destructive rm would delete, measured without running anything (lunete/gate_preview.py)."""
 
 import os

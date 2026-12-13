@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The 0.5 rename (Hlidskjalv -> Lunete): env var order, the one-time state-folder move, the alias.
 
 Every test runs in a temp HOME; the real ~/.hlidskjalv is never touched."""

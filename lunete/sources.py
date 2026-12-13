@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Event sources: files in the project, Git, terminal commands and Trioditis calls.
 
 Every source is read-only. None of them executes anything from the project,

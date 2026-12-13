@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Sessions waiting on a question Claude asked (an AskUserQuestion with no answer yet): lunete/sources.py."""
 
 import json

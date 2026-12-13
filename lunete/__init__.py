@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Lunete: a local, live view of what you and your AI helper do in a project."""
 
 __version__ = "0.8.0"

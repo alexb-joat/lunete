@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The approval gate's engine: a Claude Code hook stops a risky Bash command and asks Lunete.
 
 How it fits together

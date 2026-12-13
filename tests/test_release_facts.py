@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The version is written in three places; they must say the same thing, and the changelog must date it.
 
 `pyproject.toml` (what pip installs), `lunete/__init__.py` (what `lunete --version` prints) and the newest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The change log, read: order, paging, filters, refusals without their patch, and /api/log over real HTTP."""
 
 import http.client

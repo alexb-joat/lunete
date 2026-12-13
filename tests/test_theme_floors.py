@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The six themes' floors, read from the page's own theme blocks in lunete/static/index.html.
 
 A port of the token checks in the design board's check/theme-check.mjs: text, muted text, the accent and each status

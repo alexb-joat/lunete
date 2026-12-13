@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 "use strict";
 /* =========================================================== helpers */
 const $ = (s, el = document) => el.querySelector(s);

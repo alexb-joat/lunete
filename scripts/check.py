@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Run CI's test and lint steps on this machine, in one command, before a push.
 
     python scripts/check.py            # unit tests and lint

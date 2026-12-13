@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Mask secrets in text before it is shown on screen or written to a session file."""
 
 from __future__ import annotations

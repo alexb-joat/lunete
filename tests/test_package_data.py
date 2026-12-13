@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The wheel carries what the app needs: every file under `lunete/static/` is named by a `package-data` pattern.
 
 setuptools only ships static files that a pattern in `pyproject.toml` matches, and `*` does not cross a folder, so a file in

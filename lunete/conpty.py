@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Windows pseudo-consoles (ConPTY, Windows 10 1809+) through ctypes: the Windows half
 of the in-page terminal. Same interface as terminal.PosixShell.
 

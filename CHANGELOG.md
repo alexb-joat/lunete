@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- Lunete is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Earlier releases from v0.5.0 on stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.
+
+**Docs**
+
+- Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
+
 ## 0.8.0 (2026-12-13)
 
 Minor: adds *Git: this folder only*, so a folder inside a bigger repository can list only its own commits, and fixes the Git source for folders inside a repository.

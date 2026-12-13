@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Settings on more than one computer, through a place you own.
 
 No account server: the copy lives in a folder that Dropbox, Drive, Nextcloud or Syncthing already

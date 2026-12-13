@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Sign in with GitHub or Google as a way to pair a browser (OAuth 2.0 device flow, RFC 8628).
 
 Not an account system: you link your GitHub or Google identity once from a paired browser, and

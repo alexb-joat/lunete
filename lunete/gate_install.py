@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """`gate install | remove | status`: put Lunete's one hook into Claude Code's settings file, and take it out again.
 
 Nothing here runs unless the person types it. `install` shows the exact change first, keeps a backup and writes one

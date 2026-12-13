@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Alerts: things you didn't do yourself, sorted by how much they matter.
 
 Every alert is an event {"type": "alert", "severity", "source", "title",

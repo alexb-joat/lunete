@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Claude Code sessions working in the watched folder's git worktrees: the Live log and the usage report.
 
 Background agents and `claude --worktree` sessions work in <root>/.claude/worktrees/<name>

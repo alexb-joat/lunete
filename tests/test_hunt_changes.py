@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt on the sources area: the change log read from a damaged store.
 
 Temporary folders only, no network. Each test says what a user would see if it failed.

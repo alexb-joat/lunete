@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A Lunete with fixed Nodes state, for the browser tests and for looking at the Nodes page.
 
     python -m tests.e2e.fixture_server --home DIR --port N --ninshubur-port M [--ninshubur up|down]

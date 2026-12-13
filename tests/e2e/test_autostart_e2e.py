@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: Settings › This computer in real Firefox and WebKit, on a computer that still has Lunete 0.5's login item.
 
 Off by default, like the other browser tests:

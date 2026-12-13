@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Risky shell commands, the server's copy of the page's RISKS table (static/app.js).
 
 A test keeps the two identical: change one, change both. classify() runs on the raw command, so a

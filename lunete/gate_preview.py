@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a destructive `rm` would delete, measured read only, for the card in Review.
 
 Only `rm` gets a preview (the approvals plan, "Found 29 Nov"); every other rule shows none. The command is never run.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What Lunete reads from Trioditis, pinned file by file.
 
 Trioditis is a separate program that sits in front of AI models. Lunete never calls it; it only

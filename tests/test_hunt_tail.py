@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt on the sources area: log files that are odd, lines that are odd, prices that are odd.
 
 Temporary folders only, no network. Each test says what a user would see if it failed.

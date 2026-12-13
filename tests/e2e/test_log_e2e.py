@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: the Log tab in real Firefox and WebKit, on a sample change log.
 
 Off by default, like test_e2e.py (same harness, same requirements):

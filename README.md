@@ -11,7 +11,7 @@
 [![codeql](https://github.com/alexb-joat/lunete/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/lunete/actions/workflows/codeql.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![dependencies](https://img.shields.io/badge/dependencies-0-5fd6ae)
-[![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](https://github.com/alexb-joat/lunete/blob/main/LICENSE)
+[![license](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue)](https://github.com/alexb-joat/lunete/blob/main/LICENSE)
 
 <sub><i>Lunete: in Chrétien de Troyes' <i>Yvain</i>, the damsel who gets the hero out of a trap and back to where he belongs. Called Hlidskjalv until 0.4.</i></sub>
 
@@ -68,10 +68,10 @@ On Windows: `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\
 
 [Guide](https://github.com/alexb-joat/lunete/blob/main/docs/guide.md) (AI steps and cost, Review, Nodes, Log, terminal, customizing, start at login) · [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md) · [Pairing and sync](https://github.com/alexb-joat/lunete/blob/main/docs/pairing-and-sync.md) · [Security](https://github.com/alexb-joat/lunete/blob/main/docs/security.md) · [Changelog](https://github.com/alexb-joat/lunete/blob/main/CHANGELOG.md) · [Contributing](https://github.com/alexb-joat/lunete/blob/main/CONTRIBUTING.md) · Report a vulnerability via [SECURITY.md](https://github.com/alexb-joat/lunete/blob/main/SECURITY.md)
 
-[GNU AGPL-3.0-or-later](https://github.com/alexb-joat/lunete/blob/main/LICENSE). Copyright (C) 2026 Alex Bubnov.
+[Functional Source License 1.1, with the Apache License 2.0 as its future licence (FSL-1.1-ALv2)](https://github.com/alexb-joat/lunete/blob/main/LICENSE). Copyright 2026 Alex Bubnov.
 
-Lunete can sync over a network, so the AGPL's network clause applies: a modified version offered to others remotely must ship its modified source under the same licence. The earlier Hlidskjalv releases (v0.3.0, v0.4.0) remain under their original MIT terms.
+You may use, change and share Lunete for any purpose except a Competing Use: offering it to others in a commercial product or service that competes with it (LICENSE has the exact terms). Use inside a company is allowed. Two years after a version is released, that version is also yours under the Apache License 2.0. The FSL is source-available, not open source by the OSI definition. The releases from v0.5.0 until the change to the FSL came out under the GNU AGPL-3.0-or-later and keep it ([CHANGELOG](https://github.com/alexb-joat/lunete/blob/main/CHANGELOG.md) marks the change); the earlier Hlidskjalv releases (v0.3.0, v0.4.0) remain under MIT.
 
-**Name:** "Lunete" is the project name, not part of the code licence. A fork must use a different name and must not imply endorsement by or affiliation with this project.
+**Name:** the licence's Trademarks section grants no right to the name "Lunete". If you distribute a modified version, give it a name of its own and don't present it as the original or as endorsed by this project; you may still say it is based on Lunete. [NOTICE](https://github.com/alexb-joat/lunete/blob/main/NOTICE) says the same.
 
 Not affiliated with VS Code, Cline, Anthropic, OpenAI or Ollama.

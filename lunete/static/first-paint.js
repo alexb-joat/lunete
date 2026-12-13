@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 "use strict";
 /* Runs at the top of the page, before anything is drawn. It hides the page (html.wait, see index.html) until
    app.js has loaded the theme family's two font faces and lifts the class, so no text ever changes face on

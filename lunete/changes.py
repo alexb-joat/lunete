@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Reading the change log: who changed what, when and why (the Log tab's data).
 
 Read only. The store file is opened with SQLite's `mode=ro`, so this module can't write the log, the view or

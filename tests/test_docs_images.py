@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Every picture the README and the guide point at is there, is a real image, is small, and says what it shows.
 
 Covers `<img src>`, `<source srcset>` (the dark half of a light/dark pair) and `![alt](path)` in README.md and docs/*.md.
