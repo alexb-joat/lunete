@@ -44,8 +44,8 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
 
 ## How contributions are licensed
 
-- Lunete is under the [GNU AGPL-3.0-or-later](LICENSE) with the additional terms in [NOTICE](NOTICE), and your
-  contribution is distributed under them.
+- Lunete is under the [Functional Source License 1.1 (FSL-1.1-ALv2)](LICENSE), and your contribution is
+  distributed under it.
 - Code and documentation also need the [contributor agreement](CLA.md): you keep your copyright and give the maintainer
   a licence to use, distribute and sublicense what you contribute. Read it, then tick its box in your first pull
   request. It covers your later ones too.

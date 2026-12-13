@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 "use strict";
 /* Nodes: the programs connected to Lunete, what each one is running, and what travels between them.
    Every node is a circle; a click opens it in place into its card (services, a switch each, its numbers).

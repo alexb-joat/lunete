@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: the first visit. A fresh Lunete opens on the working page with one window in the middle: the department,
 then the look, then "You're set, enjoy your work session!".
 

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt on the sources area: finding the question a Claude Code session waits on.
 
 Temporary folders only, no network. Each test says what a user would see if it failed.

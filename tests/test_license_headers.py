@@ -1,11 +1,10 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
-"""Every source file of the project's own code points to NOTICE, as section 7 of the AGPL asks.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Every source file of the project's own code names the licence and the copyright holder.
 
-The licence says whoever adds terms "must place, in the relevant source files, a
-statement of the additional terms ... or a notice indicating where to find the
-applicable terms". Third-party files (vendor/) are not ours and carry no header.
-A new file without the two lines fails here.
+Third-party files (vendor/) are not ours and carry no header. A new file without the two
+SPDX lines fails here, and so does a pyproject.toml or LICENSE that names a different
+licence from the headers.
 """
 
 import subprocess
@@ -13,8 +12,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SPDX = "SPDX-License-Identifier: AGPL-3.0-or-later"
-POINTER = "Part of Lunete; additional terms under section 7 of the licence are in NOTICE."
+LICENSE_ID = "FSL-1.1-ALv2"
+SPDX = f"SPDX-License-Identifier: {LICENSE_ID}"
+COPYRIGHT = "SPDX-FileCopyrightText: 2026 Alex Bubnov"
 SUFFIXES = (".py", ".sh", ".ps1", ".js", ".css", ".html")
 
 
@@ -32,7 +32,7 @@ class LicenseHeaders(unittest.TestCase):
         if self.files is None:
             self.skipTest("not a git checkout, so the tracked source files can't be listed")
 
-    def test_every_own_source_file_points_to_notice(self):
+    def test_every_own_source_file_has_the_licence_header(self):
         own = [rel for rel in self.files
                if not rel.startswith("docs/") and "/vendor/" not in rel
                and (rel.endswith(".py") or (rel.endswith(SUFFIXES) and not rel.startswith("tests/")))]
@@ -40,14 +40,26 @@ class LicenseHeaders(unittest.TestCase):
         missing = []
         for rel in own:
             head = "\n".join((ROOT / rel).read_text(encoding="utf-8").splitlines()[:4])
-            if SPDX not in head or POINTER not in head:
+            if SPDX not in head or COPYRIGHT not in head:
                 missing.append(rel)
-        self.assertEqual(missing, [], "source files without the SPDX line and the NOTICE pointer")
+        self.assertEqual(missing, [], f"source files without the two header lines; put {SPDX!r} and "
+                                  f"{COPYRIGHT!r} as comments in the first 4 lines")
 
     def test_vendored_files_carry_no_header_of_ours(self):
         for rel in (r for r in self.files if "/vendor/" in r):
             text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")[:2000]
-            self.assertNotIn(POINTER, text, rel)
+            self.assertNotIn(COPYRIGHT, text, rel)
+
+
+class LicenseFiles(unittest.TestCase):
+    def test_package_metadata_names_the_same_licence(self):
+        self.assertIn(f'license = "{LICENSE_ID}"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    def test_license_file_is_the_named_licence(self):
+        text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# Functional Source License, Version 1.1, ALv2 Future License\n"))
+        self.assertIn(f"\n{LICENSE_ID}\n", text)
+        self.assertIn("Copyright 2026 Alex Bubnov", text)
 
 
 if __name__ == "__main__":

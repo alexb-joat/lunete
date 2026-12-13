@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: a real Lunete, a real browser (Firefox and WebKit), a throwaway project.
 
 Off by default; needs Playwright and its browsers (requirements-e2e.txt):

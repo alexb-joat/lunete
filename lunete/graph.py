@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The graph store: one SQLite file per store, holding the change log (`ops`) and the state view built from it.
 
 docs/design/architecture.md is the contract; the section numbers below point into it.

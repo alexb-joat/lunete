@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Lunete; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Risky shell commands, the server's copy of the page's RISKS table (static/app.js).
 
 A test keeps the two identical: change one, change both. classify() runs on the raw command, so a

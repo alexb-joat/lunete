@@ -6,6 +6,10 @@
 
 - *Git: this folder only* in Settings → Watching: when the folder you watch sits inside a bigger repository, list only the commits that change it.
 
+**Changed**
+
+- Lunete is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Earlier releases from v0.5.0 on stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.
+
 **Fixed**
 
 - Watching a folder inside a Git repository (a package in a monorepo) now shows the repository's commits and branch switches. Before, it showed none unless `.git` was in the watched folder itself.
@@ -20,8 +24,6 @@
 
 **Docs**
 
-- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version is marked by a different name; no trademark rights to "Lunete"). Before, it was only a sentence in the README.
-- Every source file of the project's own code now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE), as section 7 of the AGPL asks for added terms; a test keeps new files covered.
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
 
 ## 0.7.0 (2026-12-03)
