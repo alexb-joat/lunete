@@ -973,6 +973,7 @@ function eventPanel(ev, src) {
       const what = { persistence: "If you didn't add this yourself, or you don't know the program, look at the file before your next login and remove what you don't recognise.",
         refused_access: "Nothing got through. If it repeats and isn't one of your own old browser tabs or links, something on this computer is probing Lunete or Trioditis.",
         system_log: "If you didn't run this or log in, change your password and check who has access.",
+        stalls: "The session does nothing until you act: after a usage limit, continue it once the limit resets; after an API error, check the connection and send your last message again.",
         ai_commands: "The AI ran this on its own. Check that it did what you asked; in Claude Code you can require approval for such commands." }[ev.source];
       rows.push(["Severity", SEV[ev.severity]?.label || ev.severity], ["Source", ALERT_SOURCES[ev.source]?.label || ev.source, ALERT_SOURCES[ev.source]?.tip],
         ev.expected && ["Expected", "yes", "Lunete made this change itself."], ev.data && ev.data.path && ["Where", ev.data.path], ev.data && ev.data.cwd && ["Folder", ev.data.cwd]);
@@ -1373,7 +1374,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -2263,6 +2264,7 @@ const SEV = { critical: { n: 3, label: "Critical", icon: "danger" }, high: { n: 
   medium: { n: 1, label: "Medium", icon: "warn" }, info: { n: 0, label: "Info", icon: "info" } };
 const ALERT_SOURCES = {
   ai_commands: { label: "Commands the AI ran", tip: "Risky shell commands an AI agent (Claude Code) ran in this project." },
+  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped on its own and waits for you: a usage limit, or an API error it gave up on." },
   refused_access: { label: "Refused access", tip: "Requests Lunete or Trioditis turned away: other websites, wrong keys, other host names." },
   persistence: { label: "Persistence changes", tip: "Something set itself up to run later: login items, scheduled jobs, shell startup files, SSH keys, Git hooks." },
   system_log: { label: "sudo and logins", tip: "Administrator commands and logins, from the system journal." },

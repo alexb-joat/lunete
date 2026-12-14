@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Added**
+
+- *Stalled agents* alerts: when a Claude Code session in the watched project stops on its own (a usage limit, the API out of reach, an API error it gave up on), Review raises one alert with the reason and, for a usage limit, the reset time. On by default; switch it off in Settings like the other alert sources.
+
 **Changed**
 
 - Lunete is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Earlier releases from v0.5.0 on stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.

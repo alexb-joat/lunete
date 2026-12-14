@@ -19,6 +19,8 @@ Sources (each can be switched off in Settings → Watching → Alerts, no restar
   server.py and TrioditisSecurityWatcher).
 - ai_commands: risky commands an AI agent ran are flagged by the page from
   the command events (sources.ClaudeCodeWatcher).
+- stalls: a Claude Code session stopped on its own (a usage limit, an API
+  error it gave up on) and waits for a person (sources.ClaudeCodeWatcher).
 """
 
 from __future__ import annotations

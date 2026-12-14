@@ -511,6 +511,15 @@ QUESTION_TAIL_MAX = 1024 * 1024  # the window doubles until a whole question lin
 QUESTION_MAX_AGE_S = 24 * 3600  # a transcript untouched for a day is a session that was left, not one waiting
 
 
+# Why Claude Code stopped a turn on its own, by the apiError its "<synthetic>" line carries (seen in real transcripts,
+# 14 Dec 2026). A kind not listed here is still an alert: "an API error".
+STALL_KINDS = {
+    "usage_limit_reached": "usage limit reached",
+    "connection_failed": "it couldn't reach the API",
+    "autocompact_thrashing": "its context kept refilling",
+}
+
+
 # A transcript line that holds the question tool's own call: the tool's name as a JSON value of "name", not words that mention it.
 _ASK_CALL = re.compile(rb'"name"\s*:\s*"AskUserQuestion"')
 
@@ -640,6 +649,8 @@ class ClaudeCodeWatcher:
         content = msg.get("content") if isinstance(msg.get("content"), list) else []
         out = [self._command(b, r.get("cwd"), subagent, worktree, model) for b in content
                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash"]
+        if r.get("isApiErrorMessage") is True:
+            self._stall_alert(r, content, subagent, worktree)
         turn = self._event(r, subagent)
         if turn and worktree:
             turn["worktree"] = worktree[:60]
@@ -685,6 +696,28 @@ class ClaudeCodeWatcher:
                             fingerprint="ai-cmd-" + str(tool_id)[:80],
                             data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
                                   "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
+
+    def _stall_alert(self, r: dict, content: list, subagent: bool, worktree: str | None) -> None:
+        """Claude Code gave up a turn on its own and waits for a person: it writes a "<synthetic>" line marked
+        isApiErrorMessage, with the kind in apiError (usage_limit_reached carries the reset time in its text).
+        One alert per line: the fingerprint is the line's uuid, so reading the transcript again never repeats it."""
+        if self.alerter is None:
+            return
+        msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+        uid = r.get("uuid") if isinstance(r.get("uuid"), str) and r.get("uuid") else msg.get("id")
+        if not isinstance(uid, str) or not uid or ("stall-" + uid) in self.seen:
+            return
+        self.seen["stall-" + uid] = None
+        kind = r.get("apiError") if isinstance(r.get("apiError"), str) else ""
+        text = " ".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)).strip()
+        agent = "Claude Code" + (" (subagent)" if subagent else "")
+        session = r.get("sessionId") if isinstance(r.get("sessionId"), str) else ""
+        cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
+        self.alerter.raise_("medium", "stalls", f"{agent} stopped: {STALL_KINDS.get(kind, 'an API error')}",
+                            redact(text, 300) or "It wrote no reason.", fingerprint="stall-" + uid[:80],
+                            data={"session": session[:100], "cwd": redact(cwd, 500), "kind": kind[:60],
+                                  **({"worktree": worktree[:60]} if worktree else {}),
+                                  "actor": {"kind": "ai", "name": agent}})
 
     def _event(self, r: dict, subagent: bool) -> dict | None:
         msg = r.get("message") if isinstance(r.get("message"), dict) else {}

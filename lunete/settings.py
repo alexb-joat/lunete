@@ -70,6 +70,7 @@ SCHEMA: dict = {
     },
     "alerts": {
         "ai_commands": ("bool", True),
+        "stalls": ("bool", True),
         "refused_access": ("bool", True),
         "persistence": ("bool", True),
         "system_log": ("bool", True),
