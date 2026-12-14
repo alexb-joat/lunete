@@ -9,6 +9,7 @@
 **Docs**
 
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
+- Version numbers before 1.0: every release is a patch (0.8.1, 0.8.2, …), new features included; the middle number moves only for a milestone named in advance, and a breaking change waits for one ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.0 (2026-12-13)
 
