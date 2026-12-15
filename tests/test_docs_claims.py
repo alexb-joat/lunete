@@ -102,13 +102,19 @@ class NumbersTest(unittest.TestCase):
         # "puts the page back on the tab you began on"
         self.assertIn("startTab", js("tour.js"))
 
-    def test_settings_has_the_five_sections_the_changelog_names(self):
-        # CHANGELOG: "five sections: Appearance, Watching, Pairing, Sync and This computer" -- app.js openSettings()
+    def test_settings_has_the_sections_the_changelog_names(self):
+        # CHANGELOG 0.5.0: "five sections: Appearance, Watching, Pairing, Sync and This computer" -- app.js openSettings().
+        # Those stay, in that order; a section added since must be announced by a newer entry as "(Settings → Name)".
         said = find(r"Settings has (\w+) sections instead of \w+: ([^.]+)\.", entry_050(), "changelog: the Settings sections").groups()
         block = find(r"^  const sections = \[\n(.*?)^  \];", js("app.js"), "the sections list in openSettings()").group(1)
         names = re.findall(r'\["\w+", "([^"]+)"', block)
-        self.assertEqual(len(names), WORDS[said[0]])
-        self.assertEqual(names, [n.strip() for n in re.split(r",| and ", said[1]) if n.strip()])
+        first = [n.strip() for n in re.split(r",| and ", said[1]) if n.strip()]
+        self.assertEqual(len(first), WORDS[said[0]])
+        newer = CHANGELOG[:CHANGELOG.index(entry_050())]
+        added = [n for n in names if n not in first]
+        self.assertEqual([n for n in names if n in first], first)
+        for n in added:
+            self.assertIn(f"(Settings → {n})", newer, f"Settings gained '{n}' without a changelog entry saying so")
 
     def test_replay_keeps_fifty_by_default(self):
         # GUIDE: "the last 50; --keep to change" -- lunete/__main__.py watch --keep

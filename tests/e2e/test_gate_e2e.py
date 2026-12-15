@@ -468,6 +468,83 @@ class GateSettings(GateHarness):
         self.assertFalse((self.home / ".claude" / "settings.json").exists())  # put back as it was: there was no file
 
 
+class GateTeam(GateHarness):
+    """Step 4 of the stall alarm: join a team folder from Settings, see a teammate's stop under Review, offer help, say "I know"."""
+
+    def test_join_then_help_and_i_know_from_review(self):
+        import datetime
+        import tempfile
+        from pathlib import Path
+
+        from lunete import team as T
+        from lunete.sources import claude_code_project_dir
+        from tests.test_stalls import stop_line
+        from tests.test_team import PASS, stall
+        folder = Path(tempfile.mkdtemp(prefix="lunete-team-e2e-"))
+        self.addCleanup(lambda: self.api("POST", "/api/team/off", {}))
+        # This computer's own agent, stopped on a limit twenty minutes ago: past the ten minutes, so the team sees it.
+        when = datetime.datetime.fromtimestamp(time.time() - 1200, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        transcript = claude_code_project_dir(self.project.resolve(), self.home / ".claude") / "sess-team-1.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(stop_line("u-team-1", "You've hit your 5-hour limit · resets 9:10pm (Europe/Belgrade)", session="sess-team-1", when=when))
+        self.addCleanup(transcript.unlink, True)
+
+        self.pair()
+        self.page.click("#open-settings")
+        self.page.click(".set-nav button:has-text('Team')")
+        self.page.wait_for_selector("input[aria-label='Team folder']", timeout=15000)
+        self.page.fill("input[aria-label='Team folder']", str(folder))
+        self.page.fill("input[aria-label='Team passphrase']", PASS)
+        self.page.fill("input[aria-label='Your name']", "Kofi")
+        self.page.click(".set-pane button:has-text('Join')")
+        self.shows("Your team sees you as 'Kofi'.")
+        self.assertEqual(len(list(folder.glob("lunete-team-*.json"))), 1)
+        self.page.keyboard.press("Escape")
+
+        mei_stop = stall(session="m1", at=time.time() - 25 * 60, cwd="/w/billing-api")
+        mei = T.Team(Path(tempfile.mkdtemp()), stalls=lambda **_: [mei_stop])
+        mei.setup(str(folder), PASS, "Mei")
+        ana = T.Team(Path(tempfile.mkdtemp()))
+        ana.setup(str(folder), PASS, "Ana")
+        self.open_review()
+        self.shows("Waiting on your team")
+        item = self.page.locator(".gate-teamstop")
+        self.assertEqual(item.count(), 1)
+        text = item.inner_text()
+        for want in ("Mei", "billing-api", "Stopped: usage limit reached · resets 9:10pm (Europe/Belgrade)", "For 25 min."):
+            self.assertIn(want, text)
+
+        item.locator("button:has-text(\"I'll help\")").focus()
+        self.page.keyboard.press("Enter")  # by keyboard, where keeping the focus matters
+        self.shows("You're helping.")
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "Stop helping")  # focus stays on the toggle
+        self.assertEqual(item.locator("button").get_attribute("aria-pressed"), "true")
+        self.assertEqual(next(iter(mei.view()["mine"].values()))["helpers"], ["Kofi"])
+        item.locator("button:has-text('Stop helping')").click()
+        self.page.wait_for_function("() => document.querySelector('.gate-teamstop button')?.textContent === \"I'll help\"", timeout=15000)
+        ana.help(mei.cfg["member"], T.stop_id("m1", mei_stop["at"]), True)
+        self.page.reload()
+        self.shows("Ana is helping.")
+        self.assertEqual(self.page.locator(".gate-teamstop button").count(), 0)  # one helper is enough: no pile-on
+
+        own = self.page.locator(".gate-stall")
+        self.assertIn("Your team sees this.", own.inner_text())
+        own.locator("button:has-text('I know, no help needed')").click()
+        self.shows("You told them: I know, no help needed.")
+        self.assertTrue(mei.view()["stops"][0]["known"])
+        mei.know(T.stop_id("m1", mei_stop["at"]), True)
+        self.page.reload()
+        self.shows("Mei knows; no help needed.")
+
+
+class FirefoxGateTeamTest(GateTeam, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateTeamTest(GateTeam, unittest.TestCase):
+    engine = "webkit"
+
+
 class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
     engine = "firefox"
 

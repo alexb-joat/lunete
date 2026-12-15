@@ -231,6 +231,10 @@ def watch(args, argv: list[str]) -> None:
         usage_ctx.claude.plan = ClaudeUsage(claude_code.dir, all_projects=True)  # account-wide windows, cached separately
     syncer = Syncer(home, settings, alerter)  # settings between your computers (opt-in)
     start_worker(syncer)
+    from . import team as team_view
+    team = team_view.Team(home, stalls=claude_code.waiting_stalls if claude_code else None,
+                          permissions=claude_code.waiting_permissions if claude_code else None, alerter=alerter)
+    team_view.start_worker(team)  # your stopped agents shared with your team through a folder (opt-in)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
     from . import personal
     from .gate import Gate
@@ -239,7 +243,7 @@ def watch(args, argv: list[str]) -> None:
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
-                  changes=personal.path(home), gate=gate)
+                  changes=personal.path(home), gate=gate, team=team)
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))

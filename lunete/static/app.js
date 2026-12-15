@@ -1987,7 +1987,7 @@ function openSettings(section = "appearance") {
     ["watching", "Watching", (d, s) => [...setSub("Features", featuresSection(d, s)), ...setSub("Sources", sourcesSection(d, s)),
       ...(VIEWS.alerts && typeof alertsSection === "function" ? setSub("Review", alertsSection(d, s)) : []),
       ...(typeof approvalsSection === "function" ? setSub("Approvals", approvalsSection(d, s)) : [])]],
-    ["pairing", "Pairing", null], ["sync", "Sync", null], ["computer", "This computer", null],
+    ["pairing", "Pairing", null], ["sync", "Sync", null], ["team", "Team", null], ["computer", "This computer", null],
   ];
   const list = h("nav", { class: "set-nav", "aria-label": "Settings sections" }), pane = h("div", { class: "set-pane" }), banner = h("div");
   let pending = {};
@@ -2010,7 +2010,7 @@ function openSettings(section = "appearance") {
     list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); } }, label)));
     const s = sections.find(x => x[0] === section);
     const pairNote = mode !== "demo" && !OWNER.key && s[2] ? h("p", { class: "risk caution", text: "This browser isn't paired, so changes can't be saved. " + PAIR_HINT }) : null;
-    fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render)
+    fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render) : section === "team" ? teamPane(render)
       : [...setSub("Start at login", autostartPane()), ...setSub("Your settings", dataPane())])));
   }
   const body = h("div", { class: "settings" }, banner, h("div", { class: "set-grid" }, list, pane));
@@ -2238,6 +2238,46 @@ function syncPane(render) {
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the sync status." })));
   return [box];
 }
+function teamPane(render) {
+  const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
+  if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
+  if (!OWNER.key) { fill(box, h("p", { class: "muted", text: "Pair this browser to set up the team view." })); return [box]; }
+  fetch("/api/team", { cache: "no-store", headers: { "X-Lunete-Key": OWNER.key } }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(st => {
+    const intro = h("p", { class: "muted", style: "margin:0", text: "See when a teammate's agent is stuck, and offer help. Each computer writes one sealed file into a folder your team already shares (Syncthing, Drive, Dropbox or Nextcloud), locked with a team passphrase; there is no server. A stop travels once it has lasted ten minutes: your name, the project folder's name (you can hide it), the kind of stop, since when and the reset time. Prompts, paths, commands, cost and activity never travel, and nobody can answer or restart anything on your computer." });
+    if (st.configured) {
+      fill(box, intro,
+        field("You", `Your team sees you as '${st.name}'.`, h("span", { class: "chip " + (st.last_error ? "bad" : "ok"), text: st.last_error ? "not working" : "on" })),
+        field("Folder", null, h("div", { class: "cmd", text: st.where })),
+        field("Teammates", null, h("span", { class: "muted", text: st.teammates ? `${st.teammates} heard from in the last half hour.`
+          : "None heard from in the last half hour. Each teammate joins from their own Lunete, with the same folder and passphrase." })),
+        field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(!st.hide_project, async v => {
+          try { await OWNER.post("/api/team/hide", { on: !v }); toast(v ? "Project names are shared." : "Project names are hidden."); } catch (e) { toast("Not changed: " + e.message); }
+          render(); }, "Share project folder names")),
+        st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
+        field("Leave", "Removes this computer's file from the team folder. Everyone else's stays.", h("div", { class: "pwrow" },
+          h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Leave the team view on this computer? Your file is removed from the team folder.")) return;
+            try { await withStepUp(() => OWNER.post("/api/team/off")); toast("You left the team view."); render(); } catch (e) { toast("Not changed: " + e.message); } } }, "Leave the team"))));
+      return;
+    }
+    let share = true;
+    const path = h("input", { type: "text", placeholder: "/home/you/Sync/team", spellcheck: "false", "aria-label": "Team folder" });
+    const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: "Team passphrase (8+ characters, the same for everyone)", "aria-label": "Team passphrase" });
+    const name = h("input", { type: "text", maxlength: "40", placeholder: "Your name, as your team will see it", "aria-label": "Your name" });
+    const join = h("button", { type: "button", class: "btn primary", onclick: async () => {
+      try {
+        await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share }));
+        toast("The team view is on."); render();
+      } catch (e) { toast("Not joined: " + e.message); }
+    } }, "Join");
+    fill(box, intro,
+      field("Folder", ["A folder your team already shares. Lunete writes one file there for this computer, ", h("code", {}, "lunete-team-<random id>.json"), "."], path),
+      field("Team passphrase", "Joining needs the passphrase the team started with. Nobody can recover it.", pass),
+      field("Your name", "What your team sees beside your stops.", name),
+      field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(true, v => { share = v; }, "Share project folder names")),
+      field("", null, join));
+  }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the team view's status." })));
+  return [box];
+}
 function dataPane() {
   const file = h("input", { type: "file", accept: "application/json", hidden: true, onchange: async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -2384,7 +2424,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
    what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [] };
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -2431,7 +2471,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -2492,8 +2532,9 @@ function gateShell() {
   if (GATE.shell) return GATE.shell;
   const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
-    stalls: h("div", { class: "gate-questions gate-stalls" }), permissions: h("div", { class: "gate-questions gate-perms" }) };
-  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.permissions, s.stalls);
+    stalls: h("div", { class: "gate-questions gate-stalls" }), permissions: h("div", { class: "gate-questions gate-perms" }),
+    team: h("div", { class: "gate-questions gate-team" }) };
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.permissions, s.stalls, s.team);
   return s;
 }
 function paintGate() {
@@ -2513,6 +2554,7 @@ function paintGate() {
   const had = slot.contains(document.activeElement) ? document.activeElement : null;
   const hadRole = had && had.dataset.role, hadId = had && had.closest(".gate-card") ? had.closest(".gate-card").dataset.id : null;
   const hadSession = had && had.closest(".gate-group") ? [...GATE.groups].find(([, g]) => g.el.contains(had)) : null;
+  const focusKey = had && had.dataset.teamKey;  // a team button is redrawn with its list: put focus back on it
   const next = new Map();
   for (const [sess, items] of bySession) {
     const sig = JSON.stringify(items.map(x => [x.id, x.queued, x.preview]));
@@ -2552,7 +2594,8 @@ function paintGate() {
         h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8)),
         x.worktree ? worktreeChip(x.worktree) : null),
       h("p", { class: "gate-qtext", text: x.message }),
-      h("p", { class: "muted gate-fine", text: "Asked " + ago(x.at) + ". It stays here until the session moves on, so a long command you allowed is listed until it finishes." }))))] : null);
+      h("p", { class: "muted gate-fine", text: "Asked " + ago(x.at) + ". It stays here until the session moves on, so a long command you allowed is listed until it finishes." }),
+      teamNote(x))))] : null);
   const st = ready ? GATE.stalls : [];
   fill(s.stalls, st.length ? [h("h4", { text: "Stopped on a limit or an error" }),
     h("p", { class: "muted gate-lead", text: "Claude Code stopped these sessions on its own, and they do nothing until you send a message in them. Lunete can't restart them: once the limit resets or the connection is back, open the session and continue." }),
@@ -2563,9 +2606,57 @@ function paintGate() {
         x.worktree ? worktreeChip(x.worktree) : null),
       h("p", { class: "gate-qtext", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
       h("p", { class: "muted gate-fine", text: x.detail }),
-      h("p", { class: "muted gate-fine", text: "Continue it in VS Code." }))))] : null);
+      h("p", { class: "muted gate-fine", text: "Continue it in VS Code." }),
+      teamNote(x))))] : null);
+  const tm = ready ? GATE.team : null;
+  fill(s.team, tm ? [h("h4", { id: "team-h", tabindex: "-1", text: "Waiting on your team" }),
+    tm.error ? h("p", { class: "risk caution", text: `Couldn't read the team folder: ${tm.error}. Your own list above is unaffected.` })
+    : !tm.stops.length ? h("p", { class: "muted gate-lead", text: "Nobody on your team is stuck right now." })
+    : h("p", { class: "muted gate-lead", text: "Your teammates' agents stopped and wait for them. Offering help shows on everyone's list, so people don't pile on. Lunete can't answer or restart anything on their computer." }),
+    tm.stops.length ? h("ul", { class: "gate-qlist" }, ...tm.stops.map(teamStop)) : null] : null);
+  if (focusKey && !slot.contains(document.activeElement)) (slot.querySelector(`[data-team-key="${focusKey}"]`) || $("#team-h") || s.head).focus();
   fill(s.notes, ...GATE.notes.map(x => h("li", { text: x.text })),
     GATE.notes.length ? h("li", { class: "gate-clear" }, h("button", { type: "button", class: "btn small", onclick: () => { GATE.notes = []; paintGate(); } }, "Clear")) : null);
+}
+
+/* The team view (lunete/team.py): teammates' stopped agents, read from a folder the team shares, and a note on each of
+   your own stops. Nothing here answers or restarts anything on anyone's computer: help is a promise everyone sees. */
+const teamNames = list => list.length < 2 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+function teamFor(since) {
+  const m = Math.max(1, Math.round((Date.now() / 1000 - since) / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+async function teamAct(path, body, key) {  // a busy toggle stays focusable (aria-disabled), so focus can come back to it
+  if (GATE.busy.has(key)) return;
+  GATE.busy.add(key); paintGate();
+  try { await OWNER.post(path, body); } catch (e) { toast("Not changed: " + e.message); }
+  GATE.busy.delete(key);
+  await loadGate();
+}
+function teamStop(s) {
+  const key = `help-${s.member}-${s.id}`, busy = GATE.busy.has(key);
+  const line = s.known ? `${s.name} knows; no help needed.` : s.helping ? (s.helpers.length ? `You and ${teamNames(s.helpers)} are helping.` : "You're helping.")
+    : s.helpers.length ? `${teamNames(s.helpers)} ${s.helpers.length > 1 ? "are" : "is"} helping.` : "";
+  const button = s.known ? null : s.helping ? "Stop helping" : s.helpers.length ? null : "I'll help";
+  return h("li", { class: "gate-q gate-teamstop", "data-kind": s.kind },
+    h("div", { class: "gate-top" },
+      h("span", { class: "chip mark by-person", tip: { title: "Teammate", body: `${s.name}, from your team folder.` } }, icon("human"), h("span", { text: s.name })),
+      h("span", { class: "chip", tip: { title: "Project", body: s.project ? "The project folder's name." : `${s.name} keeps project names hidden.` } }, s.project || "a project")),
+    h("p", { class: "gate-qtext", text: s.kind === "permission" ? "Waiting on a permission answer" : "Stopped: " + s.reason + (s.resets ? ` · resets ${s.resets}` : "") }),
+    h("p", { class: "muted gate-fine", text: `For ${teamFor(s.since)}.` + (line ? " " + line : "") }),
+    button ? h("div", { class: "gate-actions" }, h("button", { type: "button", class: "btn small" + (s.helping ? "" : " primary"), "data-team-key": key,
+      "aria-pressed": String(s.helping), "aria-disabled": String(busy), onclick: () => teamAct("/api/team/help", { member: s.member, stop: s.id, on: !s.helping }, key) }, button)) : null);
+}
+function teamNote(x) {
+  const t = x.team; if (!t) return null;
+  const key = `know-${t.id}`, busy = GATE.busy.has(key);
+  const when = new Date(t.from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const seen = t.shared ? "Your team sees this." : `Your team sees this from ${when} if it still waits.`;
+  const help = t.helpers.length ? ` ${teamNames(t.helpers)} offered to help.` : "";
+  return h("div", { class: "gate-teamnote" },
+    h("p", { class: "muted gate-fine", text: seen + (t.known ? " You told them: I know, no help needed." : "") + help }),
+    h("div", { class: "gate-actions" }, h("button", { type: "button", class: "btn small", "data-team-key": key, "aria-pressed": String(t.known), "aria-disabled": String(busy),
+      onclick: () => teamAct("/api/team/know", { stop: t.id, on: !t.known }, key) }, t.known ? "Take back “I know”" : "I know, no help needed")));
 }
 
 /* A question has no event to wait for, so while Review is open and the page is in view it is looked at again now and then. */

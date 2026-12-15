@@ -217,7 +217,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None):
+                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -386,6 +386,12 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     return self._json({"error": "settings are off"}, HTTPStatus.NOT_FOUND)
                 self._json({"settings": settings.data, "password_set": bool(owner and owner.has_password()),
                             "totp": bool(owner and owner.totp_enabled()), "system": platform.system()})
+            elif url.path == "/api/team":  # read only: is the team view on, where, under which name; a paired page only
+                if team is None or owner is None:
+                    return self._json({"error": "the team view isn't available here"}, HTTPStatus.NOT_FOUND)
+                if not owner.check(session_key(self.headers)):
+                    return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
+                self._json(team.status())
             elif url.path == "/api/sync":
                 self._json(syncer.status() if syncer else {"configured": False, "available": False})
             elif url.path == "/api/sso":  # which providers can pair a browser: what an unpaired page may know
@@ -414,8 +420,16 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "approvals are off here"}, HTTPStatus.NOT_FOUND)
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
+            stalls, permissions, shared = gate.stalls(), gate.permissions(), None
+            if team is not None and team.configured:
+                try:  # the team's stops, and a team note on each of yours; a team folder that fails never hides your own
+                    view = team.view()
+                    stalls, permissions = team.annotate(stalls, view["mine"]), team.annotate(permissions, view["mine"])
+                    shared = {"stops": view["stops"]}
+                except Exception as e:
+                    shared = {"stops": [], "error": str(e)[:300]}
             self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "questions": gate.questions(),
-                        "stalls": gate.stalls(), "permissions": gate.permissions()})
+                        "stalls": stalls, "permissions": permissions, "team": shared})
 
         def _gate_state(self):
             if gate is None or owner is None:
@@ -583,6 +597,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if path not in ("/api/pair", "/api/gate/decide", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",
                             "/api/autostart", "/api/alerts/ack", "/api/2fa/begin", "/api/2fa/confirm", "/api/2fa/disable",
                             "/api/2fa/verify", "/api/sync/setup", "/api/sync/now", "/api/sync/off",
+                            "/api/team/setup", "/api/team/off", "/api/team/hide", "/api/team/help", "/api/team/know",
                             "/api/sso/start", "/api/sso/configure", "/api/sso/unlink", "/api/sso/info",
                             "/api/nodes/switch") or owner is None:
                 return self._json({"error": "read-only"}, HTTPStatus.METHOD_NOT_ALLOWED)
@@ -666,6 +681,30 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 except SsoError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return self._json({"providers": sso.status()})
+            if path.startswith("/api/team/"):
+                from .team import TeamError
+                if team is None:
+                    return self._json({"error": "the team view isn't available here"}, HTTPStatus.NOT_FOUND)
+                if path in ("/api/team/setup", "/api/team/off") and (r := step_up_needed()) is not None:
+                    return r
+                try:
+                    if path == "/api/team/setup":
+                        return self._json(team.setup(body.get("path"), body.get("passphrase"), body.get("name"),
+                                                     hide_project=body.get("hide_project") is True))
+                    if path == "/api/team/off":
+                        team.leave()
+                        return self._json(team.status())
+                    if not team.configured:
+                        raise TeamError("the team view isn't set up here")
+                    if path == "/api/team/hide":
+                        return self._json(team.set_hide(body.get("on") is True))
+                    if path == "/api/team/help":
+                        team.help(str(body.get("member") or ""), str(body.get("stop") or ""), body.get("on") is True)
+                    else:
+                        team.know(str(body.get("stop") or ""), body.get("on") is True)
+                    return self._json({"ok": True})
+                except TeamError as e:
+                    return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
             if path.startswith("/api/sync/"):
                 if syncer is None:
                     return self._json({"error": "sync isn't available here"}, HTTPStatus.NOT_FOUND)
@@ -805,11 +844,11 @@ class Server(ThreadingHTTPServer):
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None) -> Server:
+          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None) -> Server:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = Server(("127.0.0.1", port),
                    make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
-                                sso, nodes, changes, gate))
+                                sso, nodes, changes, gate, team))
     httpd.daemon_threads = True
     return httpd

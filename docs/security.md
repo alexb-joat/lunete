@@ -53,6 +53,8 @@ There is no server of its own and no telemetry. These are the only connections t
 | GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, encrypted on your computer first (plus, unread, any XP or Learn progress an older Lunete left in the copy) |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
 
+Sync to a folder and the [team view](pairing-and-sync.md#team-view) make no connection themselves: they write sealed files into a folder you chose, and whatever already syncs that folder carries them. The team view's file holds your name and, for each stop that lasted ten minutes, the project folder's name (unless hidden), the kind of stop and its times.
+
 ## Scope and limits
 
 What Lunete does not try to do, so you can plan around it:

@@ -1,6 +1,6 @@
 # Pairing and sync
 
-Watching needs nothing. Changing something (settings, the terminal) needs a paired browser; sync keeps your settings the same on every computer.
+Watching needs nothing. Changing something (settings, the terminal) needs a paired browser; sync keeps your settings the same on every computer, and the team view shows your team's stopped agents.
 
 [← Back to the README](../README.md)
 
@@ -33,3 +33,14 @@ Settings → Sync keeps your settings the same on every computer you use, withou
 The copy is one file, `lunete-sync.json`. Until a later release it is written twice, the second time as `hlidskjalv-sync.json`, the name Lunete 0.5 reads, so a computer not yet upgraded keeps syncing; each read takes whichever of the two was written last.
 
 Before anything leaves the computer it is encrypted with a passphrase you choose (ChaCha20-Poly1305 as in RFC 8439, key from scrypt), so the carrier only ever sees ciphertext; the same passphrase joins the other computers. Settings follow the newest copy, with an alert telling you so. Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local. Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions from an earlier version never travel. Sync pushes shortly after a change and pulls every five minutes; `python3 -m lunete sync status | now` does the same from the terminal. Nobody can recover a forgotten passphrase: the copy is then unreadable and you start afresh.
+
+## Team view
+
+Settings → Team shows your team's stopped agents under Review → **Waiting on your team**, so nobody stays stuck alone: an agent on a usage limit, one that gave up on an API error, or one waiting on a permission prompt. There is no server and no account. Each computer writes one file, `lunete-team-<random id>.json`, into a folder your team already shares (Syncthing, Google Drive, Dropbox or Nextcloud), and reads everyone else's.
+
+- **Joining.** Everyone picks the same folder and the same team passphrase (8+ characters), plus the name the team will see. The first person to join starts the team; the passphrase must open the files already there. Each file is sealed like the sync copy (ChaCha20-Poly1305, key from scrypt), and its readable header holds only the random id and the time, so the folder's carrier sees no names or projects.
+- **What travels.** A stop reaches the team only once it has lasted ten minutes, so one you answer quickly never does. For each: your name, the project folder's name (Settings → Team can hide it: the team then sees "a project"), the kind of stop, since when, the reset time of a limit, and your "I know". Prompts, paths, session ids, error text, commands, cost and activity never travel.
+- **Helping.** *I'll help* on a teammate's stop shows on everyone's list ("Mei is helping"), and the button is gone for the others so people don't pile on; press *Stop helping* to take it back. On your own stops, Review says whether the team sees it yet and who offered to help, and *I know, no help needed* tells the team you have it. Nobody can answer a prompt or restart a session on another computer: help happens between people.
+- **Timing.** Lunete writes its file within 30 seconds of a change and every five minutes anyway; how soon teammates see it depends on how fast the folder syncs. A computer not heard from for half an hour (its Lunete is off) drops off the list.
+- **Leaving.** *Leave the team* removes this computer's file from the folder and its settings from `~/.lunete/team.json`; everyone else's files stay.
+- **Known limit.** Anyone with the passphrase can write a file under any name. Share it only with the team, and choose a new folder and passphrase when someone leaves.

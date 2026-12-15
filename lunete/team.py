@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Your team's stopped agents, through a folder the team already shares.
+
+No server and no accounts: each computer writes one file, `lunete-team-<member id>.json`, into a folder that Syncthing,
+Drive, Dropbox or Nextcloud already carries between the team, and reads everyone else's. Each file is sealed with the
+team passphrase the way settings sync seals its copy (sync.py: ChaCha20-Poly1305, key from scrypt); its clear header names
+only a random member id and the time, so the carrier sees no names and no projects.
+
+What travels, for each of this project's agents that has been stopped for ten minutes (a usage limit, an API error, a
+permission prompt): a short id, the kind of stop, its fixed reason words, the project folder's name (or nothing, when
+hidden), when it stopped, the reset time, and the owner's "I know, no help needed". Plus the person's name and the stops
+they offered to help with. What never travels: prompts, paths, session ids, error text, commands, cost or activity.
+Nobody can answer a prompt or restart a session from another computer.
+
+Known limit: anyone with the passphrase can write a file under any name; a team server with sign-in would fix that.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from .auth import write_private
+from .sync import derive_key, open_blob, peek, seal
+
+SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
+STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
+HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
+TICK_S = 30
+MAX_FILE = 64 * 1024
+MAX_NAME = 40
+MAX_STOPS = 20
+MAX_HELPING = 50
+KINDS = ("limit", "error", "permission")
+PERMISSION_REASON = "waiting on a permission answer"
+_FILE = re.compile(r"lunete-team-([0-9a-f]{16})\.json")
+_ID = re.compile(r"[0-9a-f]{16}")
+
+
+class TeamError(Exception):
+    pass
+
+
+def stop_id(session: str, at: float) -> str:
+    """A stop's id on the team: stable for one stop, and it names no session."""
+    return hashlib.sha256(f"{session}|{float(at):.3f}".encode()).hexdigest()[:16]
+
+
+def _project(cwd: str) -> str | None:
+    name = re.split(r"[\\/]+", str(cwd or "").rstrip("\\/"))[-1]
+    return name[:80] or None
+
+
+def _text(v, n: int) -> str | None:
+    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+
+
+def _num(v) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+class Team:
+    """Holds team.json, writes this computer's file, reads the others'. `stalls` and `permissions` are the watcher's
+    waiting_stalls and waiting_permissions (each takes `now=`)."""
+
+    def __init__(self, home: Path, stalls=None, permissions=None, alerter=None):
+        self.home, self.stalls, self.permissions, self.alerter = home, stalls, permissions, alerter
+        self.file = home / "team.json"
+        self.lock = threading.RLock()
+        self.cfg: dict = {}
+        self._written_sig: str | None = None
+        try:
+            cfg = json.loads(self.file.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict) and cfg.get("path") and _ID.fullmatch(str(cfg.get("member"))) and cfg.get("key") and cfg.get("salt"):
+                self.cfg = cfg
+        except (OSError, ValueError):
+            self.cfg = {}
+
+    # ----- configuration
+    @property
+    def configured(self) -> bool:
+        return bool(self.cfg)
+
+    def key(self) -> bytes:
+        return base64.b64decode(self.cfg["key"])
+
+    def salt(self) -> bytes:
+        return base64.b64decode(self.cfg["salt"])
+
+    def _dir(self) -> Path:
+        return Path(self.cfg["path"]).expanduser()
+
+    def _mine(self) -> Path:
+        return self._dir() / f"lunete-team-{self.cfg['member']}.json"
+
+    def _save(self) -> None:
+        write_private(self.file, json.dumps(self.cfg))
+
+    def _alert(self, severity: str, title: str, detail: str = "", fp: str | None = None, expected: bool = True) -> None:
+        if self.alerter:
+            self.alerter.raise_(severity, "sync", title, detail, fingerprint=fp, expected=expected)
+
+    def status(self, now: float | None = None) -> dict:
+        c = self.cfg
+        if not c:
+            return {"configured": False}
+        now = time.time() if now is None else now
+        try:
+            teammates = len(self._others(now))
+        except TeamError:
+            teammates = 0
+        return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
+                "last_write": c.get("last_write"), "last_error": c.get("last_error"), "teammates": teammates,
+                "share_after_s": SHARE_AFTER_S}
+
+    def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None) -> dict:
+        """Join the team whose files are in `path` (the passphrase must open them), or start one there."""
+        if not isinstance(passphrase, str) or len(passphrase) < 8:
+            raise TeamError("the team passphrase needs at least 8 characters")
+        name = _text(name, MAX_NAME)
+        if not name:
+            raise TeamError("give the name your team will see")
+        if not path or not isinstance(path, str):
+            raise TeamError("which folder does your team share?")
+        folder = Path(path).expanduser()
+        if not folder.is_dir():
+            raise TeamError(f"{folder} is not a folder")
+        headers = []
+        for f in sorted(folder.glob("lunete-team-*.json")):
+            text = self._read(f)
+            h = peek(text) if text else None
+            if h:
+                headers.append((h["updated"], h["salt"], text))
+        key = salt = None
+        for _, s, text in sorted(headers, key=lambda x: x[0]):  # the team's salt: whichever copy the passphrase opens
+            k = derive_key(passphrase, s)
+            if open_blob(k, text) is not None:
+                key, salt = k, s
+                break
+        if headers and key is None:
+            raise TeamError("wrong passphrase for the team files in that folder")
+        if key is None:
+            salt = os.urandom(16)
+            key = derive_key(passphrase, salt)
+        with self.lock:
+            if self.cfg:
+                self._remove_mine()
+            self.cfg = {"path": str(folder), "member": secrets.token_hex(8), "name": name, "hide_project": bool(hide_project),
+                        "salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
+                        "known": {}, "helping": {}, "last_write": None, "last_error": None}
+            self._written_sig = None
+            self.write(now=now)
+        self._alert("info", f"Team view on: {folder}",
+                    f"Your team sees you as '{name}'. Only stops that last ten minutes travel, sealed with the team passphrase.", "team-on")
+        return self.status(now)
+
+    def leave(self) -> None:
+        with self.lock:
+            if not self.cfg:
+                return
+            self._remove_mine()
+            self.cfg = {}
+            try:
+                self.file.unlink()
+            except OSError:
+                pass
+        self._alert("info", "You left the team view", "This computer's file was removed from the team folder; the others stay.", "team-off")
+
+    def _remove_mine(self) -> None:
+        try:
+            self._mine().unlink()
+        except OSError:
+            pass
+
+    def set_hide(self, hide: bool, now: float | None = None) -> dict:
+        with self.lock:
+            self.cfg["hide_project"] = bool(hide)
+            self.write(now=now)
+        return self.status(now)
+
+    # ----- this computer's stops
+    def _own(self, now: float) -> list[dict]:
+        out = []
+        for s in (self.stalls(now=now) if self.stalls else []):
+            kind = "limit" if s.get("kind") == "usage_limit_reached" else "error"
+            out.append({"id": stop_id(s["session"], s["at"]), "kind": kind, "reason": _text(s.get("reason"), 60) or "an API error",
+                        "cwd": s.get("cwd"), "since": float(s["at"]), "resets": _text(s.get("resets"), 60) if kind == "limit" else None})
+        for p in (self.permissions(now=now) if self.permissions else []):
+            out.append({"id": stop_id(p["session"], p["at"]), "kind": "permission", "reason": PERMISSION_REASON,
+                        "cwd": p.get("cwd"), "since": float(p["at"]), "resets": None})
+        return out
+
+    def _payload(self, now: float, others: list[dict]) -> dict:
+        own = self._own(now)
+        ids = {s["id"] for s in own}
+        self.cfg["known"] = {k: v for k, v in (self.cfg.get("known") or {}).items() if k in ids}
+        live = {f"{m['member']}:{s['id']}" for m in others for s in m["stops"]}
+        self.cfg["helping"] = {k: v for k, v in (self.cfg.get("helping") or {}).items() if k in live}
+        hide = bool(self.cfg.get("hide_project"))
+        stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else _project(s["cwd"]),
+                  "since": s["since"], "resets": s["resets"], "known": s["id"] in self.cfg["known"]}
+                 for s in sorted(own, key=lambda s: s["since"]) if now - s["since"] >= SHARE_AFTER_S][:MAX_STOPS]
+        return {"name": self.cfg["name"], "stops": stops, "helping": sorted(self.cfg["helping"])[:MAX_HELPING]}
+
+    def write(self, now: float | None = None, others: list[dict] | None = None) -> bool:
+        """Seal and write this computer's file. True when it was written."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                return False
+            if others is None:
+                others = self._others(now)
+            payload = self._payload(now, others)
+            text = seal(self.key(), self.salt(), self.cfg["member"], payload, after=now - 0.001)
+            folder = self._dir()
+            if not folder.is_dir():
+                raise TeamError(f"{folder} is not a folder any more")
+            tmp = folder / f".lunete-team-{self.cfg['member']}.json.tmp"
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                os.replace(tmp, self._mine())  # replaced whole: a teammate never reads half a file
+            except OSError as e:
+                raise TeamError(f"can't write into {folder}: {e.strerror or e}") from e
+            self._written_sig = json.dumps(payload, sort_keys=True)
+            self.cfg["last_write"] = now
+            self.cfg["last_error"] = None
+            self._save()
+            return True
+
+    # ----- the others
+    @staticmethod
+    def _read(f: Path) -> str | None:
+        try:
+            if f.stat().st_size > MAX_FILE:
+                return None
+            return f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def _others(self, now: float) -> list[dict]:
+        """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}."""
+        folder = self._dir()
+        try:
+            files = sorted(folder.iterdir())
+        except OSError as e:
+            raise TeamError(f"{folder} is not a folder any more") from e
+        out = []
+        key = self.key()
+        for f in files:
+            m = _FILE.fullmatch(f.name)
+            if not m or m.group(1) == self.cfg["member"]:
+                continue
+            text = self._read(f)
+            h = peek(text) if text else None
+            if not h or h["device"] != m.group(1) or not (-300 <= now - h["updated"] <= STALE_AFTER_S):
+                continue
+            p = open_blob(key, text)
+            if not isinstance(p, dict):
+                continue
+            stops, seen = [], set()
+            for s in (p.get("stops") if isinstance(p.get("stops"), list) else [])[:MAX_STOPS]:
+                if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not _ID.fullmatch(s["id"]) or s["id"] in seen:
+                    continue
+                if s.get("kind") not in KINDS or _num(s.get("since")) is None:
+                    continue
+                seen.add(s["id"])
+                stops.append({"id": s["id"], "kind": s["kind"], "reason": _text(s.get("reason"), 60) or "",
+                              "project": _text(s.get("project"), 80), "since": _num(s["since"]),
+                              "resets": _text(s.get("resets"), 60), "known": s.get("known") is True})
+            helping = [x for x in (p.get("helping") if isinstance(p.get("helping"), list) else [])[:MAX_HELPING]
+                       if isinstance(x, str) and re.fullmatch(r"[0-9a-f]{16}:[0-9a-f]{16}", x)]
+            out.append({"member": m.group(1), "name": _text(p.get("name"), MAX_NAME) or "a teammate", "updated": h["updated"],
+                        "stops": stops, "helping": helping})
+        return out
+
+    def view(self, now: float | None = None) -> dict:
+        """What the page shows: the teammates' stops, oldest first, each with who offered help, and a note on each of
+        this computer's own stops (does the team see it yet, from when, "I know", who offered help)."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                return {"stops": [], "mine": {}}
+            others = self._others(now)
+            me = self.cfg["member"]
+            helpers: dict[str, list[str]] = {}
+            for m in others:
+                for target in m["helping"]:
+                    helpers.setdefault(target, []).append(m["name"])
+            mine_helping = set(self.cfg.get("helping") or {})
+            stops = []
+            for m in others:
+                for s in m["stops"]:
+                    target = f"{m['member']}:{s['id']}"
+                    stops.append({**s, "member": m["member"], "name": m["name"], "helping": target in mine_helping,
+                                  "helpers": [n for n in helpers.get(target, [])]})
+            known = self.cfg.get("known") or {}
+            mine = {s["id"]: {"shared": now - s["since"] >= SHARE_AFTER_S, "from": s["since"] + SHARE_AFTER_S,
+                              "known": s["id"] in known, "helpers": helpers.get(f"{me}:{s['id']}", [])}
+                    for s in self._own(now)}
+            return {"stops": sorted(stops, key=lambda s: (s["since"], s["name"])), "mine": mine}
+
+    def annotate(self, items: list[dict], mine: dict) -> list[dict]:
+        """Own stops as /api/gate lists them, each with its team note."""
+        out = []
+        for x in items:
+            sid = stop_id(x["session"], x["at"])
+            out.append({**x, "team": {**mine[sid], "id": sid} if sid in mine else None})
+        return out
+
+    # ----- actions
+    def help(self, member: str, stop: str, on: bool, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                raise TeamError("the team view isn't set up here")
+            target = f"{member}:{stop}"
+            others = self._others(now)
+            if on and not any(m["member"] == member and any(s["id"] == stop for s in m["stops"]) for m in others):
+                raise TeamError("that stop is no longer waiting")
+            helping = self.cfg.setdefault("helping", {})
+            if on:
+                helping[target] = now
+            else:
+                helping.pop(target, None)
+            self.write(now=now, others=others)
+        return self.view(now)
+
+    def know(self, stop: str, on: bool, now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                raise TeamError("the team view isn't set up here")
+            if on and stop not in {s["id"] for s in self._own(now)}:
+                raise TeamError("that stop is no longer waiting")
+            known = self.cfg.setdefault("known", {})
+            if on:
+                known[stop] = now
+            else:
+                known.pop(stop, None)
+            self.write(now=now)
+        return self.view(now)
+
+    # ----- the worker
+    def tick(self, now: float | None = None) -> None:
+        """Write this computer's file when what it shares changed, and every few minutes anyway."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                return
+            try:
+                others = self._others(now)
+                sig = json.dumps(self._payload(now, others), sort_keys=True)
+                if sig != self._written_sig or now - float(self.cfg.get("last_write") or 0) >= HEARTBEAT_S:
+                    self.write(now=now, others=others)
+            except TeamError as e:
+                if self.cfg.get("last_error") != str(e):
+                    self.cfg["last_error"] = str(e)
+                    self._save()
+                    self._alert("medium", "Team view isn't working", f"{e}. Your team doesn't see your stops until it works again.",
+                                "team-error", expected=False)
+            except Exception as e:  # never let the worker die
+                self.cfg["last_error"] = f"{type(e).__name__}: {e}"
+
+
+def start_worker(team: Team) -> threading.Thread:
+    def loop():
+        while True:
+            team.tick()
+            time.sleep(TICK_S)
+    t = threading.Thread(target=loop, daemon=True, name="lunete-team")
+    t.start()
+    return t
