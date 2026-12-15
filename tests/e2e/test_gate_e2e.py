@@ -256,6 +256,36 @@ class GateCards(GateHarness):
                                     timeout=15000)
         self.assertEqual(self.page.locator(".gate-q").count(), 0)  # answered in VS Code: gone
 
+    def test_a_session_waiting_on_a_permission_prompt_is_listed_until_it_moves_on(self):
+        import time
+
+        from lunete import permission_prompts
+        from lunete.sources import claude_code_project_dir
+        from tests.test_permission_prompts import event, turn
+        transcript = claude_code_project_dir(self.project.resolve(), self.home / ".claude") / "sess-perm-1.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        transcript.write_text(turn("assistant", now - 30))
+        self.addCleanup(transcript.unlink, True)
+        permission_prompts.record(self.data, event(transcript, session="sess-perm-1", cwd=str(self.project)), now=now - 24)
+        self.addCleanup((self.data / permission_prompts.FILE).unlink, True)
+        self.open_review()
+        self.shows("Waiting on a permission answer")
+        slot = self.page.locator("#gate-slot").inner_text()
+        for want in ("Claude needs your permission to use Bash", "session sess-per", "answer it in VS Code",
+                     "No command is waiting for your answer here."):
+            self.assertIn(want, slot)
+        self.assertNotIn("Nothing is waiting for you", slot)
+        self.assertEqual(self.page.locator(".gate-perm").count(), 1)
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-perm button, .gate-perm input, .gate-perm a').length"), 0)
+        with transcript.open("a") as f:
+            f.write(turn("user", time.time()))  # the answer: the tool's result
+        self.page.reload()
+        self.page.wait_for_function("() => document.querySelector('#gate-h') && !document.querySelector('.gate-lead')?.textContent.startsWith('Reading')",
+                                    timeout=15000)
+        self.assertEqual(self.page.locator(".gate-perm").count(), 0)
+        self.assertIn("Nothing is waiting for you", self.page.locator("#gate-slot").inner_text())
+
     def test_a_session_stopped_on_a_limit_is_listed_with_its_reset_time_and_no_button(self):
         from lunete.sources import claude_code_project_dir
         from tests.test_stalls import prompt_line, stop_line

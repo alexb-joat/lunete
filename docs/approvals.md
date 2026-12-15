@@ -10,17 +10,17 @@ Lunete can stop a risky command before Claude Code runs it, and wait for you to 
 
 ## Switch it on and off
 
-Approvals work through one entry in Claude Code's settings file (`~/.claude/settings.json`): a *hook*, a small command Claude Code runs before every Bash command. Lunete never writes that file from the page. You do it with three commands:
+Approvals work through two entries in Claude Code's settings file (`~/.claude/settings.json`): *hooks*, small commands Claude Code runs at set moments. One runs before every Bash command and holds the risky ones; the other runs when a permission prompt has waited about six seconds and writes it down, so Review can list it. Lunete never writes that file from the page. You do it with three commands:
 
 ```bash
-python3 -m lunete gate install    # show the change, ask, back up the file, then write the hook
-python3 -m lunete gate remove     # take out Lunete's hook, and only that
+python3 -m lunete gate install    # show the change, ask, back up the file, then write the hooks
+python3 -m lunete gate remove     # take out Lunete's hooks, and only those
 python3 -m lunete gate status     # is it in, does Lunete answer, is the key there
 ```
 
-- **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hook. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
-- **`gate remove`** takes out only Lunete's entry. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entry and leaves everything else as you left it. `--dry-run` shows the change first.
-- **`gate status`** says whether the hook is in the file, whether Lunete answers right now, and whether the key is there.
+- **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hooks. If the file already has Lunete's Bash hook from an earlier version, it adds only the permission-prompt one, and shows that change. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
+- **`gate remove`** takes out only Lunete's two entries. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entries and leaves everything else as you left it. `--dry-run` shows the change first.
+- **`gate status`** says whether the hooks are in the file, whether Lunete answers right now, and whether the key is there.
 
 All three take `--settings FILE` if your Claude Code settings are somewhere else (by default `settings.json` in `$CLAUDE_CONFIG_DIR`, or `~/.claude`). Settings → Watching → Approvals in the page shows the same state and the same three commands, to copy.
 
@@ -61,6 +61,8 @@ If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)
 The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too. Nothing on the page counts down, rings or puts a number on the tab: look at Review while Claude works.
 
 Below the cards, **Waiting on a question** lists questions Claude asked in a session and is waiting on. Lunete can't answer those for you: answer them in VS Code.
+
+**Waiting on a permission answer** lists sessions where Claude Code asked for permission (to run a tool, or a sandboxed command's network request) and the prompt has waited about six seconds; a prompt you answer sooner never shows. Lunete can't answer it for you: answer it in VS Code. Claude Code tells nobody when a prompt is answered, so a session leaves the list when its transcript shows the next prompt, tool result or turn, and a long command you allowed stays listed until it finishes. Each prompt also raises one *Stalled agents* alert. This needs the second hook (`gate install` adds it).
 
 **Stopped on a limit or an error** lists sessions Claude Code stopped on its own (a usage limit, the API out of reach, another API error it gave up on) that nobody has moved on since, with the reset time Claude Code gives for a limit. They do nothing until you send a message in them, so Lunete can't restart them: once the limit resets or the connection is back, continue them in VS Code. A session leaves the list when its transcript shows a new prompt or turn, and a session untouched for a day was left, not waiting. Subagents aren't listed; their stop shows as a *Stalled agents* alert.
 

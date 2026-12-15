@@ -415,7 +415,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
             self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "questions": gate.questions(),
-                        "stalls": gate.stalls()})
+                        "stalls": gate.stalls(), "permissions": gate.permissions()})
 
         def _gate_state(self):
             if gate is None or owner is None:

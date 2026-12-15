@@ -2264,7 +2264,7 @@ const SEV = { critical: { n: 3, label: "Critical", icon: "danger" }, high: { n: 
   medium: { n: 1, label: "Medium", icon: "warn" }, info: { n: 0, label: "Info", icon: "info" } };
 const ALERT_SOURCES = {
   ai_commands: { label: "Commands the AI ran", tip: "Risky shell commands an AI agent (Claude Code) ran in this project." },
-  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped on its own and waits for you: a usage limit, or an API error it gave up on." },
+  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped and waits for you: a usage limit, an API error it gave up on, or a permission prompt nobody answered." },
   refused_access: { label: "Refused access", tip: "Requests Lunete or Trioditis turned away: other websites, wrong keys, other host names." },
   persistence: { label: "Persistence changes", tip: "Something set itself up to run later: login items, scheduled jobs, shell startup files, SSH keys, Git hooks." },
   system_log: { label: "sudo and logins", tip: "Administrator commands and logins, from the system journal." },
@@ -2384,7 +2384,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
    what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [] };
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -2431,7 +2431,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.state = "ready"; }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -2492,15 +2492,15 @@ function gateShell() {
   if (GATE.shell) return GATE.shell;
   const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
-    stalls: h("div", { class: "gate-questions gate-stalls" }) };
-  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.stalls);
+    stalls: h("div", { class: "gate-questions gate-stalls" }), permissions: h("div", { class: "gate-questions gate-perms" }) };
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.permissions, s.stalls);
   return s;
 }
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
   const s = gateShell();
   slot.hidden = GATE.state === "off";
-  const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length : 0;
+  const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length + GATE.permissions.length : 0;
   s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
@@ -2543,6 +2543,16 @@ function paintGate() {
         q.worktree ? worktreeChip(q.worktree) : null),
       h("p", { class: "gate-qtext", text: q.question }),
       h("p", { class: "muted gate-fine", text: "Answer it in VS Code." }))))] : null);
+  const pm = ready ? GATE.permissions : [];
+  fill(s.permissions, pm.length ? [h("h4", { text: "Waiting on a permission answer" }),
+    h("p", { class: "muted gate-lead", text: "Claude Code asked for permission in these sessions and waits for your answer there. Lunete can't answer it for you: answer it in VS Code." }),
+    h("ul", { class: "gate-qlist" }, ...pm.map(x => h("li", { class: "gate-q gate-perm" },
+      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+        h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
+        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8)),
+        x.worktree ? worktreeChip(x.worktree) : null),
+      h("p", { class: "gate-qtext", text: x.message }),
+      h("p", { class: "muted gate-fine", text: "Asked " + ago(x.at) + ". It stays here until the session moves on, so a long command you allowed is listed until it finishes." }))))] : null);
   const st = ready ? GATE.stalls : [];
   fill(s.stalls, st.length ? [h("h4", { text: "Stopped on a limit or an error" }),
     h("p", { class: "muted gate-lead", text: "Claude Code stopped these sessions on its own, and they do nothing until you send a message in them. Lunete can't restart them: once the limit resets or the connection is back, open the session and continue." }),

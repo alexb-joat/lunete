@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""`gate install | remove | status`: put Lunete's one hook into Claude Code's settings file, and take it out again.
+"""`gate install | remove | status`: put Lunete's two hooks into Claude Code's settings file, and take them out again.
 
-Nothing here runs unless the person types it. `install` shows the exact change first, keeps a backup and writes one
-PreToolUse hook matched on Bash. `remove` takes out only Lunete's hook, so edits made since survive; when the file is
-still exactly as `install` left it, the original bytes come back, or the file goes if there was none.
+Nothing here runs unless the person types it. `install` shows the exact change first, keeps a backup and writes a
+PreToolUse hook matched on Bash (`gate check`, the approvals) and a Notification hook matched on permission_prompt
+(`gate notify`, which writes the prompt down for Review → Waiting on you); a file that already has one gets only the
+other. `remove` takes out only Lunete's hooks, so edits made since survive; when the file is still exactly as
+`install` left it, the original bytes come back, or the file goes if there was none.
 """
 
 from __future__ import annotations
@@ -25,6 +27,9 @@ from . import env, gate, gate_hook
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
 HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+check(\s|$)")
+NOTIFY_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+notify(\s|$)")
+NOTIFY_MATCHER = "permission_prompt"  # Claude Code's notification type for a permission prompt (hooks docs, 15 Dec 2026)
+NOTIFY_TIMEOUT_S = 10  # it appends one line; Claude Code doesn't wait for a Notification hook anyway
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
 
@@ -107,6 +112,14 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
 
 
+def notify_command(home: Path | None = None) -> str:
+    """The permission-prompt hook's command: `gate notify`, with `--home` on the same terms as `gate check`."""
+    argv = [sys.executable, "-c", launcher(), "gate", "notify"]
+    if home is not None and env("HOME"):
+        argv += ["--home", str(Path(home).expanduser().resolve())]
+    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+
+
 def hook_timeout(home: Path) -> int:
     return int(gate_hook.configured_wait(home)) + TIMEOUT_EXTRA_S
 
@@ -131,7 +144,7 @@ def _read(path: Path) -> tuple[str | None, dict]:
     return text, data
 
 
-def _groups(data: dict, path: Path, create: bool = False) -> list:
+def _groups(data: dict, path: Path, create: bool = False, event: str = "PreToolUse") -> list:
     hooks = data.get("hooks")
     if hooks is None:
         if not create:
@@ -139,13 +152,13 @@ def _groups(data: dict, path: Path, create: bool = False) -> list:
         hooks = data["hooks"] = {}
     if not isinstance(hooks, dict):
         raise InstallError(f'"hooks" in {path} should be an object; fix it and run this again')
-    pre = hooks.get("PreToolUse")
+    pre = hooks.get(event)
     if pre is None:
         if not create:
             return []
-        pre = hooks["PreToolUse"] = []
+        pre = hooks[event] = []
     if not isinstance(pre, list):
-        raise InstallError(f'"hooks.PreToolUse" in {path} should be a list; fix it and run this again')
+        raise InstallError(f'"hooks.{event}" in {path} should be a list; fix it and run this again')
     return pre
 
 
@@ -155,8 +168,8 @@ def _commands(group) -> list[str]:
             for h in inner] if isinstance(inner, list) else []
 
 
-def _is_ours(h) -> bool:
-    return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(HOOK_RE.search(h["command"]))
+def _is_ours(h, pattern: re.Pattern = HOOK_RE) -> bool:
+    return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(pattern.search(h["command"]))
 
 
 def matches_bash(matcher) -> bool:
@@ -183,10 +196,12 @@ def others_on_bash(data: dict, path: Path) -> list[str]:
     return found
 
 
-def installed(data: dict, path: Path) -> dict | None:
-    for g in _groups(data, path):
+def installed(data: dict, path: Path, event: str = "PreToolUse") -> dict | None:
+    """Lunete's own entry for this event (the approvals hook, or with "Notification" the permission-prompt one)."""
+    pattern = NOTIFY_RE if event == "Notification" else HOOK_RE
+    for g in _groups(data, path, event=event):
         for h in (g.get("hooks") if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []):
-            if _is_ours(h):
+            if _is_ours(h, pattern):
                 return h
     return None
 
@@ -280,17 +295,23 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     path, home = Path(path), Path(home)
     try:
         text, data = _read(path)
-        if (have := installed(data, path)) is not None:
+        have, have_notify = installed(data, path), installed(data, path, "Notification")
+        if have is not None and have_notify is not None:
             out(f"Already installed in {path}; nothing to change.")
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
             return 0
-        others = others_on_bash(data, path)
+        others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
-        _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
-            {"type": "command", "command": hook_command(home, hook_limit(home)),
-             "timeout": hook_timeout(home)}]})
+        if have is None:
+            _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
+                {"type": "command", "command": hook_command(home, hook_limit(home)),
+                 "timeout": hook_timeout(home)}]})
+        else:
+            out("The approvals hook is already there; this adds the one for permission prompts.")
+        _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
+            {"type": "command", "command": notify_command(home), "timeout": NOTIFY_TIMEOUT_S}]})
         after = (_splice(text, data) if first else None) or _dump(data, text)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -310,13 +331,21 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         return 1
     gate.ensure_token(home)
     backup, made_dir = None, not path.parent.exists()
-    if text is not None:
-        backup = path.with_name(f"{path.name}.lunete-backup-{time.strftime('%Y%m%d-%H%M%S')}")
-        backup.write_bytes(path.read_bytes())
+    before = path.read_bytes() if text is not None else None
+    if before is not None:
+        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
+        backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
+        while backup.exists():  # never over an earlier backup (one `remove` may still restore from)
+            backup, n = path.with_name(f"{path.name}.lunete-backup-{stamp}-{n}"), n + 1
+        backup.write_bytes(before)
     _write(path, after.encode("utf-8"))
     st = _state(home)
-    st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
-                                           "existed": text is not None, "made_dir": made_dir, "at": time.time()}
+    rec = st["installs"].get(str(path.resolve()))
+    if have is None:
+        st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
+                                               "existed": text is not None, "made_dir": made_dir, "at": time.time()}
+    elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
+        rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     _save_state(home, st)
     out(f"Installed. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
@@ -327,8 +356,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     path, home = Path(path), Path(home)
     try:
         text, data = _read(path)
-        if installed(data, path) is None:
-            out(f"Lunete's hook isn't in {path}; nothing to remove.")
+        if installed(data, path) is None and installed(data, path, "Notification") is None:
+            out(f"Lunete's hooks aren't in {path}; nothing to remove.")
             return 0
         st = _state(home)
         rec = st["installs"].get(str(path.resolve()))
@@ -341,20 +370,24 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             restore = None
         else:
             untouched = False
-            emptied = []  # groups our removal left empty; a group the user left empty on purpose stays
-            for g in _groups(data, path):  # edit out our entry and nothing else
-                if isinstance(g, dict) and isinstance(g.get("hooks"), list):
-                    kept = [h for h in g["hooks"] if not _is_ours(h)]
-                    if not kept and g["hooks"]:
-                        emptied.append(g)
-                    g["hooks"] = kept
-            pre = [g for g in data["hooks"]["PreToolUse"] if not any(g is e for e in emptied)]
-            if pre:
-                data["hooks"]["PreToolUse"] = pre
-            else:
-                del data["hooks"]["PreToolUse"]
-                if not data["hooks"]:
-                    del data["hooks"]
+            for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE)):  # edit out ours and nothing else
+                groups = _groups(data, path, event=event)
+                if not groups:
+                    continue
+                emptied = []  # groups our removal left empty; a group the user left empty on purpose stays
+                for g in groups:
+                    if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+                        kept = [h for h in g["hooks"] if not _is_ours(h, pattern)]
+                        if not kept and g["hooks"]:
+                            emptied.append(g)
+                        g["hooks"] = kept
+                left = [g for g in groups if not any(g is e for e in emptied)]
+                if left:
+                    data["hooks"][event] = left
+                else:
+                    del data["hooks"][event]
+            if "hooks" in data and not data["hooks"]:
+                del data["hooks"]
             restore = _dump(data, text).encode("utf-8")
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -379,7 +412,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         _write(path, restore)
     st["installs"].pop(str(path.resolve()), None)
     _save_state(home, st)
-    out("Removed Lunete's hook. " + ("The file is exactly as it was before `gate install`." if untouched else
+    out("Removed Lunete's hooks. " + ("The file is exactly as it was before `gate install`." if untouched else
                                      "Everything else in the file is as you left it."))
     return 0
 
@@ -444,6 +477,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         if have and limit_of(have) is None:
             out("  Warning: this hook has no time limit of its own (it was installed before hooks had one), so a longer wait "
                 "can outlive Claude Code's timeout. Run `gate remove`, then `gate install`.")
+        out("Permission prompts: " + ("reported to Lunete (Review → Waiting on you)" if installed(data, path, "Notification")
+                                      else "not reported; `gate install` adds the hook"))
         if have and over_limit(have, wait):
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
                 f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "

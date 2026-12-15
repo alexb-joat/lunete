@@ -31,7 +31,7 @@ import time
 import webbrowser
 from pathlib import Path, PureWindowsPath
 
-from . import __version__, deprecated, env
+from . import __version__, deprecated, env, permission_prompts
 from . import terminal as term
 from .alerts import Acks, Alerter, PersistenceWatcher, SystemLogWatcher, TrioditisSecurityWatcher
 from .auth import Owner, issue_pair_code, rotate_key, write_private
@@ -202,6 +202,7 @@ def watch(args, argv: list[str]) -> None:
     # Alerts: things you didn't do yourself (see alerts.py). Each source can be switched off in Settings.
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
     if claude_code is not None:
+        claude_code.prompts_file = home / permission_prompts.FILE  # written by the `gate notify` hook
         claude_code.alerter = alerter  # a risky command Claude Code runs is an alert, counted by `status`
     persistence = PersistenceWatcher(root, alerter, expected=home / "expected.json")
     syslog = SystemLogWatcher(alerter)
@@ -235,7 +236,8 @@ def watch(args, argv: list[str]) -> None:
     from .gate import Gate
     gate = Gate(home, wait=lambda: settings.data["approvals"]["wait_seconds"], publish=hub.publish,
                 questions=claude_code.waiting_questions if claude_code else None,
-                stalls=claude_code.waiting_stalls if claude_code else None)  # a risky command waits for a person
+                stalls=claude_code.waiting_stalls if claude_code else None,
+                permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   changes=personal.path(home), gate=gate)
     write_private(home / "server.json", json.dumps({
@@ -558,13 +560,14 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("sessions", help="list saved sessions")
 
     gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command: install | remove | status",
-                        description="install: add the Claude Code hook (shows the change first, keeps a backup). "
-                                    "remove: take out only that hook. status: is it installed, does Lunete answer. "
-                                    "check: the hook itself, run by Claude Code with the call as JSON on stdin; not for typing.")
-    gt.add_argument("action", choices=["install", "remove", "status", "check"])
+                        description="install: add Lunete's two Claude Code hooks, one before Bash commands and one for "
+                                    "permission prompts (shows the change first, keeps a backup). "
+                                    "remove: take out only those hooks. status: are they installed, does Lunete answer. "
+                                    "check, notify: the hooks themselves, run by Claude Code with JSON on stdin; not for typing.")
+    gt.add_argument("action", choices=["install", "remove", "status", "check", "notify"])
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
-    gt.add_argument("--home", default=None, metavar="DIR", help="check: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
+    gt.add_argument("--home", default=None, metavar="DIR", help="check, notify: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
     gt.add_argument("--limit", type=float, default=None, metavar="SECONDS", help="check: the longest the hook waits (install writes it)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
@@ -621,6 +624,9 @@ def main(argv: list[str] | None = None) -> None:
                                 limit=args.limit)  # never raises, always exits 0
             if out:
                 print(out)
+        elif args.action == "notify":  # record() never raises: exit 0, silently (Claude Code ignores this hook's exit code)
+            permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(),
+                                      sys.stdin.buffer.read().decode("utf-8", "replace"))
         else:
             from . import gate_install as gi
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()

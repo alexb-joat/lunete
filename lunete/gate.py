@@ -169,7 +169,7 @@ class Request:
 class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
                  publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None,
-                 stalls: Callable[[], list[dict]] | None = None):
+                 stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None):
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
@@ -177,6 +177,7 @@ class Gate:
         self._wait = wait
         self._questions = questions  # sessions waiting on a question Claude asked (sources.py); the page lists them, nothing more
         self._stalls = stalls  # sessions Claude Code stopped on a limit or an API error (sources.py); listed the same way
+        self._permissions = permissions  # sessions waiting on a Claude Code permission prompt (sources.py); the same
         self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
         self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
         self._seen: dict[str, float] = {}  # nonces of signed requests already taken, until they are too old to be taken again
@@ -307,6 +308,12 @@ class Gate:
             return list(self._stalls()) if self._stalls else []
         except Exception:
             return []  # as with questions: finding stopped sessions never gets in the way of an answer
+
+    def permissions(self) -> list[dict]:
+        try:
+            return list(self._permissions()) if self._permissions else []
+        except Exception:
+            return []  # as with questions
 
     def get(self, rid) -> Request | None:
         with self.cond:

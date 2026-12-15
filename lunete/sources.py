@@ -19,7 +19,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime
 from pathlib import Path
 
-from . import risks
+from . import permission_prompts, risks
 from .programs import which
 from .redact import redact
 
@@ -585,6 +585,26 @@ def stopped_turn(path: Path) -> dict | None:
     return stop
 
 
+def moved_on_since(path: Path, at: float) -> bool:
+    """Whether the session's transcript has a prompt, tool result or turn newer than `at` (epoch seconds), or is
+    gone or unreadable (then nothing there waits any more). A line without a readable time doesn't count."""
+    lines = _tail_lines(path, _TURN_LINE)
+    if lines is None:
+        return True
+    for raw in reversed(lines):
+        if not _TURN_LINE.search(raw):
+            continue
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("type") in ("user", "assistant"):
+            t = _epoch(r.get("timestamp"))
+            if t is not None:
+                return t > at
+    return False
+
+
 def unanswered_question(path: Path) -> dict | None:
     """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
     with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
@@ -653,6 +673,8 @@ class ClaudeCodeWatcher:
         self.tails: dict[Path, Tail] = {}
         self.seen: dict[str, None] = {}  # insertion-ordered, so trimming drops the oldest
         self.alerter = None  # set by watch(): risky commands the AI runs become alerts (risks.py)
+        self.prompts_file: Path | None = None  # set by watch(): permission prompts the `gate notify` hook wrote down
+        self._prompts_tail: Tail | None = None
         for p, _ in self._transcripts():
             self.tails[p] = Tail(p)  # skip transcript history predating this watch
 
@@ -832,7 +854,65 @@ class ClaudeCodeWatcher:
                             "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or touched})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
+    def _owner(self, transcript: str) -> tuple[bool, str | None]:
+        """(is it a session of this project, its worktree) for a transcript path the hook wrote down; a subagent's
+        isn't, since a subagent's prompt waits in its parent's session."""
+        p = Path(transcript)
+        if p.suffix != ".jsonl":
+            return False, None
+        if p.parent == self.dir:
+            return True, None
+        for name, d in self.worktrees().items():
+            if p.parent == d:
+                return True, name
+        return False, None
+
+    def _prompt_alerts(self) -> None:
+        """One "stalls" alert per permission prompt of this project that the hook wrote since the last poll."""
+        if self.prompts_file is None or self.alerter is None:
+            return
+        if self._prompts_tail is None or self._prompts_tail.path != self.prompts_file:
+            self._prompts_tail = Tail(self.prompts_file)  # from now on: prompts before this watch are only listed
+        for line in self._prompts_tail.lines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict) or not isinstance(r.get("transcript"), str):
+                continue
+            mine, worktree = self._owner(r["transcript"])
+            key = f"perm-{r.get('session')}-{r.get('at')}"[:120]
+            if not mine or key in self.seen:
+                continue
+            self.seen[key] = None
+            cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
+            self.alerter.raise_("medium", "stalls", "Claude Code waits for a permission answer",
+                                redact(str(r.get("message") or ""), 300) or "Claude needs your permission",
+                                fingerprint=key, data={"session": str(r.get("session") or "")[:100], "cwd": redact(cwd, 500),
+                                                       "kind": "permission_prompt", **({"worktree": worktree[:60]} if worktree else {}),
+                                                       "actor": {"kind": "ai", "name": "Claude Code"}})
+
+    def waiting_permissions(self, now: float | None = None) -> list[dict]:
+        """Sessions of this project (and its worktrees) waiting on a permission prompt, newest first: the latest prompt
+        the hook wrote down for each session, while its transcript has no prompt, tool result or turn newer than it.
+        Read only, masked and cut like the questions; a prompt older than a day was left. An approved tool that runs
+        long stays listed until it finishes: no hook fires on the answer, and its result is the first sign of it."""
+        now = time.time() if now is None else now
+        latest: dict[str, dict] = {}
+        for r in permission_prompts.read(self.prompts_file):
+            if now - r["at"] <= QUESTION_MAX_AGE_S:
+                latest[r["transcript"]] = r  # oldest first, so the newest of each session wins
+        out = []
+        for transcript, r in latest.items():
+            mine, worktree = self._owner(transcript)
+            if mine and not moved_on_since(Path(transcript), r["at"]):
+                out.append({"session": str(r.get("session") or Path(transcript).stem)[:100], "worktree": worktree,
+                            "cwd": redact(str(r.get("cwd") or ""), 500), "message": redact(str(r.get("message") or ""), 300),
+                            "at": r["at"]})
+        return sorted(out, key=lambda r: -r["at"])[:20]
+
     def poll(self) -> list[dict]:
+        self._prompt_alerts()
         events = []
         current = self._transcripts()
         live = {p for p, _ in current}

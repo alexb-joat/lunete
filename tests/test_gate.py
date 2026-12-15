@@ -599,6 +599,16 @@ class ServerTest(unittest.TestCase):
         self.gate._questions = None
         self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["questions"], [])
 
+    def test_the_pending_list_carries_permission_prompts_for_a_paired_page_only(self):
+        """Sessions waiting on a Claude Code permission prompt ride on the same read as the questions."""
+        asking = [{"session": "s1", "worktree": None, "cwd": "/work/shop", "message": "Claude needs your permission", "at": 1.0}]
+        self.gate._permissions = lambda: asking
+        self.assertEqual(self.request("GET", "/api/gate")[0], 401)
+        status, body = self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})
+        self.assertEqual((status, body["permissions"]), (200, asking))
+        self.gate._permissions = lambda: 1 / 0  # finding them fails: the list still answers, with none
+        self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["permissions"], [])
+
     def test_the_pending_list_carries_stopped_sessions_for_a_paired_page_only(self):
         """Sessions Claude Code stopped on a limit or an API error ride on the same read as the questions."""
         stopped = [{"session": "s1", "worktree": None, "cwd": "/work/shop", "kind": "usage_limit_reached",
@@ -974,6 +984,42 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.install(yes=False, confirm=lambda q: True), 0)  # a typed yes
         self.assertIn("matcher", self.path.read_text())
 
+    def test_install_also_adds_the_permission_prompt_hook_and_remove_takes_both_out(self):
+        self.path.write_text('{\n  "model": "haiku"\n}\n')
+        self.assertEqual(self.install(), 0)
+        self.assertIn('"permission_prompt"', self.text())  # shown in the diff before it was written
+        [group] = json.loads(self.path.read_text())["hooks"]["Notification"]
+        self.assertEqual(group["matcher"], "permission_prompt")
+        self.assertTrue(gi.NOTIFY_RE.search(group["hooks"][0]["command"]))
+        self.assertFalse(gi.HOOK_RE.search(group["hooks"][0]["command"]))  # the two are told apart
+        self.assertLessEqual(group["hooks"][0]["timeout"], 30)
+        data = json.loads(self.path.read_text())
+        data["hooks"]["Notification"].append({"matcher": "idle_prompt", "hooks": [{"type": "command", "command": "ping.sh"}]})
+        self.path.write_text(json.dumps(data, indent=2) + "\n")  # an edit since: remove edits ours out, keeps theirs
+        self.assertEqual(self.remove(), 0)
+        left = json.loads(self.path.read_text())
+        self.assertEqual(left["hooks"], {"Notification": [{"matcher": "idle_prompt", "hooks": [{"type": "command", "command": "ping.sh"}]}]})
+
+    def test_an_older_install_gets_only_the_missing_notification_hook(self):
+        original = b'{\n  "model": "haiku"\n}\n'
+        self.path.write_bytes(original)
+        self.install()
+        data = json.loads(self.path.read_text())
+        del data["hooks"]["Notification"]  # what a Lunete from before 15 Dec 2026 installed
+        older = (json.dumps(data, indent=2) + "\n").encode()
+        self.path.write_bytes(older)
+        st = json.loads((self.home / gi.STATE).read_text())
+        st["installs"][str(self.path.resolve())]["after_sha256"] = gi._sha(older)
+        (self.home / gi.STATE).write_text(json.dumps(st))
+        self.said.clear()
+        self.assertEqual(self.install(), 0)
+        self.assertNotIn("Already installed", self.text())
+        diff = [ln for ln in self.text().splitlines() if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))]
+        self.assertTrue(diff and all("gate check" not in ln and '"Bash"' not in ln for ln in diff), diff)  # only the new hook
+        self.assertEqual(len(json.loads(self.path.read_text())["hooks"]["PreToolUse"]), 1)
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), original)  # still untouched since install: the original comes back
+
     def test_install_twice_is_one_hook_and_remove_dry_run_writes_nothing(self):
         self.install()
         before = self.path.read_bytes()
@@ -989,10 +1035,12 @@ class InstallTest(unittest.TestCase):
         self.assertIn("not installed", said)
         self.assertIn("Lunete: not answering", said)
         self.assertIn("Key: missing", said)
+        self.assertIn("Permission prompts: not reported", said)
         self.install()
         (self.home / "server.json").write_text(json.dumps({"port": free_port()}))
         said = self.status()
         self.assertIn(f"installed in {self.path}", said)
+        self.assertIn("Permission prompts: reported to Lunete", said)
         self.assertIn("Lunete: not answering", said)
         self.assertIn("Key: present", said)
         self.assertNotIn(gate.read_token(self.home), said)  # status never prints the key

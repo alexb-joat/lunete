@@ -604,8 +604,8 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIn(f"`{flag}", APPROVALS)
 
     def test_remove_leaves_what_you_changed_since(self):
-        # "If you changed it since, Lunete removes its entry and leaves everything else as you left it."
-        find(r"If you changed it since, Lunete removes its entry and leaves everything else as you left it", APPROVALS, "approvals: remove after a change")
+        # "If you changed it since, Lunete removes its entries and leaves everything else as you left it."
+        find(r"If you changed it since, Lunete removes its entries and leaves everything else as you left it", APPROVALS, "approvals: remove after a change")
         path = self.tmp / "settings.json"
         path.write_text('{"theme": "dark"}\n')
         self.assertEqual(self.install(path, yes=True)[0], 0)
