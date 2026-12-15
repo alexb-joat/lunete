@@ -62,6 +62,8 @@ The session is paused until you answer. Claude Code runs a session's hooks one a
 
 Below the cards, **Waiting on a question** lists questions Claude asked in a session and is waiting on. Lunete can't answer those for you: answer them in VS Code.
 
+**Stopped on a limit or an error** lists sessions Claude Code stopped on its own (a usage limit, the API out of reach, another API error it gave up on) that nobody has moved on since, with the reset time Claude Code gives for a limit. They do nothing until you send a message in them, so Lunete can't restart them: once the limit resets or the connection is back, continue them in VS Code. A session leaves the list when its transcript shows a new prompt or turn, and a session untouched for a day was left, not waiting. Subagents aren't listed; their stop shows as a *Stalled agents* alert.
+
 ## When nobody can answer
 
 If Lunete isn't running, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:

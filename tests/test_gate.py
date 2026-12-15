@@ -599,6 +599,19 @@ class ServerTest(unittest.TestCase):
         self.gate._questions = None
         self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["questions"], [])
 
+    def test_the_pending_list_carries_stopped_sessions_for_a_paired_page_only(self):
+        """Sessions Claude Code stopped on a limit or an API error ride on the same read as the questions."""
+        stopped = [{"session": "s1", "worktree": None, "cwd": "/work/shop", "kind": "usage_limit_reached",
+                    "reason": "usage limit reached", "detail": "You've hit your 5-hour limit", "resets": "9pm", "at": 1.0}]
+        self.gate._stalls = lambda: stopped
+        self.assertEqual(self.request("GET", "/api/gate")[0], 401)
+        status, body = self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})
+        self.assertEqual((status, body["stalls"]), (200, stopped))
+        self.gate._stalls = lambda: 1 / 0  # finding them fails: the list still answers, with none
+        self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["stalls"], [])
+        self.gate._stalls = None
+        self.assertEqual(self.request("GET", "/api/gate", headers={server.KEY_HEADER: self.key})[1]["stalls"], [])
+
     def test_the_state_for_settings_is_for_a_paired_page_only(self):
         mine = temp_home(self) / "settings.json"
         with mock.patch.object(gi, "default_settings_path", lambda: mine), mock.patch.object(gi, "user_settings_path", lambda: mine):

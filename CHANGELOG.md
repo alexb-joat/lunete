@@ -5,6 +5,7 @@
 **Added**
 
 - *Stalled agents* alerts: when a Claude Code session in the watched project stops on its own (a usage limit, the API out of reach, an API error it gave up on), Review raises one alert with the reason and, for a usage limit, the reset time. On by default; switch it off in Settings like the other alert sources.
+- Review → *Waiting on you* lists those stopped sessions under *Stopped on a limit or an error*, with the reset time for a limit, until a new prompt moves them on; *Nothing is waiting for you* no longer shows while a question or a stopped session waits.
 
 **Changed**
 

@@ -4,7 +4,9 @@
 lunete/sources.py."""
 
 import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -13,10 +15,11 @@ from lunete.settings import Settings
 from lunete.sources import ClaudeCodeWatcher, claude_code_project_dir
 
 
-def stop_line(uid: str, text: str, api_error: str | None = "usage_limit_reached", session: str = "sess-1") -> str:
+def stop_line(uid: str, text: str, api_error: str | None = "usage_limit_reached", session: str = "sess-1",
+              when: str = "2026-12-14T20:00:00.000Z") -> str:
     """The shape Claude Code writes when it gives up a turn (seen in real transcripts, 14 Dec 2026)."""
     r = {"type": "assistant", "uuid": uid, "sessionId": session, "cwd": "/somewhere", "isApiErrorMessage": True,
-         "error": "rate_limit", "timestamp": "2026-12-14T20:00:00.000Z",
+         "error": "rate_limit", "timestamp": when,
          "message": {"id": "msg-" + uid, "model": "<synthetic>", "role": "assistant",
                      "content": [{"type": "text", "text": text}]}}
     if api_error is not None:
@@ -88,6 +91,83 @@ class StallAlerts(unittest.TestCase):
         s.data["alerts"]["stalls"] = False
         self.w.alerter = Alerter(self.got.append, s, None)
         self.assertEqual(self.write(stop_line("o1", "You've hit your 5-hour limit")), [])
+
+
+def prompt_line(text: str = "go on") -> str:
+    return json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n"
+
+
+def bookkeeping_lines() -> list[str]:
+    """What Claude Code writes after a stop without the session moving on (seen in real transcripts, 15 Dec 2026)."""
+    return [json.dumps({"type": t, "sessionId": "x"}) + "\n" for t in ("last-prompt", "api-request-route", "cost-state", "queue-operation")]
+
+
+class WaitingStalls(unittest.TestCase):
+    """Sessions whose transcript ends on a stop: listed under Review → Waiting on you until a new prompt moves them on."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.claude_home = Path(tempfile.mkdtemp())
+        self.dir = claude_code_project_dir(self.root, self.claude_home)
+        self.dir.mkdir(parents=True)
+
+    def transcript(self, name: str, *lines: str, folder: Path | None = None) -> Path:
+        p = (folder or self.dir) / f"{name}.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("".join(lines))
+        return p
+
+    def stalls(self):
+        return ClaudeCodeWatcher(self.root, self.claude_home).waiting_stalls(now=time.time())
+
+    def test_a_session_stopped_on_a_limit_is_listed_with_the_reset_time(self):
+        limit = "You've hit your 5-hour limit · resets 9:10pm (Europe/Belgrade) · out of usage credits"
+        self.transcript("s1", prompt_line(), stop_line("u1", limit, session="s1"), *bookkeeping_lines())
+        got = self.stalls()
+        self.assertEqual(len(got), 1)
+        self.assertEqual((got[0]["session"], got[0]["kind"], got[0]["reason"], got[0]["resets"], got[0]["cwd"]),
+                         ("s1", "usage_limit_reached", "usage limit reached", "9:10pm (Europe/Belgrade)", "/somewhere"))
+        self.assertIn("5-hour limit", got[0]["detail"])
+
+    def test_a_new_prompt_or_a_new_turn_after_the_stop_clears_it(self):
+        self.transcript("s1", stop_line("u1", "You've hit your 5-hour limit"), *bookkeeping_lines(), prompt_line("continue"))
+        turn = json.dumps({"type": "assistant", "message": {"id": "m9", "model": "claude-x", "content": [{"type": "text", "text": "ok"}]}})
+        self.transcript("s2", stop_line("c1", "API Error: Can't reach the API server", "connection_failed"), turn + "\n")
+        self.assertEqual(self.stalls(), [])
+
+    def test_an_api_error_without_a_reset_has_none_and_the_newest_stop_comes_first(self):
+        a = self.transcript("old", stop_line("c1", "API Error: Can't reach the API server", "connection_failed",
+                                              when="2026-12-14T19:00:00.000Z"))
+        os.utime(a, (time.time() - 600,) * 2)
+        self.transcript("new", stop_line("x1", f"API Error: 401 key {SECRET}", None))
+        got = self.stalls()
+        self.assertEqual([(g["session"], g["reason"], g["resets"]) for g in got],
+                         [("new", "an API error", None), ("old", "it couldn't reach the API", None)])
+        self.assertNotIn("SUPERSECRET", json.dumps(got))
+
+    def test_a_session_left_for_a_day_a_subagent_and_a_plain_session_are_not_listed(self):
+        left = self.transcript("left", stop_line("u1", "You've hit your weekly limit"))
+        os.utime(left, (time.time() - 2 * 86400,) * 2)
+        self.transcript("agent-1", stop_line("s1", "API Error: Can't reach the API server", "connection_failed"),
+                        folder=self.dir / "main" / "subagents")
+        self.transcript("fine", prompt_line(), *bookkeeping_lines())
+        self.assertEqual(self.stalls(), [])
+
+    def test_a_worktree_session_is_named(self):
+        wt = self.root / ".claude" / "worktrees" / "feature"
+        wt.mkdir(parents=True)
+        self.transcript("w1", stop_line("u1", "You've hit your 5-hour limit · resets 3am (UTC)"),
+                        folder=claude_code_project_dir(wt, self.claude_home))
+        got = self.stalls()
+        self.assertEqual([(g["session"], g["worktree"], g["resets"]) for g in got], [("w1", "feature", "3am (UTC)")])
+
+    def test_a_stop_followed_by_a_long_bookkeeping_tail_is_still_found(self):
+        filler = [json.dumps({"type": "cost-state", "pad": "x" * 4000}) + "\n" for _ in range(40)]  # ~160 KiB, past the first window
+        self.transcript("s1", stop_line("u1", "You've hit your 5-hour limit"), *filler)
+        self.assertEqual([g["session"] for g in self.stalls()], ["s1"])
+
+
+SECRET = "sk-ant-api03-SUPERSECRETVALUE1234567890abcdef"
 
 
 if __name__ == "__main__":

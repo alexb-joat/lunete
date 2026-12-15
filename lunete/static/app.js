@@ -2384,7 +2384,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
    what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [] };
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -2431,7 +2431,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.state = "ready"; }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -2491,18 +2491,20 @@ function gateGroup(items) {
 function gateShell() {
   if (GATE.shell) return GATE.shell;
   const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
-    cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }) };
-  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions);
+    cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
+    stalls: h("div", { class: "gate-questions gate-stalls" }) };
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.stalls);
   return s;
 }
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
   const s = gateShell();
   slot.hidden = GATE.state === "off";
-  const ready = GATE.state === "ready", n = GATE.items.length;
+  const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length : 0;
   s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
+    : ready && !n && others ? "No command is waiting for your answer here. The sessions below wait for you in VS Code."
     : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
     : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
   // one group per session, oldest first; a group is redrawn only when its items change
@@ -2541,6 +2543,17 @@ function paintGate() {
         q.worktree ? worktreeChip(q.worktree) : null),
       h("p", { class: "gate-qtext", text: q.question }),
       h("p", { class: "muted gate-fine", text: "Answer it in VS Code." }))))] : null);
+  const st = ready ? GATE.stalls : [];
+  fill(s.stalls, st.length ? [h("h4", { text: "Stopped on a limit or an error" }),
+    h("p", { class: "muted gate-lead", text: "Claude Code stopped these sessions on its own, and they do nothing until you send a message in them. Lunete can't restart them: once the limit resets or the connection is back, open the session and continue." }),
+    h("ul", { class: "gate-qlist" }, ...st.map(x => h("li", { class: "gate-q gate-stall" },
+      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+        h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
+        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8)),
+        x.worktree ? worktreeChip(x.worktree) : null),
+      h("p", { class: "gate-qtext", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
+      h("p", { class: "muted gate-fine", text: x.detail }),
+      h("p", { class: "muted gate-fine", text: "Continue it in VS Code." }))))] : null);
   fill(s.notes, ...GATE.notes.map(x => h("li", { text: x.text })),
     GATE.notes.length ? h("li", { class: "gate-clear" }, h("button", { type: "button", class: "btn small", onclick: () => { GATE.notes = []; paintGate(); } }, "Clear")) : null);
 }

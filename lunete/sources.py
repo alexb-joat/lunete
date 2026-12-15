@@ -522,6 +522,10 @@ STALL_KINDS = {
 
 # A transcript line that holds the question tool's own call: the tool's name as a JSON value of "name", not words that mention it.
 _ASK_CALL = re.compile(rb'"name"\s*:\s*"AskUserQuestion"')
+# A line that is a prompt, a tool result or a turn: the only kinds that start, end or move a session on.
+_TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:user|assistant)"')
+# The reset time in Claude Code's usage-limit text: "You've hit your 5-hour limit · resets 9:10pm (Europe/Belgrade) · …".
+_RESETS = re.compile(r"\bresets\s+([^·\n]{1,60})")
 
 
 def _epoch(v) -> float | None:
@@ -533,12 +537,9 @@ def _epoch(v) -> float | None:
     return None
 
 
-def unanswered_question(path: Path) -> dict | None:
-    """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
-    with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
-    None when everything asked was answered, or the file can't be read. The last QUESTION_TAIL bytes are read first; if
-    no whole line in them holds a question (a long line after it can push it out) the window doubles, up to
-    QUESTION_TAIL_MAX. A line that doesn't parse is skipped, and nothing but the question's own words is returned."""
+def _tail_lines(path: Path, wanted: re.Pattern) -> list[bytes] | None:
+    """The whole lines at the end of a transcript: the last QUESTION_TAIL bytes, the window doubling (up to
+    QUESTION_TAIL_MAX) until a line matching `wanted` is in it. None when the file can't be read."""
     try:
         size = path.stat().st_size
         window = QUESTION_TAIL
@@ -548,10 +549,50 @@ def unanswered_question(path: Path) -> dict | None:
                 lines = f.read(window).split(b"\n")
                 if size > window:
                     lines = lines[1:]  # the first line was cut in the middle
-                if size <= window or window >= QUESTION_TAIL_MAX or any(_ASK_CALL.search(ln) for ln in lines):
-                    break
+                if size <= window or window >= QUESTION_TAIL_MAX or any(wanted.search(ln) for ln in lines):
+                    return lines
                 window *= 2
     except OSError:
+        return None
+
+
+def stopped_turn(path: Path) -> dict | None:
+    """The stop a Claude Code session ends on, from the end of its transcript: a "<synthetic>" line marked
+    isApiErrorMessage with no user or assistant line after it (the bookkeeping lines Claude Code writes after a stop
+    don't count; a new prompt or a new turn does). {"kind", "text", "cwd", "at"}; None when the session moved on, never
+    stopped, or the file can't be read. The window grows like a question's until a user or assistant line is in it."""
+    lines = _tail_lines(path, _TURN_LINE)
+    if lines is None:
+        return None
+    stop = None
+    for raw in lines:
+        if not _TURN_LINE.search(raw):
+            continue
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or r.get("type") not in ("user", "assistant"):
+            continue
+        if r.get("type") == "assistant" and r.get("isApiErrorMessage") is True:
+            msg = r.get("message") if isinstance(r.get("message"), dict) else {}
+            content = msg.get("content") if isinstance(msg.get("content"), list) else []
+            stop = {"kind": r.get("apiError") if isinstance(r.get("apiError"), str) else "",
+                    "text": " ".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)).strip(),
+                    "cwd": r.get("cwd") if isinstance(r.get("cwd"), str) else None, "at": _epoch(r.get("timestamp"))}
+        else:
+            stop = None  # the session moved on after it
+    return stop
+
+
+def unanswered_question(path: Path) -> dict | None:
+    """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
+    with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
+    None when everything asked was answered, or the file can't be read. The last QUESTION_TAIL bytes are read first; if
+    no whole line in them holds a question (a long line after it can push it out) the window doubles, up to
+    QUESTION_TAIL_MAX. A line that doesn't parse is skipped, and nothing but the question's own words is returned."""
+    lines = _tail_lines(path, _ASK_CALL)
+    if lines is None:
         return None
     pending: dict[str, dict] = {}
     cwd = None
@@ -767,6 +808,28 @@ class ClaudeCodeWatcher:
             if q:
                 out.append({"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
                             "question": redact(q["question"], 300), "at": q["at"] or touched})
+        return sorted(out, key=lambda r: -r["at"])[:20]
+
+    def waiting_stalls(self, now: float | None = None) -> list[dict]:
+        """Sessions of this project (and its worktrees) that Claude Code stopped on its own (a usage limit, an API error)
+        and that nobody has moved on since, newest first. Read only, masked and cut like the questions; a transcript
+        untouched for a day was left. A subagent's stop is left out: its session goes on or stops on its own line."""
+        now = time.time() if now is None else now
+        out = []
+        for p, worktree in self._transcripts():
+            if p.parent.name == "subagents":
+                continue
+            try:
+                touched = p.stat().st_mtime
+            except OSError:
+                continue
+            s = stopped_turn(p) if now - touched <= QUESTION_MAX_AGE_S else None
+            if s:
+                resets = _RESETS.search(s["text"])
+                out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact(s["cwd"] or "", 500),
+                            "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
+                            "detail": redact(s["text"], 300) or "It wrote no reason.",
+                            "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or touched})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def poll(self) -> list[dict]:

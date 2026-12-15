@@ -256,6 +256,31 @@ class GateCards(GateHarness):
                                     timeout=15000)
         self.assertEqual(self.page.locator(".gate-q").count(), 0)  # answered in VS Code: gone
 
+    def test_a_session_stopped_on_a_limit_is_listed_with_its_reset_time_and_no_button(self):
+        from lunete.sources import claude_code_project_dir
+        from tests.test_stalls import prompt_line, stop_line
+        transcript = claude_code_project_dir(self.project.resolve(), self.home / ".claude") / "sess-stopped-1.jsonl"
+        limit = "You've hit your 5-hour limit · resets 9:10pm (Europe/Belgrade)"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text(stop_line("u-e2e-1", limit, session="sess-stopped-1"))
+        self.addCleanup(transcript.unlink, True)
+        self.open_review()
+        self.shows("Stopped: usage limit reached · resets 9:10pm (Europe/Belgrade)")
+        slot = self.page.locator("#gate-slot").inner_text()
+        for want in ("Stopped on a limit or an error", "Continue it in VS Code.", "session sess-sto",
+                     "No command is waiting for your answer here."):
+            self.assertIn(want, slot)
+        self.assertNotIn("Nothing is waiting for you", slot)
+        self.assertEqual(self.page.locator(".gate-stall").count(), 1)
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-stall button, .gate-stall input, .gate-stall a').length"), 0)
+        with transcript.open("a") as f:
+            f.write(prompt_line("continue"))  # the person went on in VS Code
+        self.page.reload()
+        self.page.wait_for_function("() => document.querySelector('#gate-h') && !document.querySelector('.gate-lead')?.textContent.startsWith('Reading')",
+                                    timeout=15000)
+        self.assertEqual(self.page.locator(".gate-stall").count(), 0)
+        self.assertIn("Nothing is waiting for you", self.page.locator("#gate-slot").inner_text())
+
     def test_a_caution_only_command_never_reaches_lunete(self):
         self.open_review()
         env = {"PATH": self.env["PATH"], "HOME": self.env["HOME"], "PYTHONPATH": str(ROOT)}
