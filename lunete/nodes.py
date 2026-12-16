@@ -49,7 +49,7 @@ PREVIEW_S = 120.0  # how long a switch preview can be confirmed
 MAX_BODY = 64 * 1024
 DEFAULT_NINSHUBUR_URL = "http://127.0.0.1:8790/"
 SHOW_PROPS = ("LoadState,ActiveState,SubState,UnitFileState,Result,NextElapseUSecRealtime,LastTriggerUSec,"
-              "MemoryCurrent,CPUUsageNSec,NRestarts,ActiveEnterTimestamp")
+              "MemoryCurrent,CPUUsageNSec,NRestarts,ActiveEnterTimestamp,Triggers")
 MAX_NUMBERS = 8  # a tool's own figures in its /healthz `numbers`: at most this many are read
 
 ON, STOPPED, ATTENTION, UNKNOWN = "on", "stopped", "attention", "unknown"
@@ -430,9 +430,21 @@ class Nodes:
         return out
 
     def _show(self, s: Service) -> dict | None:
-        args = (["show"] if s.system else ["--user", "show"]) + [s.unit, "-p", SHOW_PROPS]
-        rc, out = self._systemctl(args)
-        return unit_state(parse_show(out)) if rc == 0 else None
+        show = ["show"] if s.system else ["--user", "show"]
+        rc, out = self._systemctl(show + [s.unit, "-p", SHOW_PROPS])
+        if rc != 0:
+            return None
+        props = parse_show(out)
+        u = unit_state(props)
+        ran = props.get("Triggers", "").split()
+        if u and u["state"] == ON and s.unit.endswith(".timer") and ran:
+            # A timer waits happily while the service it starts has failed: read that service too, or the row says ok
+            rc, out = self._systemctl(show + [ran[0], "-p", "ActiveState,Result"])
+            last = parse_show(out) if rc == 0 else {}
+            if last.get("ActiveState") == "failed":
+                why = last.get("Result") or "failed"
+                u = {**u, "state": ATTENTION, "detail": f"last run failed ({why}) · {u['detail']}"}
+        return u
 
     def _answers(self, url: str) -> tuple[bool, list[dict]]:
         """(whether an HTTP request returned data, the reply's own `numbers`): a bare connect proves nothing."""

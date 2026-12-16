@@ -8,6 +8,10 @@
 - A program can put its own figures on its Dashboard row and its Nodes card: add `numbers` (`[{label, value, unit}]`) to the JSON its health address answers. Bad entries are dropped one by one; the [guide](docs/guide.md#your-own-numbers-on-a-row) has the rules.
 - The Dashboard's Team lane: with the team view on, one row per teammate's computer heard from in the last half hour, with the worst state on their Dashboard and how many of their rows are down or slow, so the whole team sees when something everyone leans on fails. Your Lunete adds the same four counts to your sealed team file. Teammates see four counts from your Dashboard, never which rows.
 
+**Fixed**
+
+- Nodes and the Dashboard: a timer whose last run failed (Euboulia's daily catalog check, Trioditis's nightly fit, Ninshubur's explorer) now needs a look and says *last run failed* with the reason. Before, the row read ok because the timer itself was waiting for its next run.
+
 ## 0.8.1 (2026-12-16)
 
 Patch: adds *Stalled agents* alerts and the team view, so an agent stopped on a usage limit, an API error or a permission prompt no longer waits unseen, for you or your team, and moves Lunete to the FSL-1.1-ALv2 licence.
