@@ -64,6 +64,36 @@ class Hostile(unittest.TestCase):
         self.assertIsNone(t.cfg.get("last_error"), label)
         json.dumps(view, allow_nan=False)  # the page parses this with JSON.parse: no NaN, no Infinity
 
+    # ----- the sealed file's header
+    def test_a_file_whose_json_is_not_an_object_is_skipped(self):
+        for text in ("[]", "null", "5", '"x"', "true", "[[[[]]]]", '{"v": 1}', '{"v": 1, "aad": "x"}', '{"v": 1, "aad": []}'):
+            with self.subTest(text=text):
+                self.put(text)
+                self.assert_survives(text)
+
+    def test_a_header_of_the_wrong_shape_is_skipped(self):
+        good = json.loads(blob(self.key, self.salt, self.bad, {"name": "X", "stops": []}))
+        cases = {
+            "updated NaN": {"aad": {**good["aad"], "updated": float("nan")}},
+            "updated inf": {"aad": {**good["aad"], "updated": float("inf")}},
+            "updated string": {"aad": {**good["aad"], "updated": "now"}},
+            "updated list": {"aad": {**good["aad"], "updated": [1]}},
+            "updated bool": {"aad": {**good["aad"], "updated": True}},
+            "device number": {"aad": {**good["aad"], "device": 5}},
+            "salt not base64": {"salt": "***"},
+            "salt number": {"salt": 5},
+            "nonce short": {"nonce": base64.b64encode(b"x").decode()},
+            "nonce number": {"nonce": 7},
+            "ct empty": {"ct": ""},
+            "ct short": {"ct": base64.b64encode(b"abc").decode()},
+            "ct number": {"ct": 7},
+            "ct null": {"ct": None},
+        }
+        for label, change in cases.items():
+            with self.subTest(label):
+                self.put(json.dumps({**good, **change}, allow_nan=True))
+                self.assert_survives(label)
+
     def test_json_nested_beyond_the_parsers_depth_is_skipped(self):
         self.put("[" * 30_000)
         self.assert_survives("deep")
@@ -233,6 +263,12 @@ class Folder(unittest.TestCase):
         others = sorted(p.name for p in self.folder.iterdir() if p != self.ama.team._mine())
         self.ama.team.leave()
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), others)
+
+    def test_joining_a_folder_with_a_damaged_file_in_it_works(self):
+        (self.folder / f"lunete-team-{'9' * 16}.json").write_text("[]")
+        (self.folder / f"lunete-team-{'8' * 16}.json").write_text("null")
+        c = Computer(self.folder, "Zed")
+        self.assertTrue(c.team.configured)
 
     def test_a_tick_while_another_thread_leaves_never_raises(self):
         import threading
