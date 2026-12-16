@@ -651,8 +651,11 @@ def main(argv: list[str] | None = None) -> None:
             if out:
                 print(out)
         elif args.action == "notify":  # record() never raises: exit 0, silently (Claude Code ignores this hook's exit code)
-            permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(),
-                                      sys.stdin.buffer.read().decode("utf-8", "replace"))
+            try:
+                raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+            except (OSError, ValueError, AttributeError):  # no stdin, or a closed one: nothing was said
+                raw = ""
+            permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(), raw)
         else:
             from . import gate_install as gi
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()

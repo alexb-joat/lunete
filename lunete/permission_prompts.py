@@ -28,7 +28,7 @@ def record(home: Path, raw: str, now: float | None = None) -> bool:
     for any other notification, input that isn't the expected shape, or a write that failed. Never raises."""
     try:
         e = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
         return False
     if not isinstance(e, dict) or e.get("notification_type") != "permission_prompt":
         return False
@@ -45,10 +45,13 @@ def record(home: Path, raw: str, now: float | None = None) -> bool:
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line)
+    except OSError:
+        return False
+    try:
         if path.stat().st_size > MAX_BYTES:
             _trim(path)
     except OSError:
-        return False
+        pass  # the line is in the file; the next prompt trims it
     return True
 
 
