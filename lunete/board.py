@@ -32,6 +32,7 @@ History lives in memory only: one sample every 10 s, 360 per series (1 hour), go
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import statistics
@@ -88,7 +89,24 @@ def _counted(node: dict) -> list[dict]:
     return units or [s for s in svcs if s["kind"] == "port"] or svcs
 
 
+def _num(v, default: float | None = None) -> float | None:
+    """A figure out of a file another program wrote: a real number that is finite and not a bool, else `default`.
+    NaN and Infinity are valid in Python's JSON but not in the browser's, so none may travel on."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return default
+    try:
+        return float(v) if math.isfinite(v) else default
+    except OverflowError:  # an int too big for a float
+        return default
+
+
+def _dict(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
 def _number(label: str, value: float, unit: str = "") -> dict:
+    if _num(value) is None:  # a last guard: the page can't parse NaN or Infinity
+        value = 0
     return {"label": label, "value": value, "unit": unit, "text": fmt(value) + (f" {unit}" if unit else "")}
 
 
@@ -98,6 +116,7 @@ def _waited(s: float) -> str:
 
 
 HOUR = 3600.0
+YEAR_S = 366 * 86400.0  # a reset further off than this is not a rate limit's
 PERSON_TOOLS = frozenset({"AskUserQuestion", "EnterPlanMode", "ExitPlanMode"})  # they wait on you, not on the tool
 STUCK_S = 60.0  # an MCP call still waiting after this turns its server's row slow
 DOWN_AFTER = 3  # an MCP server whose last this-many calls all failed is down
@@ -331,18 +350,19 @@ class Outside:
 
     def _providers(self, now: float) -> list[dict]:
         hour = self._hour(now)
-        b = self._budget() or {}
-        spent = b.get("providers") if isinstance(b.get("providers"), dict) else {}
-        acct = (self._accounts() or {}).get("providers") or {}
-        limits = [x for x in b.get("limits") or [] if isinstance(x, dict)]
+        b = _dict(self._budget())
+        spent = _dict(b.get("providers"))
+        acct = _dict(_dict(self._accounts()).get("providers"))
+        limits = [x for x in (b.get("limits") if isinstance(b.get("limits"), list) else []) if isinstance(x, dict)]
         rows = []
         for name in sorted(n for n in set(hour) | set(spent) if hour.get(n, {}).get("calls") or n in spent):
-            h, sp = hour.get(name, {"calls": 0, "errors": 0, "last": []}), spent.get(name) or {}
-            caps = sp.get("caps") or {}
-            today, month = float(sp.get("today") or 0.0), float(sp.get("month") or 0.0)
+            h, sp = hour.get(name, {"calls": 0, "errors": 0, "last": []}), _dict(spent.get(name))
+            caps = _dict(sp.get("caps"))
+            today, month = _num(sp.get("today"), 0.0), _num(sp.get("month"), 0.0)
+            daily, monthly = _num(caps.get("daily_usd")), _num(caps.get("monthly_usd"))
             state, reason = "ok", ""
             used_up = next((x for x in limits if x.get("provider") == name and x.get("remaining") == 0
-                            and isinstance(x.get("reset_at"), (int, float)) and x["reset_at"] > now), None)
+                            and _num(x.get("reset_at")) is not None and now < x["reset_at"] < now + YEAR_S), None)
             if not h["calls"]:
                 state, reason = "nodata", "no calls in the last hour"
             elif len(h["last"]) == DOWN_AFTER and all(s >= 400 for s in h["last"]):
@@ -351,15 +371,15 @@ class Outside:
                 state, reason = "slow", f"its last call failed ({h['last'][0]})"
             elif used_up:
                 state, reason = "slow", f"its {used_up.get('name') or 'rate'} limit is used up; it resets in {_waited(used_up['reset_at'] - now)}"
-            elif caps.get("daily_usd") is not None and today >= caps["daily_usd"]:
-                state, reason = "slow", f"spent {_money(today)} today, its daily cap is {_money(caps['daily_usd'])}"
-            elif caps.get("monthly_usd") is not None and month >= caps["monthly_usd"]:
-                state, reason = "slow", f"spent {_money(month)} this month, its monthly cap is {_money(caps['monthly_usd'])}"
+            elif daily is not None and today >= daily:
+                state, reason = "slow", f"spent {_money(today)} today, its daily cap is {_money(daily)}"
+            elif monthly is not None and month >= monthly:
+                state, reason = "slow", f"spent {_money(month)} this month, its monthly cap is {_money(monthly)}"
             numbers = [_number("calls, last hour", h["calls"]), _number("errors, last hour", h["errors"]),
                        _number("spent today", round(today, 2), "USD"), _number("spent this month", round(month, 2), "USD")]
-            left = (acct.get(name) or {}).get("remaining") if isinstance(acct.get(name), dict) else None
-            if isinstance(left, (int, float)) and not isinstance(left, bool):
-                numbers.append(_number("credit left", round(float(left), 2), "USD"))
+            left = _num(_dict(acct.get(name)).get("remaining"))
+            if left is not None:
+                numbers.append(_number("credit left", round(left, 2), "USD"))
             rows.append({"id": "provider:" + name[:60], "name": name[:60], "state": state, "word": WORDS[state], "reason": reason,
                          "role": f"The model provider {name[:60]}, as Trioditis calls it: errors are calls that came back 400 or higher.",
                          "last_ok": h.get("ok"), "never": "no call has worked yet", "numbers": numbers})
@@ -371,19 +391,20 @@ class Outside:
         w, _ = self._plan.get(now)
         if not isinstance(w, dict) or not w.get("available"):
             return []
-        session, week = w.get("session") or {}, w.get("week") or {}
-        numbers = [_number("turns, 5-h window", int(session.get("turns") or 0) if session.get("active") else 0)]
-        if session.get("active") and isinstance(session.get("resets_at"), (int, float)):
-            numbers.append(_number("resets in", max(0, round((session["resets_at"] - now) / 60)), "min"))
-        numbers.append(_number("turns, this week", int(week.get("turns") or 0) if week.get("active") else 0))
+        session, week = _dict(w.get("session")), _dict(w.get("week"))
+        resets = _num(session.get("resets_at"))
+        numbers = [_number("turns, 5-h window", int(_num(session.get("turns"), 0)) if session.get("active") else 0)]
+        if session.get("active") and resets is not None:
+            numbers.append(_number("resets in", max(0, round((resets - now) / 60)), "min"))
+        numbers.append(_number("turns, this week", int(_num(week.get("turns"), 0)) if week.get("active") else 0))
         stalls = [x for x in self._stalls() or [] if isinstance(x, dict)]
         limited = [x for x in stalls if x.get("kind") == "usage_limit_reached"]
         cut_off = [x for x in stalls if x.get("kind") == "connection_failed"]
         if limited:
             n = len(limited)
-            resets = next((x["resets"] for x in limited if isinstance(x.get("resets"), str) and x["resets"]), None)
+            stops_at = next((x["resets"] for x in limited if isinstance(x.get("resets"), str) and x["resets"]), None)
             state = "down"
-            reason = f"a usage limit stopped {'a session' if n == 1 else f'{n} sessions'} here" + (f"; it resets {resets[:60]}" if resets else "")
+            reason = f"a usage limit stopped {'a session' if n == 1 else f'{n} sessions'} here" + (f"; it resets {stops_at[:60]}" if stops_at else "")
         elif cut_off:
             state, reason = "slow", "a session here couldn't reach the API"
         elif session.get("active") or week.get("active"):
@@ -442,7 +463,10 @@ class Outside:
             items = None
         if not isinstance(items, list):
             return {"note": "gh run list printed something that isn't a JSON list"}
-        return {"runs": [x for x in items[:GH_LIMIT] if isinstance(x, dict)]}
+        # only the text fields the row reads, and only as text: a run with a number where its conclusion should be is
+        # still a run, and its word is just unknown
+        keep = ("workflowName", "status", "conclusion", "headBranch", "createdAt", "updatedAt")
+        return {"runs": [{k: x[k] for k in keep if isinstance(x.get(k), str)} for x in items[:GH_LIMIT] if isinstance(x, dict)]}
 
     def _ci_row(self, name: str, folder: str, got, err: str) -> dict:
         row = {"id": "ci:" + name, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,

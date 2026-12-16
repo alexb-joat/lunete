@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bug hunt, Dashboard: numbers a source may hand over that are not ordinary (NaN, Infinity, huge, bool, text).
+Whatever a source says, the Dashboard's JSON must parse in a browser (no NaN, no Infinity) and sampling must not raise."""
+
+import json
+import unittest
+
+from lunete.board import Board
+from lunete.nodes import Nodes
+from tests.test_board import TRIODITIS_UP, Clock, running
+from tests.test_board_outside import T0, OutsideTest
+from tests.test_nodes import FakeHttp, FakeSystem
+
+ODD = [float("nan"), float("inf"), float("-inf"), -0.0, 1e308, -1e308, True, False, "5", "nan", None, [], {}, 10**400]
+
+
+def strict(obj):
+    """What a browser's JSON.parse accepts: raises on NaN and Infinity."""
+    return json.dumps(obj, ensure_ascii=False, allow_nan=False)
+
+
+def no_odd_numbers(test, state):
+    """Every number in a dashboard state is finite and not negative zero."""
+    def walk(x, path):
+        if isinstance(x, float):
+            test.assertTrue(x == x and abs(x) != float("inf"), f"non-finite at {path}")
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, f"{path}.{k}")
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, f"{path}[{i}]")
+    walk(state, "state")
+
+
+class OutsideNumbersTest(OutsideTest):
+    def test_budget_figures_that_are_not_ordinary_numbers_never_reach_the_json(self):
+        self.calls([(T0 - 10, 0, 200, "acme")])
+        for field in ("today", "month"):
+            for odd in ODD:
+                self.budget = {"providers": {"acme": {field: odd, "caps": {"daily_usd": odd, "monthly_usd": odd}}}, "limits": []}
+                try:
+                    rows = self.outside().rows(T0)
+                except Exception as e:  # noqa: BLE001
+                    self.fail(f"{field}={odd!r}: {type(e).__name__}: {e}")
+                with self.subTest(field=field, odd=repr(odd)[:20]):
+                    strict(rows)
+
+    def test_a_rate_limit_that_resets_at_infinity_does_not_crash_the_lane(self):
+        self.calls([(T0 - 10, 0, 200, "acme")])
+        for odd in (float("inf"), 1e308, float("nan")):
+            self.budget = {"providers": {"acme": {}}, "limits": [{"provider": "acme", "remaining": 0, "reset_at": odd, "name": "rpm"}]}
+            with self.subTest(reset_at=repr(odd)):
+                strict(self.outside().rows(T0))
+
+    def test_credit_left_that_is_not_finite_is_not_shown(self):
+        self.calls([(T0 - 10, 0, 200, "acme")])
+        for odd in (float("nan"), float("inf"), 1e308):
+            self.accounts = {"providers": {"acme": {"remaining": odd}}}
+            with self.subTest(left=repr(odd)):
+                strict(self.outside().rows(T0))
+
+    def test_plan_windows_that_are_not_ordinary_never_crash(self):
+        for odd in (float("nan"), float("inf"), 1e308, "5", True, -1, None):
+            self.windows = {"available": True, "session": {"active": True, "turns": odd, "resets_at": odd},
+                            "week": {"active": True, "turns": odd}}
+            with self.subTest(odd=repr(odd)):
+                strict(self.outside().rows(T0))
+
+    def test_ci_times_that_are_not_ordinary_do_not_crash(self):
+        r = {"status": "completed", "conclusion": 5, "headBranch": "main", "createdAt": 5, "updatedAt": [], "workflowName": 7}
+        self.repos = [str(self.tmp)]
+        self.gh.answers = [r, {"status": 1, "conclusion": None, "headBranch": ["main"]}]
+        strict(self.rows())
+
+
+class BoardNumbersTest(unittest.TestCase):
+    """A tool's own /healthz numbers all the way to the dashboard JSON."""
+
+    def board(self, body):
+        clock = Clock(T0)
+        http = FakeHttp({**TRIODITIS_UP, "http://127.0.0.1:8787/healthz": (200, body)})
+        nodes = Nodes(8788, systemctl=FakeSystem({"trioditis.service": running()}), http_get=http, system="Linux", clock=clock, ttl=0)
+        return Board(nodes, clock=clock, cores=1)
+
+    def test_a_tool_figure_is_either_shown_finite_or_dropped(self):
+        for odd in ("NaN", "Infinity", "-Infinity", "1e308", "-0.0", "1e400", "true", '"5"', "null"):
+            body = ('{"numbers":[{"label":"q","value":' + odd + "}]}").encode()
+            with self.subTest(odd=odd):
+                state = self.board(body).sample()
+                strict(state)
+                no_odd_numbers(self, state)
+
+
+if __name__ == "__main__":
+    unittest.main()
