@@ -63,6 +63,8 @@ class Ring:
         self._points: deque[tuple[float, float]] = deque(maxlen=POINTS)
 
     def add(self, t: float, value: float) -> None:
+        while self._points and self._points[-1][0] > t:  # the clock stepped back: the points it already passed are not history
+            self._points.pop()
         self._points.append((t, value))
 
     def points(self) -> list[list[float]]:
@@ -249,7 +251,8 @@ class Later:
 
     def get(self, now: float) -> tuple[object, str]:
         with self._lock:
-            start = (self._at is None or now - self._at >= self.every) and not self._busy.is_set()
+            # a clock that stepped back (now before the last read) counts as due, or the answer would stay put until it caught up
+            start = (self._at is None or now < self._at or now - self._at >= self.every) and not self._busy.is_set()
             if start:
                 self._busy.set()
         if start:
@@ -611,24 +614,20 @@ class Board:
         with self._lock:
             rows = [self._row(n, now, took_ms, calls) for n in st["nodes"] if not n["outside"]]
             rows.sort(key=lambda r: r["id"] == "lunete")  # the page you are reading goes last
-            tool_rows = [self._trended("tools/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
-                                                            "numbers": r["numbers"][:SHOWN]}, now)
-                         for r in (self.tools.rows(now) if self.tools else [])]
-            outside_rows = [self._trended("outside/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
-                                                                 "numbers": r["numbers"][:SHOWN]}, now)
-                            for r in (self.outside.rows(now) if self.outside else [])]
+            tool_rows, tool_err = self._lane("tools", self.tools.rows if self.tools else None, "Agents' tools", now)
+            outside_rows, outside_err = self._lane("outside", self.outside.rows if self.outside else None, "Outside services", now)
             team_rows = [self._trended("team/" + r["id"], {**r, "more": r["numbers"][SHOWN:], "numbers": r["numbers"][:SHOWN]}, now)
                          for r in team_rows]
             self._last = {"read_at": now, "interval": self.interval, "window": POINTS * self.interval,
                           "note": st.get("systemd_note", ""),
                           "lanes": [{"id": "computer", "title": "On this computer", "rows": rows,
                                      "empty": "No programs found yet: Lunete looks for Trioditis, Ninshubur, Euboulia and Ollama."},
-                                    {"id": "tools", "title": "Agents' tools", "rows": tool_rows, "empty": (
+                                    {"id": "tools", "title": "Agents' tools", "rows": tool_rows, "empty": tool_err or (
                                         "No tool calls in the last hour. Claude Code's tools and each MCP server get a row "
                                         "once an agent here uses them." if self.tools else
                                         "Lunete reads agents' tool calls while it watches a folder (lunete watch) with "
                                         "Claude Code on in Settings → Sources.")},
-                                    {"id": "outside", "title": "Outside services", "rows": outside_rows, "empty": (
+                                    {"id": "outside", "title": "Outside services", "rows": outside_rows, "empty": outside_err or (
                                         "Nothing outside yet. Model providers show once Trioditis has sent them a call, the Claude "
                                         "plan once Claude Code has run here, and GitHub Actions for the repo folders listed in "
                                         "runs.remote_repos." if self.outside else
@@ -673,6 +672,17 @@ class Board:
             "id": node["id"], "name": node["name"], "role": node["role"], "state": state, "word": WORDS[state],
             "reason": reason, "last_ok": self._last_ok.get(node["id"]), "numbers": numbers[:SHOWN],
             "more": numbers[SHOWN:], "open": {"view": "nodes", "id": node["id"]}}, now)
+
+    def _lane(self, lane: str, rows: Callable[[float], list[dict]] | None, title: str, now: float) -> tuple[list[dict], str]:
+        """One lane's rows with their trends. A source that raises costs its own lane, not the whole Dashboard: the lane
+        says so and the others stay readable."""
+        if rows is None:
+            return [], ""
+        try:
+            return [self._trended(f"{lane}/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
+                                                         "numbers": r["numbers"][:SHOWN]}, now) for r in rows(now)], ""
+        except Exception as e:  # noqa: BLE001 - see above
+            return [], f"Couldn't read {title} ({type(e).__name__}: {redact(str(e), 120)}). Lunete tries again on the next beat."
 
     def _trended(self, key: str, row: dict, now: float) -> dict:
         """Adds this sample of each of the row's numbers to its hour, and the hour of the first one as the row's trend."""
