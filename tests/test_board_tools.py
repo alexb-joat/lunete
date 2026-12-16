@@ -5,6 +5,7 @@ transcripts written here as fixtures. Only tool names may come out; inputs and o
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -230,6 +231,17 @@ class BoardLaneTest(unittest.TestCase):
         lane = self.lane(Board(self.nodes, clock=self.clock))
         self.assertEqual(lane["rows"], [])
         self.assertIn("Settings", lane["empty"])
+
+    def test_the_settings_place_it_names_is_on_the_page(self):
+        # 16 Dec: the text said "Settings → Sources"; Sources is a part of Settings → Watching
+        lane = self.lane(Board(self.nodes, clock=self.clock))
+        named = re.search(r"Settings → ([^.]+?)\.", lane["empty"]).group(1).split(" → ")
+        app = (Path(__file__).resolve().parents[1] / "lunete" / "static" / "app.js").read_text()
+        block = app[app.index("const sections = ["):app.index('const list = h("nav"')]
+        section = re.search(r'\["[a-z]+", "' + re.escape(named[0]) + r'", [^\n]*(?:\n(?!    \[")[^\n]*)*', block)
+        self.assertIsNotNone(section, f"Settings has no section {named[0]!r}")
+        for part in named[1:]:
+            self.assertIn(f'setSub("{part}"', section.group(0), f"Settings → {named[0]} has no part {part!r}")
 
 
 if __name__ == "__main__":

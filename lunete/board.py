@@ -644,7 +644,7 @@ class Board:
                                         "No tool calls in the last hour. Claude Code's tools and each MCP server get a row "
                                         "once an agent here uses them." if self.tools else
                                         "Lunete reads agents' tool calls while it watches a folder (lunete watch) with "
-                                        "Claude Code on in Settings → Sources.")},
+                                        "Claude Code on in Settings → Watching → Sources.")},
                                     {"id": "outside", "title": "Outside services", "rows": outside_rows, "empty": outside_err or (
                                         "Nothing outside yet. Model providers show once Trioditis has sent them a call, the Claude "
                                         "plan once Claude Code has run here, and GitHub Actions for the repo folders listed in "

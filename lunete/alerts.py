@@ -6,7 +6,7 @@ Every alert is an event {"type": "alert", "severity", "source", "title",
 "detail", "fingerprint", "expected"} published like any other event, and
 appended to ~/.lunete/alerts.jsonl so it survives restarts.
 
-Sources (each can be switched off in Settings → Watching → Alerts, no restart needed):
+Sources (each can be switched off in Settings → Watching → Review, no restart needed):
 
 - persistence: something set itself up to run later. Login items (systemd
   user units, launchd agents, ~/.config/autostart, Windows Run/Startup),
