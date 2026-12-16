@@ -699,6 +699,9 @@ class Board:
 
     def _trended(self, key: str, row: dict, now: float) -> dict:
         """Adds this sample of each of the row's numbers to its hour, and the hour of the first one as the row's trend."""
+        if "last_ok" in row:  # a time, never in the future (a clock that stepped back, a wrong stamp) and never text
+            last = _num(row["last_ok"])
+            row["last_ok"] = None if last is None else min(last, now)
         numbers = row["numbers"] + row["more"]
         for x in numbers:
             self._rings.setdefault((key, x["label"]), Ring()).add(now, x["value"])
