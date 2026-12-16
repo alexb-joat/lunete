@@ -250,6 +250,14 @@ def _count(text: str | None) -> int | None:
     return n if 0 <= n < 2**64 - 1 else None
 
 
+def _finite(value: float) -> bool:
+    """Whether a number is an ordinary one: not NaN or Infinity, and (for an int) small enough to be a float."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int of 400 digits
+        return False
+
+
 def contract_numbers(body: bytes) -> list[dict]:
     """The optional `numbers` in a tool's /healthz reply: [{label, value, unit}], a tool's own figures.
     Each entry is checked alone: a label of 1-40 characters, a finite value of 0 or more (not true/false), a unit of
@@ -267,7 +275,7 @@ def contract_numbers(body: bytes) -> list[dict]:
             continue
         label, value, unit = x.get("label"), x.get("value"), x.get("unit", "")
         if (isinstance(label, str) and 0 < len(label.strip()) <= 40 and isinstance(value, (int, float)) and not isinstance(value, bool)
-                and math.isfinite(value) and value >= 0 and isinstance(unit, str) and len(unit) <= 12):
+                and _finite(value) and value >= 0 and isinstance(unit, str) and len(unit) <= 12):
             out.append({"label": label.strip(), "value": value, "unit": unit.strip()})
         if len(out) == MAX_NUMBERS:
             break
