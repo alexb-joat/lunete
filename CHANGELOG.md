@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- Dashboard (key 8): everything your work leans on in one view, one row each in four lanes: the programs on this computer, your agents' tools (Claude Code's own tools and each MCP server), outside services (each model provider Trioditis calls, your Claude plan's 5-hour and weekly windows, and GitHub Actions for the repo folders you list in `runs.remote_repos`) and your team. Each row says ok, slow, down or no data (and, when it isn't OK, why and when it last was), up to three numbers (all of them on hover) and the last hour of its first number as a line. Lunete takes a reading every 10 s and keeps the hour in memory only. Agents' tools reads tool names, never their inputs or outputs. GitHub Actions is read with `gh run list` at most once every two minutes per folder, and with no folder listed nothing is sent. Details in the [guide](docs/guide.md#dashboard).
+- A program can put its own figures on its Dashboard row and its Nodes card: add `numbers` (`[{label, value, unit}]`) to the JSON its health address answers. Bad entries are dropped one by one; the [guide](docs/guide.md#your-own-numbers-on-a-row) has the rules.
+- The Dashboard's Team lane: with the team view on, one row per teammate's computer heard from in the last half hour, with the worst state on their Dashboard and how many of their rows are down or slow, so the whole team sees when something everyone leans on fails. Your Lunete adds the same four counts to your sealed team file. Teammates see four counts from your Dashboard, never which rows.
+
 ## 0.8.1 (2026-12-16)
 
 Patch: adds *Stalled agents* alerts and the team view, so an agent stopped on a usage limit, an API error or a permission prompt no longer waits unseen, for you or your team, and moves Lunete to the FSL-1.1-ALv2 licence.

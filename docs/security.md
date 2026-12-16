@@ -52,8 +52,9 @@ There is no server of its own and no telemetry. These are the only connections t
 |---|---|---|
 | GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, encrypted on your computer first (plus, unread, any XP or Learn progress an older Lunete left in the copy) |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
+| GitHub Actions on the [Dashboard](guide.md#dashboard) (`gh run list`, through the GitHub CLI and its own login) | Only for the repo folders you list in `runs.remote_repos`, at most once every two minutes per folder | The GitHub CLI's request for that repo's last 5 runs, under your own `gh` login; Lunete doesn't read or keep the token |
 
-Sync to a folder and the [team view](pairing-and-sync.md#team-view) make no connection themselves: they write sealed files into a folder you chose, and whatever already syncs that folder carries them. The team view's file holds your name and, for each stop that lasted ten minutes, the project folder's name (unless hidden), the kind of stop and its times.
+Sync to a folder and the [team view](pairing-and-sync.md#team-view) make no connection themselves: they write sealed files into a folder you chose, and whatever already syncs that folder carries them. The team view's file holds your name and, for each stop that lasted ten minutes, the project folder's name (unless hidden), the kind of stop and its times, plus four counts from your Dashboard (the worst state and how many rows are down, slow and in all), never which rows.
 
 ## Scope and limits
 
