@@ -24,8 +24,8 @@ NAMES = {"engineering": "Engineering", "data": "Data and analytics", "security":
          "finance": "Finance", "legal": "Legal and compliance", "learning": "Learning and development", "product": "Product",
          "design": "Design", "research": "Research", "sales": "Sales", "marketing": "Marketing", "support": "Customer support",
          "people": "People and HR", "leadership": "Leadership", "other": "Something else"}
-OWN = {"engineering": ["live", "details", "alerts", "replay", "nodes", "log"], "data": ["live", "details", "replay", "log", "alerts"],
-       "security": ["alerts", "log", "nodes", "live", "details"], "operations": ["nodes", "alerts", "log", "live", "details"],
+OWN = {"engineering": ["live", "details", "alerts", "replay", "nodes", "log", "dashboard"], "data": ["live", "details", "replay", "log", "alerts"],
+       "security": ["alerts", "log", "nodes", "live", "details"], "operations": ["nodes", "alerts", "log", "live", "details", "dashboard"],
        "finance": ["details", "log", "alerts"], "legal": ["log", "alerts", "details"], "learning": ["replay", "live", "details"]}
 DONE = re.compile(r"^You[’']re set, enjoy your work session!$")
 
@@ -306,7 +306,7 @@ class FirstVisitSaved:
             self.assertEqual(pg.text_content(".start-diff"), "Your tabs already match this start.")
             pg.select_option('select[aria-label="Department"]', "engineering")
             pg.wait_for_function("() => document.querySelector('.start-diff').textContent.includes('Replay')")
-            self.assertEqual(pg.text_content(".start-diff"), "Applying it shows Replay; opens on Activity (now Review).")
+            self.assertEqual(pg.text_content(".start-diff"), "Applying it shows Replay and Dashboard; opens on Activity (now Review).")
             self.assertEqual(pg.evaluate(tabs), start_of("security"), "picking a department alone changes no tab")
             pg.click("text=Apply this start")
             pg.wait_for_function(f"want => JSON.stringify({tabs}) === JSON.stringify(want)", arg=start_of("engineering"), timeout=5000)

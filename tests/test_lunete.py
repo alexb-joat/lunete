@@ -910,6 +910,18 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(ids, DEPARTMENTS)
         self.assertEqual(len(DEPARTMENTS), 16)
 
+    def test_engineering_and_operations_start_with_the_dashboard(self):
+        """Alex, 17 Dec 2026: the Engineering and Operations starts show the Dashboard, last; the other five starts hide it."""
+        import re
+        from importlib import resources
+        page = resources.files("lunete").joinpath("static/app.js").read_text(encoding="utf-8")
+        block = re.search(r"^const DEPARTMENTS = \[\n(.*?)\n\]\.map", page, re.M | re.S).group(1)
+        starts = {d: json.loads(v) for d, v in re.findall(r'\["([a-z]+)", "[^"]+", (\[[^\]]*\])\]', block)}
+        self.assertEqual(len(starts), 7)
+        self.assertEqual([d for d, v in starts.items() if "dashboard" in v], ["engineering", "operations"])
+        self.assertEqual(starts["engineering"][-1], "dashboard")
+        self.assertEqual(starts["operations"][-1], "dashboard")
+
     def test_profile_department_takes_the_16_ids_and_empty(self):
         from lunete.settings import DEPARTMENTS
         self.assertIsNone(defaults()["profile"]["department"])

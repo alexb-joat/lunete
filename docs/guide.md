@@ -133,7 +133,7 @@ One mark says who did something, the same everywhere it appears: a person icon w
 
 ## Dashboard
 
-The **Dashboard** view puts everything your work leans on in one place, one row each, with its state on the row. With the tabs in their default order, the key `8` opens it (the number keys open the tabs you show, in their order). A department picked at the first visit hides it; Settings → Appearance → Layout shows it again.
+The **Dashboard** view puts everything your work leans on in one place, one row each, with its state on the row. With the tabs in their default order, the key `8` opens it (the number keys open the tabs you show, in their order). The Engineering and Operations starts from the first visit show it as their last tab; the other five departments with a start of their own hide it, and Settings → Appearance → Layout shows it again.
 
 **A row** has a status mark and a word for its state, the tool's name, up to three numbers and a line of the last hour of its first number. A row that isn't OK says why and when it was last OK. Hover over a row (or tap it once on a touch screen) for what it is and all of its numbers, not only the first three. A row for a program on this computer opens that program's card on [Nodes](#nodes): click it, or press Enter on it.
 

@@ -1697,10 +1697,10 @@ function sourcesSection(draft, set) {
    Seven have a start of their own: their tabs first, in their order, and the rest hidden, one switch away in Settings.
    The others get the general start, every tab on. No start switches a feature on or off. */
 const DEPARTMENTS = [
-  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes", "log"]],
+  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes", "log", "dashboard"]],
   ["data", "Data and analytics", ["live", "details", "replay", "log", "alerts"]],
   ["security", "IT and security", ["alerts", "log", "nodes", "live", "details"]],
-  ["operations", "Operations", ["nodes", "alerts", "log", "live", "details"]],
+  ["operations", "Operations", ["nodes", "alerts", "log", "live", "details", "dashboard"]],
   ["finance", "Finance", ["details", "log", "alerts"]],
   ["legal", "Legal and compliance", ["log", "alerts", "details"]],
   ["learning", "Learning and development", ["replay", "live", "details"]],
