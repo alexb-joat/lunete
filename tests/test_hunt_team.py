@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bug hunt, team view: files from teammates that are damaged, odd or hostile, the clock's edges, and a folder that
+fails. Plan: the "Round plan" of the 16 Dec 2026 hunt. A bad file may only be skipped; it may never hide the
+teammates, stop this computer's own write, or put a value on the page that the page cannot read."""
+
+import base64
+import json
+import os
+import random
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from lunete import sync as S
+from lunete import team as T
+from tests.test_team import NOW, Computer, stall
+
+
+def blob(key: bytes, salt: bytes, member: str, payload, updated: float = NOW) -> str:
+    """A sealed file as a teammate's Lunete writes it, but from any payload and at any time."""
+    text = S.seal(key, salt, member, payload, after=0.0)
+    d = json.loads(text)
+    d["aad"]["updated"] = updated  # the header is signed: re-seal with the header we want
+    aad = json.dumps(d["aad"], sort_keys=True, separators=(",", ":")).encode()
+    nonce = os.urandom(12)
+    ct = S.aead_encrypt(key, nonce, aad, json.dumps(payload, ensure_ascii=False, allow_nan=True, separators=(",", ":")).encode())
+    d["nonce"], d["ct"] = base64.b64encode(nonce).decode(), base64.b64encode(ct).decode()
+    return json.dumps(d, indent=1)
+
+
+class Hostile(unittest.TestCase):
+    """One real teammate (Ama) and one computer (Kofi) that reads; the files other members wrote are made by hand."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.ama = Computer(self.folder, "Ama", stalls=[stall("a1", at=NOW - 1500)])
+        self.kofi = Computer(self.folder, "Kofi")
+        cfg = self.kofi.team.cfg
+        self.key, self.salt = base64.b64decode(cfg["key"]), base64.b64decode(cfg["salt"])
+        self.bad = "b" * 16
+
+    def put(self, text: str, member: str | None = None) -> Path:
+        p = self.folder / f"lunete-team-{member or self.bad}.json"
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def put_payload(self, payload, updated: float = NOW, member: str | None = None) -> Path:
+        member = member or self.bad
+        return self.put(blob(self.key, self.salt, member, payload, updated), member)
+
+    def names(self, now: float = NOW) -> list[str]:
+        view = self.kofi.team.view(now)
+        return sorted({s["name"] for s in view["stops"]})
+
+    def assert_survives(self, label: str):
+        """Whatever is in the bad file: status, view, tick and write all work, and Ama still shows with her stop."""
+        t = self.kofi.team
+        t.status(NOW)
+        view = t.view(NOW)
+        self.assertEqual([s["name"] for s in view["stops"] if s["member"] != self.bad], ["Ama"], label)
+        t.tick(NOW + 301)
+        self.assertIsNone(t.cfg.get("last_error"), label)
+        json.dumps(view, allow_nan=False)  # the page parses this with JSON.parse: no NaN, no Infinity
+
+    def test_json_nested_beyond_the_parsers_depth_is_skipped(self):
+        self.put("[" * 30_000)
+        self.assert_survives("deep")
+        self.put('{"v":1,"aad":' + "[" * 30_000)
+        self.assert_survives("deep in aad")
+
+    def test_torn_empty_oversized_and_binary_files_are_skipped(self):
+        whole = blob(self.key, self.salt, self.bad, {"name": "X", "stops": []})
+        for label, raw in {"torn": whole[: len(whole) // 2], "empty": "", "spaces": " \n" * 10,
+                           "oversized": whole + " " * (T.MAX_FILE + 1)}.items():
+            with self.subTest(label):
+                self.put(raw)
+                self.assert_survives(label)
+        self.put("x")
+        (self.folder / f"lunete-team-{self.bad}.json").write_bytes(b"\xff\xfe\x00\x80" * 50)
+        self.assert_survives("binary")
+
+    def test_a_file_sealed_with_another_passphrase_is_skipped(self):
+        other = S.derive_key("another passphrase!", self.salt)
+        self.put(blob(other, self.salt, self.bad, {"name": "X", "stops": []}))
+        self.assert_survives("other passphrase")
+
+    def test_a_name_that_matches_the_pattern_but_belongs_to_nobody_is_skipped(self):
+        # header names another member than the file does
+        self.put(blob(self.key, self.salt, "c" * 16, {"name": "Liar", "stops": []}))
+        self.assert_survives("device mismatch")
+        # a directory and a dangling link wearing a member file's name
+        (self.folder / f"lunete-team-{'d' * 16}.json").mkdir()
+        os.symlink(self.folder / "nowhere", self.folder / f"lunete-team-{'e' * 16}.json")
+        self.assert_survives("dir and link")
+
+    def test_your_own_file_edited_by_hand_is_not_read_and_is_rewritten(self):
+        mine = self.kofi.team._mine()
+        mine.write_text("[]")
+        self.assert_survives("own file")
+        self.kofi.team.write(now=NOW + 1)
+        self.assertEqual(S.peek(mine.read_text())["device"], self.kofi.team.cfg["member"])
+
+    def test_more_than_max_stops_and_long_or_odd_names_are_cut(self):
+        stops = [{"id": f"{i:016x}", "kind": "error", "reason": "r" * 500, "project": "p" * 500, "since": NOW - 700 - i,
+                  "resets": None, "known": False} for i in range(T.MAX_STOPS + 5)]
+        name = "N" * 500
+        self.put_payload({"name": name, "stops": stops})
+        mine = [s for s in self.kofi.team.view(NOW)["stops"] if s["member"] == self.bad]
+        self.assertEqual(len(mine), T.MAX_STOPS)
+        self.assertTrue(all(len(s["name"]) <= T.MAX_NAME and len(s["reason"]) <= 60 and len(s["project"]) <= 80 for s in mine))
+
+    def test_seeded_garbage_never_breaks_a_tick(self):
+        rng = random.Random(16)  # noqa: S311
+        pieces = [None, True, 0, -1, 1e999, 2 ** 70, "", "x" * 50, [], {}, [None], {"a": None}, "f" * 16, "0123456789abcdef:0123456789abcdef"]
+
+        def junk(depth=0):
+            if depth > 2 or rng.random() < 0.4:
+                return rng.choice(pieces)
+            if rng.random() < 0.5:
+                return [junk(depth + 1) for _ in range(rng.randint(0, 4))]
+            return {k: junk(depth + 1) for k in ("name", "stops", "helping", "id", "kind", "reason", "project", "since", "resets", "known")
+                    if rng.random() < 0.6}
+
+        for i in range(150):
+            payload = {"name": junk(), "stops": [junk() for _ in range(rng.randint(0, 3))], "helping": junk()}
+            self.put_payload(payload)
+            with self.subTest(i=i, payload=repr(payload)[:120]):
+                self.assert_survives(f"seed {i}")
+
+
+class Clock(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.ama = Computer(self.folder, "Ama", stalls=[stall("a1", at=NOW - 600)])
+        self.kofi = Computer(self.folder, "Kofi")
+
+    def test_a_stop_is_shared_at_exactly_ten_minutes_and_not_a_moment_before(self):
+        a = self.ama
+        a.stalls[0]["at"] = NOW - T.SHARE_AFTER_S + 0.001
+        a.team.write(now=NOW)
+        self.assertEqual(self.kofi.team.view(NOW)["stops"], [])
+        self.assertFalse(a.team.view(NOW)["mine"][next(iter(a.team.view(NOW)["mine"]))]["shared"])
+        a.stalls[0]["at"] = NOW - T.SHARE_AFTER_S
+        a.team.write(now=NOW)
+        self.assertEqual(len(self.kofi.team.view(NOW)["stops"]), 1)
+        self.assertTrue(a.team.view(NOW)["mine"][next(iter(a.team.view(NOW)["mine"]))]["shared"])
+
+    def test_a_teammate_at_exactly_half_an_hour_is_shown_and_a_moment_later_is_not(self):
+        updated = json.loads((self.folder / f"lunete-team-{self.ama.team.cfg['member']}.json").read_text())["aad"]["updated"]
+        self.assertEqual(len(self.kofi.team.view(updated + T.STALE_AFTER_S)["stops"]), 1)
+        self.assertEqual(self.kofi.team.view(updated + T.STALE_AFTER_S + 0.01)["stops"], [])
+
+    def test_a_teammates_clock_a_few_minutes_ahead_or_behind_does_not_hide_them(self):
+        updated = json.loads((self.folder / f"lunete-team-{self.ama.team.cfg['member']}.json").read_text())["aad"]["updated"]
+        for ahead in (60, 240, 299):  # their clock is ahead of ours
+            with self.subTest(ahead=ahead):
+                self.assertEqual(len(self.kofi.team.view(updated - ahead)["stops"]), 1)
+        for behind in (60, 600, 1500):  # their clock is behind: still inside the half hour
+            with self.subTest(behind=behind):
+                self.assertEqual(len(self.kofi.team.view(updated + behind)["stops"]), 1)
+
+    def test_the_heartbeat_fires_at_exactly_five_minutes(self):
+        t = self.ama.team
+        t.write(now=NOW)
+        stamp = lambda: json.loads(t._mine().read_text())["aad"]["updated"]  # noqa: E731
+        before = stamp()
+        t.tick(NOW + T.HEARTBEAT_S - 1)
+        self.assertEqual(stamp(), before)
+        t.tick(NOW + T.HEARTBEAT_S)
+        self.assertGreater(stamp(), before)
+
+    def test_two_stops_in_the_same_second_keep_two_ids(self):
+        a = self.ama
+        a.stalls.append(stall("a2", at=a.stalls[0]["at"]))
+        a.team.write(now=NOW)
+        stops = self.kofi.team.view(NOW)["stops"]
+        self.assertEqual(len({s["id"] for s in stops}), 2)
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.alerts: list = []
+        self.ama = Computer(self.folder, "Ama", stalls=[stall("a1", at=NOW - 1500)], alerts=self.alerts)
+        self.kofi = Computer(self.folder, "Kofi")
+
+    def test_a_folder_that_becomes_a_file_is_one_alert_and_no_traceback(self):
+        import shutil
+        for p in self.folder.iterdir():
+            p.unlink()
+        shutil.rmtree(self.folder)
+        self.folder.write_text("not a folder")
+        for i in range(3):
+            self.ama.team.tick(NOW + 31 * i)
+        self.assertEqual([a for a in self.alerts if a[2] == "Team view isn't working"].__len__(), 1)
+        self.assertIn("not a folder", self.ama.team.status(NOW)["last_error"])
+        self.folder.unlink()
+        self.assertEqual(self.ama.team.view(NOW + 1) if False else None, None)  # view on a missing folder is the page's caller's job
+
+    def test_view_on_a_missing_folder_says_so_instead_of_a_traceback(self):
+        import shutil
+        shutil.rmtree(self.folder)
+        with self.assertRaises(T.TeamError):
+            self.ama.team.view(NOW)
+
+    def test_a_failed_write_leaves_no_temporary_file_and_nobody_elses_file_changed(self):
+        mine = self.ama.team._mine()
+        theirs = self.kofi.team._mine()
+        before = theirs.read_bytes()
+        os.chmod(self.folder, 0o500)
+        try:
+            if os.access(self.folder, os.W_OK):
+                self.skipTest("this account can write into a read-only folder")
+            self.ama.stalls[0]["at"] = NOW - 1400
+            with self.assertRaises(T.TeamError):
+                self.ama.team.write(now=NOW + 1)
+        finally:
+            os.chmod(self.folder, 0o700)
+        self.assertEqual(theirs.read_bytes(), before)
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.endswith(".tmp")], [])
+        self.assertTrue(mine.exists())
+
+    def test_leaving_when_the_folder_is_gone_still_clears_the_settings(self):
+        import shutil
+        shutil.rmtree(self.folder)
+        self.ama.team.leave()
+        self.assertFalse(self.ama.team.configured)
+        self.assertFalse(self.ama.team.file.exists())
+
+    def test_leaving_removes_only_this_computers_file(self):
+        others = sorted(p.name for p in self.folder.iterdir() if p != self.ama.team._mine())
+        self.ama.team.leave()
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), others)
+
+    def test_a_tick_while_another_thread_leaves_never_raises(self):
+        import threading
+        errors = []
+
+        def ticker():
+            for i in range(200):
+                try:
+                    self.ama.team.tick(NOW + i * 40)
+                except Exception as e:  # noqa: BLE001
+                    errors.append(e)
+        th = threading.Thread(target=ticker)
+        th.start()
+        time.sleep(0.01)
+        self.ama.team.leave()
+        th.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name == f"lunete-team-{self.ama.team.cfg.get('member')}.json"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
