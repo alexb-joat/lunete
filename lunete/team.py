@@ -78,6 +78,10 @@ def _board(v) -> dict | None:
     n = {k: v.get(k) for k in ("down", "slow", "rows")}
     if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= MAX_ROWS for x in n.values()):
         return None
+    # counts that contradict each other were never counted by a Lunete: show nothing rather than a made-up row
+    trouble = "down" if n["down"] else "slow" if n["slow"] else None  # what the worst state must be, if any row is in trouble
+    if n["down"] + n["slow"] > n["rows"] or (trouble and v["worst"] != trouble) or (not trouble and v["worst"] in ("down", "slow")):
+        return None
     return {"worst": v["worst"], **n}
 
 
