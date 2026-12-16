@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 (2026-12-16)
+
+Patch: adds *Stalled agents* alerts and the team view, so an agent stopped on a usage limit, an API error or a permission prompt no longer waits unseen, for you or your team, and moves Lunete to the FSL-1.1-ALv2 licence.
 
 **Added**
 
@@ -22,6 +24,7 @@
 
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
 - Version numbers before 1.0: every release is a patch (0.8.1, 0.8.2, …), new features included; the middle number moves only for a milestone named in advance, and a breaking change waits for one ([RELEASING.md](RELEASING.md)).
+- Releases skip the three-day soak until the maintainer uses Lunete every day: without that use it would only watch an idle service ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.0 (2026-12-13)
 
