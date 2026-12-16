@@ -16,6 +16,11 @@ Where the numbers come from, all read only and all on this computer:
   line; that pair gives one call, whether it failed (`is_error`) and how long it waited. Only the tool's name is
   kept, never its input or output. Claude Code's own tools share one row; each MCP server (`mcp__<server>__*`) has
   its own.
+- **Outside services**: each model provider Trioditis sends calls to (its calls, errors and spend from metrics.db,
+  its caps from budget.json, the credit left from accounts.json, the rate limits Trioditis saw), the Claude plan's
+  windows (counted from Claude Code's transcripts, as Details does) and the sessions here a usage limit stopped, and,
+  only when `runs.remote_repos` lists repo folders, each one's GitHub Actions runs through `gh run list`: the only
+  network call the Dashboard makes, at most once per folder every two minutes, in the background.
 
 History lives in memory only: one sample every 10 s, 360 per series (1 hour), gone when Lunete stops.
 """
@@ -26,6 +31,7 @@ import json
 import os
 import sqlite3
 import statistics
+import subprocess
 import threading
 import time
 from collections import deque
@@ -33,6 +39,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .nodes import ATTENTION, ON, STOPPED, Nodes, fmt
+from .programs import which
+from .redact import redact
 from .sources import Tail, _epoch
 
 INTERVAL_S = 10.0  # one sample of everything
@@ -204,13 +212,278 @@ class AgentTools:
                 "last_ok": ok_at, "never": "no call has worked in the last hour", "numbers": numbers}
 
 
+class Later:
+    """A slow read kept off the 10 s beat: get() gives the last answer at once, and starts one fresh read (in a thread
+    unless `background` is off) when the last one is `every` seconds old. A read that raises keeps the last answer."""
+
+    def __init__(self, read: Callable[[], object], every: float, *, background: bool = True):
+        self._read, self.every, self.background = read, every, background
+        self._lock = threading.Lock()
+        self._value: object = None
+        self._error = ""
+        self._at: float | None = None
+        self._busy = threading.Event()
+
+    def get(self, now: float) -> tuple[object, str]:
+        with self._lock:
+            start = (self._at is None or now - self._at >= self.every) and not self._busy.is_set()
+            if start:
+                self._busy.set()
+        if start:
+            if self.background:
+                threading.Thread(target=self._run, args=(now,), name="lunete-board-read", daemon=True).start()
+            else:
+                self._run(now)
+        with self._lock:
+            return self._value, self._error
+
+    def wait(self, timeout: float) -> None:
+        """For tests: until the read in flight is done."""
+        end = time.monotonic() + timeout
+        while self._busy.is_set() and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def _run(self, now: float) -> None:
+        try:
+            value, error = self._read(), ""
+        except Exception as e:  # noqa: BLE001 - one failed read keeps the last answer and says why
+            value, error = None, f"{type(e).__name__}: {e}"[:200]
+        with self._lock:
+            if not error:
+                self._value = value
+            self._error, self._at = error, now
+            self._busy.clear()
+
+
+# GitHub Actions, as the workspace branch's Runs tab reads it: `gh run list` in the folder, read only, no prompt.
+GH_FIELDS = "databaseId,workflowName,displayTitle,status,conclusion,headBranch,event,createdAt,updatedAt,url"
+GH_LIMIT = 5  # runs per repo
+GH_EVERY_S = 120.0  # one gh call per folder per two minutes
+GH_TIMEOUT_S = 10.0
+GH_ENV = {"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_SPINNER_DISABLED": "1", "NO_COLOR": "1"}
+MAIN_BRANCHES = ("main", "master")
+CI_FAILED = {"failure", "timed_out", "startup_failure"}
+CI_SLOW = {"cancelled", "action_required"}
+CI_RUNNING = {"in_progress", "queued", "requested", "pending", "waiting"}
+PLAN_EVERY_S = 60.0  # the account-wide window read parses every project's transcripts: about 0.4 s warm, 12 s cold
+
+
+def real_gh(exe: str, folder: Path) -> tuple[int, str, str]:
+    """`gh run list` in `folder`: (return code, stdout, stderr). Only this read-only command is ever run."""
+    r = subprocess.run([exe, "run", "list", "--json", GH_FIELDS, "--limit", str(GH_LIMIT)], cwd=folder,  # noqa: S603
+                       capture_output=True, text=True, timeout=GH_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL,
+                       env={**os.environ, **GH_ENV})
+    return r.returncode, r.stdout, r.stderr
+
+
+def _money(v: float) -> str:
+    return f"${v:,.2f}"
+
+
+class Outside:
+    """The Outside services lane. Every source is injected; the two slow ones (the Claude plan's windows and `gh`) are
+    read through Later, so a reading never waits for them."""
+
+    def __init__(self, *, metrics: Callable[[], Path | None] = lambda: None, budget: Callable[[], dict] = dict,
+                 accounts: Callable[[], dict] = dict, windows: Callable[[], dict | None] = lambda: None,
+                 stalls: Callable[[], list] = list, repos: Callable[[], list] = list,
+                 gh: Callable[[], str | None] = lambda: which("gh"), run_gh: Callable = real_gh, background: bool = True):
+        self._metrics, self._budget, self._accounts, self._stalls = metrics, budget, accounts, stalls
+        self._repos, self._gh, self._run_gh, self._background = repos, gh, run_gh, background
+        self._plan = Later(windows, PLAN_EVERY_S, background=background)
+        self._ci: dict[str, Later] = {}
+        self._plan_ok: float | None = None
+
+    def rows(self, now: float) -> list[dict]:
+        return [*self._providers(now), *self._claude(now), *self._ci_rows(now)]
+
+    # -- model providers
+
+    def _hour(self, now: float) -> dict[str, dict]:
+        """Per outside provider: calls and errors in the last hour, its last 3 statuses, and its last good call."""
+        db = self._metrics()
+        if db is None or not db.is_file():
+            return {}
+        try:
+            con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+            try:
+                if "provider" not in {r[1] for r in con.execute("PRAGMA table_info(calls)")}:
+                    return {}  # Trioditis before 0.3 kept no provider
+                out: dict[str, dict] = {}
+                for name, n, errors in con.execute(
+                        "SELECT provider, COUNT(*), SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END) FROM calls "
+                        "WHERE ts>=? AND local=0 AND provider IS NOT NULL GROUP BY provider", (now - HOUR,)):
+                    last = [r[0] for r in con.execute("SELECT status FROM calls WHERE provider=? AND local=0 AND ts>=? "
+                                                      "ORDER BY ts DESC LIMIT ?", (name, now - HOUR, DOWN_AFTER))]
+                    out[str(name)] = {"calls": int(n), "errors": int(errors or 0), "last": last}
+                for name, ok in con.execute("SELECT provider, MAX(ts) FROM calls WHERE local=0 AND status<400 AND "
+                                            "provider IS NOT NULL GROUP BY provider"):
+                    out.setdefault(str(name), {"calls": 0, "errors": 0, "last": []})["ok"] = ok
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return {}
+        return out
+
+    def _providers(self, now: float) -> list[dict]:
+        hour = self._hour(now)
+        b = self._budget() or {}
+        spent = b.get("providers") if isinstance(b.get("providers"), dict) else {}
+        acct = (self._accounts() or {}).get("providers") or {}
+        limits = [x for x in b.get("limits") or [] if isinstance(x, dict)]
+        rows = []
+        for name in sorted(n for n in set(hour) | set(spent) if hour.get(n, {}).get("calls") or n in spent):
+            h, sp = hour.get(name, {"calls": 0, "errors": 0, "last": []}), spent.get(name) or {}
+            caps = sp.get("caps") or {}
+            today, month = float(sp.get("today") or 0.0), float(sp.get("month") or 0.0)
+            state, reason = "ok", ""
+            used_up = next((x for x in limits if x.get("provider") == name and x.get("remaining") == 0
+                            and isinstance(x.get("reset_at"), (int, float)) and x["reset_at"] > now), None)
+            if not h["calls"]:
+                state, reason = "nodata", "no calls in the last hour"
+            elif len(h["last"]) == DOWN_AFTER and all(s >= 400 for s in h["last"]):
+                state, reason = "down", f"its last {DOWN_AFTER} calls failed"
+            elif h["last"] and h["last"][0] >= 400:
+                state, reason = "slow", f"its last call failed ({h['last'][0]})"
+            elif used_up:
+                state, reason = "slow", f"its {used_up.get('name') or 'rate'} limit is used up; it resets in {_waited(used_up['reset_at'] - now)}"
+            elif caps.get("daily_usd") is not None and today >= caps["daily_usd"]:
+                state, reason = "slow", f"spent {_money(today)} today, its daily cap is {_money(caps['daily_usd'])}"
+            elif caps.get("monthly_usd") is not None and month >= caps["monthly_usd"]:
+                state, reason = "slow", f"spent {_money(month)} this month, its monthly cap is {_money(caps['monthly_usd'])}"
+            numbers = [_number("calls, last hour", h["calls"]), _number("errors, last hour", h["errors"]),
+                       _number("spent today", round(today, 2), "USD"), _number("spent this month", round(month, 2), "USD")]
+            left = (acct.get(name) or {}).get("remaining") if isinstance(acct.get(name), dict) else None
+            if isinstance(left, (int, float)) and not isinstance(left, bool):
+                numbers.append(_number("credit left", round(float(left), 2), "USD"))
+            rows.append({"id": "provider:" + name[:60], "name": name[:60], "state": state, "word": WORDS[state], "reason": reason,
+                         "role": f"The model provider {name[:60]}, as Trioditis calls it: errors are calls that came back 400 or higher.",
+                         "last_ok": h.get("ok"), "never": "no call has worked yet", "numbers": numbers})
+        return rows
+
+    # -- the Claude plan
+
+    def _claude(self, now: float) -> list[dict]:
+        w, _ = self._plan.get(now)
+        if not isinstance(w, dict) or not w.get("available"):
+            return []
+        session, week = w.get("session") or {}, w.get("week") or {}
+        numbers = [_number("turns, 5-h window", int(session.get("turns") or 0) if session.get("active") else 0)]
+        if session.get("active") and isinstance(session.get("resets_at"), (int, float)):
+            numbers.append(_number("resets in", max(0, round((session["resets_at"] - now) / 60)), "min"))
+        numbers.append(_number("turns, this week", int(week.get("turns") or 0) if week.get("active") else 0))
+        stalls = [x for x in self._stalls() or [] if isinstance(x, dict)]
+        limited = [x for x in stalls if x.get("kind") == "usage_limit_reached"]
+        cut_off = [x for x in stalls if x.get("kind") == "connection_failed"]
+        if limited:
+            n = len(limited)
+            resets = next((x["resets"] for x in limited if isinstance(x.get("resets"), str) and x["resets"]), None)
+            state = "down"
+            reason = f"a usage limit stopped {'a session' if n == 1 else f'{n} sessions'} here" + (f"; it resets {resets[:60]}" if resets else "")
+        elif cut_off:
+            state, reason = "slow", "a session here couldn't reach the API"
+        elif session.get("active") or week.get("active"):
+            state, reason = "ok", ""
+        else:
+            state, reason = "nodata", "no Claude Code turns this week"
+        if state == "ok":
+            self._plan_ok = now
+        return [{"id": "claude-plan", "name": "Claude plan", "state": state, "word": WORDS[state], "reason": reason,
+                 "role": "Your Claude plan's 5-hour and weekly windows, counted from Claude Code's transcripts on this computer "
+                         "(other apps and computers share the windows but leave no transcripts here). A stop shows for the "
+                         "sessions of the folder Lunete watches.",
+                 "last_ok": self._plan_ok, "numbers": numbers}]
+
+    # -- GitHub Actions
+
+    def _ci_rows(self, now: float) -> list[dict]:
+        want = self._repos() or []
+        folders = list(dict.fromkeys(w.strip() for w in want if isinstance(w, str) and w.strip()))[:10]
+        for gone in [k for k in self._ci if k not in folders]:
+            del self._ci[gone]
+        exe = self._gh() if folders else None
+        rows = []
+        for folder in folders:
+            name = Path(folder).name[:60] or folder[:60]
+            if not exe:
+                got, err = {"note": "the GitHub CLI gh isn't installed"}, ""
+            else:
+                later = self._ci.get(folder)
+                if later is None:
+                    later = self._ci[folder] = Later(lambda f=folder: self._ci_read(exe, f), GH_EVERY_S, background=self._background)
+                got, err = later.get(now)
+            rows.append(self._ci_row(name, folder, got, err))
+        return rows
+
+    def _ci_read(self, exe: str, folder: str) -> dict:
+        path = Path(folder).expanduser()
+        if not path.is_absolute():
+            return {"note": "this isn't an absolute path"}
+        if not path.is_dir():
+            return {"note": "this folder doesn't exist"}
+        try:
+            code, out, err = self._run_gh(exe, path)
+        except subprocess.TimeoutExpired:
+            return {"note": f"gh run list didn't answer within {GH_TIMEOUT_S:g} s"}
+        except OSError as e:
+            return {"note": f"gh couldn't start ({type(e).__name__})"}
+        if code != 0:
+            if code == 4 or "auth login" in (err or "") or "not logged in" in (err or "").lower():
+                return {"note": "gh isn't logged in: run gh auth login"}
+            first = next((ln for ln in (err or "").splitlines() if ln.strip()), "")
+            return {"note": f"gh run list ended with code {code}" + (f": {redact(first, 120)}" if first else "")}
+        try:
+            items = json.loads(out)
+        except ValueError:
+            items = None
+        if not isinstance(items, list):
+            return {"note": "gh run list printed something that isn't a JSON list"}
+        return {"runs": [x for x in items[:GH_LIMIT] if isinstance(x, dict)]}
+
+    def _ci_row(self, name: str, folder: str, got, err: str) -> dict:
+        row = {"id": "ci:" + name, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,
+               "role": f"GitHub Actions for {redact(folder, 200)}, read with gh run list every 2 minutes (runs.remote_repos).",
+               "never": "no passing run on main among the last 5", "numbers": [], "reason": ""}
+        if not isinstance(got, dict):
+            row["reason"] = redact(err, 160) if err else "reading GitHub Actions…"
+            return row
+        if "note" in got:
+            row["reason"] = got["note"]
+            return row
+        runs = got["runs"]
+        word = lambda x: x.get("conclusion") if x.get("status") == "completed" else x.get("status")  # noqa: E731
+        main = [x for x in runs if x.get("headBranch") in MAIN_BRANCHES and x.get("status") == "completed"]
+        failed = sum(1 for x in runs if word(x) in CI_FAILED)
+        running = sum(1 for x in runs if word(x) in CI_RUNNING)
+        numbers = [_number("failed, last 5 runs", failed), _number("running now", running)]
+        newest = main[0] if main else None
+        if newest:
+            start, end = _epoch(newest.get("createdAt")), _epoch(newest.get("updatedAt"))
+            if start is not None and end is not None and end >= start:
+                numbers.append(_number("last run on main took", round((end - start) / 60), "min"))
+        passed = next((x for x in main if x.get("conclusion") == "success"), None)
+        row["last_ok"] = _epoch(passed.get("updatedAt")) if passed else None
+        workflow = redact(newest.get("workflowName") or "", 60) if newest else ""
+        if newest is None:
+            state, reason = "nodata", "no finished run on main among the last 5"
+        elif newest.get("conclusion") in CI_FAILED:
+            state, reason = "down", "the last run on main failed" + (f" ({workflow})" if workflow else "")
+        elif newest.get("conclusion") in CI_SLOW:
+            state, reason = "slow", f"the last run on main was {newest['conclusion'].replace('_', ' ')}" + (f" ({workflow})" if workflow else "")
+        else:
+            state, reason = "ok", ""
+        row.update(state=state, word=WORDS[state], reason=reason, numbers=numbers)
+        return row
+
+
 class Board:
     """Samples the machine every INTERVAL_S and keeps an hour of each number. Everything outside is injected."""
 
     def __init__(self, nodes: Nodes, metrics: Callable[[], Path | None] = lambda: None, *,
                  clock: Callable[[], float] = time.time, interval: float = INTERVAL_S, cores: int | None = None,
-                 tools: AgentTools | None = None):
+                 tools: AgentTools | None = None, outside: Outside | None = None):
         self.nodes = nodes
+        self.outside = outside  # None: no watched folder, so no Claude transcripts or Settings to read them with
         self.tools = tools  # None: Claude Code's transcripts aren't read here (switched off, or no watched folder)
         self._metrics, self._clock, self.interval = metrics, clock, interval
         self._cores = cores or os.cpu_count() or 1  # CPU is shown as a share of the whole machine, never over 100 %
@@ -255,6 +528,9 @@ class Board:
             tool_rows = [self._trended("tools/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
                                                             "numbers": r["numbers"][:SHOWN]}, now)
                          for r in (self.tools.rows(now) if self.tools else [])]
+            outside_rows = [self._trended("outside/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
+                                                                 "numbers": r["numbers"][:SHOWN]}, now)
+                            for r in (self.outside.rows(now) if self.outside else [])]
             self._last = {"read_at": now, "interval": self.interval, "window": POINTS * self.interval,
                           "note": st.get("systemd_note", ""),
                           "lanes": [{"id": "computer", "title": "On this computer", "rows": rows,
@@ -263,7 +539,12 @@ class Board:
                                         "No tool calls in the last hour. Claude Code's tools and each MCP server get a row "
                                         "once an agent here uses them." if self.tools else
                                         "Lunete reads agents' tool calls while it watches a folder (lunete watch) with "
-                                        "Claude Code on in Settings → Sources.")}]}
+                                        "Claude Code on in Settings → Sources.")},
+                                    {"id": "outside", "title": "Outside services", "rows": outside_rows, "empty": (
+                                        "Nothing outside yet. Model providers show once Trioditis has sent them a call, the Claude "
+                                        "plan once Claude Code has run here, and GitHub Actions for the repo folders listed in "
+                                        "runs.remote_repos." if self.outside else
+                                        "Lunete reads outside services while it watches a folder (lunete watch).")}]}
             self._at, self.error = now, ""
             return self._last
 

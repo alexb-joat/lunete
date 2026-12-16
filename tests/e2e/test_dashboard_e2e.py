@@ -54,7 +54,20 @@ TOOL_ROWS = [  # what board.AgentTools gives: no detail page to open, and a serv
                                                                ("median wait", 0.2, "s")], reason="its last 3 calls failed", points=6),
      "open": None, "never": "no call has worked in the last hour"},
 ]
-WITH_TOOLS = {**FIXED, "lanes": [FIXED["lanes"][0], {**FIXED["lanes"][1], "rows": TOOL_ROWS}]}
+OUTSIDE_ROWS = [  # what board.Outside gives: providers, the Claude plan, then GitHub Actions when runs.remote_repos is set
+    {**row("provider:anthropic", "anthropic", "slow", "slow", numbers=[("calls, last hour", 41, ""), ("errors, last hour", 2, ""),
+                                                                       ("spent today", 0.43, "USD")], more=[("spent this month", 12.5, "USD")],
+           reason="its last call failed (529)", last_ok=NOW - 70, points=90), "open": None},
+    {**row("claude-plan", "Claude plan", "ok", "ok", numbers=[("turns, 5-h window", 322, ""), ("resets in", 281, "min"),
+                                                             ("turns, this week", 2888, "")], last_ok=NOW, points=200), "open": None},
+]
+CI_ROWS = [
+    {**row("ci:trioditis", "trioditis CI", "down", "down", numbers=[("failed, last 5 runs", 2, ""), ("running now", 1, ""),
+                                                                   ("last run on main took", 6, "min")],
+           reason="the last run on main failed (CodeQL)", last_ok=NOW - 7200, points=40), "open": None},
+]
+WITH_TOOLS = {**FIXED, "lanes": [FIXED["lanes"][0], {**FIXED["lanes"][1], "rows": TOOL_ROWS},
+                                 {"id": "outside", "title": "Outside services", "empty": "", "rows": OUTSIDE_ROWS + CI_ROWS}]}
 
 
 @unittest.skipUnless(ENABLED, "set LUNETE_E2E=1 (and install requirements-e2e.txt) to run the browser tests")
@@ -247,6 +260,20 @@ class DashboardTab:
         self.assertEqual(pg.locator("#tab-dashboard").get_attribute("aria-selected"), "true", "a tool row has no card to open")
         texts = pg.locator(".db-row").all_inner_texts()
         self.assertFalse([t for t in texts if "null" in t or "undefined" in t], texts)
+
+    def test_outside_services_say_why_a_provider_or_ci_needs_a_look(self):
+        self.serve_fixed(WITH_TOOLS)
+        self.open_dashboard()
+        pg = self.page
+        pg.wait_for_selector('.db-row[data-id="ci:trioditis"]')
+        by = {r["id"]: r for r in self.rows()}
+        self.assertEqual({k: by[k]["word"] for k in ("provider:anthropic", "claude-plan", "ci:trioditis")},
+                         {"provider:anthropic": "slow", "claude-plan": "ok", "ci:trioditis": "down"})
+        self.assertIn("its last call failed (529)", by["provider:anthropic"]["why"])
+        self.assertIn("the last run on main failed (CodeQL)", by["ci:trioditis"]["why"])
+        self.assertEqual(by["claude-plan"]["why"], "")
+        self.assertEqual(pg.locator(".db-lane-head .sum").nth(2).inner_text(), "2 need a look")
+        self.assertIn("281", pg.locator('.db-row[data-id="claude-plan"]').inner_text())
 
     def test_a_failed_read_says_so_and_recovers(self):
         self.expected_errors = ["500", "Internal Server Error"]

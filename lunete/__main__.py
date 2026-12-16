@@ -242,11 +242,21 @@ def watch(args, argv: list[str]) -> None:
                 questions=claude_code.waiting_questions if claude_code else None,
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
-    from .board import AgentTools, Board
+    from . import usage as usage_mod
+    from .board import AgentTools, Board, Outside
     from .nodes import Nodes
     nodes = Nodes(args.port, lambda: settings.data["nodes"]["ninshubur_url"])
+    plan = ClaudeUsage(claude_code.dir, all_projects=True) if claude_code else None  # its own cache: read on the board's thread
+
+    def plan_windows():
+        anchor = settings.data.get("usage", {}).get("week_anchor")
+        return plan.windows(week_anchor=usage_mod._epoch(anchor) if anchor else None) if plan else None
+    outside = Outside(metrics=lambda: usage_ctx.trioditis() / "metrics.db", budget=lambda: usage_mod.budget(usage_ctx.trioditis()),
+                      accounts=lambda: usage_mod.accounts(usage_ctx.trioditis()), windows=plan_windows,
+                      stalls=claude_code.waiting_stalls if claude_code else list,
+                      repos=lambda: settings.data.get("runs", {}).get("remote_repos") or [])
     board = Board(nodes, lambda: usage_ctx.trioditis() / "metrics.db",  # the Dashboard's hour of history, in memory only
-                  tools=AgentTools(claude_code.transcript_paths) if claude_code else None)
+                  tools=AgentTools(claude_code.transcript_paths) if claude_code else None, outside=outside)
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)

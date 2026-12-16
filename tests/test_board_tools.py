@@ -195,7 +195,7 @@ class BoardLaneTest(unittest.TestCase):
         self.t.call("Bash", T0 - 30, took=1.0)
         board = Board(self.nodes, clock=self.clock, tools=AgentTools(lambda: [self.path], clock=self.clock))
         st = board.state()
-        self.assertEqual([x["id"] for x in st["lanes"]], ["computer", "tools"])
+        self.assertEqual([x["id"] for x in st["lanes"]][:2], ["computer", "tools"])
         lane = st["lanes"][1]
         self.assertEqual(lane["title"], "Agents' tools")
         row = lane["rows"][0]

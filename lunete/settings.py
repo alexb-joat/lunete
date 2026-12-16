@@ -94,6 +94,11 @@ SCHEMA: dict = {
         # Where `ninshubur serve` listens, if not on this default (http://127.0.0.1:8790/). This computer only.
         "ninshubur_url": ("local_url", None),
     },
+    "runs": {
+        # GitHub Actions runs: local repo folders whose last runs show on the Dashboard, read with `gh run list` (a network
+        # call to GitHub through the GitHub CLI). Empty: off, and gh is never run.
+        "remote_repos": ("paths", [], 10),
+    },
     "security": {
         # A paired browser stays paired this long after its last request (sliding).
         "session_minutes": ("int", 240, 5, 10080),
@@ -171,6 +176,10 @@ def _leaf(spec: tuple, value, where: str):
         if value is None or value == "" or (isinstance(value, str) and clean_url(value)):
             return clean_url(value) if value else None
         raise SettingsError(f"{where}: must be an address on this computer like http://127.0.0.1:8790/, or empty")
+    elif kind == "paths":
+        if isinstance(value, list) and len(value) <= spec[2] and all(isinstance(v, str) and 0 < len(v.strip()) <= 1000 and "\0" not in v for v in value):
+            return list(dict.fromkeys(v.strip() for v in value))
+        raise SettingsError(f"{where}: must be a list of up to {spec[2]} folder paths")
     elif kind == "path":
         if value is None or (isinstance(value, str) and 0 < len(value) <= 1000 and "\0" not in value):
             return value
