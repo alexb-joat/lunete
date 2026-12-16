@@ -176,6 +176,22 @@ class Hostile(unittest.TestCase):
         self.assertEqual(len(mine), T.MAX_STOPS)
         self.assertTrue(all(len(s["name"]) <= T.MAX_NAME and len(s["reason"]) <= 60 and len(s["project"]) <= 80 for s in mine))
 
+    def test_names_do_not_carry_control_or_direction_override_characters(self):
+        nasty = "Ama\u202e\u2066 evil\n\x07\x1b[31m\u200f\u0085x"
+        stop = {"id": "f" * 16, "kind": "limit", "reason": "r", "project": "p\u202e\nq", "since": NOW - 900, "resets": "9pm\u202e", "known": False}
+        self.put_payload({"name": nasty, "stops": [stop]})
+        [s] = [s for s in self.kofi.team.view(NOW)["stops"] if s["member"] == self.bad]
+        for field in ("name", "project", "resets"):
+            hidden = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u2028\u2029"
+            bad = [c for c in s[field] if ord(c) < 32 or 0x7F <= ord(c) < 0xA0 or c in hidden]
+            self.assertEqual(bad, [], field)
+
+    def test_the_own_name_is_cleaned_when_joining(self):
+        folder = Path(tempfile.mkdtemp())
+        c = Computer(folder, "Zed\u202e\nQ")
+        self.assertNotIn("\u202e", c.team.cfg["name"])
+        self.assertNotIn("\n", c.team.cfg["name"])
+
     def test_seeded_garbage_never_breaks_a_tick(self):
         rng = random.Random(16)  # noqa: S311
         pieces = [None, True, 0, -1, 1e999, 2 ** 70, "", "x" * 50, [], {}, [None], {"a": None}, "f" * 16, "0123456789abcdef:0123456789abcdef"]

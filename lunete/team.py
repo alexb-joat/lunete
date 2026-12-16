@@ -61,8 +61,17 @@ def _project(cwd: str) -> str | None:
     return name[:80] or None
 
 
+# Characters that move or hide text on the page: a teammate's name must not reorder what follows it or break a line.
+_BIDI = dict.fromkeys(map(ord, "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
 def _text(v, n: int) -> str | None:
-    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+    """Words from a person or a file: no control or direction-changing characters, one line, cut to n."""
+    if not isinstance(v, str):
+        return None
+    v = _CONTROL.sub(" ", v.translate(_BIDI)).strip()[:n].strip()
+    return v or None
 
 
 def _num(v) -> float | None:
