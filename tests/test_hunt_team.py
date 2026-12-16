@@ -252,6 +252,19 @@ class Clock(unittest.TestCase):
         t.tick(NOW + T.HEARTBEAT_S)
         self.assertGreater(stamp(), before)
 
+    def test_a_clock_stepped_back_does_not_silence_the_heartbeat(self):
+        """Last write at T; the clock then steps back an hour. The file must still be refreshed every few minutes,
+        or the team sees this computer go stale while it is running."""
+        t = self.ama.team
+        self.ama.stalls[0]["at"] = NOW - 100_000  # shared for as long as the test lasts, whatever the clock says
+        t.write(now=NOW)
+        stamp = lambda: json.loads(t._mine().read_text())["aad"]["updated"]  # noqa: E731
+        before = stamp()
+        back = NOW - 3600
+        t.tick(back)  # first tick after the step: nothing changed, last_write is an hour in the future
+        t.tick(back + T.HEARTBEAT_S + 1)
+        self.assertNotEqual(stamp(), before, "no heartbeat after the clock stepped back")
+
     def test_two_stops_in_the_same_second_keep_two_ids(self):
         a = self.ama
         a.stalls.append(stall("a2", at=a.stalls[0]["at"]))

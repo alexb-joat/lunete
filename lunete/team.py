@@ -378,7 +378,9 @@ class Team:
             try:
                 others = self._others(now)
                 sig = json.dumps(self._payload(now, others), sort_keys=True)
-                if sig != self._written_sig or now - float(self.cfg.get("last_write") or 0) >= HEARTBEAT_S:
+                since_write = now - float(self.cfg.get("last_write") or 0)
+                # a clock stepped back makes the last write look like it is in the future: then it is due, not never
+                if sig != self._written_sig or not 0 <= since_write < HEARTBEAT_S:
                     self.write(now=now, others=others)
             except TeamError as e:
                 if self.cfg.get("last_error") != str(e):
