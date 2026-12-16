@@ -9,8 +9,10 @@ only a random member id and the time, so the carrier sees no names and no projec
 
 What travels, for each of this project's agents that has been stopped for ten minutes (a usage limit, an API error, a
 permission prompt): a short id, the kind of stop, its fixed reason words, the project folder's name (or nothing, when
-hidden), when it stopped, the reset time, and the owner's "I know, no help needed". Plus the person's name and the stops
-they offered to help with. What never travels: prompts, paths, session ids, error text, commands, cost or activity.
+hidden), when it stopped, the reset time, and the owner's "I know, no help needed". Plus the person's name, the stops
+they offered to help with, and four counts from their Dashboard for its Team lane (the worst state, how many rows are
+down, how many slow, how many in all), never which rows. What never travels: prompts, paths, session ids, error text,
+commands, cost or activity.
 Nobody can answer a prompt or restart a session from another computer.
 
 Known limit: anyone with the passphrase can write a file under any name; a team server with sign-in would fix that.
@@ -40,6 +42,8 @@ MAX_NAME = 40
 MAX_STOPS = 20
 MAX_HELPING = 50
 KINDS = ("limit", "error", "permission")
+BOARD_STATES = ("ok", "slow", "down", "nodata")  # board.WORDS's keys: a Dashboard row's state
+MAX_ROWS = 999
 PERMISSION_REASON = "waiting on a permission answer"
 _FILE = re.compile(r"lunete-team-([0-9a-f]{16})\.json")
 _ID = re.compile(r"[0-9a-f]{16}")
@@ -67,12 +71,23 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+def _board(v) -> dict | None:
+    """A Dashboard count as it may travel: the worst state and three whole numbers, else nothing."""
+    if not isinstance(v, dict) or v.get("worst") not in BOARD_STATES:
+        return None
+    n = {k: v.get(k) for k in ("down", "slow", "rows")}
+    if not all(isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= MAX_ROWS for x in n.values()):
+        return None
+    return {"worst": v["worst"], **n}
+
+
 class Team:
     """Holds team.json, writes this computer's file, reads the others'. `stalls` and `permissions` are the watcher's
-    waiting_stalls and waiting_permissions (each takes `now=`)."""
+    waiting_stalls and waiting_permissions (each takes `now=`); `board` gives this computer's Dashboard count
+    (board.Board.summary), set once the Dashboard exists."""
 
-    def __init__(self, home: Path, stalls=None, permissions=None, alerter=None):
-        self.home, self.stalls, self.permissions, self.alerter = home, stalls, permissions, alerter
+    def __init__(self, home: Path, stalls=None, permissions=None, alerter=None, board=None):
+        self.home, self.stalls, self.permissions, self.alerter, self.board = home, stalls, permissions, alerter, board
         self.file = home / "team.json"
         self.lock = threading.RLock()
         self.cfg: dict = {}
@@ -208,7 +223,14 @@ class Team:
         stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else _project(s["cwd"]),
                   "since": s["since"], "resets": s["resets"], "known": s["id"] in self.cfg["known"]}
                  for s in sorted(own, key=lambda s: s["since"]) if now - s["since"] >= SHARE_AFTER_S][:MAX_STOPS]
-        return {"name": self.cfg["name"], "stops": stops, "helping": sorted(self.cfg["helping"])[:MAX_HELPING]}
+        out = {"name": self.cfg["name"], "stops": stops, "helping": sorted(self.cfg["helping"])[:MAX_HELPING]}
+        try:
+            board = _board(self.board()) if self.board else None
+        except Exception:  # noqa: BLE001 - a Dashboard that can't count must not keep the stops from travelling
+            board = None
+        if board:
+            out["board"] = board
+        return out
 
     def write(self, now: float | None = None, others: list[dict] | None = None) -> bool:
         """Seal and write this computer's file. True when it was written."""
@@ -278,8 +300,18 @@ class Team:
             helping = [x for x in (p.get("helping") if isinstance(p.get("helping"), list) else [])[:MAX_HELPING]
                        if isinstance(x, str) and re.fullmatch(r"[0-9a-f]{16}:[0-9a-f]{16}", x)]
             out.append({"member": m.group(1), "name": _text(p.get("name"), MAX_NAME) or "a teammate", "updated": h["updated"],
-                        "stops": stops, "helping": helping})
+                        "stops": stops, "helping": helping, "board": _board(p.get("board"))})
         return out
+
+    def members(self, now: float | None = None) -> dict:
+        """For the Dashboard's Team lane: each teammate heard from in the last half hour, with their Dashboard count
+        (None from a Lunete that doesn't send one). Raises TeamError when the folder can't be read."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg:
+                return {"configured": False, "members": []}
+            return {"configured": True, "members": [{k: m[k] for k in ("member", "name", "updated", "board")}
+                                                    for m in self._others(now)]}
 
     def view(self, now: float | None = None) -> dict:
         """What the page shows: the teammates' stops, oldest first, each with who offered help, and a note on each of

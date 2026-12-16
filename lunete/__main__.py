@@ -243,7 +243,7 @@ def watch(args, argv: list[str]) -> None:
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
     from . import usage as usage_mod
-    from .board import AgentTools, Board, Outside
+    from .board import AgentTools, Board, Outside, TeamLane
     from .nodes import Nodes
     nodes = Nodes(args.port, lambda: settings.data["nodes"]["ninshubur_url"])
     plan = ClaudeUsage(claude_code.dir, all_projects=True) if claude_code else None  # its own cache: read on the board's thread
@@ -256,7 +256,9 @@ def watch(args, argv: list[str]) -> None:
                       stalls=claude_code.waiting_stalls if claude_code else list,
                       repos=lambda: settings.data.get("runs", {}).get("remote_repos") or [])
     board = Board(nodes, lambda: usage_ctx.trioditis() / "metrics.db",  # the Dashboard's hour of history, in memory only
-                  tools=AgentTools(claude_code.transcript_paths) if claude_code else None, outside=outside)
+                  tools=AgentTools(claude_code.transcript_paths) if claude_code else None, outside=outside,
+                  team=TeamLane(team.members))
+    team.board = board.summary  # this computer's four counts travel in its team file (only while the team view is on)
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)

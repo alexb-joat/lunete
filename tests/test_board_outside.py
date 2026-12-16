@@ -298,7 +298,7 @@ class BoardLaneTest(unittest.TestCase):
     def test_outside_services_is_the_third_lane(self):
         out = Outside(windows=lambda: OutsideTest.plan(None), background=False)  # plan() reads nothing from self
         st = Board(self.nodes, clock=self.clock, outside=out).state()
-        self.assertEqual([x["id"] for x in st["lanes"]], ["computer", "tools", "outside"])
+        self.assertEqual([x["id"] for x in st["lanes"]], ["computer", "tools", "outside", "team"])
         lane = st["lanes"][2]
         self.assertEqual(lane["title"], "Outside services")
         row = lane["rows"][0]

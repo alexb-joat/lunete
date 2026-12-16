@@ -21,6 +21,10 @@ Where the numbers come from, all read only and all on this computer:
   windows (counted from Claude Code's transcripts, as Details does) and the sessions here a usage limit stopped, and,
   only when `runs.remote_repos` lists repo folders, each one's GitHub Actions runs through `gh run list`: the only
   network call the Dashboard makes, at most once per folder every two minutes, in the background.
+- **Team**: only while the team view is on (`team.py`), one row per teammate's computer from the four counts their
+  Lunete puts in its sealed team file (the worst state on their Dashboard, how many rows are down, how many slow, how
+  many in all), read from the team folder every 30 s in the background. This computer's own counts
+  (`Board.summary`) travel the same way; which rows they are never does.
 
 History lives in memory only: one sample every 10 s, 360 per series (1 hour), gone when Lunete stops.
 """
@@ -476,13 +480,70 @@ class Outside:
         return row
 
 
+TEAM_EVERY_S = 30.0  # teammates' files change at most this often (team.TICK_S)
+TEAM_OFF = ("Your teammates' computers show here once the team view is on (Settings → Team). Each one shares only how "
+            "many rows on its Dashboard are down or slow.")
+TEAM_NOBODY = "No teammate heard from in the last half hour. A teammate's computer shows here while their Lunete is on."
+
+
+class TeamLane:
+    """The Team lane. `members` is team.Team.members (it takes `now`); the folder may be a slow synced drive, so it is
+    read in the background every TEAM_EVERY_S and the lane shows the last answer."""
+
+    def __init__(self, members: Callable[[float], dict], *, clock: Callable[[], float] = time.time,
+                 every: float = TEAM_EVERY_S, background: bool = True):
+        self._clock = clock
+        self._later = Later(lambda: members(self._clock()), every, background=background)
+        self._last_ok: dict[str, float] = {}
+
+    def read(self, now: float) -> tuple[list[dict], str]:
+        """(rows worst first, what the lane says when there are none)."""
+        got, err = self._later.get(now)
+        if err:
+            return [], f"Couldn't read the team folder ({redact(err, 160)}). Settings → Team shows where it should be."
+        if not isinstance(got, dict):
+            return [], "Reading the team folder…"
+        if not got.get("configured"):
+            return [], TEAM_OFF
+        rows = [self._row(m, now) for m in got["members"]]
+        rows.sort(key=lambda r: (_WORST.index(r["state"]), r["name"].lower()))
+        return rows, TEAM_NOBODY
+
+    def _row(self, m: dict, now: float) -> dict:
+        rid, b = "team:" + m["member"], m.get("board")
+        numbers = [_number("down", b["down"]), _number("slow", b["slow"])] if b else []
+        numbers.append(_number("last heard", round(max(0.0, now - m["updated"]) / 60), "min ago"))
+        if b:
+            numbers.append(_number("rows on their board", b["rows"]))
+        state = b["worst"] if b else "nodata"
+        if state == "ok":
+            self._last_ok[rid] = max(self._last_ok.get(rid, 0.0), m["updated"])
+        if not b:
+            reason = "their Lunete doesn't share its Dashboard"
+        elif state == "down":
+            reason = f"{b['down']} of {b['rows']} rows down" + (f", {b['slow']} slow" if b["slow"] else "")
+        elif state == "slow":
+            reason = f"{b['slow']} of {b['rows']} rows slow"
+        elif state == "nodata":
+            reason = "nothing on their board has answered yet"
+        else:
+            reason = ""
+        return {"id": rid, "name": m["name"], "state": state, "word": WORDS[state], "reason": reason,
+                "role": f"{m['name']}'s computer, through the team folder: how many rows on their Dashboard are down or "
+                        "slow. Nothing else of theirs is shown here.",
+                "last_ok": self._last_ok.get(rid),
+                "never": "not OK in their files since this Lunete started" if b else "an older Lunete, or one that has just started",
+                "numbers": numbers, "open": None}
+
+
 class Board:
     """Samples the machine every INTERVAL_S and keeps an hour of each number. Everything outside is injected."""
 
     def __init__(self, nodes: Nodes, metrics: Callable[[], Path | None] = lambda: None, *,
                  clock: Callable[[], float] = time.time, interval: float = INTERVAL_S, cores: int | None = None,
-                 tools: AgentTools | None = None, outside: Outside | None = None):
+                 tools: AgentTools | None = None, outside: Outside | None = None, team: TeamLane | None = None):
         self.nodes = nodes
+        self.team = team  # None: no team file to read (tests, or a Lunete started without one)
         self.outside = outside  # None: no watched folder, so no Claude transcripts or Settings to read them with
         self.tools = tools  # None: Claude Code's transcripts aren't read here (switched off, or no watched folder)
         self._metrics, self._clock, self.interval = metrics, clock, interval
@@ -522,6 +583,7 @@ class Board:
         took_ms = (time.perf_counter() - t0) * 1000
         now = self._clock()
         calls = self._trioditis_calls(now)
+        team_rows, team_empty = self.team.read(now) if self.team else ([], TEAM_OFF)  # outside the lock: Team has its own
         with self._lock:
             rows = [self._row(n, now, took_ms, calls) for n in st["nodes"] if not n["outside"]]
             rows.sort(key=lambda r: r["id"] == "lunete")  # the page you are reading goes last
@@ -531,6 +593,8 @@ class Board:
             outside_rows = [self._trended("outside/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
                                                                  "numbers": r["numbers"][:SHOWN]}, now)
                             for r in (self.outside.rows(now) if self.outside else [])]
+            team_rows = [self._trended("team/" + r["id"], {**r, "more": r["numbers"][SHOWN:], "numbers": r["numbers"][:SHOWN]}, now)
+                         for r in team_rows]
             self._last = {"read_at": now, "interval": self.interval, "window": POINTS * self.interval,
                           "note": st.get("systemd_note", ""),
                           "lanes": [{"id": "computer", "title": "On this computer", "rows": rows,
@@ -544,7 +608,8 @@ class Board:
                                         "Nothing outside yet. Model providers show once Trioditis has sent them a call, the Claude "
                                         "plan once Claude Code has run here, and GitHub Actions for the repo folders listed in "
                                         "runs.remote_repos." if self.outside else
-                                        "Lunete reads outside services while it watches a folder (lunete watch).")}]}
+                                        "Lunete reads outside services while it watches a folder (lunete watch).")},
+                                    {"id": "team", "title": "Team", "rows": team_rows, "empty": team_empty}]}
             self._at, self.error = now, ""
             return self._last
 
@@ -554,6 +619,18 @@ class Board:
         out = last if fresh else self.sample()
         with self._lock:  # age: the page asks again just after the next sample is due
             return {**out, "age": round(max(0.0, self._clock() - self._at), 1), "error": self.error}
+
+    def summary(self) -> dict | None:
+        """This computer's count for its team file: the worst state and how many rows are down, slow and in all, over
+        every lane but Team (a teammate's trouble isn't counted again as yours). None before the first sample or when
+        the last one is three beats old, so a stopped sampler never passes on an old count."""
+        with self._lock:
+            last, at = self._last, self._at
+        if last is None or self._clock() - at > 3 * self.interval:
+            return None
+        states = [r["state"] for lane in last["lanes"] if lane["id"] != "team" for r in lane["rows"]]
+        return {"worst": next((w for w in _WORST if w in states), "nodata"), "down": states.count("down"),
+                "slow": states.count("slow"), "rows": len(states)}
 
     # -- one row
 
