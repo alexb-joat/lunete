@@ -36,9 +36,37 @@ _COMPILED = [(re.compile(p, re.I if i else 0), level, text) for p, i, level, tex
 SEVERITY = {"danger": "high", "caution": "medium"}  # as the page's RISK_SEV
 
 
+MAX_CHECKED = 20_000  # characters; a longer command is held unread (see classify)
+TOO_LONG = "Too long for Lunete to check, so it is held. Read it before you approve it."
+
+# The shell takes quotes, backslashes and line continuations out of a word before it runs it, so `r''m -rf x` and
+# `rm "-rf" x` are `rm -rf x`. The rules read the command as written and again as the shell would see it.
+_CONTINUED = re.compile(r"\\\r?\n")
+_DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")  # $'..' and $".." are quotes too
+_ESCAPED = re.compile(r"\\(.)", re.S)
+# Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
+_ARG = r"""(?:"[^"]*"|'[^']*'|\S+)"""
+_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)=" + _ARG
+                          + r"|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])")
+
+
+def _as_the_shell_reads_it(cmd: str) -> str:
+    cmd = _GIT_OPTIONS.sub("git", _DOLLAR_QUOTE.sub("", _CONTINUED.sub(" ", cmd)))
+    cmd = _ESCAPED.sub(r"\1", cmd).replace("'", "").replace('"', "")
+    return _GIT_OPTIONS.sub("git", cmd)
+
+
 def classify(cmd: str) -> list[tuple[str, str]]:
-    """[(level, meaning)] for every rule the command matches, in table order."""
-    return [(level, text) for rx, level, text in _COMPILED if rx.search(cmd)]
+    """[(level, meaning)] for every rule the command matches, in table order, on the command as written and as the
+    shell reads it. A command longer than MAX_CHECKED is not read: some rules take time that grows with the square
+    of the length, and a hook that runs out of time lets the command through. It is held instead."""
+    if len(cmd) > MAX_CHECKED:
+        return [("danger", TOO_LONG)]
+    texts = [cmd]
+    plain = _as_the_shell_reads_it(cmd)
+    if plain != cmd:
+        texts.append(plain)
+    return [(level, text) for rx, level, text in _COMPILED if any(rx.search(t) for t in texts)]
 
 
 def holds(found: list[tuple[str, str]]) -> bool:
