@@ -554,13 +554,25 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         (self.tmp / "home").mkdir()
         self.none = self.tmp / "no-user-settings.json"  # where the other-tool check looks, so the real settings are never read
-        self.env = {**os.environ, "HOME": tmp.name, "USERPROFILE": tmp.name, "LUNETE_HOME": str(self.tmp / ".lunete"), "PYTHONPATH": str(ROOT)}
+        # PYTHONIOENCODING: the code page a Windows pipe writes in, so a character it has no room for fails here on every system
+        self.env = {**os.environ, "HOME": tmp.name, "USERPROFILE": tmp.name, "LUNETE_HOME": str(self.tmp / ".lunete"), "PYTHONPATH": str(ROOT),
+                    "PYTHONIOENCODING": "cp1252"}
         for k in list(self.env):
             if k.startswith(("HLIDSKJALV_", "ARCADE_", "CLAUDE_CONFIG_DIR")):
                 del self.env[k]
 
     def lunete(self, *args):
-        return subprocess.run([sys.executable, "-m", "lunete", *args], env=self.env, capture_output=True, text=True, timeout=60)
+        return subprocess.run([sys.executable, "-m", "lunete", *args], env=self.env, capture_output=True, encoding="cp1252", timeout=60)
+
+    def test_status_prints_a_path_the_pipe_has_no_letters_for(self):
+        # a Windows user folder named in Cyrillic, read through a cp1252 pipe: a "?" in the path, not a stopped command
+        settings_file = self.tmp / "Алекс" / "settings.json"
+        settings_file.parent.mkdir()
+        settings_file.write_text("{}\n", encoding="utf-8")
+        out = self.lunete("gate", "status", "--settings", str(settings_file))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("Hook: not installed in ", out.stdout)
+        self.assertIn("Key: ", out.stdout)
 
     def install(self, path, home=None, **kw):
         out = []
@@ -588,7 +600,9 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         backups = list(settings_file.parent.glob("settings.json.lunete-backup-*"))
         self.assertEqual([b.read_bytes() for b in backups], [original])  # "settings.json.lunete-backup-<date>-<time>"
-        status = self.lunete("gate", "status", *at).stdout
+        shown = self.lunete("gate", "status", *at)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        status = shown.stdout
         self.assertIn(f"Hook: installed in {settings_file}", status)
         self.assertIn("Lunete: not answering", status)
         self.assertIn("Key: present", status)

@@ -46,7 +46,8 @@ class Record(unittest.TestCase):
         self.assertTrue(pp.record(self.home, event(Path("/t/s1.jsonl"), message=f"needs permission {secret}"), now=100.0))
         [line] = self.file.read_text().splitlines()
         r = json.loads(line)
-        self.assertEqual((r["at"], r["session"], r["transcript"], r["cwd"]), (100.0, "s1", "/t/s1.jsonl", "/work/shop"))
+        # the transcript path as Claude Code wrote it: with backslashes on Windows
+        self.assertEqual((r["at"], r["session"], r["transcript"], r["cwd"]), (100.0, "s1", str(Path("/t/s1.jsonl")), "/work/shop"))
         self.assertNotIn(secret, r["message"])
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.file.stat().st_mode), 0o600)

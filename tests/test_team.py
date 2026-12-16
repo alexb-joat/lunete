@@ -65,7 +65,8 @@ class TeamFolder(unittest.TestCase):
         self.assertNotIn("Kofi", text)
         self.assertNotIn("Kofi", files[0])
         self.assertEqual(S.peek(text)["device"], kofi.team.cfg["member"])
-        self.assertEqual(oct(os.stat(kofi.home / "team.json").st_mode & 0o777), "0o600")
+        if os.name == "posix":  # Windows has no mode bits: the folder's access list under the user's profile keeps it yours
+            self.assertEqual(oct(os.stat(kofi.home / "team.json").st_mode & 0o777), "0o600")
         self.assertEqual(kofi.team.status()["configured"], True)
         self.assertEqual(kofi.alerts[-1][:2], ("info", "sync"))
 

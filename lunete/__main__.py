@@ -512,6 +512,10 @@ def graph_cli(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # A Windows pipe writes cp1252: a letter it has no room for (a Cyrillic user folder) prints as "?" instead of stopping the command.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     # The 0.4 command, still installed by pip. PureWindowsPath splits at either slash, on any system.
     if argv is None and PureWindowsPath(sys.argv[0]).stem.lower() == "hlidskjalv":
         deprecated("the `hlidskjalv` command", "`lunete`", "same arguments")

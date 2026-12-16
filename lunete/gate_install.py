@@ -477,7 +477,7 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         if have and limit_of(have) is None:
             out("  Warning: this hook has no time limit of its own (it was installed before hooks had one), so a longer wait "
                 "can outlive Claude Code's timeout. Run `gate remove`, then `gate install`.")
-        out("Permission prompts: " + ("reported to Lunete (Review → Waiting on you)" if installed(data, path, "Notification")
+        out("Permission prompts: " + ("reported to Lunete (Review > Waiting on you)" if installed(data, path, "Notification")
                                       else "not reported; `gate install` adds the hook"))
         if have and over_limit(have, wait):
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "

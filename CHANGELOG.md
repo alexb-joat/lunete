@@ -16,6 +16,7 @@
 **Fixed**
 
 - Settings → Sync and Team: the passphrase box is now the same size as the boxes around it (it drew shorter and unstyled). Once you're connected, the folder keeps the size and place of the box you typed it into, and the *on* chip is the width of its word instead of a bar across the row.
+- Commands no longer stop on Windows when their output goes into a pipe or a file and holds a character the Windows code page has no room for, such as a user folder named in Cyrillic: that character prints as *?*. `gate status` stopped this way after its first line once the permission-prompt hook was in.
 
 **Docs**
 
