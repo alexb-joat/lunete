@@ -46,7 +46,7 @@ const hhmm = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit",
 const bad = r => r.state === "slow" || r.state === "down";
 const keyOf = (lane, r) => lane.id + "/" + r.id;
 const opens = r => !!(r.open && VIEWS[r.open.view] && visibleViews().includes(r.open.view));
-const lastOk = r => r.last_ok == null ? "not OK since Lunete started" : `last OK ${hhmm(r.last_ok)} (${ago(r.last_ok)})`;
+const lastOk = r => r.last_ok == null ? (r.never || "not OK since Lunete started") : `last OK ${hhmm(r.last_ok)} (${ago(r.last_ok)})`;
 /* Put these children in el, unless they are there already in this order: moving an element drops its focus and hover. */
 function keep(el, kids) {
   const now = el.children;

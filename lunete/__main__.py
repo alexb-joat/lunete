@@ -242,10 +242,11 @@ def watch(args, argv: list[str]) -> None:
                 questions=claude_code.waiting_questions if claude_code else None,
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
-    from .board import Board
+    from .board import AgentTools, Board
     from .nodes import Nodes
     nodes = Nodes(args.port, lambda: settings.data["nodes"]["ninshubur_url"])
-    board = Board(nodes, lambda: usage_ctx.trioditis() / "metrics.db")  # the Dashboard's hour of history, in memory only
+    board = Board(nodes, lambda: usage_ctx.trioditis() / "metrics.db",  # the Dashboard's hour of history, in memory only
+                  tools=AgentTools(claude_code.transcript_paths) if claude_code else None)
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)

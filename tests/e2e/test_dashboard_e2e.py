@@ -47,6 +47,15 @@ FIXED = {"read_at": NOW, "interval": 10, "window": 3600, "note": "", "age": 0, "
     {"id": "tools", "title": "Agents' tools", "empty": "Nothing yet: Claude Code's tool calls show here once a session runs.", "rows": []},
 ]}
 
+TOOL_ROWS = [  # what board.AgentTools gives: no detail page to open, and a server that never answered says so
+    {**row("claude-code", "Claude Code tools", "ok", "ok", numbers=[("calls, last hour", 212, ""), ("failed, last hour", 9, ""),
+                                                                   ("median wait", 1.4, "s")], last_ok=NOW - 5, points=120), "open": None},
+    {**row("mcp:lunete", "lunete (MCP)", "down", "down", numbers=[("calls, last hour", 3, ""), ("failed, last hour", 3, ""),
+                                                               ("median wait", 0.2, "s")], reason="its last 3 calls failed", points=6),
+     "open": None, "never": "no call has worked in the last hour"},
+]
+WITH_TOOLS = {**FIXED, "lanes": [FIXED["lanes"][0], {**FIXED["lanes"][1], "rows": TOOL_ROWS}]}
+
 
 @unittest.skipUnless(ENABLED, "set LUNETE_E2E=1 (and install requirements-e2e.txt) to run the browser tests")
 class DashboardTab:
@@ -216,6 +225,28 @@ class DashboardTab:
         pg.locator('.db-row[data-id="trioditis"]').hover()
         pg.wait_for_selector("#tip.on")
         self.assertIn("restarts: 3", pg.locator("#tip").inner_text())
+
+    def test_agents_tools_rows_say_why_and_open_nothing(self):
+        self.serve_fixed(WITH_TOOLS)
+        self.open_dashboard()
+        pg = self.page
+        pg.wait_for_selector('.db-row[data-id="mcp:lunete"]')
+        by = {r["id"]: r for r in self.rows()}
+        self.assertEqual((by["mcp:lunete"]["word"], by["claude-code"]["word"]), ("down", "ok"))
+        self.assertIn("its last 3 calls failed", by["mcp:lunete"]["why"])
+        self.assertIn("no call has worked in the last hour", by["mcp:lunete"]["why"])
+        self.assertEqual(by["claude-code"]["nums"], 3)
+        self.assertEqual(pg.locator(".db-lane-head .sum").nth(1).inner_text(), "1 needs a look")
+        b = pg.locator('.db-row[data-id="mcp:lunete"]')
+        self.assertEqual(b.get_attribute("aria-disabled"), "true")
+        b.focus()
+        b.press("Enter")
+        b.hover()
+        pg.wait_for_selector("#tip.on")
+        self.assertNotIn("open its card", pg.locator("#tip").inner_text())
+        self.assertEqual(pg.locator("#tab-dashboard").get_attribute("aria-selected"), "true", "a tool row has no card to open")
+        texts = pg.locator(".db-row").all_inner_texts()
+        self.assertFalse([t for t in texts if "null" in t or "undefined" in t], texts)
 
     def test_a_failed_read_says_so_and_recovers(self):
         self.expected_errors = ["500", "Internal Server Error"]

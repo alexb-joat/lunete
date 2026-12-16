@@ -697,6 +697,10 @@ class ClaudeCodeWatcher:
         return sorted(((p, name) for d, name in folders if d.is_dir()
                        for p in [*d.glob("*.jsonl"), *d.glob("*/subagents/*.jsonl")]), key=lambda t: t[0])
 
+    def transcript_paths(self) -> list[Path]:
+        """The transcript files this watcher tails, for the Dashboard's Agents' tools lane (board.AgentTools)."""
+        return [p for p, _ in self._transcripts()]
+
     def _events(self, line: str, subagent: bool, worktree: str | None = None) -> list[dict]:
         if '"assistant"' not in line:  # cheap pre-filter: most lines are tool results
             return []
