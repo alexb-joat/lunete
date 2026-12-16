@@ -19,6 +19,7 @@ from lunete import (
     ENV_NAMES,
     auth,
     autostart,
+    board,
     cost_alerts,
     gate,
     gate_hook,
@@ -30,9 +31,11 @@ from lunete import (
     settings,
     sources,
     sync,
+    team,
     terminal,
     usage,
 )
+from lunete.nodes import MAX_NUMBERS, contract_numbers
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -891,6 +894,117 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIn(gate.fallback(mode, "down")["hookSpecificOutput"]["permissionDecision"], ("ask", "deny"))
         self.assertIn("docs/approvals.md", text)
         self.assertTrue((ROOT / "docs" / "approvals.md").is_file())
+
+
+class DashboardDocsTest(unittest.TestCase):
+    """The README, the guide's Dashboard section, the security and pairing pages and the changelog on the Dashboard: each
+    number and promise they give is the one board.py, nodes.py, team.py and settings.py hold. What the rows do is tested
+    in tests/test_board*.py; this keeps the words in step with it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.guide = section(GUIDE, "Dashboard")
+        cls.board_src = (ROOT / "lunete" / "board.py").read_text(encoding="utf-8")
+
+    def test_the_numbers_the_guide_gives_are_the_codes(self):
+        g = self.guide
+        for said, held, want in (
+            ("one reading of everything every 10 s", board.INTERVAL_S, 10),
+            ("each line keeps the last hour", board.POINTS * board.INTERVAL_S, 3600),
+            ("up to three numbers", board.SHOWN, 3),
+            ("at most once every two minutes per folder", board.GH_EVERY_S, 120),
+            ("how many of the last 5 runs failed", board.GH_LIMIT, 5),
+            ("Up to 10 folders", settings.SCHEMA["runs"]["remote_repos"][2], 10),
+            ("failed its last 3 calls", board.DOWN_AFTER, 3),
+            ("has waited over a minute", board.STUCK_S, 60),
+            ("heard from in the last half hour", team.STALE_AFTER_S, 1800),
+            ("from the team folder every 30 s", board.TEAM_EVERY_S, 30),
+            ("the key `8` opens it", settings.VIEWS.index("dashboard") + 1, 8),
+        ):
+            with self.subTest(said):
+                self.assertIn(said, g)
+                self.assertEqual(held, want)
+        # the folder list is cut to 10 where it is read too, not only where it is saved
+        self.assertIn("for w in want if isinstance(w, str) and w.strip()))[:10]", self.board_src)
+
+    def test_the_lanes_and_states_are_the_ones_the_page_draws(self):
+        titles = re.findall(r'"title": "([^"]+)"', self.board_src)
+        self.assertEqual(titles, ["On this computer", "Agents' tools", "Outside services", "Team"])
+        self.assertIn("**The four lanes.**", self.guide)
+        for t in titles:
+            self.assertIn(f"- **{t}:**", self.guide)
+        for word in board.WORDS.values():
+            self.assertIn(f"- *{word}:*", self.guide)
+        row = next(r for r in table_rows(section(README, "What you get")) if r[0] == "**Dashboard**")
+        self.assertIn("four lanes", row[1])
+        self.assertIn("ok, slow, down or no data", row[1])
+
+    def test_both_views_tables_have_a_dashboard_row(self):
+        for name, text in (("README", section(README, "What you get")), ("guide", section(GUIDE, "The views"))):
+            with self.subTest(name):
+                self.assertIn("**Dashboard**", [r[0] for r in table_rows(text)])
+        self.assertIn('VIEWS.dashboard = { label: "Dashboard"', js("dashboard.js"))
+
+    def test_the_numbers_contract_is_the_one_nodes_checks(self):
+        g = self.guide
+        example = find(r"```json\n(\{\"ok\": true, \"numbers\".*?)\n```", g, "guide: the `numbers` example").group(1)
+        self.assertEqual(len(contract_numbers(example.encode())), len(json.loads(example)["numbers"]), "the example is valid")
+        for said in ("1 to 40 characters", "up to 12 characters", "a number of 0 or more (not `true` or `false`)",
+                     f"Lunete reads up to {MAX_NUMBERS} entries", "a bad one is dropped while the rest still show"):
+            self.assertIn(said, g)
+
+        def kept(**entry):
+            return contract_numbers(json.dumps({"numbers": [entry, {"label": "other", "value": 1}]}).encode())
+
+        self.assertEqual(len(kept(label="x" * 40, value=0)), 2)
+        self.assertEqual(len(kept(label="x" * 41, value=0)), 1)
+        self.assertEqual(len(kept(label="a", value=1, unit="u" * 12)), 2)
+        self.assertEqual(len(kept(label="a", value=1, unit="u" * 13)), 1)
+        self.assertEqual(len(kept(label="a", value=-1)), 1)
+        self.assertEqual(len(kept(label="a", value=True)), 1)
+        many = json.dumps({"numbers": [{"label": f"n{i}", "value": i} for i in range(MAX_NUMBERS + 3)]}).encode()
+        self.assertEqual(len(contract_numbers(many)), MAX_NUMBERS)
+        # "the address Lunete already asks, such as Ninshubur's `/healthz` or Trioditis's `/health`"
+        self.assertIn("Ninshubur's `/healthz` or Trioditis's `/health`", g)
+        nodes_src = (ROOT / "lunete" / "nodes.py").read_text(encoding="utf-8")
+        find(r'Service\("ninshubur-page", [^\n]*path="/healthz"', nodes_src, "Ninshubur's health address")
+        find(r'Service\("trioditis-service", [^\n]*path="/health",', nodes_src, "Trioditis's health address")
+
+    def test_privacy_lines(self):
+        tools = "Agents' tools reads tool names, never their inputs or outputs."
+        counts = "Teammates see four counts from your Dashboard, never which rows"
+        for name, text in (("README", README), ("guide", self.guide), ("changelog", entry_unreleased())):
+            with self.subTest(name):
+                self.assertIn(tools, text)
+                self.assertIn(counts, text)
+        # the four counts are all a team file can carry from a Dashboard (team._board), whatever else is offered
+        offered = {"worst": "down", "down": 1, "slow": 2, "rows": 9, "which": ["trioditis"], "names": "x"}
+        self.assertEqual(sorted(team._board(offered)), ["down", "rows", "slow", "worst"])
+        for name, text in (("security", SECURITY), ("pairing", PAIRING)):
+            with self.subTest(name):
+                self.assertIn("four counts from your", text)
+                self.assertIn("never which rows", text)
+
+    def test_github_actions_is_opt_in_listed_and_has_no_settings_field_yet(self):
+        # README and guide: the one network call runs only for listed folders; security.md lists it with the others
+        self.assertIn("exe = self._gh() if folders else None", self.board_src)
+        self.assertIn('[exe, "run", "list", "--json"', self.board_src)
+        self.assertIn("with none listed it makes none", README)
+        self.assertIn("it makes none while the list is empty", self.guide)
+        table = find(r"^## Outbound connections\n(.*?)^## ", SECURITY, "security: the outbound table").group(1)
+        self.assertIn("`gh run list`", table)
+        self.assertIn("`runs.remote_repos`", table)
+        # guide: "The Settings page has no field for this yet": when one is added, say where it is
+        self.assertIn("The Settings page has no field for this yet", self.guide)
+        page = "\n".join(p.read_text(encoding="utf-8") for p in STATIC.glob("*.js"))
+        page = re.sub(r"/\*DEFAULTS\*/.*?/\*END\*/", "", page)
+        self.assertNotIn("remote_repos", page)
+
+    def test_the_changelog_entry_says_what_the_code_does(self):
+        entry = entry_unreleased()
+        for said in ("Dashboard (key 8)", "a reading every 10 s", "up to three numbers", "at most once every two minutes per folder",
+                     "heard from in the last half hour", "`runs.remote_repos`"):
+            self.assertIn(said, entry)
 
 
 if __name__ == "__main__":
