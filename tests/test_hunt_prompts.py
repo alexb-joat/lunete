@@ -31,6 +31,15 @@ class Record(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.file = self.home / pp.FILE
 
+    def test_input_of_every_odd_kind_returns_false_and_never_raises(self):
+        raws = ["", " ", "null", "[]", "5", '"x"', "{", "[" * 50_000, "[" * 1_000_000, '{"a":' * 50_000, "1" * 100_000, "\x00", "\ud800",
+                json.dumps({**GOOD, "transcript_path": ""}), json.dumps({**GOOD, "transcript_path": 5}),
+                json.dumps({**GOOD, "notification_type": ["permission_prompt"]}), '{"notification_type": {"a": []}}']
+        for raw in raws:
+            with self.subTest(raw=raw[:30]):
+                self.assertFalse(pp.record(self.home, raw))
+        self.assertFalse(self.file.exists())
+
     def test_fields_of_the_wrong_type_are_written_as_empty_text(self):
         raw = json.dumps({**GOOD, "session_id": 5, "cwd": ["x"], "message": {"a": 1}})
         self.assertTrue(pp.record(self.home, raw, now=1.0))
@@ -81,6 +90,22 @@ class Record(unittest.TestCase):
         self.assertEqual([r["at"] for r in rows], sorted(r["at"] for r in rows))
         self.assertEqual(len({r["at"] for r in rows}), len(rows))
 
+    def test_a_failing_trim_does_not_report_a_written_line_as_lost(self):
+        for i in range(10):
+            pp.record(self.home, json.dumps(GOOD), now=float(i))
+        orig, pp._trim = pp._trim, lambda p: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            old = pp.MAX_BYTES
+            pp.MAX_BYTES = 10
+            try:
+                wrote = pp.record(self.home, json.dumps(GOOD), now=11.0)
+            finally:
+                pp.MAX_BYTES = old
+        finally:
+            pp._trim = orig
+        self.assertTrue(wrote, "the line is in the file, and record() said it wasn't")
+        self.assertEqual(len(pp.read(self.file)), 11)
+
     def test_many_writers_at_once_lose_no_line_and_tear_none(self):
         wide = "\u4e2d" * 1500  # about 9.5 KB a line: wider than the writer's buffer, so a naive append can interleave
         errors = []
@@ -117,6 +142,22 @@ class Record(unittest.TestCase):
 class Cli(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
+
+    def test_every_kind_of_stdin_exits_0_and_prints_nothing(self):
+        for data in (b"", b"{", json.dumps(GOOD).encode(), b"\xff\xfe\x00", b"[" * 200_000, b"x" * 5_000_000,
+                     json.dumps({**GOOD, "message": "\ud800"}).encode("utf-8", "surrogatepass") if False else b'{"a":"\\ud800"}'):
+            with self.subTest(n=len(data)):
+                r = hook(self.home, data)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""), r.stderr[-300:])
+
+    def test_a_closed_stdin_exits_0_and_prints_nothing(self):
+        env = dict(os.environ, PYTHONPATH=str(REPO))
+        r = subprocess.run([sys.executable, "-m", "lunete", "gate", "notify", "--home", str(self.home)], stdin=subprocess.DEVNULL,
+                           capture_output=True, env=env, timeout=60)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+        code = "import os,sys; os.close(0); sys.argv=['lunete','gate','notify','--home',sys.argv[1]]; from lunete.__main__ import main; sys.exit(main())"
+        r = subprocess.run([sys.executable, "-c", code, str(self.home)], capture_output=True, env=env, timeout=60)
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""), r.stderr[-300:])
 
     def test_a_home_that_cannot_be_written_exits_0_silently(self):
         f = self.home / "afile"
