@@ -132,6 +132,41 @@ class Hostile(unittest.TestCase):
         self.kofi.team.write(now=NOW + 1)
         self.assertEqual(S.peek(mine.read_text())["device"], self.kofi.team.cfg["member"])
 
+    # ----- the payload
+    def test_payloads_of_the_wrong_shape_are_skipped_or_cut(self):
+        stop = {"id": "f" * 16, "kind": "limit", "reason": "r", "project": "p", "since": NOW - 900, "resets": None, "known": False}
+        cases = {
+            "list": [], "null": None, "number": 5, "string": "x",
+            "stops dict": {"name": "X", "stops": {"a": 1}}, "stops null": {"name": "X", "stops": None},
+            "stops of junk": {"name": "X", "stops": [1, None, "x", [], {}]},
+            "name list": {"name": ["X"], "stops": [stop]}, "name null": {"name": None, "stops": [stop]},
+            "helping dict": {"name": "X", "stops": [stop], "helping": {"a": 1}},
+            "helping junk": {"name": "X", "stops": [stop], "helping": [1, None, [], "x" * 10_000, {"a": 1}]},
+            "fields lists": {"name": "X", "stops": [{**stop, "reason": [1], "project": {"a": 1}, "resets": 5, "known": "yes"}]},
+            "id number": {"name": "X", "stops": [{**stop, "id": 5}]},
+            "id unhashable": {"name": "X", "stops": [{**stop, "id": ["f" * 16]}]},
+            "kind list": {"name": "X", "stops": [{**stop, "kind": ["limit"]}]},
+            "since huge": {"name": "X", "stops": [{**stop, "since": 1e308}]},
+            "since int huge": {"name": "X", "stops": [{**stop, "since": 10 ** 400}]},
+            "since bool": {"name": "X", "stops": [{**stop, "since": True}]},
+        }
+        for label, payload in cases.items():
+            with self.subTest(label):
+                self.put_payload(payload)
+                self.assert_survives(label)
+
+    def test_a_stop_time_that_is_not_a_time_never_reaches_the_page(self):
+        stop = {"id": "f" * 16, "kind": "limit", "reason": "r", "project": "p", "since": 0, "resets": None, "known": False}
+        for label, since in {"nan": float("nan"), "inf": float("inf"), "-inf": float("-inf"), "negative": -5.0,
+                             "far future": NOW + 10 ** 9, "zero": 0.0}.items():
+            with self.subTest(label):
+                self.put_payload({"name": "X", "stops": [{**stop, "since": since}]})
+                view = self.kofi.team.view(NOW)
+                json.dumps(view, allow_nan=False)
+                shown = [s for s in view["stops"] if s["member"] == self.bad]
+                for s in shown:  # either not shown, or a time that is plausible
+                    self.assertTrue(0 < s["since"] <= NOW + T.STALE_AFTER_S, (label, s["since"]))
+
     def test_more_than_max_stops_and_long_or_odd_names_are_cut(self):
         stops = [{"id": f"{i:016x}", "kind": "error", "reason": "r" * 500, "project": "p" * 500, "since": NOW - 700 - i,
                   "resets": None, "known": False} for i in range(T.MAX_STOPS + 5)]

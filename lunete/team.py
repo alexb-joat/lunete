@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -34,6 +35,7 @@ from .sync import derive_key, open_blob, peek, seal
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
 HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
+CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
 TICK_S = 30
 MAX_FILE = 64 * 1024
 MAX_NAME = 40
@@ -64,7 +66,14 @@ def _text(v, n: int) -> str | None:
 
 
 def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    """A finite number, or None: NaN and Infinity aren't JSON, and the page parses what this sends it."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    try:
+        v = float(v)
+    except OverflowError:  # an integer too big for a float
+        return None
+    return v if math.isfinite(v) else None
 
 
 class Team:
@@ -260,7 +269,7 @@ class Team:
                 continue
             text = self._read(f)
             h = peek(text) if text else None
-            if not h or h["device"] != m.group(1) or not (-300 <= now - h["updated"] <= STALE_AFTER_S):
+            if not h or h["device"] != m.group(1) or not (-CLOCK_SKEW_S <= now - h["updated"] <= STALE_AFTER_S):
                 continue
             p = open_blob(key, text)
             if not isinstance(p, dict):
@@ -269,11 +278,13 @@ class Team:
             for s in (p.get("stops") if isinstance(p.get("stops"), list) else [])[:MAX_STOPS]:
                 if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not _ID.fullmatch(s["id"]) or s["id"] in seen:
                     continue
-                if s.get("kind") not in KINDS or _num(s.get("since")) is None:
+                since = _num(s.get("since"))
+                # a stop began before its file was written (their clock's time, as the header's): not at the epoch, not later
+                if s.get("kind") not in KINDS or since is None or not 0 < since <= h["updated"] + CLOCK_SKEW_S:
                     continue
                 seen.add(s["id"])
                 stops.append({"id": s["id"], "kind": s["kind"], "reason": _text(s.get("reason"), 60) or "",
-                              "project": _text(s.get("project"), 80), "since": _num(s["since"]),
+                              "project": _text(s.get("project"), 80), "since": since,
                               "resets": _text(s.get("resets"), 60), "known": s.get("known") is True})
             helping = [x for x in (p.get("helping") if isinstance(p.get("helping"), list) else [])[:MAX_HELPING]
                        if isinstance(x, str) and re.fullmatch(r"[0-9a-f]{16}:[0-9a-f]{16}", x)]
