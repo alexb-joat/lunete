@@ -93,5 +93,48 @@ class BoardNumbersTest(unittest.TestCase):
                 no_odd_numbers(self, state)
 
 
+class UnitFiguresTest(unittest.TestCase):
+    """What `systemctl show` may print in the figure fields, through to the row."""
+
+    def board(self, clock, **props):
+        nodes = Nodes(8788, systemctl=FakeSystem({"trioditis.service": running(**props)}), http_get=FakeHttp(dict(TRIODITIS_UP)),
+                      system="Linux", clock=clock, ttl=0)
+        return Board(nodes, clock=clock, cores=2)
+
+    def test_odd_figures_never_raise_or_show_a_negative_or_over_100_cpu(self):
+        odd = ["", "[not set]", "-1", "abc", "18446744073709551615", "18446744073709551614", "0", "1e9", "9" * 40, " 5 ", "５"]
+        for field in ("MemoryCurrent", "CPUUsageNSec", "NRestarts", "ActiveEnterTimestamp"):
+            for v in odd:
+                clock = Clock(T0)
+                board = self.board(clock, **{field: v})
+                for _ in range(3):
+                    state = board.sample()
+                    clock.t += 10
+                strict(state)
+                for r in state["lanes"][0]["rows"]:
+                    for x in r["numbers"] + r["more"]:
+                        with self.subTest(field=field, v=v, label=x["label"]):
+                            self.assertGreaterEqual(x["value"], 0)
+                            if x["unit"] == "%":
+                                self.assertLessEqual(x["value"], 100)
+
+    def test_cpu_after_a_restart_that_resets_the_counter_is_skipped_not_negative(self):
+        clock = Clock(T0)
+        board = self.board(clock, CPUUsageNSec="9000000000")
+        board.sample()
+        clock.t += 10
+        board.nodes._systemctl.units["trioditis.service"]["CPUUsageNSec"] = "100"
+        state = board.sample()
+        for r in state["lanes"][0]["rows"]:
+            for x in r["numbers"] + r["more"]:
+                self.assertGreaterEqual(x["value"], 0)
+
+    def test_two_samples_in_the_same_second_do_not_divide_by_zero(self):
+        clock = Clock(T0)
+        board = self.board(clock, CPUUsageNSec="1000")
+        board.sample()
+        board.sample()
+
+
 if __name__ == "__main__":
     unittest.main()
