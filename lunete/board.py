@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -102,6 +103,15 @@ def _num(v, default: float | None = None) -> float | None:
         return default
 
 
+_ODD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")  # controls and the marks that reorder text
+
+
+def _clean(text: str) -> str:
+    """A name from outside (a tool, a provider, a teammate) for a row: no control characters and no marks that make
+    text read in another order than it is written."""
+    return _ODD_CHARS.sub("", text).strip()
+
+
 def _dict(v) -> dict:
     return v if isinstance(v, dict) else {}
 
@@ -141,7 +151,7 @@ class AgentTools:
     @staticmethod
     def row_of(tool: str) -> str:
         if tool.startswith("mcp__"):
-            server = tool[5:].split("__", 1)[0]
+            server = _clean(tool[5:].split("__", 1)[0])
             if server:
                 return "mcp:" + server[:60]
         return "claude-code"
@@ -176,6 +186,8 @@ class AgentTools:
         if not isinstance(r, dict) or r.get("type") not in ("assistant", "user"):  # api-request copies repeat both
             return
         at = _epoch(r.get("timestamp"))
+        if at is not None:
+            at = min(at, self._clock())  # a line stamped in the future (a clock that was wrong) counts as now, so it ages out
         msg = r.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         if at is None or not isinstance(content, list):
@@ -383,8 +395,9 @@ class Outside:
             left = _num(_dict(acct.get(name)).get("remaining"))
             if left is not None:
                 numbers.append(_number("credit left", round(left, 2), "USD"))
-            rows.append({"id": "provider:" + name[:60], "name": name[:60], "state": state, "word": WORDS[state], "reason": reason,
-                         "role": f"The model provider {name[:60]}, as Trioditis calls it: errors are calls that came back 400 or higher.",
+            shown = _clean(name)[:60] or "unnamed"
+            rows.append({"id": "provider:" + shown, "name": shown, "state": state, "word": WORDS[state], "reason": reason,
+                         "role": f"The model provider {shown}, as Trioditis calls it: errors are calls that came back 400 or higher.",
                          "last_ok": h.get("ok"), "never": "no call has worked yet", "numbers": numbers})
         return rows
 
@@ -432,7 +445,7 @@ class Outside:
         exe = self._gh() if folders else None
         rows = []
         for folder in folders:
-            name = Path(folder).name[:60] or folder[:60]
+            name = _clean(Path(folder).name)[:60] or _clean(folder)[:60] or "folder"
             if not exe:
                 got, err = {"note": "the GitHub CLI gh isn't installed"}, ""
             else:
@@ -537,7 +550,7 @@ class TeamLane:
         return rows, TEAM_NOBODY
 
     def _row(self, m: dict, now: float) -> dict:
-        rid, b = "team:" + m["member"], m.get("board")
+        rid, b, who = "team:" + m["member"], m.get("board"), _clean(m["name"]) or "a teammate"
         numbers = [_number("down", b["down"]), _number("slow", b["slow"])] if b else []
         numbers.append(_number("last heard", round(max(0.0, now - m["updated"]) / 60), "min ago"))
         if b:
@@ -555,8 +568,8 @@ class TeamLane:
             reason = "nothing on their board has answered yet"
         else:
             reason = ""
-        return {"id": rid, "name": m["name"], "state": state, "word": WORDS[state], "reason": reason,
-                "role": f"{m['name']}'s computer, through the team folder: how many rows on their Dashboard are down or "
+        return {"id": rid, "name": who, "state": state, "word": WORDS[state], "reason": reason,
+                "role": f"{who}'s computer, through the team folder: how many rows on their Dashboard are down or "
                         "slow. Nothing else of theirs is shown here.",
                 "last_ok": self._last_ok.get(rid),
                 "never": "not OK in their files since this Lunete started" if b else "an older Lunete, or one that has just started",
