@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 (2026-12-16)
+
+Patch: adds *Stalled agents* alerts and the team view, so an agent stopped on a usage limit, an API error or a permission prompt no longer waits unseen, for you or your team, and moves Lunete to the FSL-1.1-ALv2 licence.
 
 **Added**
 
@@ -13,10 +15,16 @@
 
 - Lunete is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Earlier releases from v0.5.0 on stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.
 
+**Fixed**
+
+- Settings → Sync and Team: the passphrase box is now the same size as the boxes around it (it drew shorter and unstyled). Once you're connected, the folder keeps the size and place of the box you typed it into, and the *on* chip is the width of its word instead of a bar across the row.
+- Commands no longer stop on Windows when their output goes into a pipe or a file and holds a character the Windows code page has no room for, such as a user folder named in Cyrillic: that character prints as *?*. `gate status` stopped this way after its first line once the permission-prompt hook was in.
+
 **Docs**
 
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
 - Version numbers before 1.0: every release is a patch (0.8.1, 0.8.2, …), new features included; the middle number moves only for a milestone named in advance, and a breaking change waits for one ([RELEASING.md](RELEASING.md)).
+- Releases skip the three-day soak until the maintainer uses Lunete every day: without that use it would only watch an idle service ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.0 (2026-12-13)
 

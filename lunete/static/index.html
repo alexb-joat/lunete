@@ -474,7 +474,10 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .qr { width: 208px; height: 208px; background: #fff; border-radius: min(4px, var(--radius-s)); padding: 4px; } .qr svg { width: 100%; height: 100%; display: block; }
 .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; font-family: var(--mono); }
 .codes span { padding: 6px 8px; background: var(--well); border-radius: min(4px, var(--radius-s)); text-align: center; }
-.field input[type=text], .field select { width: 100%; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
+.field input[type=text], .field input[type=password], .field select { width: 100%; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
+/* What a field shows once it is set keeps the box it was typed into: a path the size of the text box, a status chip the size of its word. */
+.field > .cmd { margin-top: 0; padding: 8px 10px; border-radius: var(--radius); line-height: calc(var(--fs) * var(--fz) * var(--lh)); }
+.field > .chip { justify-self: start; }
 .seg { flex-wrap: wrap; }
 .btn.small { padding: 4px 10px; font-size: calc(var(--u) * 12.5); }
 .btn:disabled { opacity: .4; cursor: default; }
