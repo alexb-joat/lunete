@@ -217,7 +217,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None):
+                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None, board=None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -249,6 +249,9 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 alerts.alerter.raise_(severity, "security", title, detail, fingerprint="nodes-" + secrets.token_hex(6), expected=True,
                                       data={"actor": YOU})
         nodes.log = _log_switch
+    if board is None:  # sampled when the tab asks; `lunete watch` passes one that samples in the background
+        from .board import Board
+        board = Board(nodes, lambda: usage.trioditis() / "metrics.db" if usage is not None else None)
 
     def policy() -> str:  # the framed Ninshubur page's origin may change in Settings, so it is read per response
         return csp(port, origin_of(nodes.ninshubur_url()))
@@ -343,6 +346,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._json(list_sessions(sessions))
             elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
                 self._json(nodes.state())
+            elif url.path == "/api/dashboard":  # read only: one row per tool, its state, up to 3 numbers, 1 hour of trend
+                self._json(board.state())
             elif url.path in ICONS:
                 ctype, data = ICONS[url.path]
                 self._headers(200, ctype, len(data))
@@ -844,11 +849,11 @@ class Server(ThreadingHTTPServer):
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None) -> Server:
+          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None, board=None) -> Server:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = Server(("127.0.0.1", port),
                    make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
-                                sso, nodes, changes, gate, team))
+                                sso, nodes, changes, gate, team, board))
     httpd.daemon_threads = True
     return httpd
