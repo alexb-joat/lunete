@@ -471,6 +471,18 @@ class GateSettings(GateHarness):
 class GateTeam(GateHarness):
     """Step 4 of the stall alarm: join a team folder from Settings, see a teammate's stop under Review, offer help, say "I know"."""
 
+    def field_boxes(self, *need):
+        """Each Settings field's control as label -> (width, height, offset from the label's top), in whole pixels,
+        once the fields in `need` are drawn: the Team pane fills after a fetch and can be redrawn while the test reads it."""
+        deadline = time.time() + 15
+        while True:
+            boxes = {label: tuple(box) for label, *box in self.page.evaluate("""() => [...document.querySelectorAll('.set-pane .field')].map(f => {
+              const c = f.lastElementChild.getBoundingClientRect(), l = f.firstElementChild.getBoundingClientRect();
+              return [f.querySelector('.field-l b').textContent, Math.round(c.width), Math.round(c.height), Math.round(c.top - l.top)]; })""")}
+            if all(k in boxes for k in need) or time.time() > deadline:
+                return boxes
+            time.sleep(0.1)
+
     def test_join_then_help_and_i_know_from_review(self):
         import datetime
         import tempfile
@@ -493,11 +505,17 @@ class GateTeam(GateHarness):
         self.page.click("#open-settings")
         self.page.click(".set-nav button:has-text('Team')")
         self.page.wait_for_selector("input[aria-label='Team folder']", timeout=15000)
+        join = self.field_boxes("Folder", "Team passphrase", "Your name")
+        # Every box in the form is one size: the passphrase once fell outside the text-box rule and drew 12 px shorter.
+        self.assertEqual({join[k] for k in ("Folder", "Team passphrase", "Your name")}, {join["Folder"]})
         self.page.fill("input[aria-label='Team folder']", str(folder))
         self.page.fill("input[aria-label='Team passphrase']", PASS)
         self.page.fill("input[aria-label='Your name']", "Kofi")
         self.page.click(".set-pane button:has-text('Join')")
         self.shows("Your team sees you as 'Kofi'.")
+        joined = self.field_boxes("You", "Folder")
+        self.assertEqual(joined["Folder"], join["Folder"])  # the folder keeps its box and place once you have joined
+        self.assertLess(joined["You"][0], join["Folder"][0] / 4)  # the "on" chip fits its word instead of stretching across the row
         self.assertEqual(len(list(folder.glob("lunete-team-*.json"))), 1)
         self.page.keyboard.press("Escape")
 

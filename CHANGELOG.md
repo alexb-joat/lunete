@@ -13,6 +13,10 @@
 
 - Lunete is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Earlier releases from v0.5.0 on stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.
 
+**Fixed**
+
+- Settings → Sync and Team: the passphrase box is now the same size as the boxes around it (it drew shorter and unstyled). Once you're connected, the folder keeps the size and place of the box you typed it into, and the *on* chip is the width of its word instead of a bar across the row.
+
 **Docs**
 
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request.
