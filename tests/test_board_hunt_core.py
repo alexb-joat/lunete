@@ -166,6 +166,7 @@ class ClockEdgeTest(unittest.TestCase):
         self.clock.t -= 7200
         out = board.state()
         self.assertGreaterEqual(out["age"], 0)
+        self.assertEqual(out["read_at"], self.clock.t, "after the clock stepped back the page still got the sample from before it")
 
     def test_summary_is_none_when_the_clock_stepped_back_far(self):
         board = self.board()

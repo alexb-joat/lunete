@@ -589,6 +589,7 @@ class Board:
         self._metrics, self._clock, self.interval = metrics, clock, interval
         self._cores = cores or os.cpu_count() or 1  # CPU is shown as a share of the whole machine, never over 100 %
         self._lock = threading.Lock()
+        self._sampling = threading.RLock()  # one sample at a time: readers that arrive together share it
         self._rings: dict[tuple[str, str], Ring] = {}
         self._last_ok: dict[str, float] = {}
         self._cpu: dict[str, tuple[float, int]] = {}  # row -> (when, CPU ns) at the previous sample
@@ -618,6 +619,10 @@ class Board:
         self._stop.set()
 
     def sample(self) -> dict:
+        with self._sampling:
+            return self._sample()
+
+    def _sample(self) -> dict:
         t0 = time.perf_counter()
         st = self.nodes.state(force=True)
         took_ms = (time.perf_counter() - t0) * 1000
@@ -650,11 +655,18 @@ class Board:
             return self._last
 
     def state(self) -> dict:
-        with self._lock:
-            last, fresh = self._last, self._last is not None and self._clock() - self._at < self.interval
-        out = last if fresh else self.sample()
+        out, fresh = self._fresh()
+        if not fresh:
+            with self._sampling:  # twelve tabs asking at once take one sample between them, not twelve
+                out, fresh = self._fresh()
+                if not fresh:
+                    out = self.sample()
         with self._lock:  # age: the page asks again just after the next sample is due
             return {**out, "age": round(max(0.0, self._clock() - self._at), 1), "error": self.error}
+
+    def _fresh(self) -> tuple[dict | None, bool]:
+        with self._lock:
+            return self._last, self._last is not None and 0 <= self._clock() - self._at < self.interval
 
     def summary(self) -> dict | None:
         """This computer's count for its team file: the worst state and how many rows are down, slow and in all, over
