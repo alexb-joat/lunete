@@ -95,12 +95,15 @@ class Board:
         """Sample in the background for as long as Lunete runs, so the trend lines have history when the tab opens."""
         def loop():
             while not self._stop.is_set():
+                began = time.monotonic()
                 try:
                     self.sample()
                 except Exception as e:  # noqa: BLE001 - one bad read must not end the history; the next one tries again
                     with self._lock:
                         self.error = f"{type(e).__name__}: {e}"[:200]
-                self._stop.wait(self.interval)
+                # one sample starts every interval, however long the read took (about 0.5 s here), so 360 points stay 1 hour
+                if self._stop.wait(max(0.0, self.interval - (time.monotonic() - began))):
+                    break
         threading.Thread(target=loop, name="lunete-board", daemon=True).start()
 
     def stop(self) -> None:
@@ -126,8 +129,8 @@ class Board:
         with self._lock:
             last, fresh = self._last, self._last is not None and self._clock() - self._at < self.interval
         out = last if fresh else self.sample()
-        with self._lock:
-            return {**out, "error": self.error}
+        with self._lock:  # age: the page asks again just after the next sample is due
+            return {**out, "age": round(max(0.0, self._clock() - self._at), 1), "error": self.error}
 
     # -- one row
 

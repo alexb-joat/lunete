@@ -22,7 +22,8 @@ from .auth import write_private
 VERSION = 1
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
 # The page shows live as Activity and alerts as Review; the ids stay, so a saved file keeps meaning the same tabs.
-VIEWS = ["live", "replay", "details", "terminal", "alerts", "nodes", "log"]  # nodes: new in 0.7; log: the change log, last as on the board
+# nodes: new in 0.7; log: the change log; dashboard: last, so it takes key 8 and no older key moves
+VIEWS = ["live", "replay", "details", "terminal", "alerts", "nodes", "log", "dashboard"]
 # Learn and Study left the product: a saved file or a synced copy that still names them loads without them.
 RETIRED_VIEWS = ("learn", "study")
 SEVERITIES = ["info", "medium", "high", "critical"]

@@ -1374,7 +1374,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1428,7 +1428,7 @@ darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 /* =========================================================== views & navigation */
 /* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
    file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
-const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes", log: "log" };
+const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes", log: "log", dashboard: "dashboard" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };

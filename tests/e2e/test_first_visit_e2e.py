@@ -17,7 +17,8 @@ from lunete.settings import DEPARTMENTS
 from tests.e2e.test_e2e import Dashboard, close_first_visit
 from tests.e2e.test_start_e2e import BAR, harness
 
-LABEL = {"live": "Activity", "replay": "Replay", "details": "Details", "terminal": "Terminal", "alerts": "Review", "nodes": "Nodes", "log": "Log"}
+LABEL = {"live": "Activity", "replay": "Replay", "details": "Details", "terminal": "Terminal", "alerts": "Review", "nodes": "Nodes",
+         "log": "Log", "dashboard": "Dashboard"}
 # The departments as the window lists them, and the seven with a start of their own (the board's DEPTS2).
 NAMES = {"engineering": "Engineering", "data": "Data and analytics", "security": "IT and security", "operations": "Operations",
          "finance": "Finance", "legal": "Legal and compliance", "learning": "Learning and development", "product": "Product",

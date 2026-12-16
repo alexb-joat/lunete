@@ -174,8 +174,8 @@ class NodesApiTest(unittest.TestCase):
 
 
 class NodesSettingsTest(unittest.TestCase):
-    def test_nodes_is_a_view_and_comes_just_before_the_log(self):
-        self.assertEqual(VIEWS[-2:], ["nodes", "log"])
+    def test_nodes_is_a_view_and_comes_just_before_the_log_then_the_dashboard(self):
+        self.assertEqual(VIEWS[-3:], ["nodes", "log", "dashboard"])  # the Dashboard takes key 8, so no older key moves
 
     def test_a_saved_views_list_without_nodes_gets_it_added(self):
         home = Path(tempfile.mkdtemp())

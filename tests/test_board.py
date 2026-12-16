@@ -206,6 +206,33 @@ class BoardTest(unittest.TestCase):
         self.board.state()
         self.assertEqual(len(self.sysctl.calls), n)
 
+    def test_state_says_how_old_its_sample_is(self):
+        # The page asks again just after the next sample is due, rather than on a timer of its own.
+        self.board.sample()
+        self.clock.t += 4
+        self.assertEqual(self.board.state()["age"], 4)
+        self.clock.t += 7  # past the interval: a new sample, so it is new again
+        self.assertEqual(self.board.state()["age"], 0)
+
+    def test_the_background_loop_keeps_its_beat_when_a_read_is_slow(self):
+        # A sample every 10 s means one starts every 10 s, not 10 s after the last one ended.
+        waits = []
+        board = Board(self.nodes, metrics=lambda: None, clock=self.clock, interval=10)
+        board.sample = lambda: threading.Event().wait(0.3)
+
+        def wait(t):
+            waits.append(t)
+            return len(waits) >= 2
+
+        board._stop.wait = wait
+        board.start()
+        for _ in range(300):
+            if len(waits) >= 2:
+                break
+            threading.Event().wait(0.01)
+        self.assertEqual(len(waits), 2)
+        self.assertTrue(all(9.5 < w < 9.8 for w in waits), waits)
+
     def test_a_failed_background_sample_is_reported_not_hidden(self):
         self.board.sample()
         self.board.interval = 0.01

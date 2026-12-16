@@ -49,7 +49,7 @@ HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a g
 YOU = {"kind": "person", "name": "You"}  # on an alert for something the owner did from a paired page (the page's actorMark)
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("first-paint.js", "icons.js", "app.js", "nodes.js", "tour.js")
+SCRIPTS = ("first-paint.js", "icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 # The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in

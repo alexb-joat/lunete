@@ -768,6 +768,53 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 .dept-note button:hover { color: var(--text); }
 .dept-note button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .start-diff { margin: 6px 0 0; color: var(--muted); }
+/* ---------- the Dashboard: one row per tool, lanes stacked; mark + word, name, up to 3 numbers, the last hour as a line */
+#view-dashboard .db-stamp { font: calc(var(--um) * 12) var(--mono); font-variant-numeric: tabular-nums; }
+.db-msg { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: calc(var(--sp) * 10) calc(var(--sp) * 12); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+.db-msg.warn { color: var(--text); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.db-msg.warn .ic { color: var(--warn); flex: none; }
+.db-msg .btn { margin-left: auto; }
+.db-lane { margin: 0 0 18px; }
+.db-lane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; }
+.db-lane-head h3 { margin: 0; font: var(--w-strong) calc(var(--u) * 11)/1.2 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.db-lane-head .sum { font-size: calc(var(--u) * 12.5); color: var(--muted); }
+.db-lane-head .sum.bad { color: var(--text); font-weight: var(--w-strong); }
+.db-rows { margin: 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.db-rows > li + li { border-top: 1px solid var(--line); }
+.db-empty { margin: 0; padding: calc(var(--sp) * 12); color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); }
+.db-row { all: unset; box-sizing: border-box; width: 100%; display: grid; cursor: pointer; color: var(--text);
+  grid-template-columns: 18px minmax(7rem, 12rem) 4.75rem minmax(0, 1fr) 96px; grid-template-areas: "mark name word nums spark" ". why why why why";
+  align-items: center; gap: 2px 12px; padding: calc(var(--sp) * 8) calc(var(--sp) * 12); }
+.db-row[aria-disabled="true"] { cursor: default; }
+.db-row:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.db-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.db-row.slow { background: linear-gradient(90deg, var(--warn-soft), transparent 70%); }
+.db-row.down { background: linear-gradient(90deg, var(--danger-soft), transparent 70%); }
+.db-row .mk { grid-area: mark; display: inline-flex; width: 16px; height: 16px; }
+.db-row .mk .ic { width: 16px; height: 16px; }
+.db-row .mk.ok, .db-row .word.ok { color: var(--ok); }
+.db-row .mk.slow, .db-row .word.slow { color: var(--warn); }
+.db-row .mk.down, .db-row .word.down { color: var(--danger); }
+.db-row .mk.nodata, .db-row .word.nodata { color: var(--muted); }
+.db-row .name { grid-area: name; font-weight: var(--w-strong); min-width: 0; overflow-wrap: anywhere; }  /* long names wrap: nothing is cut off */
+.db-row .word { grid-area: word; font-weight: var(--w-strong); font-size: calc(var(--u) * 13); white-space: nowrap; }
+.db-row .nums { grid-area: nums; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; min-width: 0; }
+.db-row .n { display: grid; min-width: 0; line-height: 1.25; }
+.db-row .n b, .db-row .n small { overflow-wrap: anywhere; }
+.db-row .n b { font: var(--w-mid) calc(var(--um) * 13) var(--mono); font-variant-numeric: tabular-nums; }
+.db-row .n small { font-size: calc(var(--u) * 11.5); color: var(--muted); }
+.db-row .spark { grid-area: spark; display: block; width: 96px; height: 28px; overflow: visible; }
+.db-row .spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.db-row .spark circle { stroke: none; }
+.db-row .spark.ok { color: var(--accent); } .db-row .spark.slow { color: var(--warn); } .db-row .spark.down { color: var(--danger); } .db-row .spark.nodata { color: var(--muted); }
+.db-row .why { grid-area: why; font-size: calc(var(--u) * 12.5); color: var(--muted); overflow-wrap: anywhere; }
+.db-row .why b { color: var(--text); font-weight: var(--w-mid); }
+@media (max-width: 720px) {
+  .db-row { grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-areas: "mark name word" ". nums nums" ". spark spark" ". why why"; gap: 4px 10px; }
+  .db-row .spark { width: 100%; }
+  .db-row .nums:empty, .db-row .spark.empty { display: none; }  /* a row with nothing to count is one line, not a gap */
+}
 </style>
 
 <header class="hud">
@@ -883,6 +930,17 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
     </div>
     <div id="nodes-slot"></div>
   </section>
+  <section class="view" id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" hidden>
+    <div class="intro">
+      <div class="title">
+        <div class="eyebrow">Dashboard</div>
+        <h2 id="db-count">Dashboard</h2>
+        <p>Everything your work leans on, one row each: whether it is OK, up to three of its numbers, and the last hour of the first one as a line. A row that needs a look says why. Open a row for its details.</p>
+        <p class="muted db-stamp" id="db-stamp" aria-live="off"></p>
+      </div>
+    </div>
+    <div id="dashboard-slot"></div>
+  </section>
 </main>
 
 <div id="tip" role="tooltip"></div>
@@ -891,4 +949,5 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 <script src="/static/icons.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/nodes.js"></script>
+<script src="/static/dashboard.js"></script>
 <script src="/static/tour.js"></script>

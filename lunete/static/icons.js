@@ -16,6 +16,7 @@ const ICONS = {
   review: '<path d="M6 20.5v-16"/><path d="M6 5h12.5l-3 4.25 3 4.25H6"/>',  // board: the flag (the Alerts tab, named Review in 3c)
   nodes: '<circle cx="6.5" cy="6.5" r="2.75"/><circle cx="17.5" cy="10" r="2.75"/><circle cx="8.5" cy="17.5" r="2.75"/><path d="M9.12 7.33l5.76 1.84M15.39 11.76l-4.78 3.98M6.99 9.21l1.02 5.58"/>',  // board
   log: '<circle cx="5" cy="6.5" r="1.75"/><path d="M5 10.25L6.75 12 5 13.75 3.25 12z"/><circle cx="5" cy="17.5" r="1.75"/><path d="M10 6.5h10.5M10 12h10.5M10 17.5h6.5"/>',  // board (the Log tab, 3d)
+  dashboard: '<path d="M4.64 18a8.5 8.5 0 1 1 14.72 0"/><path d="M12.88 12.87l3.37-3.37"/><circle cx="12" cy="13.75" r="1.25"/>',  // new: a gauge (the Dashboard tab)
   settings: '<path d="M3.5 8H11M16 8h4.5M3.5 16H7M12 16h8.5"/><circle cx="13.5" cy="8" r="2.5"/><circle cx="9.5" cy="16" r="2.5"/>',  // board
   help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.75 9.75a2.25 2.25 0 1 1 3.1 2.08c-.5.22-.85.7-.85 1.25v.67"/><path d="M12 16.5h.01"/>',  // new
   // who did it
