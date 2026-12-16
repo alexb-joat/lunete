@@ -41,6 +41,8 @@ Only commands at the **danger** level, and only commands Claude Code runs throug
 | `chmod 777` or `chmod a+w` | Lets every user on the computer change these files. |
 | `--privileged` (a container) | Gives a container full control of your computer. |
 
+The check reads a command as written and again the way the shell reads it (quotes, backslashes and line continuations taken out, and options like `git -C dir` before the subcommand), so `r''m -rf x` is held too. A command longer than 20,000 characters is held without being read, with the reason "Too long for Lunete to check": checking it would take too long, and a hook that runs out of time lets the command through.
+
 Every other command runs as before, with no wait and no network. **Caution** commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held: they run, and show in [Review](guide.md#review) afterwards, as they did before approvals.
 
 ## What you see and do

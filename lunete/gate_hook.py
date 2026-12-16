@@ -12,7 +12,10 @@ a hook that crashes or times out lets the call through, so every failure here be
 from __future__ import annotations
 
 import json
+import math
+import socket
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from .risks import classify, holds
 LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '
                '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
 
+MAX_WAIT_S = 1800  # the longest wait Settings allows
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
 KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
 REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without it the reply is not believed
@@ -34,12 +38,15 @@ REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without
 
 def configured_wait(home: Path) -> float:
     """The wait Lunete uses (Settings > approvals), read from its settings file; the default when unreadable."""
+    from . import gate
     try:
         data = json.loads((Path(home) / "settings.json").read_text(encoding="utf-8"))
-        return max(1.0, float(data["approvals"]["wait_seconds"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        from . import gate
+        wait = float(data["approvals"]["wait_seconds"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return float(gate.DEFAULT_WAIT_S)
+    # Settings keeps this between 10 and 1800; the file may have been edited by hand, and NaN, Infinity or a huge number
+    # must neither crash `gate install` nor stretch the hook past what Claude Code allows.
+    return min(max(1.0, wait), float(MAX_WAIT_S)) if math.isfinite(wait) else float(gate.DEFAULT_WAIT_S)
 
 
 def server_port(home: Path) -> int | None:
@@ -62,6 +69,17 @@ def answers(port: int) -> bool:
         return False
     finally:
         conn.close()
+
+
+def _cut(held: list, cut: threading.Event) -> None:
+    """Hang up the connection in `held` from another thread (a blocked read ends when its socket is shut down). The
+    socket is kept here because the connection object lets go of it once a reply has started."""
+    cut.set()
+    for sock in held:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class Unanswered(Exception):
@@ -95,10 +113,22 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     if not token:
         raise Unanswered("token")
     wait = configured_wait(home) + CLIENT_MARGIN_S
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=wait if limit is None else min(wait, limit))
+    total = wait if limit is None else min(wait, limit)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=total)
     payload = json.dumps(body).encode()
     signature = gate.sign_request(token, payload)
+    # The socket timeout is per read, so a program that sends one byte now and then would keep the hook for ever, and
+    # Claude Code lets the command run when it kills a hook. This cuts the connection at the limit, whatever arrives.
+    cut = threading.Event()
+    held: list = []
+    timer = threading.Timer(total, _cut, (held, cut))
+    timer.daemon = True
+    timer.start()
     try:
+        conn.connect()
+        held.append(conn.sock)
+        if cut.is_set():
+            raise TimeoutError
         conn.request("POST", "/api/gate", payload, {"Content-Type": "application/json", KEY_HEADER: signature})
         resp = conn.getresponse()
         raw = resp.read(65536)
@@ -106,9 +136,12 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     except TimeoutError:
         raise Unanswered("timeout") from None
     except (OSError, http.client.HTTPException):  # refused, reset, no route, or not HTTP at all: nothing answered
-        raise Unanswered("down") from None
+        raise Unanswered("timeout" if cut.is_set() else "down") from None
     finally:
+        timer.cancel()
         conn.close()
+    if cut.is_set():  # hung up at the limit, whatever had arrived by then
+        raise Unanswered("timeout")
     if resp.status in (401, 403):
         raise Unanswered("token")
     if resp.status != 200 or not gate.verify_reply(token, signature, raw, mac):
