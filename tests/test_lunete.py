@@ -2165,7 +2165,8 @@ class SyncTest(unittest.TestCase):
         S = self.S
         share = Path(tempfile.mkdtemp()); A, B = self.home(), self.home()
         sa = Settings(A / "settings.json")
-        sa.update({"look": {"mode": "dark"}, "features": {"terminal_root": True}, "sources": {"trioditis_log": "/a/log"}})
+        sa.update({"look": {"mode": "dark"}, "features": {"terminal_root": True}, "sources": {"trioditis_log": "/a/log"},
+                   "runs": {"remote_repos": [str(A)]}})
         ya = S.Syncer(A, sa, device="laptop")
         self.assertFalse(ya.configured)
         with self.assertRaises(S.SyncError):
@@ -2184,6 +2185,7 @@ class SyncTest(unittest.TestCase):
         st = yb.setup("folder", "correct horse battery", path=str(share))
         self.assertEqual(sb.data["look"]["mode"], "dark")  # settings followed the copy ...
         self.assertEqual((sb.data["features"]["terminal_root"], sb.data["sources"]["trioditis_log"]), (False, None))  # ... except machine-only ones
+        self.assertEqual(sb.data["runs"]["remote_repos"], [])  # this computer's folders (Alex, 17 Dec 2026)
         self.assertEqual(list(st["devices"]), ["laptop"])
         self.assertNotIn("xp", st["devices"]["laptop"])
         self.assertTrue(ya.pull())

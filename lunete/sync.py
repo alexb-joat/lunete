@@ -167,7 +167,8 @@ def open_blob(key: bytes, text: str) -> dict | None:
 
 # ---------------------------------------------------------------- what travels, and how it merges
 
-MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",))  # never synced
+MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
+                ("runs", "remote_repos"))  # folder paths of this computer
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
