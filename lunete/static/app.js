@@ -202,6 +202,22 @@ const RISKS = [
   [/\b(pip3?|npm)\s+(install|i)\s+(?!-r\b)(?!-e\b)[a-z]/i, "caution", "Installs from the internet. Check the name is spelled exactly right: look-alike packages exist."],
   [/\b(api[_-]?key|token|password|secret)\s*=/i, "caution", "Contains what looks like a secret. Keep keys in .env instead of typing them into commands."],
 ];
+/* The shell takes quotes, backslashes and line continuations out of a word before it runs it, so `r''m -rf x` and
+   `rm "-rf" x` are `rm -rf x`. The risk flag reads a command as written and again as the shell would see it, with the
+   server's patterns (risks.py _as_the_shell_reads_it; a test keeps them the same). */
+const SHELL_CONTINUED = /\\\r?\n/g;
+const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
+const SHELL_ESCAPED = /\\([\s\S])/g;
+// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|\S+)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+function asTheShellReadsIt(cmd) {
+  cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
+  return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
+}
+function risksOf(cmd) {
+  const plain = asTheShellReadsIt(cmd), texts = plain === cmd ? [cmd] : [cmd, plain];
+  return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
+}
 function tokenize(s) {
   const out = []; let i = 0;
   while (i < s.length) {
@@ -269,7 +285,7 @@ function explainCommand(cmd) {
     if (/[\\/.]/.test(t)) { parts.push({ t, cls: "path", tip: { title: t, body: "A file or folder." } }); continue; }
     parts.push({ t, cls: "unk", tip: { title: t, body: "A value given to the command, like a name or a number." } });
   }
-  const risks = RISKS.filter(([re]) => re.test(cmd)).map(([, level, text]) => ({ level, text }));
+  const risks = risksOf(cmd);
   const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
   return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
 }

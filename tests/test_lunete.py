@@ -2515,6 +2515,16 @@ class RisksTest(unittest.TestCase):
         for pattern, *_ in risks.RULES:
             self.assertIsNone(re.search(r"(?<!\\)/", pattern), pattern)
 
+    def test_the_page_reads_a_command_as_the_shell_does_with_the_servers_patterns(self):
+        """The page's asTheShellReadsIt uses risks.py's patterns (Alex, 17 Dec 2026: port the quote reading). JS has no
+        re.S, so the escape's `.` is written [\\s\\S]."""
+        from lunete import risks
+        js = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
+        for name, rx in (("SHELL_CONTINUED", risks._CONTINUED), ("SHELL_DOLLAR_QUOTE", risks._DOLLAR_QUOTE),
+                         ("SHELL_ESCAPED", risks._ESCAPED), ("SHELL_GIT_OPTIONS", risks._GIT_OPTIONS)):
+            pattern = rx.pattern.replace("(.)", "([\\s\\S])") if rx is risks._ESCAPED else rx.pattern
+            self.assertIn(f"{name} = /{pattern}/g", js, name)
+
     def test_classify(self):
         from lunete import risks
         self.assertEqual(risks.severity(risks.classify("sudo apt install foo")), "high")

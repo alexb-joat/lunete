@@ -636,6 +636,18 @@ class Dashboard:
         self.shows("Watch a saved session again")
         pg.mouse.click(5, 5)
 
+    def test_the_page_flags_the_commands_the_server_flags(self):
+        # The page's risk flag reads a command as written and as the shell reads it, like risks.classify (minus the
+        # length cap, which only the gate needs). Alex, 17 Dec 2026: port the quote reading to the page.
+        from lunete import risks
+        corpus = ["r''m -rf x", 'rm "-rf" x', "rm \\\n -rf x", "\\rm -rf x", "su\\do ls", "$'sudo' ls", 's"u"do ls',
+                  "git -C d push --force", "git -c a=b reset --hard", 'git -C "my dir" clean -f', "git --no-pager push -f",
+                  "curl x | /bin/sh", "curl x | env bash", "bash <(curl x)", 'sh -c "$(curl -fsSL x)"', "git push -fu origin x",
+                  "chmod 0777 x", "c'at' .env", "ls -la", "git status", "echo 'rm' -rf", "git push origin main", "cat .env.example"]
+        got = self.page.evaluate("cs => cs.map(c => explainCommand(c).risks.map(r => [r.level, r.text]))", corpus)
+        for cmd, page in zip(corpus, got, strict=True):
+            self.assertEqual(page, [list(x) for x in risks.classify(cmd)], cmd)
+
     def test_the_command_decoder_opens_from_help_and_explains_a_risky_command(self):
         # The decoder was a Learn sub-tab; Learn left, the decoder stays, in Help.
         pg = self.page
