@@ -123,31 +123,38 @@ class WidespreadInputTest(unittest.TestCase):
 
 
 class RuleGapsAskedAboutTest(unittest.TestCase):
-    """Spellings the rule table itself doesn't reach. Closing them changes the table (here and in the page's copy) and
-    so which commands are asked about: a question for the maintainer, written down as expected failures."""
+    """Spellings the rule table didn't reach. Questions 1-3 (force push, reset and clean, chmod) were closed by widening
+    the table here and in the page's copy (Alex, 17 Dec 2026); question 4 is still open, written down as expected failures."""
 
-    @unittest.expectedFailure  # QUESTION 1: `-f` inside a flag cluster of git push (-fu, -uf)
     def test_git_push_force_in_a_flag_cluster(self):
         self.assertTrue(held("git push -fu origin x"))
         self.assertTrue(held("git push -uf origin x"))
 
-    @unittest.expectedFailure  # QUESTION 1: a leading + on the refspec forces the update
     def test_git_push_plus_refspec(self):
         self.assertTrue(held("git push origin +main"))
 
-    @unittest.expectedFailure  # QUESTION 2: the rule needs --hard right after reset
     def test_git_reset_with_the_target_before_hard(self):
         self.assertTrue(held("git reset HEAD~1 --hard"))
 
-    @unittest.expectedFailure  # QUESTION 2: the rule needs the first clean flag to hold the f
     def test_git_clean_with_force_after_another_flag_or_spelled_out(self):
         self.assertTrue(held("git clean -d -f"))
         self.assertTrue(held("git clean --force"))
 
-    @unittest.expectedFailure  # QUESTION 3: other spellings of "everyone may write" / world-open
     def test_chmod_other_spellings(self):
         self.assertTrue(held("chmod 0777 x"))
         self.assertTrue(held("chmod a+rwx x"))
+        for cmd in ("chmod -R 0777 x", "chmod 666 x", "chmod o+w x", "chmod go+rw x", "chmod a=rwx x", "chmod u+x,o+w x",
+                    "chmod --recursive 777 x", "chmod 1777 x"):
+            self.assertTrue(held(cmd), cmd)
+
+    def test_the_widened_rules_leave_these_alone(self):
+        """Alex, 17 Dec 2026: questions 1-3 closed by widening the rules; these stay unheld (not forced, not world-writable)."""
+        for cmd in ("git push -u origin main", "git push origin main", "git push --follow-tags", "git push --set-upstream origin x",
+                    "git push origin --delete old", "git push -o ci.skip origin x", "git push origin feat-fix",
+                    "git push origin main && ls -lf", "git reset HEAD~1", "git reset --soft HEAD~1", "git reset HEAD x && cat --hard",
+                    "git clean -n", "git clean -dn", "git clean -n && ls -f", "chmod 755 x", "chmod 0644 x", "chmod 600 x",
+                    "chmod u+x x", "chmod +x x", "chmod go-w x", "chmod a+x x", "chmod u+w x"):
+            self.assertFalse(held(cmd), cmd)
 
     @unittest.expectedFailure  # QUESTION 4: the pipe rule names sh, bash and zsh by bare name only
     def test_a_download_piped_to_a_shell_by_path_or_another_shell(self):
