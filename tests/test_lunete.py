@@ -2507,6 +2507,14 @@ class RisksTest(unittest.TestCase):
         for (pattern, flag, level, text), rule in zip(rows, risks.RULES, strict=True):
             self.assertEqual((pattern, flag == "i", level, text), rule)
 
+    def test_no_rule_has_a_slash_that_would_end_the_pages_regex(self):
+        """A bare / ends a JS regex literal, and the page fails to load: the rules write it \\/ (as risks.py did not, once)."""
+        import re
+
+        from lunete import risks
+        for pattern, *_ in risks.RULES:
+            self.assertIsNone(re.search(r"(?<!\\)/", pattern), pattern)
+
     def test_classify(self):
         from lunete import risks
         self.assertEqual(risks.severity(risks.classify("sudo apt install foo")), "high")

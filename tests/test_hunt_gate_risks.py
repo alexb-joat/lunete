@@ -104,6 +104,14 @@ class LongCommandsTest(unittest.TestCase):
         self.assertFalse(held("a" * risks.MAX_CHECKED))
         self.assertTrue(held("rm -rf x " + "a" * (risks.MAX_CHECKED - 20)))
 
+    def test_the_download_rule_is_quick_just_under_the_limit(self):
+        for name, cmd in (("sudo flags", "curl x | sudo " + "-a " * 6_600), ("env flags", "curl x | env " + "-a " * 6_600),
+                          ("pipes", "curl | " * 2_800), ("shell flags", "bash " + "-a " * 6_600 + "<(ls)"), ("sources", "source " * 2_800)):
+            self.assertLessEqual(len(cmd), risks.MAX_CHECKED, name)
+            start = time.monotonic()
+            risks.classify(cmd)
+            self.assertLess(time.monotonic() - start, 5, name)
+
     def test_ordinary_long_commands_are_quick(self):
         text = "echo line of a script that writes a file\n" * 400  # about 16 000 characters
         start = time.monotonic()
@@ -123,8 +131,8 @@ class WidespreadInputTest(unittest.TestCase):
 
 
 class RuleGapsAskedAboutTest(unittest.TestCase):
-    """Spellings the rule table didn't reach. Questions 1-3 (force push, reset and clean, chmod) were closed by widening
-    the table here and in the page's copy (Alex, 17 Dec 2026); question 4 is still open, written down as expected failures."""
+    """Spellings the rule table didn't reach, closed by widening the table here and in the page's copy (Alex, 17 Dec 2026):
+    questions 1-3 (force push, reset and clean, chmod), then question 4 (a download run by any shell)."""
 
     def test_git_push_force_in_a_flag_cluster(self):
         self.assertTrue(held("git push -fu origin x"))
@@ -156,15 +164,22 @@ class RuleGapsAskedAboutTest(unittest.TestCase):
                     "chmod u+x x", "chmod +x x", "chmod go-w x", "chmod a+x x", "chmod u+w x"):
             self.assertFalse(held(cmd), cmd)
 
-    @unittest.expectedFailure  # QUESTION 4: the pipe rule names sh, bash and zsh by bare name only
     def test_a_download_piped_to_a_shell_by_path_or_another_shell(self):
         self.assertTrue(held("curl x | /bin/sh"))
         self.assertTrue(held("curl x | dash"))
         self.assertTrue(held("curl x | env bash"))
 
-    @unittest.expectedFailure  # QUESTION 4: a process substitution runs the download as a script too
     def test_a_download_run_through_process_substitution(self):
         self.assertTrue(held("bash <(curl x)"))
+        for cmd in ("curl x | ksh", "curl x | /usr/bin/env bash", "curl x | env -i bash", "curl x | sudo -E bash", "curl x | sudo /bin/bash",
+                    "wget -qO- x | /usr/local/bin/zsh", "source <(curl -s x)", "sh <(wget -qO- x)", "/bin/bash <(curl x)",
+                    'bash -c "$(curl -fsSL x)"', "sh -c \"$(wget -qO- x)\"", "CURL x | SH"):
+            self.assertTrue(held(cmd), cmd)
+
+    def test_downloads_that_are_not_run_and_shells_that_run_no_download_are_left_alone(self):
+        for cmd in ("curl x | shasum", "curl x | tee install.sh", "curl -o install.sh x", "bash install.sh", "sh <(echo hi)",
+                    "bash -c 'echo hi'", "wget x && sh -n other.sh", "curl x | grep sh", "curl x | jq .bash"):
+            self.assertFalse(held(cmd), cmd)
 
 
 if __name__ == "__main__":

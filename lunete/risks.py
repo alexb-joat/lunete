@@ -17,7 +17,9 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
-    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\|\s*iex\b", True, "danger",
+    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
+     r"|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b"
+     r"|\|\s*iex\b", True, "danger",
      "Downloads a script and runs it straight away, unseen."),
     (r"\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
     (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b", False, "danger", "Throws away every unsaved change."),

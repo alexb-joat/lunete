@@ -34,7 +34,7 @@ Only commands at the **danger** level, and only commands Claude Code runs throug
 | `Remove-Item … -Recurse` (PowerShell) | Deletes a folder and everything in it. |
 | `rd /s` or `rmdir /s` (Windows) | Deletes a folder and everything in it. |
 | `sudo` | Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed. |
-| `curl`, `wget`, `iwr` or `Invoke-WebRequest` piped into `sh`, `bash`, `zsh` or `iex` | Downloads a script and runs it straight away, unseen. |
+| `curl`, `wget`, `iwr` or `Invoke-WebRequest` piped into a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, also by path like `/bin/sh` or through `env` or `sudo`) or `iex`, or run by one as `bash <(curl …)`, `source <(curl …)` or `sh -c "$(curl …)"` | Downloads a script and runs it straight away, unseen. |
 | `git push --force` (or `-f`, a flag group with `f` like `-fu`, or a `+` on the branch: `+main`) | Overwrites history on GitHub. Other people's work can be lost. |
 | `git reset --hard` (anywhere after `reset`: `git reset HEAD~1 --hard`) | Throws away every unsaved change. |
 | `git clean -f` (or `-fd`, `-d -f`, `--force`) | Deletes files Git isn't tracking, which may include your work. |

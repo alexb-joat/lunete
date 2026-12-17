@@ -191,7 +191,7 @@ const RISKS = [
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
-  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
   [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
   [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
