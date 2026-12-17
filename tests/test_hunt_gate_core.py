@@ -52,7 +52,7 @@ class VerifyRequestShapesTest(unittest.TestCase):
         self.assertFalse(gate.verify_request("j" + TOKEN[1:], header, BODY, now=now))
         stamp, nonce, mac = header.split(".")
         self.assertFalse(gate.verify_request(TOKEN, f"{int(stamp) + 1}.{nonce}.{mac}", BODY, now=now))
-        self.assertFalse(gate.verify_request(TOKEN, f"{stamp}.{nonce[:-1]}0.{mac}", BODY, now=now))
+        self.assertFalse(gate.verify_request(TOKEN, f"{stamp}.{nonce[:-1]}{'0' if nonce[-1] != '0' else '1'}.{mac}", BODY, now=now))
         self.assertFalse(gate.verify_request(TOKEN, f"{stamp}.{nonce}.{mac[:-1]}{'0' if mac[-1] != '0' else '1'}", BODY, now=now))
 
     def test_a_short_or_empty_key_signs_nothing_that_verifies(self):
