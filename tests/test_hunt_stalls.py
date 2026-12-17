@@ -178,17 +178,25 @@ class Waiting(Base):
         ids = {T.stop_id(s["session"], s["at"]) for s in w.waiting_stalls(now=now) + w.waiting_permissions(now=now)}
         self.assertEqual(len(ids), len(w.waiting_stalls(now=now)) + len(w.waiting_permissions(now=now)))
 
-    # Open (low, unverified): assumes `claude --resume` starts a new transcript as a copy of the old one, stop line included.
-    # Both files then end on the same stop and the team sees it twice. Question for Alex in REVIEW.md.
-    @unittest.expectedFailure
+    # A transcript can hold a copy of another one's stop line, same uuid (seen twice in real worktree transcripts on
+    # 25 Nov 2026). Alex, 17 Dec 2026: list that stop once, under the transcript touched last.
     def test_a_resumed_copy_of_a_stopped_session_is_not_a_second_stop(self):
-        # `claude --resume` writes a new transcript that starts as a copy of the old one: same stop line, new session id
         now = time.time()
         line = stop_at(now - 700, "u1", session="s1")
-        self.transcript("s1", user(now - 800), line)
-        self.transcript("s1-resumed", user(now - 800), line)
+        old = self.transcript("s1", user(now - 800), line)
+        new = self.transcript("s1-resumed", user(now - 800), line)
+        os.utime(old, (now - 600, now - 600))
+        os.utime(new, (now - 300, now - 300))
         got = self.watcher().waiting_stalls(now=now)
-        self.assertEqual(len(got), 1, [g["session"] for g in got])
+        self.assertEqual([g["session"] for g in got], ["s1-resumed"])
+        os.utime(old, (now - 100, now - 100))
+        self.assertEqual([g["session"] for g in self.watcher().waiting_stalls(now=now)], ["s1"])
+
+    def test_two_stops_with_their_own_uuids_stay_two(self):
+        now = time.time()
+        self.transcript("s1", user(now - 800), stop_at(now - 700, "u1", session="s1"))
+        self.transcript("s2", user(now - 800), stop_at(now - 600, "u2", session="s2"))
+        self.assertEqual([g["session"] for g in self.watcher().waiting_stalls(now=now)], ["s2", "s1"])
 
     def test_the_same_stop_line_read_again_after_a_truncation_raises_one_alert(self):
         got = []
