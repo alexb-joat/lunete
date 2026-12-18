@@ -84,7 +84,10 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none 
   background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
-.hud-in { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+/* One right edge (Alex, 18 Dec 2026): whatever ends a header row ends on the row's edge. The spare room goes after the
+   Live or Demo mark, so the Dawn or Dusk label and the icons sit right on one row, and each sits right when they wrap. */
+.hud-in { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 18px; }
+.hud-in > .mode { margin-right: auto; }
 .logo { font-family: var(--head); font-weight: var(--w-strong); font-size: calc(var(--u) * 18); letter-spacing: -.01em; line-height: 1; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .logo svg { width: 24px; height: 24px; flex: none; }
 .logo small { display: block; font: var(--w-mid) calc(var(--u) * 11)/1.2 var(--sans); color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
@@ -93,7 +96,31 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none 
 .mode.live { color: var(--ok); } .mode.live::before { animation: blink 1.6s infinite; }
 .mode.demo { color: var(--warn); } .mode.off { color: var(--danger); }
 .chip.stalled { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-#nav-top-slot { margin-left: auto; max-width: 100%; }
+#nav-top-slot { max-width: 100%; }
+#nav-top-slot:empty { display: none; }  /* the icons are elsewhere: no gap is kept for them, so the label ends the row */
+/* The half the page wears, and how it was chosen; it opens Settings at the look. */
+.look-now { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; font: var(--w-mid) calc(var(--u) * 14)/1.2 var(--sans); white-space: nowrap; }
+.look-now small { color: var(--muted); font-size: calc(var(--u) * 12.5); margin-left: 2px; }
+.look-now:hover span { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+@media (max-width: 520px) { .look-now small { display: none; } }  /* the how stays in its tooltip and its spoken name */
+
+/* ---------- the sky strip: today's sun for the place in Settings > Look, then a band of the half's sky colours.
+   app.js draws it (drawSky) at the strip's own width; html.sky-on, set once a place is known (first-paint.js at a
+   reload), keeps its room so nothing below moves when the drawing arrives. */
+.sky { background: var(--surface); }
+.sky-in { max-width: 1320px; margin: 0 auto; padding: 4px 16px 0; }
+html:not(.sky-on) .sky-in { display: none; }
+html.sky-on .sky-in { min-height: 86px; }
+.sky svg { display: block; color: var(--muted); font-family: var(--sans); font-size: calc(var(--u) * 12); font-variant-numeric: tabular-nums; }
+.sky .horizon { stroke: var(--line); }
+.sky .arc { fill: none; stroke: var(--arc); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.sky .now-line { stroke: var(--accent); stroke-width: 2; }
+.sky .sun-mark circle, .sky .moon-mark path { fill: var(--sun); }
+.sky .sun-mark .halo { opacity: .22; }
+.sky text { fill: var(--muted); }
+.sky text.now { fill: var(--text); font-weight: var(--w-strong); }
+.sky .band { height: 10px; background: linear-gradient(to bottom, var(--sky-zenith), var(--sky-belt) 55%, var(--sky-shadow)); }
+@media (max-width: 600px) { html.sky-on .sky-in { min-height: 70px; } }
 html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
 /* ---------- navigation: icons, at the top, bottom, left or right */
@@ -321,7 +348,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 /* ---------- cost and usage */
 .meter { display: grid; gap: 5px; }
 .meter-top { display: flex; justify-content: space-between; gap: 8px; font-size: calc(var(--u) * 14); }
-.meter-top span { color: var(--muted); }
+.meter-top span { color: var(--muted); font-variant-numeric: tabular-nums; }
 .meter-track { height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--m) 18%, var(--surface)); overflow: hidden; }
 .meter-track i { display: block; height: 100%; background: var(--m); border-radius: 0 4px 4px 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: calc(var(--u) * 12.5); color: var(--muted); }
@@ -797,9 +824,11 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div><span>Lunete</span><small id="project">loading…</small></div>
     </div>
     <span class="mode demo" id="mode">Demo</span>
+    <button type="button" class="look-now" id="look-now"></button>
     <div id="nav-top-slot"></div>
   </div>
 </header>
+<div class="sky" id="sky"><div class="sky-in"></div><div class="band"></div></div>
 <nav class="nav" id="nav" role="tablist" aria-label="Views"></nav>
 
 <main class="wrap">

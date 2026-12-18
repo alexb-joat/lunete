@@ -46,6 +46,11 @@ const ICONS = {
   commit: '<circle cx="12" cy="12" r="3.25"/><path d="M3.5 12h5.25M15.25 12h5.25"/>',  // new
   branch: '<circle cx="7" cy="5.75" r="2.25"/><circle cx="7" cy="18.25" r="2.25"/><circle cx="17" cy="7.75" r="2.25"/><path d="M7 8v8"/><path d="M17 10c0 4.5-10 3.5-10 6"/>',  // new
   checkout: '<path d="M9.5 14.5L5 10l4.5-4.5"/><path d="M5 10h9.5a4.5 4.5 0 0 1 0 9H11"/>',  // new: back to an earlier point
+  // the sky: the header's Dawn or Dusk label, and sunrise and sunset on the sky strip
+  sun: '<circle cx="12" cy="12" r="3.75"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>',  // new
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a7.75 7.75 0 1 0 10 10z"/>',  // new
+  sunrise: '<path d="M3.5 19.5h17"/><path d="M12 15.5v-11"/><path d="M7.5 9L12 4.5 16.5 9"/>',  // new: up from the horizon
+  sunset: '<path d="M3.5 19.5h17"/><path d="M12 4.5v11"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/>',  // new: down to the horizon
   lock: '<rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5v-3a3.5 3.5 0 0 1 7 0v3"/><path d="M12 15v1.5"/>',  // new: secret, kept private
 };
 /* An icon as an <svg>. Decorative by default (the word beside it says what it means); give `label` when the icon

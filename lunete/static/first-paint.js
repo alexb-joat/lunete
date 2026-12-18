@@ -20,7 +20,7 @@ function wearBrightness(root, theme, position) {
    It also puts on the look this browser showed last (app.js keeps it as lunete.look each time the settings in
    force are applied), so a reload never flashes another theme: Dawn or Dusk, with "system" read from the
    computer's light or dark setting right now and "sun" from the place's sunrise and sunset, brightness, higher
-   contrast, animations, text size and density.
+   contrast, animations, text size and density, and the room for the sky strip when a place is known.
    Once app.js has the settings from the server, those have the last word. */
 (() => {
   const root = document.documentElement;
@@ -37,6 +37,8 @@ function wearBrightness(root, theme, position) {
   const dark = look.mode === "dark" || (look.mode === "system" && computer) || (look.mode === "sun" && (sun ? sun.half === "dusk" : computer));
   root.dataset.theme = dark ? "dusk" : "dawn";
   wearBrightness(root, root.dataset.theme, look.brightness);
+  // A place is known, so app.js will draw the sky strip: keep its room from the first frame (index.html, html.sky-on).
+  if (typeof LuneteSun === "object" && LuneteSun.state(Date.now(), look.lat, look.lon)) root.classList.add("sky-on");
   if (look.contrast === true) root.dataset.contrast = "more";
   if (look.animations === false) root.classList.add("no-anim");
   if (Number.isFinite(look.font_size) && look.font_size > 0) root.style.setProperty("--fz", String(look.font_size / 16));

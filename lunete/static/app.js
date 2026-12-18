@@ -1345,7 +1345,7 @@ function renderTerminal() {
       h("button", { class: "btn", type: "button", onclick: () => { TERM.term && TERM.term.clear(); } }, "Clear"),
       h("button", { class: "btn primary", type: "button", onclick: () => termConnect(true) }, "New shell")), box));
   loadVendor().then(() => {
-    const term = new Terminal({ fontFamily: '"JetBrains Mono", ui-monospace, monospace', fontSize: 13.5, cursorBlink: true, scrollback: 5000,
+    const term = new Terminal({ fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 13.5, cursorBlink: true, scrollback: 5000,
       theme: { background: "#04131a", foreground: "#e6f2ef", cursor: "#ffcc4d", selectionBackground: "#1d4f5c" } });
     const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); fit.fit();
     TERM.term = term; TERM.fit = fit;
@@ -1431,8 +1431,86 @@ function turnWithSun() {
   }
   applyLook(PREFS);  // wears the half and sets the next timer
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) turnWithSun(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { turnWithSun(); drawSky(); } });
 function themeId(look) { return isDark(look) ? "dusk" : "dawn"; }
+/* The header's label: the half the page wears and, when it wasn't picked by hand, how it was chosen. Follow the sun
+   without a place matches the computer, and the label says that. A click opens Settings at the look. */
+function paintLookNow(look, id) {
+  const name = id === "dusk" ? "Dusk" : "Dawn", b = $("#look-now");
+  const how = look.mode === "sun" && sunState(look) ? "by the sun" : look.mode === "sun" || look.mode === "system" ? "matches the computer" : "";
+  b.replaceChildren(icon(id === "dusk" ? "moon" : "sun"), h("span", {}, name, how ? " " : null, how ? h("small", { text: how }) : null));
+  b.setAttribute("aria-label", `${name}${how ? " " + how : ""}: open the look settings`);
+  b.onclick = () => openSettings();
+  b.setAttribute("data-tip", "");
+  TIPS.set(b, { title: how ? `${name}, ${how}` : name, body: "The half the page wears now: Dawn is the light one, Dusk the dark one. Click to change it in Settings." });
+}
+/* The sky strip under the header: today's sun for the place in Settings > Look, on this computer's clock from
+   midnight to midnight. The dashed arc runs from sunrise to sunset and the upright line is now, with the sun on the
+   arc by day and a moon by night. It is drawn at the strip's own width, so its text keeps its size, and again each
+   minute and when the width changes. Until a place is set there is only the colour band (index.html). */
+const SKY = { look: null, timer: 0, width: 0 };
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  el.append(...kids.filter(Boolean));
+  return el;
+};
+const clockHm = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const sunHm = e => clockHm(Math.round(e.at / 60000) * 60000);  // a sunrise or a sunset, to the nearest minute
+function drawSky(look) {
+  if (look) SKY.look = look;
+  if (!SKY.look) return;
+  const box = $("#sky .sky-in"), place = SKY.look.place || {}, now = Date.now(), st = LuneteSun.state(now, place.lat, place.lon);
+  document.documentElement.classList.toggle("sky-on", !!st);
+  clearTimeout(SKY.timer);
+  if (!st) { box.replaceChildren(); return; }
+  SKY.timer = setTimeout(() => drawSky(), 60000 - now % 60000 + 250);  // just after the minute turns
+  if (document.hidden) return;
+  const cs = getComputedStyle(box), W = Math.floor(box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+  if (!(W >= 160)) return;
+  const phone = matchMedia("(max-width: 600px)").matches, H = phone ? 66 : 82, hy = H - 20, peak = 13, pad = 12;
+  const start = new Date(now); start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  const x = t => pad + (t - start) / (end - start) * (W - 2 * pad), r1 = n => Math.round(n * 10) / 10;
+  const today = LuneteSun.events(+start, +end, place.lat, place.lon);
+  const rise = today.find(e => e.half === "dawn"), set = today.find(e => e.half === "dusk");
+  const arc = rise && set && rise.at < set.at;  // a place far from this computer's clock can have its sunset first
+  const up = arc ? now >= rise.at && now < set.at : st.half === "dawn", xn = x(now);
+  const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img" },
+    svgEl("line", { class: "horizon", x1: 0, y1: hy, x2: W, y2: hy }));
+  let sunY = hy - 26;
+  if (arc) {
+    // A curve from sunrise to sunset whose top just reaches `peak`; the sun rides it by the share of the day gone.
+    const xr = x(rise.at), xs = x(set.at), xm = (xr + xs) / 2, cy = 2 * peak - hy, t = (now - rise.at) / (set.at - rise.at);
+    svg.append(svgEl("path", { class: "arc", d: `M${r1(xr)} ${hy}Q${r1(xm)} ${cy} ${r1(xs)} ${hy}` }));
+    sunY = (1 - t) ** 2 * hy + 2 * (1 - t) * t * cy + t * t * hy;
+  }
+  svg.append(svgEl("line", { class: "now-line", x1: r1(xn), y1: peak, x2: r1(xn), y2: hy }),
+    up ? svgEl("g", { class: "sun-mark" }, svgEl("circle", { class: "halo", cx: r1(xn), cy: r1(sunY), r: 11 }), svgEl("circle", { cx: r1(xn), cy: r1(sunY), r: 6.5 }))
+       : svgEl("g", { class: "moon-mark", transform: `translate(${r1(xn - 9)} ${hy - 24})` }, svgEl("path", { d: "M11.5 2.2a7 7 0 1 0 4.3 11.6A6 6 0 0 1 11.5 2.2z" })));
+  // The times under the horizon: sunrise, sunset and now, each under its place and moved apart where they would touch.
+  const mark = (ic, e) => { for (const [k, v] of [["class", "sky-ic"], ["x", 0], ["y", -11], ["width", 13], ["height", 13]]) ic.setAttribute(k, v);  // not .ic: its CSS size would win
+    return { at: x(e.at), g: svgEl("g", {}, ic, svgEl("text", { x: 16 }, sunHm(e))) }; };
+  const labels = [rise && mark(icon("sunrise"), rise), set && mark(icon("sunset"), set), { at: xn, g: svgEl("g", {}, svgEl("text", { class: "now" }, clockHm(now))) }]
+    .filter(Boolean).sort((a, b) => a.at - b.at);
+  for (const l of labels) svg.append(l.g);
+  const said = [...today.map(e => `${e.half === "dawn" ? "up" : "down"} ${sunHm(e)}`), ...(today.length ? [] : [st.half === "dusk" ? "it doesn't rise" : "it doesn't set"]), "now " + clockHm(now)];
+  svg.setAttribute("aria-label", `Today's sun ${place.city ? "in " + place.city : `at ${place.lat}, ${place.lon}`}: ${said.join(", ")}.`);
+  box.replaceChildren(svg);  // on the page before measuring: text has no width until then
+  const gap = 8;
+  let edge = 0;
+  for (const l of labels) { l.w = l.g.getBBox().width; l.left = Math.max(edge, Math.min(l.at - l.w / 2, W - l.w)); edge = l.left + l.w + gap; }
+  edge = W;
+  for (const l of [...labels].reverse()) { l.left = Math.max(0, Math.min(l.left, edge - l.w)); edge = l.left - gap; }
+  for (const l of labels) l.g.setAttribute("transform", `translate(${r1(l.left)} ${H - 5})`);
+  if (!phone) for (let hr = 3; hr <= 21; hr += 3) {
+    const at = x(new Date(start).setHours(hr));
+    if (labels.every(l => at + 7 + gap < l.left || at - 7 - gap > l.left + l.w))
+      svg.append(svgEl("text", { x: r1(at), y: H - 5, "text-anchor": "middle" }, String(hr).padStart(2, "0")));
+  }
+}
+// Redrawn a frame later: changing the strip inside its own size notice makes the browser report a loop (WebKit).
+new ResizeObserver(() => requestAnimationFrame(() => { const w = $("#sky").clientWidth; if (w !== SKY.width) { SKY.width = w; drawSky(); } })).observe($("#sky"));
 /* Faces before theme: the page wears a theme only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
    hides the page meanwhile. */
@@ -1465,6 +1543,8 @@ function applyLook(prefs) {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
     wearBrightness(root, id, look.brightness);  // first-paint.js, from brightness.js's table
+    paintLookNow(look, id);
+    drawSky(look);
     if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
     root.classList.remove("wait");
   };
@@ -1682,10 +1762,9 @@ function sunLine(place) {
   const start = new Date(); start.setHours(0, 0, 0, 0);
   const end = new Date(start); end.setDate(end.getDate() + 1);
   const today = LuneteSun.events(+start, +end, p.lat, p.lon), at = half => today.find(e => e.half === half);
-  const hm = e => new Date(Math.round(e.at / 60000) * 60000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });  // to the nearest minute
   if (!today.length) return LuneteSun.state(Date.now(), p.lat, p.lon).half === "dusk"
     ? "Today the sun doesn't rise there, so it stays on Dusk." : "Today the sun doesn't set there, so it stays on Dawn.";
-  return "Today: " + [at("dawn") ? `Dawn from ${hm(at("dawn"))} (sunrise)` : "", at("dusk") ? `Dusk from ${hm(at("dusk"))} (sunset)` : ""]
+  return "Today: " + [at("dawn") ? `Dawn from ${sunHm(at("dawn"))} (sunrise)` : "", at("dusk") ? `Dusk from ${sunHm(at("dusk"))} (sunset)` : ""]
     .filter(Boolean).join(", ") + ".";
 }
 /* Settings > Look > Place: a city from the shipped list (a combobox: type, then arrows and Enter, or click), or
