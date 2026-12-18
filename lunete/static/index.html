@@ -4,112 +4,57 @@
 <meta name="description" content="A local, live view of your coding workflow.">
 <script src="/static/first-paint.js"></script>
 <style>
-/* The six faces the themes use, bundled (static/fonts/SOURCES.md has sources, licences and checksums). The page is
-   hidden (html.wait, set by first-paint.js) until app.js has loaded the current family's two faces, and a family
-   switch loads the new faces first, so text never changes face on screen. font-display: block keeps text
-   invisible rather than drawing a stand-in face while a face is still loading, for the rare load past the cap. */
-@font-face { font-family: "Golos Text"; src: url("/static/fonts/golos-text.woff2") format("woff2"); font-weight: 400 900; font-style: normal; font-display: block; }
-@font-face { font-family: "Fira Code"; src: url("/static/fonts/fira-code.woff2") format("woff2"); font-weight: 300 700; font-style: normal; font-display: block; }
-@font-face { font-family: "Commissioner"; src: url("/static/fonts/commissioner.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
-@font-face { font-family: "Martian Mono"; src: url("/static/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-style: normal; font-display: block; }
-@font-face { font-family: "Geologica"; src: url("/static/fonts/geologica.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+/* The faces Dawn and Dusk use, bundled (static/fonts/SOURCES.md has sources, licences and checksums): Alegreya Sans
+   for text and Geist Mono for code. The page is hidden (html.wait, set by first-paint.js) until app.js has loaded
+   both, so text never changes face on screen. font-display: block keeps text invisible rather than drawing a
+   stand-in face while a face is still loading, for the rare load past the cap. */
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans-medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans-bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
 @font-face { font-family: "Geist Mono"; src: url("/static/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
 html.wait body { opacity: 0; }
-/* Six fixed themes: three families (names in app.js THEME_FAMILIES), each light and dark. The theme is
-   <html data-theme="<family>-<mode>">, put on before the first paint by first-paint.js (the look this browser showed
-   last) and then by applyLook() in app.js; with neither, the page wears graphite-light.
-   Names and values are the approved design board's, one for one: don't tune one here to make something fit. */
-:root:not([data-theme]), [data-theme="graphite-light"] {
-  color-scheme: light; --bg: #F4F5F7; --surface: #FFFFFF; --well: #ECEEF2; --line: #DFE2E8; --text: #262A31; --muted: #5B6370; --control: #7D8795;
-  --accent: #2B55C9; --on-accent: #FFFFFF; --accent-soft: #EAEEFA; --focus: #2B55C9;
-  --ok: #007B36; --ok-soft: #E3F6E6; --info: #0071A3; --info-soft: #E2F3FF; --ai: #874FBD; --ai-soft: #F4ECFF;
-  --warn: #985D00; --warn-soft: #FEEDDB; --danger: #C33430; --danger-soft: #FFEBE8;
-  --sans: "Golos Text",system-ui,sans-serif; --mono: "Fira Code",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
+/* One pair of themes (Alex, 17 Dec 2026: one dawn-dusk pair replaces the six): Dawn, the light half, and Dusk, the
+   dark half. The theme is <html data-theme="dawn|dusk">, put on before the first paint by first-paint.js (the look
+   this browser showed last) and then by applyLook() in app.js; with neither, the page wears Dawn. Type, sizes,
+   corners and motion are here; the colours are written by tools/theme_contrast.py from the design board's OKLCH
+   tokens (between the theme-colour markers below), and Settings > Look > Brightness moves the background, panels,
+   wells and lines along brightness.js, which the same tool writes. */
+:root:not([data-theme]), [data-theme="dawn"] {
+  color-scheme: light;
+  --sans: "Alegreya Sans",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
+  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 700; --w-mid: 500; --w-body: 400;
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
-  --shadow: 0 1px 2px rgb(21 24 29 / 0.06), 0 6px 16px rgb(21 24 29 / 0.06);
+  --shadow: 0 1px 2px rgb(24 32 58 / 0.06), 0 6px 16px rgb(24 32 58 / 0.06);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
 }
-[data-theme="graphite-dark"] {
-  color-scheme: dark; --bg: #0F1114; --surface: #181B20; --well: #0B0D10; --line: #2A2F37; --text: #D8DBE1; --muted: #9BA3B0; --control: #757F8C;
-  --accent: #8AA4FF; --on-accent: #0F1114; --accent-soft: #2A3144; --focus: #8AA4FF;
-  --ok: #31A155; --ok-soft: #122A18; --info: #2495D0; --info-soft: #0B2737; --ai: #AA71E3; --ai-soft: #291E35;
-  --warn: #C57B0A; --warn-soft: #321F09; --danger: #EC5C52; --danger-soft: #371B18;
-  --sans: "Golos Text",system-ui,sans-serif; --mono: "Fira Code",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
+[data-theme="dusk"] {
+  color-scheme: dark;
+  --sans: "Alegreya Sans",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
+  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 700; --w-mid: 500; --w-body: 400;
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.3);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
 }
-[data-theme="ledger-light"] {
-  color-scheme: light; --bg: #F3F1EC; --surface: #FBFAF7; --well: #EBE8E1; --line: #D6D2C8; --text: #2B2926; --muted: #625D54; --control: #867E6F;
-  --accent: #1A1917; --on-accent: #FBFAF7; --accent-soft: #E5E4E1; --focus: #1A1917;
-  --ok: #1F743B; --ok-soft: #E5F5E8; --info: #176D9A; --info-soft: #E2F3FF; --ai: #7E53A9; --ai-soft: #F4ECFE;
-  --warn: #925A06; --warn-soft: #FBEEDF; --danger: #B0433C; --danger-soft: #FFEBE8;
-  --sans: "Commissioner",system-ui,sans-serif; --mono: "Martian Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.48; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
-  --radius: 6px; --radius-win: 10px; --radius-s: 4px; --radius-pill: 4px; --pad: 12px;
-  --shadow: none;
-  --t-micro: 90ms; --t-std: 120ms; --t-large: 160ms; --ease: cubic-bezier(0.3,0,0.7,1); --travel: 2px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="ledger-dark"] {
-  color-scheme: dark; --bg: #121211; --surface: #1C1B19; --well: #0C0C0B; --line: #35332F; --text: #DCD9D1; --muted: #A49F93; --control: #8F8878;
-  --accent: #EDEBE5; --on-accent: #121211; --accent-soft: #3D3C3A; --focus: #EDEBE5;
-  --ok: #4D9E62; --ok-soft: #17291B; --info: #4694C3; --info-soft: #122633; --ai: #A47AD3; --ai-soft: #282032;
-  --warn: #BB813B; --warn-soft: #302110; --danger: #DB6A5F; --danger-soft: #341D1A;
-  --sans: "Commissioner",system-ui,sans-serif; --mono: "Martian Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.48; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
-  --radius: 6px; --radius-win: 10px; --radius-s: 4px; --radius-pill: 4px; --pad: 12px;
-  --shadow: none;
-  --t-micro: 90ms; --t-std: 120ms; --t-large: 160ms; --ease: cubic-bezier(0.3,0,0.7,1); --travel: 2px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="tide-light"] {
-  color-scheme: light; --bg: #F1F5F5; --surface: #FFFFFF; --well: #E8EFEF; --line: #DAE4E4; --text: #22302F; --muted: #54676A; --control: #728A8C;
-  --accent: #0B6B6B; --on-accent: #FFFFFF; --accent-soft: #E7F0F0; --focus: #0B6B6B;
-  --ok: #0E7A38; --ok-soft: #E4F6E7; --info: #0071A3; --info-soft: #E2F3FF; --ai: #8453B5; --ai-soft: #F4ECFF;
-  --warn: #985D00; --warn-soft: #FDEDDD; --danger: #BA3D37; --danger-soft: #FFEBE8;
-  --sans: "Geologica",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 500; --w-mid: 400; --w-body: 300;
-  --radius: 12px; --radius-win: 16px; --radius-s: 9px; --radius-pill: 999px; --pad: 16px;
-  --shadow: none;
-  --t-micro: 140ms; --t-std: 200ms; --t-large: 250ms; --ease: cubic-bezier(0.45,0,0.25,1); --travel: 8px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="tide-dark"] {
-  color-scheme: dark; --bg: #0C1416; --surface: #142023; --well: #091012; --line: #24353A; --text: #D2DEDE; --muted: #94A9AC; --control: #6E8788;
-  --accent: #5CC8C4; --on-accent: #0C1416; --accent-soft: #203B3D; --focus: #5CC8C4;
-  --ok: #42A05C; --ok-soft: #152A19; --info: #3995CB; --info-soft: #0F2735; --ai: #A776DB; --ai-soft: #291F34;
-  --warn: #C07E29; --warn-soft: #31200D; --danger: #E36358; --danger-soft: #351C19;
-  --sans: "Geologica",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 500; --w-mid: 400; --w-body: 300;
-  --radius: 12px; --radius-win: 16px; --radius-s: 9px; --radius-pill: 999px; --pad: 16px;
-  --shadow: none;
-  --t-micro: 140ms; --t-std: 200ms; --t-large: 250ms; --ease: cubic-bezier(0.45,0,0.25,1); --travel: 8px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
 /* Reduced motion, as on the board: when Settings > Animations is off, and when the system asks for less motion. */
 html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; }
 @media (prefers-reduced-motion: reduce) { html[data-theme], html [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; } }
-/* Higher contrast (Settings > Look; <html data-contrast="more">) is computed, not picked: in each theme muted text
-   moves to 7:1 and control borders to 4.5:1 on the backgrounds the ordinary floors use, by OKLCH lightness alone
-   (same chroma and hue). tools/theme_contrast.py writes the lines between the markers from the blocks above, and
-   tests/test_theme_floors.py fails if they fall behind, so run the tool instead of editing them. The second selector
-   lets a theme card in Settings show it too. */
-/* higher contrast: begin (written by tools/theme_contrast.py, not by hand) */
-[data-contrast="more"][data-theme="graphite-light"], [data-contrast="more"] [data-theme="graphite-light"] { --muted: #48505D; --control: #646D7B; }
-[data-contrast="more"][data-theme="graphite-dark"], [data-contrast="more"] [data-theme="graphite-dark"] { --muted: #9EA6B3; --control: #8F9AA7; }
-[data-contrast="more"][data-theme="ledger-light"], [data-contrast="more"] [data-theme="ledger-light"] { --muted: #504B43; --control: #6D6557; }
-[data-contrast="more"][data-theme="ledger-dark"], [data-contrast="more"] [data-theme="ledger-dark"] { --muted: #AAA598; --control: #ADA595; }
-[data-contrast="more"][data-theme="tide-light"], [data-contrast="more"] [data-theme="tide-light"] { --muted: #405255; --control: #597072; }
-[data-contrast="more"][data-theme="tide-dark"], [data-contrast="more"] [data-theme="tide-dark"] { --muted: #97ACAF; --control: #8AA4A5; }
-/* higher contrast: end */
+/* The colours of both themes, and Higher contrast (Settings > Look; <html data-contrast="more">): muted text at 7:1
+   and control borders at 4.5:1 at every brightness position, moved by OKLCH lightness alone. tools/theme_contrast.py
+   writes the lines between the markers and tests/test_theme_floors.py fails if they fall behind, so run the tool
+   instead of editing them. */
+/* theme colours: begin (written by tools/theme_contrast.py, not by hand) */
+:root:not([data-theme]), [data-theme="dawn"] { --bg: #F1F6FC; --surface: #FBFEFF; --well: #E5EDF5; --line: #CCD7E5; --text: #15223B; --muted: #4E5B72; --accent: #984C70; --on-accent: #FEFBFC; --sky-zenith: #CDE1F5; --sky-belt: #F8C0C9; --sky-shadow: #7D93BB; --sun: #E9B452; --arc: #99A6B8; --control: #6F829B; --ok: #026F31; --ok-soft: #E3F6E6; --info: #006397; --info-soft: #DEF4FF; --ai: #70409E; --ai-soft: #F5ECFF; --warn: #8A4A00; --warn-soft: #FEEDDB; --danger: #A32825; --danger-soft: #FFE9E5; --accent-soft: #FFE8F2; --docs: #765600; --web: #AB004B; --script: #366D00; --str: #A72500; --focus: #984C70; }
+[data-theme="dusk"] { --bg: #0D162A; --surface: #162035; --well: #091122; --line: #2E394F; --text: #E3EAF3; --muted: #A6B2C5; --accent: #CF84A5; --on-accent: #0B152A; --sky-zenith: #23335C; --sky-belt: #A45976; --sky-shadow: #15233E; --sun: #CCE2EF; --arc: #4B5669; --control: #697A9E; --ok: #95DBA4; --ok-soft: #1A3520; --info: #8AD1FF; --info-soft: #123144; --ai: #D9B3FF; --ai-soft: #342742; --warn: #F4BB7C; --warn-soft: #3E290F; --danger: #FFA69A; --danger-soft: #442320; --accent-soft: #412330; --focus: #CF84A5; --docs: #E9C46A; --web: #FF9FCF; --script: #9BE36A; --str: #FFB4A2; }
+[data-contrast="more"][data-theme="dawn"], [data-contrast="more"] [data-theme="dawn"] { --muted: #3D4960; --control: #55677F; }
+[data-contrast="more"][data-theme="dusk"], [data-contrast="more"] [data-theme="dusk"] { --muted: #B3BFD3; --control: #8799BE; }
+/* theme colours: end */
 /* Lunete's own colours, which the board has no token for. Severities follow the status tones (high sits halfway
    between danger and warn), assets follow the accent; the other file kinds and command strings keep Lunete's
-   earlier light and dark values, the same in every family. */
+   earlier hues (the theme-colour lines above). */
 :root, [data-theme] {
   --sev-critical: var(--danger); --sev-high: color-mix(in oklab, var(--danger) 50%, var(--warn)); --sev-medium: var(--warn); --sev-info: var(--info);
   --asset: var(--accent);
 }
-:root:not([data-theme]), [data-theme$="-light"] { --docs: #8a6a1f; --web: #c2255c; --script: #5c940d; --str: #c2410c; }
-[data-theme$="-dark"] { --docs: #e9c46a; --web: #ff9fcf; --script: #9be36a; --str: #ffb4a2; }
 /* Sizes. Text scales from --fs and code from --fs-mono, both by Settings > Text size (--fz: 1 at 16 px); paddings
    scale from the theme's --pad by the density. Lengths are written as multiples of a unit (--u: 1/15 of the text
    size, --um: 1/13 of the code size, --sp: 1/14 of --pad) so the page keeps its proportions in every theme. */
@@ -709,15 +654,14 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
    and the new fades in (--t-win), in place: 800 ms a step. Reduced motion zeroes the travel and the hold (above). */
 .setup { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; overflow: hidden; }
 .setup[hidden] { display: none; }
-[data-theme$="light"] .setup { --scrim: rgb(18 20 26 / 0.28); }
-[data-theme$="dark"] .setup { --scrim: rgb(0 0 0 / 0.52); }
+[data-theme="dawn"] .setup { --scrim: rgb(18 20 26 / 0.28); }
+[data-theme="dusk"] .setup { --scrim: rgb(0 0 0 / 0.52); }
 .setup .scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity var(--t-large) var(--ease); }
 .setup.open .scrim { opacity: 1; }
 .setup .win, .setup .done { position: relative; grid-area: 1 / 1; box-sizing: border-box; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); margin: 0;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-win);
   box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 24px 60px rgb(0 0 0 / .18); overflow: hidden; }
 .setup .win[hidden], .setup .done[hidden] { display: none; }
-[data-theme^="ledger"] .setup :is(.win, .done) { box-shadow: none; border-color: var(--control); }
 .setup .win { width: min(780px, calc(100vw - 32px)); display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .setup .wtop { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 12px clamp(12px, 2.5vw, 20px) 0; }
 .setup .wtop .eyebrow { margin: 0; text-align: center; white-space: nowrap; }

@@ -54,7 +54,7 @@ VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/ja
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 # The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in
 # static/fonts/SOURCES.md). Only these names are served; the licence files ship in the package but are not served.
-FONTS = {name + ".woff2": "font/woff2" for name in ("golos-text", "fira-code", "commissioner", "martian-mono", "geologica", "geist-mono")}
+FONTS = {name + ".woff2": "font/woff2" for name in ("alegreya-sans", "alegreya-sans-medium", "alegreya-sans-bold", "geist-mono")}
 
 
 NICE_HOST = "lunete.localhost"

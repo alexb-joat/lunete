@@ -1404,7 +1404,8 @@ const DEFAULT_FAMILY = "graphite";
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function isDark(look) { return look.mode === "dark" || (look.mode === "system" && darkQuery.matches); }
 const familyOf = look => THEME_FAMILIES[look.theme] ? look.theme : DEFAULT_FAMILY;
-function themeId(look) { return `${familyOf(look)}-${isDark(look) ? "dark" : "light"}`; }
+// One pair since 17 Dec 2026: Dawn (light) and Dusk (dark). The family cards in Settings go with the Dawn-Dusk controls.
+function themeId(look) { return isDark(look) ? "dusk" : "dawn"; }
 /* Faces before family: the page wears a family only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
    hides the page meanwhile; a later switch keeps the old family until the new faces are in. */

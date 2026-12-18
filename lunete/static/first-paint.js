@@ -18,7 +18,7 @@
   try { look = JSON.parse(localStorage.getItem("lunete.look") ?? localStorage.getItem("arcade.look")); } catch { return; }
   if (!look || typeof look.theme !== "string" || !/^[a-z]+$/.test(look.theme)) return;
   const dark = look.mode === "dark" || (look.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset.theme = `${look.theme}-${dark ? "dark" : "light"}`;
+  root.dataset.theme = dark ? "dusk" : "dawn";
   if (look.contrast === true) root.dataset.contrast = "more";
   if (look.animations === false) root.classList.add("no-anim");
   if (Number.isFinite(look.font_size) && look.font_size > 0) root.style.setProperty("--fz", String(look.font_size / 16));

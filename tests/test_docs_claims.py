@@ -47,7 +47,7 @@ APPROVALS = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
 POLICY = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
 CONTRIBUTING = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 STATIC = ROOT / "lunete" / "static"
-WORDS = {"a": 1, "one": 1, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
+WORDS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
 
 
 def entry_unreleased():
@@ -420,13 +420,12 @@ class GuideNumbersTest(unittest.TestCase):
 
     def test_settings_counts(self):
         layout = settings.SCHEMA["layout"]
-        # "six fixed themes, three families each in light and dark" -- app.js THEME_FAMILIES, index.html's theme blocks
-        themes, families = map(self.n, find(r"(\w+) fixed themes, (\w+) families each in light and dark", GUIDE, "guide: N themes").groups())
-        fams = re.findall(r'(\w+): "', find(r"^const THEME_FAMILIES = \{([^}\n]*)\};", js("app.js"), "THEME_FAMILIES in app.js").group(1))
-        self.assertEqual((len(fams), 2 * len(fams)), (families, themes))
+        # "two themes made as one pair, Dawn (light) and Dusk (dark)" -- index.html's theme blocks
+        n = self.n(find(r"(\w+) themes made as one pair, Dawn \(light\) and Dusk \(dark\)", GUIDE, "guide: the Dawn-Dusk pair").group(1))
         page = (ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8")
-        blocks = re.findall(r'^(?::root:not\(\[data-theme\]\), )?\[data-theme="([a-z]+-(?:light|dark))"\] \{', page, re.M)  # not the higher-contrast lines
-        self.assertEqual(sorted(blocks), sorted(f"{f}-{m}" for f in fams for m in ("light", "dark")), "one CSS block per theme")
+        blocks = re.findall(r'^(?::root:not\(\[data-theme\]\), )?\[data-theme="([a-z]+)"\] \{', page, re.M)  # hand blocks and written colour lines
+        self.assertEqual(sorted(set(blocks)), ["dawn", "dusk"], "one pair of theme blocks")
+        self.assertEqual(n, len(set(blocks)))
         # "at the top, bottom, left or right" -- layout.nav_position
         self.assertEqual(layout["nav_position"][2], re.split(r", | or ", find(r"at the (top, bottom, left or right)", GUIDE, "guide: nav positions").group(1)))
         # "(grouped by severity, the default; timeline; compact)" -- alerts.view

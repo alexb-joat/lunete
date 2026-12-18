@@ -1788,20 +1788,20 @@ class ServerTest(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy"))
 
     def test_fonts_are_served_from_the_allowlist_only(self):
-        """The six bundled faces come from /static/fonts/ by exact name, as font/woff2; anything else there is 404."""
+        """The four bundled faces come from /static/fonts/ by exact name, as font/woff2; anything else there is 404."""
         from lunete.server import FONTS
-        self.assertEqual(len(FONTS), 6)
+        self.assertEqual(len(FONTS), 4)
         for name in FONTS:
             status, data, r = self.get(f"/static/fonts/{name}")
             self.assertEqual((status, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")), (200, "font/woff2", "nosniff"), name)
             self.assertEqual(data[:4], b"wOF2", name)
             self.assertEqual(int(r.getheader("Content-Length")), len(data))
-        for path in ("/static/fonts/golos-text-OFL.txt", "/static/fonts/SOURCES.md", "/static/fonts/", "/static/fonts/inter.woff2",
-                     "/static/fonts/GolosText[wght].woff2", "/static/fonts/../server.py", "/static/fonts/..%2fserver.py",
-                     "/static/fonts/%2e%2e/%2e%2e/server.py", "/static/fonts/../vendor/xterm.js", "/static/fonts/golos-text.woff2/",
-                     "/static/fonts//golos-text.woff2", "/static/fonts/./golos-text.woff2"):
+        for path in ("/static/fonts/alegreya-sans-OFL.txt", "/static/fonts/SOURCES.md", "/static/fonts/", "/static/fonts/inter.woff2",
+                     "/static/fonts/AlegreyaSans-Regular.woff2", "/static/fonts/../server.py", "/static/fonts/..%2fserver.py",
+                     "/static/fonts/%2e%2e/%2e%2e/server.py", "/static/fonts/../vendor/xterm.js", "/static/fonts/alegreya-sans.woff2/",
+                     "/static/fonts/golos-text.woff2", "/static/fonts//alegreya-sans.woff2", "/static/fonts/./alegreya-sans.woff2"):
             self.assertEqual(self.get(path)[0], 404, path)
-        self.assertEqual(self.get("/static/fonts/golos-text.woff2", host="evil.example")[0], 403)
+        self.assertEqual(self.get("/static/fonts/alegreya-sans.woff2", host="evil.example")[0], 403)
 
     def test_content_security_policy_is_exact(self):
         """Nothing from another site: fonts and styles are 'self' (no Google Fonts), scripts are our files only."""
@@ -2025,14 +2025,14 @@ class InputHardeningTest(unittest.TestCase):
 
 class VendorTest(unittest.TestCase):
     def test_bundled_fonts_match_their_checksums(self):
-        """static/fonts holds the six served faces, each with its licence beside it, byte for byte as SOURCES.md lists them."""
+        """static/fonts holds the served faces, one licence per family beside them, byte for byte as SOURCES.md lists them."""
         import hashlib
         import re
 
         from lunete.server import FONTS
         fonts = Path(__file__).resolve().parent.parent / "lunete" / "static" / "fonts"
         sums = dict((name, digest) for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", (fonts / "SOURCES.md").read_text(encoding="utf-8"), re.M))
-        licences = {name.replace(".woff2", "-OFL.txt") for name in FONTS}
+        licences = {re.sub(r"(-medium|-bold)?\.woff2$", "-OFL.txt", name) for name in FONTS}  # a family's weights share one
         self.assertEqual(set(sums), set(FONTS) | licences)  # every served font and its licence is listed, nothing else
         self.assertEqual({p.name for p in fonts.iterdir()}, set(sums) | {"SOURCES.md"})  # and nothing unlisted sits in the folder
         for name, digest in sums.items():
