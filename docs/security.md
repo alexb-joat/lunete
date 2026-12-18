@@ -36,8 +36,11 @@ server of its own and no accounts. The design assumes:
 - **Outbound connections are opt-in** and listed under [Outbound connections](#outbound-connections). A default install makes none.
 - **Dependencies.** The Python side uses the standard library only. The browser side vendors four files
   from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum
-  manifest by a unit test (`static/vendor/SHA256SUMS`). The themes' six font files ship with Lunete too (SIL Open Font License, each
+  manifest by a unit test (`static/vendor/SHA256SUMS`). The four font files (Alegreya Sans in three weights and Geist Mono) ship with Lunete too (SIL Open Font License, each
   licence beside its font), checked the same way against `static/fonts/SOURCES.md`, so the page fetches no font from another site.
+  Follow the sun's city list ships as well (`static/places/cities.tsv`, made from GeoNames data, CC BY 4.0, credited in
+  `static/places/SOURCES.md`), and sunrise and sunset are worked out in the page, so Follow the sun asks no other site for anything. The place
+  you set is kept with your other settings and leaves this computer only with them (settings sync, off until you set it up).
 - **Autostart.** Nothing starts at login unless you run `autostart enable` yourself; the Linux unit runs as you with
   `NoNewPrivileges`, `UMask=0077` and a memory cap.
 - **Compromised CI.** Workflows are read-only except for the jobs that must write: CodeQL uploads its results, and
