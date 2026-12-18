@@ -31,15 +31,18 @@ ROOT = Path(__file__).resolve().parents[2]
 ENABLED = "1" in (os.environ.get("LUNETE_E2E"), os.environ.get("HLIDSKJALV_E2E"))
 
 
-# The six themes as Settings shows them: family -> (name on the card, its text face). Light above dark.
-THEMES = {"graphite": ("Graphite", "Golos Text"), "ledger": ("Ledger", "Commissioner"), "tide": ("Tide", "Geologica")}
-THEME_IDS = [f"{f}-{m}" for m in ("light", "dark") for f in THEMES]
+# The pair (Alex, 17 Dec 2026): Dawn, the light half, and Dusk, the dark half. Settings > Look's four-way control
+# saves look.mode under 0.8's names; the two fixed ones put on a theme each.
+THEME_IDS = ["dawn", "dusk"]
+LOOK_MODES = {"light": ("Dawn", "dawn"), "dark": ("Dusk", "dusk"), "system": ("Match the computer", None), "sun": ("Follow the sun", None)}
+BRIGHTNESS_TOKENS = ("bg", "surface", "well", "line")
 # What a page wears before anything is drawn. "set": the theme <html> first wears and the scripts the page had run
 # by then (a mutation record is delivered right after the script that made it, before the parser reads on); "dcl":
 # the theme and the contrast attribute at DOMContentLoaded. Installed with add_init_script, so it runs at every load.
 FIRST_FRAME = """window.__first = {};
 new MutationObserver((_, o) => { const t = document.documentElement.dataset.theme; if (!t) return;
-  window.__first.set = [t, [...document.scripts].map(s => s.src.split('/').pop())]; o.disconnect(); })
+  window.__first.set = [t, [...document.scripts].map(s => s.src.split('/').pop())];
+  window.__first.bg = document.documentElement.style.getPropertyValue('--bg') || null; o.disconnect(); })
   .observe(document, { subtree: true, attributes: true, attributeFilter: ['data-theme'] });
 document.addEventListener('DOMContentLoaded', () => { window.__first.dcl = document.documentElement.dataset.theme || null;
   window.__first.contrast = document.documentElement.dataset.contrast || null; });"""
@@ -53,9 +56,21 @@ def theme_contrast():
     return module
 
 
-def first_frame(theme_id: str, contrast: str | None = None) -> dict:
-    """FIRST_FRAME's record when first-paint.js put the look on: before any other script, and still on at DOMContentLoaded."""
-    return {"set": [theme_id, ["first-paint.js"]], "dcl": theme_id, "contrast": contrast}
+def first_frame(theme_id: str, contrast: str | None = None, bg: str | None = None) -> dict:
+    """FIRST_FRAME's record when first-paint.js put the look on: before any other script but the brightness table, and
+    still on at DOMContentLoaded. `bg`: the background brightness put on, None at the standard 50%."""
+    return {"set": [theme_id, ["brightness.js", "first-paint.js"]], "bg": bg, "dcl": theme_id, "contrast": contrast}
+
+
+def brightness_table() -> dict:
+    """brightness.js as the page has it: theme -> token -> 101 colours, one per position."""
+    return theme_contrast().page_table((ROOT / "lunete" / "static" / "brightness.js").read_text(encoding="utf-8"))
+
+
+def rgb(hex_colour: str) -> str:
+    """#RRGGBB as getComputedStyle writes it."""
+    r, g, b = (int(hex_colour[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgb({r}, {g}, {b})"
 
 
 def close_first_visit(page) -> None:
@@ -205,7 +220,11 @@ class Dashboard:
 
     def open_look(self) -> None:
         self.page.click("#open-settings")
-        self.page.wait_for_selector(".theme-card")
+        self.page.wait_for_selector('.seg button[data-v="sun"]')
+
+    def mode_button(self, mode: str):
+        """Settings > Look > Light and dark: the button for one look.mode."""
+        return self.page.locator(".field", has_text="Light and dark").locator(f'.seg button[data-v="{mode}"]')
 
     def theme(self) -> str:
         return self.page.evaluate("document.documentElement.dataset.theme")
@@ -232,7 +251,7 @@ class Dashboard:
 
     def restore_look(self) -> None:
         """One Lunete serves every test of the class: put its look back for the tests after this one."""
-        self.page.evaluate("OWNER.post('/api/settings', { change: { look: { theme: 'graphite', mode: 'system', contrast: false } } })")
+        self.page.evaluate("OWNER.post('/api/settings', { change: { look: { mode: 'system', brightness: 50, contrast: false } } })")
 
     # ------------------------------------------------------------- tests
 
@@ -287,42 +306,35 @@ class Dashboard:
                 .observe(document, { attributes: true, subtree: true, attributeFilter: ['data-theme'] });""")  # no <html> yet in WebKit
             pg.goto(self.url)
             pg.wait_for_function("() => window.__first !== undefined", timeout=15000)
-            self.assertEqual(pg.evaluate("window.__first"), "tide-dark")
+            self.assertEqual(pg.evaluate("window.__first"), "dusk")
         finally:
             pg.close()
 
-    def test_each_family_wears_its_own_bundled_faces_loaded_from_here(self):
-        # Fonts ship with Lunete: every request stays on this origin, each family's two faces are fetched from
-        # /static/fonts/, and a family goes on only once its faces are loaded (so no text changes face on screen).
-        origin, seen = self.url.rstrip("/"), []
+    def test_the_page_wears_its_bundled_faces_loaded_from_here(self):
+        # Fonts ship with Lunete: every request stays on this origin, the two faces come from /static/fonts/, and the
+        # page comes out of hiding only once they are loaded (so no text changes face on screen).
+        origin, seen, faces = self.url.rstrip("/"), [], ["Alegreya Sans", "Geist Mono"]
         self.page.close()  # a fresh browser context, so no font comes from an earlier page's cache
         self.page = pg = self.browser.new_page(viewport={"width": 1360, "height": 900})
         pg.on("console", lambda m: m.type == "error" and self.errors.append(m.text))
         pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         pg.on("request", lambda r: seen.append(r.url))
         pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
-        # How the page comes out of hiding: html.wait goes on first, and comes off once graphite's faces are in.
+        # How the page comes out of hiding: html.wait goes on first, and comes off once both faces are in.
         pg.add_init_script("""window.__shown = []; new MutationObserver(() => { const w = document.documentElement.classList.contains('wait');
-            if (w !== (window.__shown.at(-1) || [])[0]) window.__shown.push([w, ['Golos Text', 'Fira Code'].every(f => document.fonts.check(`1em "${f}"`))]); })
+            if (w !== (window.__shown.at(-1) || [])[0])
+                window.__shown.push([w, ['Alegreya Sans', 'Geist Mono'].every(f => document.fonts.check(`1em "${f}"`))]); })
             .observe(document, { attributes: true, subtree: true, attributeFilter: ['class'] });""")
         pg.goto(self.url)
-        self.page.wait_for_function("() => !document.documentElement.classList.contains('wait')", timeout=5000)
-        faces = {"graphite": ["Golos Text", "Fira Code"], "ledger": ["Commissioner", "Martian Mono"], "tide": ["Geologica", "Geist Mono"]}
-        self.assertRegex(self.page.evaluate("document.documentElement.dataset.theme"), r"^graphite-(light|dark)$")
-        shown = self.page.evaluate("window.__shown")  # [hidden?, faces loaded?] at each change (before the @font-face rules are read, check() says yes)
+        pg.wait_for_function("() => !document.documentElement.classList.contains('wait')", timeout=5000)
+        self.assertIn(pg.evaluate("document.documentElement.dataset.theme"), THEME_IDS)
+        shown = pg.evaluate("window.__shown")  # [hidden?, faces loaded?] at each change (before the @font-face rules are read, check() says yes)
         self.assertEqual([hidden for hidden, _ in shown], [True, False], shown)
-        self.assertTrue(shown[-1][1], "graphite was shown before its faces loaded")
-        # Record, at the moment each family goes on, whether its faces were already in.
-        self.page.evaluate("""fs => { window.__worn = []; new MutationObserver(() => { const fam = document.documentElement.dataset.theme.split('-')[0];
-            window.__worn.push([fam, fs[fam].every(f => document.fonts.check(`1em "${f}"`))]); })
-            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); }""", faces)
-        for fam in ("ledger", "tide", "graphite"):
-            self.page.evaluate("fam => applyLook(deepMerge(PREFS, { look: { theme: fam } }))", fam)
-            self.page.wait_for_function("fam => document.documentElement.dataset.theme.startsWith(fam + '-')", arg=fam, timeout=5000)
-            self.assertEqual(self.page.evaluate("getComputedStyle(document.body).fontFamily.split(',')[0].replace(/[\"']/g, '').trim()"), faces[fam][0])
-        self.assertEqual(self.page.evaluate("window.__worn"), [["ledger", True], ["tide", True], ["graphite", True]])
-        fonts = sorted({u.rsplit("/", 1)[1] for u in seen if "/static/fonts/" in u})
-        self.assertEqual(fonts, ["commissioner.woff2", "fira-code.woff2", "geist-mono.woff2", "geologica.woff2", "golos-text.woff2", "martian-mono.woff2"])
+        self.assertTrue(shown[-1][1], "the page was shown before its faces loaded")
+        self.assertEqual(pg.evaluate("getComputedStyle(document.body).fontFamily.split(',')[0].replace(/[\"']/g, '').trim()"), faces[0])
+        fonts = {u.rsplit("/", 1)[1] for u in seen if "/static/fonts/" in u}
+        bundled = {"alegreya-sans.woff2", "alegreya-sans-medium.woff2", "alegreya-sans-bold.woff2", "geist-mono.woff2"}
+        self.assertTrue({"alegreya-sans.woff2", "geist-mono.woff2"} <= fonts <= bundled, fonts)
         self.assertEqual([u for u in seen if not u.startswith(origin + "/")], [], "requests that left the page's origin")
 
     def test_a_font_that_never_arrives_does_not_keep_the_page_hidden(self):
@@ -335,81 +347,101 @@ class Dashboard:
         pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
         start = time.monotonic()
         pg.goto(self.url, wait_until="commit")
-        pg.wait_for_function("() => document.documentElement.dataset.theme === 'graphite-dark' && !document.documentElement.classList.contains('wait')",
+        pg.wait_for_function("() => document.documentElement.dataset.theme === 'dusk' && !document.documentElement.classList.contains('wait')",
                              timeout=5000)
         self.assertLess(time.monotonic() - start, 4.0)
         self.assertTrue(held, "the page asked for no font")
         for route in held:  # let the held requests go before the page closes
             route.abort()
 
-    def test_each_theme_card_applies_its_theme_and_survives_a_reload(self):
+    def test_light_and_dark_is_one_four_way_control_that_survives_a_reload(self):
         self.page.add_init_script(FIRST_FRAME)
         self.pair()
         try:
             self.open_look()
-            cards = self.page.evaluate("""[...document.querySelectorAll('[role=radiogroup] .theme-card')].map(c => { const f = c.querySelector('.theme-face'),
-                probe = document.body.appendChild(Object.assign(document.createElement('i'), { hidden: true })); probe.dataset.theme = f.dataset.theme;
-                probe.style.color = 'var(--surface)'; const own = getComputedStyle(probe).color; probe.remove(); const cs = getComputedStyle(f);
-                return [c.getAttribute('aria-label'), f.dataset.theme, cs.backgroundColor === own, cs.fontFamily.split(',')[0].replace(/["']/g, '')]; })""")
-            # Six cards, light above dark, each drawn in its own theme: its own surface and its family's face.
-            self.assertEqual(cards, [[f"{THEMES[i.split('-')[0]][0]}, {i.split('-')[1]}", i, True, THEMES[i.split('-')[0]][1]] for i in THEME_IDS])
-            for theme_id in THEME_IDS:
-                family, mode = theme_id.split("-")
-                if not self.page.locator(".theme-card").count():
+            seg = self.page.locator(".field", has_text="Light and dark").locator(".seg button")
+            self.assertEqual(seg.all_inner_texts(), [name for name, _ in LOOK_MODES.values()])
+            for mode in ("light", "dark"):
+                theme_id = LOOK_MODES[mode][1]
+                if not self.page.locator(".field", has_text="Light and dark").count():  # a reload closed Settings
                     self.open_look()
-                card = self.page.locator(f'.theme-card[aria-label="{THEMES[family][0]}, {mode}"]')
-                card.click()
+                self.mode_button(mode).click()
                 self.wears(theme_id)
-                self.assertEqual(card.get_attribute("aria-checked"), "true")
-                self.assertEqual(self.page.locator('.theme-card[aria-checked="true"]').count(), 1)
-                self.wait_saved(theme=family, mode=mode)
+                self.assertEqual(self.mode_button(mode).get_attribute("aria-pressed"), "true")
+                self.assertEqual(self.page.locator(".field", has_text="Light and dark").locator('[aria-pressed="true"]').count(), 1)
+                self.wait_saved(mode=mode)
                 # The first frame after a reload already wears it (first-paint.js), and the settings agree once loaded.
                 self.assertEqual(self.reload_and_first_frame(), first_frame(theme_id), theme_id)
                 self.assertEqual(self.theme(), theme_id)
-            # The cards are one radio group: Tab stops on the picked one; arrows move and pick, with the page's focus ring.
+            # Follow the sun keeps the half it is in until it has worked out the sun's (the next step of the build).
             self.open_look()
-            picked = self.page.locator('.theme-card[aria-checked="true"]')
-            self.assertEqual(picked.get_attribute("tabindex"), "0")
-            self.assertEqual(self.page.locator('.theme-card[tabindex="0"]').count(), 1)
-            picked.focus()
-            self.page.keyboard.press("Home")
-            self.wears("graphite-light")
-            self.page.keyboard.press("ArrowRight")
-            self.wears("ledger-light")
-            self.assertEqual(self.page.evaluate("document.activeElement.getAttribute('aria-label')"), "Ledger, light")
-            self.assertEqual(self.page.evaluate("getComputedStyle(document.activeElement.querySelector('.theme-face')).outlineStyle"), "solid")
-            self.wait_saved(theme="ledger", mode="light")
+            self.mode_button("sun").click()
+            self.wait_saved(mode="sun")
+            self.assertEqual(self.reload_and_first_frame(), first_frame("dusk"))
+            self.assertEqual(self.page.evaluate("Object.keys(PREFS.look).includes('theme')"), False)
         finally:
             self.restore_look()
 
-    def test_match_the_computer_keeps_the_theme_and_follows_light_and_dark(self):
+    def test_match_the_computer_follows_light_and_dark_as_it_changes(self):
         self.page.add_init_script(FIRST_FRAME)
         self.pair()
         try:
             self.page.emulate_media(color_scheme="dark")
             self.open_look()
-            self.page.click('.theme-card[aria-label="Tide, light"]')
-            self.wears("tide-light")
-            match = self.page.locator(".field", has_text="Match the computer").locator("input[type=checkbox]")
-            self.assertFalse(match.is_checked())
-            match.check()
-            self.wears("tide-dark")  # the family stays; the computer says dark
-            self.assertEqual(self.page.locator('.theme-card[aria-checked="true"]').get_attribute("aria-label"), "Tide, dark")
+            self.mode_button("light").click()
+            self.wears("dawn")
+            self.mode_button("system").click()
+            self.wears("dusk")  # the computer says dark
             self.page.emulate_media(color_scheme="light")  # live, without a reload
-            self.wears("tide-light")
-            self.assertEqual(self.page.locator('.theme-card[aria-checked="true"]').get_attribute("aria-label"), "Tide, light")
+            self.wears("dawn")
             self.page.emulate_media(color_scheme="dark")
-            self.wears("tide-dark")
-            self.wait_saved(theme="tide", mode="system")
-            self.assertEqual(self.reload_and_first_frame(), first_frame("tide-dark"))
+            self.wears("dusk")
+            self.assertEqual(self.mode_button("system").get_attribute("aria-pressed"), "true")
+            self.wait_saved(mode="system")
+            self.assertEqual(self.reload_and_first_frame(), first_frame("dusk"))
             self.page.emulate_media(color_scheme="light")
-            self.assertEqual(self.reload_and_first_frame(), first_frame("tide-light"))
-            # Picking a card ends the matching: the pick is its own light or dark.
+            self.assertEqual(self.reload_and_first_frame(), first_frame("dawn"))
+            # Picking Dusk ends the matching: the computer's light no longer moves it.
             self.open_look()
-            self.page.click('.theme-card[aria-label="Tide, dark"]')
-            self.wears("tide-dark")
-            self.assertFalse(match.is_checked())
-            self.wait_saved(theme="tide", mode="dark")
+            self.mode_button("dark").click()
+            self.wears("dusk")
+            self.assertEqual(self.mode_button("system").get_attribute("aria-pressed"), "false")
+            self.wait_saved(mode="dark")
+        finally:
+            self.restore_look()
+
+    def test_brightness_moves_four_tokens_along_the_table_from_the_first_frame(self):
+        # Settings > Look > Brightness: 0 to 100%, 50 standard. Only the background, panels, wells and lines move, to
+        # brightness.js's colours (tools/theme_contrast.py keeps every floor there); the arrows step 1%.
+        table = brightness_table()
+        self.page.add_init_script(FIRST_FRAME)
+        self.pair()
+        read = """() => { const r = document.documentElement, cs = getComputedStyle(r);
+            return [['bg', 'surface', 'well', 'line'].map(t => cs.getPropertyValue('--' + t).trim().toUpperCase()),
+                    getComputedStyle(document.body).backgroundColor]; }"""
+        try:
+            self.open_look()
+            slider = self.page.locator(".field", has_text="Brightness").locator("input[type=range]")
+            out = self.page.locator(".field", has_text="Brightness").locator("output")
+            self.assertEqual((slider.input_value(), out.inner_text(), slider.get_attribute("aria-valuetext")), ("50", "50%", "50%"))
+            for mode, theme_id in (("light", "dawn"), ("dark", "dusk")):
+                self.mode_button(mode).click()
+                self.wears(theme_id)
+                for at in (0, 100, 50):
+                    slider.fill(str(at))
+                    want = [table[theme_id][t][at] for t in BRIGHTNESS_TOKENS]
+                    self.page.wait_for_function(f"want => ({read})()[0].join() === want.join()", arg=want, timeout=5000)
+                    self.assertEqual(self.page.evaluate(read)[1], rgb(want[0]), f"{theme_id} at {at}%")
+                    self.assertEqual(out.inner_text(), f"{at}%")
+                self.assertNotEqual(table[theme_id]["bg"][0], table[theme_id]["bg"][100], "the ends look the same, so nothing moved")
+            slider.focus()
+            for key in ("ArrowRight", "ArrowLeft", "ArrowLeft"):
+                self.page.keyboard.press(key)
+            self.assertEqual((slider.input_value(), out.inner_text(), slider.get_attribute("aria-valuetext")), ("49", "49%", "49%"))
+            self.wait_saved(brightness=49, mode="dark")
+            # A reload puts the brightness on with the theme, before anything is drawn.
+            self.assertEqual(self.reload_and_first_frame(), first_frame("dusk", bg=table["dusk"]["bg"][49]))
+            self.assertEqual(self.page.evaluate(read)[0], [table["dusk"][t][49] for t in BRIGHTNESS_TOKENS])
         finally:
             self.restore_look()
 
@@ -424,11 +456,14 @@ class Dashboard:
             normal = self.page.evaluate(f"({tokens})(document.documentElement)")
             switch.check()
             self.page.wait_for_function("() => document.documentElement.dataset.contrast === 'more'", timeout=5000)
-            # The page and every theme card wear the computed higher-contrast colours (tools/theme_contrast.py).
+            # The page wears the computed higher-contrast colours (tools/theme_contrast.py).
             more = theme_contrast().more_blocks((ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8"))
             self.assertEqual(self.page.evaluate(f"({tokens})(document.documentElement)"), [more[theme_id]["muted"], more[theme_id]["control"]])
             self.assertNotEqual(more[theme_id]["muted"], normal[0])
-            cards = self.page.evaluate(f"[...document.querySelectorAll('.theme-face')].map(f => [f.dataset.theme, ...({tokens})(f)])")
+            # So does anything drawn in the other half (the first visit's cards carry their own data-theme).
+            cards = self.page.evaluate(f"""ids => ids.map(t => {{
+                const p = document.body.appendChild(Object.assign(document.createElement('i'), {{ hidden: true }}));
+                p.dataset.theme = t; const got = ({tokens})(p); p.remove(); return [t, ...got]; }})""", THEME_IDS)
             self.assertEqual(cards, [[i, more[i]["muted"], more[i]["control"]] for i in THEME_IDS])
             self.wait_saved(contrast=True)
             self.assertEqual(self.reload_and_first_frame(), first_frame(theme_id, "more"))

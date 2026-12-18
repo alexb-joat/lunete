@@ -142,28 +142,29 @@ class FirstVisit:
         self.opened()
         self.pick("dept", "engineering")
         faces = self.page.evaluate("[...document.querySelectorAll('#setup .theme-card')].map(c => [c.dataset.v, c.querySelector('.theme-face').dataset.theme])")
-        self.assertEqual([v for v, _ in faces], ["graphite-light", "ledger-light", "tide-light", "graphite-dark", "ledger-dark", "tide-dark"])
-        self.assertTrue(all(v == f for v, f in faces), "each card is drawn in its own theme")
-        s = self.pick("look", "tide-dark")
-        self.assertEqual(s["theme"], "tide-dark", "the page behind wears the look")
+        # Dawn, Dusk and Follow the sun, each drawn in its own half (Follow the sun's small page is half and half).
+        self.assertEqual(faces, [["light", "dawn"], ["dark", "dusk"], ["sun", "dawn"]])
+        self.assertEqual(self.page.evaluate("[...document.querySelectorAll('#setup .theme-card .tm-half')].map(x => x.dataset.theme)"), ["dawn", "dusk"])
+        s = self.pick("look", "dark")
+        self.assertEqual(s["theme"], "dusk", "the page behind wears the look")
         self.assertTrue(s["done"] and not s["win"], s)
         self.assertRegex(self.page.text_content("#done-h"), DONE)
-        self.assertEqual(self.page.text_content("#done-sum"), "Engineering start, Tide dark. Change either in Settings, under Department and look.")
+        self.assertEqual(self.page.text_content("#done-sum"), "Engineering start, Dusk. Change either in Settings, under Department and look.")
         self.assertEqual(s["focus"], "setup-start")
         self.assertLessEqual(max(map(abs, self.page.evaluate("""() => { const r = document.getElementById('setup-done').getBoundingClientRect();
           return [r.left + r.width / 2 - innerWidth / 2, r.top + r.height / 2 - innerHeight / 2]; }"""))), 1)
         self.page.click("#setup-done .back")
         s = self.quiet()
-        self.assertEqual((s["win"], s["done"], s["step"], s["look"], s["focus"]), (True, False, 1, "tide-dark", "h-look"))
-        s = self.pick("look", "ledger-light")
-        self.assertEqual((s["theme"], s["done"]), ("ledger-light", True))
+        self.assertEqual((s["win"], s["done"], s["step"], s["look"], s["focus"]), (True, False, 1, "dark", "h-look"))
+        s = self.pick("look", "light")
+        self.assertEqual((s["theme"], s["done"]), ("dawn", True))
         self.page.click("#setup-start")
         self.assert_working(self.quiet(), "Start working")
         # a department without a start of its own says so in the summary too
         self.fresh()
         self.pick("dept", "sales")
-        self.pick("look", "graphite-dark")
-        self.assertEqual(self.page.text_content("#done-sum"), "The general start, Graphite dark. Change either in Settings, under Department and look.")
+        self.pick("look", "dark")
+        self.assertEqual(self.page.text_content("#done-sum"), "The general start, Dusk. Change either in Settings, under Department and look.")
 
     def test_close_and_escape_at_each_step_leave_a_working_page(self):
         cases = [("department", "close"), ("department", "Escape"), ("look", "close"), ("look", "Escape"), ("done", "close"), ("done", "Escape")]
@@ -173,7 +174,7 @@ class FirstVisit:
                 if where != "department":
                     self.pick("dept", "finance")
                 if where == "done":
-                    self.pick("look", "graphite-dark")
+                    self.pick("look", "dark")
                 if how == "Escape":
                     self.page.keyboard.press("Escape")
                 else:
@@ -189,14 +190,14 @@ class FirstVisit:
     def test_settings_opens_the_window_again_with_the_picks_kept(self):
         self.opened()
         self.pick("dept", "finance")
-        self.pick("look", "graphite-dark")
+        self.pick("look", "dark")
         self.page.click("#setup-start")
         self.quiet()
         self.page.click("#open-settings")
         self.page.click("#reopen-setup")
         s = self.quiet()
         self.assertTrue(s["open"] and s["win"] and not s["modal"], s)
-        self.assertEqual((s["step"], s["dept"], s["look"], s["focus"]), (0, "finance", "graphite-dark", "h-dept"))
+        self.assertEqual((s["step"], s["dept"], s["look"], s["focus"]), (0, "finance", "dark", "h-dept"))
         self.page.keyboard.press("Escape")
         s = self.quiet()
         self.assertEqual((s["open"], s["focus"]), (False, "open-settings"), "focus goes back to where the window was opened from")
@@ -226,16 +227,16 @@ class FirstVisit:
         s = self.quiet()
         self.assertEqual((s["step"], s["dept"], s["focus"]), (1, down["what"], "h-look"))
         look = stops(4)
-        self.assertEqual([x["what"] for x in look], ["Back", "Close", "graphite-light", "Back"])
+        self.assertEqual([x["what"] for x in look], ["Back", "Close", "light", "Back"])
         self.assertTrue(all(x["ring"] and x["inWin"] for x in look), look)
         pg.keyboard.press("Tab")
         pg.keyboard.press("Tab")
         pg.keyboard.press("ArrowRight")
         card = pg.evaluate(STOP)
-        self.assertEqual((card["what"], card["ring"]), ("ledger-light", True))
+        self.assertEqual((card["what"], card["ring"]), ("dark", True))
         pg.keyboard.press("Enter")
         s = self.quiet()
-        self.assertTrue(s["done"] and s["theme"] == "ledger-light", s)
+        self.assertTrue(s["done"] and s["theme"] == "dusk", s)
         last = [pg.evaluate(STOP)] + stops(2)
         self.assertEqual([x["what"] for x in last], ["Start working", "Back", "Start working"])
         self.assertTrue(all(x["ring"] and x["inWin"] for x in last), last)
@@ -290,7 +291,7 @@ class FirstVisitSaved:
         try:
             pg.click('#setup .opt[data-v="security"]')
             pg.evaluate(QUIET)
-            pg.click('#setup .opt[data-v="tide-light"]')
+            pg.click('#setup .opt[data-v="light"]')
             pg.evaluate(QUIET)
             pg.click("#setup-start")
             pg.wait_for_function("() => PREFS.setup_done && PREFS.profile.department === 'security'", timeout=10000)
@@ -299,7 +300,7 @@ class FirstVisitSaved:
             self.assertFalse(pg.evaluate("!!(SETUP.el && !SETUP.el.hidden)"), "the window stays closed once it was used")
             tabs = "[...document.querySelectorAll('#nav [role=\"tab\"]')].map(t => t.getAttribute('aria-label'))"
             self.assertEqual(pg.evaluate(tabs), start_of("security"))
-            pg.wait_for_function("() => document.documentElement.dataset.theme === 'tide-light'", timeout=5000)
+            pg.wait_for_function("() => document.documentElement.dataset.theme === 'dawn'", timeout=5000)
             # Settings shows the department and what applying another start would switch, before it does
             pg.click("#open-settings")
             self.assertEqual(pg.eval_on_selector('select[aria-label="Department"]', "s => s.value"), "security")

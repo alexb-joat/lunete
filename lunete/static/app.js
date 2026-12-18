@@ -1397,18 +1397,22 @@ function deepMerge(base, change) {
   for (const [k, v] of Object.entries(change || {})) out[k] = v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" ? deepMerge(out[k], v) : clone(v);
   return out;
 }
-/* The six themes: three families, each light and dark. The family names live here and nowhere else, so a rename is
-   one edit; the colours, type, motion and corners are the [data-theme="<family>-<mode>"] blocks in index.html. */
-const THEME_FAMILIES = { graphite: "Graphite", ledger: "Ledger", tide: "Tide" };
-const DEFAULT_FAMILY = "graphite";
+/* One pair of themes since 17 Dec 2026: Dawn, the light half, and Dusk, the dark half ([data-theme="dawn|dusk"] in
+   index.html). look.mode keeps 0.8's names, so a synced copy still reads: "light" is Dawn, "dark" is Dusk, "system"
+   matches the computer and "sun" follows the sun at look.place. The names people see live here and nowhere else. */
+const LOOK_MODES = [["light", "Dawn"], ["dark", "Dusk"], ["system", "Match the computer"], ["sun", "Follow the sun"]];
+const lookName = mode => (LOOK_MODES.find(([m]) => m === mode) || LOOK_MODES[0])[1];
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-function isDark(look) { return look.mode === "dark" || (look.mode === "system" && darkQuery.matches); }
-const familyOf = look => THEME_FAMILIES[look.theme] ? look.theme : DEFAULT_FAMILY;
-// One pair since 17 Dec 2026: Dawn (light) and Dusk (dark). The family cards in Settings go with the Dawn-Dusk controls.
+// Follow the sun's half right now: Follow the sun sets SUN.half; until it has, the half this browser wore last.
+const SUN = { half: null };
+function isDark(look) {
+  if (look.mode === "sun") return (SUN.half || (store.get("look") || {}).sun) === "dusk";
+  return look.mode === "dark" || (look.mode === "system" && darkQuery.matches);
+}
 function themeId(look) { return isDark(look) ? "dusk" : "dawn"; }
-/* Faces before family: the page wears a family only once its two faces (the --sans and --mono its theme block in
+/* Faces before theme: the page wears a theme only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
-   hides the page meanwhile; a later switch keeps the old family until the new faces are in. */
+   hides the page meanwhile. */
 function familyFaces(id) {
   const probe = document.body.appendChild(h("i", { hidden: true, "data-theme": id })), cs = getComputedStyle(probe);
   const faces = ["--sans", "--mono"].map(v => cs.getPropertyValue(v).split(",")[0].trim().replace(/^["']|["']$/g, ""));
@@ -1429,11 +1433,12 @@ function applyLook(prefs) {
   applyLayout(prefs.layout);
   // What first-paint.js puts on <html> at the next load, before anything is drawn, so a reload never flashes another
   // theme. Only the settings in force are kept: a preview in the setup window (a draft) is not.
-  if (prefs === PREFS) store.set("look", { theme: familyOf(look), mode: look.mode, contrast: !!look.contrast, animations: !!look.animations,
-    font_size: look.font_size, density: look.density });
+  if (prefs === PREFS) store.set("look", { mode: look.mode, sun: id, brightness: look.brightness, contrast: !!look.contrast,
+    animations: !!look.animations, font_size: look.font_size, density: look.density });
   const wear = () => {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
+    wearBrightness(root, id, look.brightness);  // first-paint.js, from brightness.js's table
     if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
     root.classList.remove("wait");
   };
@@ -1597,7 +1602,8 @@ function toggleCtl(value, onPick, label) {
 }
 function rangeCtl(min, max, step, value, fmtV, onPick) {
   const out = h("output", { text: fmtV(value) });
-  const inp = h("input", { type: "range", min, max, step, value, oninput: e => { out.textContent = fmtV(+e.target.value); onPick(+e.target.value); } });
+  const inp = h("input", { type: "range", min, max, step, value, "aria-valuetext": fmtV(value), oninput: e => {
+    const v = +e.target.value; out.textContent = fmtV(v); e.target.setAttribute("aria-valuetext", fmtV(v)); onPick(v); } });
   return h("div", { class: "range" }, inp, out);
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -1606,61 +1612,26 @@ const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidde
 
 /* One builder per section. `draft` is what the controls read; `set(path, value)` changes it. */
 function lookSection(draft, set) {
-  const cards = themeCards(draft.look, set), wide = field("Theme", "Each one has its own colours, type and motion.", cards.group);
-  wide.classList.add("wide");
   return [
-    wide,
-    field("Match the computer", "Keeps the theme and goes light or dark with your computer, as it changes.", cards.match),
+    field("Light and dark", "Dawn is the light half, Dusk the dark half.", Object.assign(segCtl(LOOK_MODES, draft.look.mode, v => set("look.mode", v)), { className: "seg four" })),
     field("Density", "How much room things get.", segCtl([["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]], draft.look.density, v => set("look.density", v))),
     field("Text size", null, rangeCtl(12, 20, 1, draft.look.font_size, v => v + " px", v => set("look.font_size", v))),
     field("Animations", "Off stops the page's animations. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
     field("Higher contrast", "Grey text and the edges of buttons and fields stand out more from the background.", toggleCtl(draft.look.contrast, v => set("look.contrast", v), "On")),
+    field("Brightness", "Dims or lifts the background and panels. Text stays readable at every position.",
+      rangeCtl(0, 100, 1, draft.look.brightness, v => v + "%", v => set("look.brightness", v))),
   ];
 }
-/* The six theme cards, each drawn in its own theme (its face carries data-theme, as the design board's look step
-   draws them), and the "Match the computer" switch. A card picks family and mode at once; the switch keeps the
-   family and sets mode to system. The cards are one radio group: Tab stops on the picked card, arrows move and pick. */
-/* A theme's card face, drawn in that theme: a small page, its name, light or dark, and its face. */
-function themeFace(id) {
-  const [fam, m] = id.split("-");
-  return h("span", { class: "theme-face", "data-theme": id },
-    h("span", { class: "theme-mini", "aria-hidden": "true" }, h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })),
-    h("b", { class: "theme-name", text: THEME_FAMILIES[fam] }),
-    h("span", { class: "theme-mode" }, `${m === "light" ? "Light" : "Dark"} · `, h("span", { text: familyFaces(id)[0] })));  // the face's name breaks as one
-}
-function themeCards(look, set) {
-  const cur = { theme: familyOf(look), mode: look.mode };
-  const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
-  // Every family's faces now, so each card shows its own type; until a face is in (they're local, so a moment),
-  // font-display: block keeps that card's words invisible rather than set in a stand-in face.
-  for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);
-  const cards = ids.map(id => {
-    const [fam, m] = id.split("-");
-    return h("button", { type: "button", role: "radio", class: "theme-card", "data-v": id, "aria-label": `${THEME_FAMILIES[fam]}, ${m}`, onclick: () => pick(id) }, themeFace(id));
-  });
-  const group = h("div", { class: "themes-box" }, h("div", { class: "themes", role: "radiogroup", "aria-label": "Theme", onkeydown: keys }, ...cards));
-  const box = h("input", { type: "checkbox", onchange: e => { cur.mode = e.target.checked ? "system" : darkQuery.matches ? "dark" : "light"; paint(); set("look.mode", cur.mode); } });
-  function paint() {
-    const on = themeId(cur);
-    for (const c of cards) { c.setAttribute("aria-checked", String(c.dataset.v === on)); c.tabIndex = c.dataset.v === on ? 0 : -1; }
-    box.checked = cur.mode === "system";
-  }
-  function pick(id) {
-    const [theme, mode] = id.split("-");
-    Object.assign(cur, { theme, mode }); paint();
-    set("look", { theme, mode });
-  }
-  function keys(e) {
-    const i = cards.indexOf(document.activeElement), step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    const j = i < 0 ? -1 : step ? (i + step + cards.length) % cards.length : e.key === "Home" ? 0 : e.key === "End" ? cards.length - 1 : -1;
-    if (j < 0) return;
-    e.preventDefault(); pick(cards[j].dataset.v); cards[j].focus();
-  }
-  // While the system decides, the picked card follows the computer's light or dark live; the listener goes with the cards.
-  const follow = () => group.isConnected ? paint() : darkQuery.removeEventListener("change", follow);
-  darkQuery.addEventListener("change", follow);
-  paint();
-  return { group, match: h("label", { class: "toggle" }, box, h("span", { text: "On" })) };
+/* A look's card face in the first visit, drawn in that look (its face carries data-theme): a small page, its name
+   and a line on when it shows. Follow the sun's small page is half Dawn, half Dusk. */
+const LOOK_CARDS = { light: "The light half", dark: "The dark half", sun: "Dawn by day, Dusk after sunset" };
+function themeFace(mode) {
+  const page = () => [h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })];
+  const mini = mode === "sun"
+    ? h("span", { class: "theme-mini halves", "aria-hidden": "true" }, ...["dawn", "dusk"].map(t => h("span", { class: "tm-half", "data-theme": t }, ...page())))
+    : h("span", { class: "theme-mini", "aria-hidden": "true" }, ...page());
+  return h("span", { class: "theme-face", "data-theme": mode === "dark" ? "dusk" : "dawn" },
+    mini, h("b", { class: "theme-name", text: lookName(mode) }), h("span", { class: "theme-mode", text: LOOK_CARDS[mode] }));
 }
 function layoutSection(draft, set) {
   const L = draft.layout;
@@ -1751,7 +1722,6 @@ function startDiff(layout, id) {
   if (!shows.length && !hides.length && now.join() !== then.join()) parts.push("puts the tabs in the order " + andList(then.map(viewLabel)));
   return parts.length ? parts : null;
 }
-const lookName = id => `${THEME_FAMILIES[id.split("-")[0]]} ${id.endsWith("dark") ? "dark" : "light"}`;
 const msOf = v => { const s = getComputedStyle(document.documentElement).getPropertyValue(v).trim(), n = parseFloat(s) || 0; return /[^m]s$/.test(s) ? n * 1000 : n; };
 const stillMotion = () => document.documentElement.classList.contains("no-anim") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 const pause = t => new Promise(r => setTimeout(r, t));
@@ -1761,12 +1731,10 @@ const pageParts = () => [...document.body.children].filter(el => !["setup", "tip
 const SETUP = { el: null, step: 0, busy: false, closing: false, opener: null, picks: { dept: null, look: null }, change: {} };
 function buildSetup() {
   const head = (id, title, lede) => h("header", { class: "sh" }, h("h2", { id, tabindex: "-1", text: title }), h("p", { text: lede }));
-  for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);  // each card wears its own type
-  const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
   const depts = DEPARTMENTS.map(d => h("button", { type: "button", class: "opt dept", "data-kind": "dept", "data-v": d.id, "aria-pressed": "false", tabindex: "-1" },
     h("b", { text: d.name }), h("span", { class: "sub" }, ...(d.lead ? [icon(VIEW_ICONS[d.lead]), viewLabel(d.lead)] : ["Every tab"]))));
-  const looks = ids.map(id => h("button", { type: "button", class: "opt theme-card", "data-kind": "look", "data-v": id, "aria-pressed": "false", tabindex: "-1",
-    "aria-label": `${lookName(id)}, ${familyFaces(id)[0]}` }, themeFace(id)));
+  const looks = ["light", "dark", "sun"].map(m => h("button", { type: "button", class: "opt theme-card", "data-kind": "look", "data-v": m, "aria-pressed": "false",
+    tabindex: "-1", "aria-label": `${lookName(m)}: ${LOOK_CARDS[m].toLowerCase()}` }, themeFace(m)));
   const mark = $(".logo svg").cloneNode(true);
   mark.querySelector("mask").id = "logo-cut-done"; mark.querySelector("[mask]").setAttribute("mask", "url(#logo-cut-done)");
   const el = h("div", { class: "setup", id: "setup", hidden: true },
@@ -1779,7 +1747,7 @@ function buildSetup() {
       h("div", { class: "stage", id: "setup-stage" },
         h("div", { class: "step", id: "s-dept" }, head("h-dept", "Which department do you work in?", "Each shows the tab it opens on. Nothing is locked: every tab stays one switch away in Settings."),
           h("div", { class: "opts depts", role: "group", "aria-labelledby": "h-dept" }, ...depts)),
-        h("div", { class: "step", id: "s-look", hidden: true }, head("h-look", "Choose a look", "Six looks, each with its own type and motion. A click changes the whole page."),
+        h("div", { class: "step", id: "s-look", hidden: true }, head("h-look", "Choose a look", "Dawn is the light half, Dusk the dark half. A click changes the whole page; brightness and the rest are in Settings, under Look."),
           h("div", { class: "opts looks", role: "group", "aria-labelledby": "h-look" }, ...looks)))),
     h("section", { class: "done", id: "setup-done", role: "dialog", "aria-modal": "true", "aria-labelledby": "done-h", hidden: true },
       h("span", { class: "dmark" }, mark),
@@ -1854,10 +1822,9 @@ function setupDept(id) {
   }, stillMotion() ? 0 : out);
   return Promise.all(dims.map(a => a.finished.catch(() => null)));
 }
-async function setupLook(id) {
-  const [theme, mode] = id.split("-");
-  await loadFaces(id);
-  const wear = () => { setupPreview({ look: { theme, mode } }); applyLook(PREFS); };
+async function setupLook(mode) {
+  await loadFaces(themeId({ mode }));
+  const wear = () => { setupPreview({ look: { mode } }); applyLook(PREFS); };
   if (!stillMotion() && document.startViewTransition) {
     document.documentElement.style.setProperty("--vt", msOf("--t-win") + "ms");
     await document.startViewTransition(wear).finished.catch(() => null);
@@ -1896,7 +1863,7 @@ function openSetup(from) {
   const open = document.querySelector(".modal-back"); if (open) open.close();
   hideTip();
   SETUP.opener = from || null; SETUP.closing = false; SETUP.change = {};
-  SETUP.picks = { dept: PREFS.profile.department, look: themeId(PREFS.look) };
+  SETUP.picks = { dept: PREFS.profile.department, look: PREFS.look.mode };
   el.hidden = false;
   for (const p of pageParts()) p.inert = true;
   setupPart("setup-done").hidden = true; setupPart("setup-done").classList.remove("arrive"); setupPart("setup-win").hidden = false;

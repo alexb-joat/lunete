@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 "use strict";
+/* Settings > Look > Brightness: puts the background, panels, wells and lines of Dawn or Dusk at a position from 0
+   to 100 on <html>, from brightness.js (written by tools/theme_contrast.py, loaded just before this file). At 50,
+   the standard, it takes them off, so the theme blocks in index.html hold. app.js calls it too, so the first frame
+   and every later change read one table. */
+function wearBrightness(root, theme, position) {
+  const table = typeof LUNETE_BRIGHTNESS === "object" ? LUNETE_BRIGHTNESS[theme] : null;
+  const at = Math.round(Number(position));
+  const off = !table || !Number.isFinite(at) || at === 50;
+  for (const token of ["bg", "surface", "well", "line"]) {
+    if (off) root.style.removeProperty("--" + token);
+    else root.style.setProperty("--" + token, table[token][Math.min(100, Math.max(0, at))]);
+  }
+}
 /* Runs at the top of the page, before anything is drawn. It hides the page (html.wait, see index.html) until
-   app.js has loaded the theme family's two font faces and lifts the class, so no text ever changes face on
-   screen. The cap lifts it after 1500 ms whatever happens, so a font that fails or a script that breaks never
-   leaves the page blank.
+   app.js has loaded the two font faces and lifts the class, so no text ever changes face on screen. The cap lifts
+   it after 1500 ms whatever happens, so a font that fails or a script that breaks never leaves the page blank.
    It also puts on the look this browser showed last (app.js keeps it as lunete.look each time the settings in
-   force are applied), so a reload never flashes another theme: the theme, with "system" read from the computer's
-   light or dark setting right now, higher contrast, animations, text size and density. Once app.js has the
-   settings from the server, those have the last word. */
+   force are applied), so a reload never flashes another theme: Dawn or Dusk, with "system" read from the
+   computer's light or dark setting right now, brightness, higher contrast, animations, text size and density.
+   Once app.js has the settings from the server, those have the last word. */
 (() => {
   const root = document.documentElement;
   root.classList.add("wait");
@@ -16,9 +28,12 @@
   let look = null;
   // Lunete 0.5 kept it as arcade.look; app.js copies that over on its first start, which comes after this.
   try { look = JSON.parse(localStorage.getItem("lunete.look") ?? localStorage.getItem("arcade.look")); } catch { return; }
-  if (!look || typeof look.theme !== "string" || !/^[a-z]+$/.test(look.theme)) return;
-  const dark = look.mode === "dark" || (look.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  if (!look || typeof look !== "object" || typeof look.mode !== "string") return;
+  // "sun": app.js keeps the half it wore last as look.sun; Follow the sun works out the real one once it starts.
+  const dark = look.mode === "dark" || (look.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+    || (look.mode === "sun" && look.sun === "dusk");
   root.dataset.theme = dark ? "dusk" : "dawn";
+  wearBrightness(root, root.dataset.theme, look.brightness);
   if (look.contrast === true) root.dataset.contrast = "more";
   if (look.animations === false) root.classList.add("no-anim");
   if (Number.isFinite(look.font_size) && look.font_size > 0) root.style.setProperty("--fz", String(look.font_size / 16));
