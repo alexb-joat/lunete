@@ -57,9 +57,9 @@ def theme_contrast():
 
 
 def first_frame(theme_id: str, contrast: str | None = None, bg: str | None = None) -> dict:
-    """FIRST_FRAME's record when first-paint.js put the look on: before any other script but the brightness table, and
-    still on at DOMContentLoaded. `bg`: the background brightness put on, None at the standard 50%."""
-    return {"set": [theme_id, ["brightness.js", "first-paint.js"]], "bg": bg, "dcl": theme_id, "contrast": contrast}
+    """FIRST_FRAME's record when first-paint.js put the look on: before any other script but the brightness table and
+    the sun's maths, and still on at DOMContentLoaded. `bg`: the background brightness put on, None at the standard 50%."""
+    return {"set": [theme_id, ["brightness.js", "sun.js", "first-paint.js"]], "bg": bg, "dcl": theme_id, "contrast": contrast}
 
 
 def brightness_table() -> dict:
@@ -251,7 +251,8 @@ class Dashboard:
 
     def restore_look(self) -> None:
         """One Lunete serves every test of the class: put its look back for the tests after this one."""
-        self.page.evaluate("OWNER.post('/api/settings', { change: { look: { mode: 'system', brightness: 50, contrast: false } } })")
+        self.page.evaluate("OWNER.post('/api/settings', { change: { look: { mode: 'system', brightness: 50, contrast: false,"
+                           " place: { city: null, lat: null, lon: null } } } })")
 
     # ------------------------------------------------------------- tests
 
@@ -373,7 +374,8 @@ class Dashboard:
                 # The first frame after a reload already wears it (first-paint.js), and the settings agree once loaded.
                 self.assertEqual(self.reload_and_first_frame(), first_frame(theme_id), theme_id)
                 self.assertEqual(self.theme(), theme_id)
-            # Follow the sun keeps the half it is in until it has worked out the sun's (the next step of the build).
+            # Follow the sun with no place set yet matches the computer, from the first frame on (test_sun_e2e.py has the rest).
+            self.page.emulate_media(color_scheme="dark")
             self.open_look()
             self.mode_button("sun").click()
             self.wait_saved(mode="sun")

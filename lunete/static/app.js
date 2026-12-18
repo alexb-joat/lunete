@@ -1403,12 +1403,35 @@ function deepMerge(base, change) {
 const LOOK_MODES = [["light", "Dawn"], ["dark", "Dusk"], ["system", "Match the computer"], ["sun", "Follow the sun"]];
 const lookName = mode => (LOOK_MODES.find(([m]) => m === mode) || LOOK_MODES[0])[1];
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-// Follow the sun's half right now: Follow the sun sets SUN.half; until it has, the half this browser wore last.
-const SUN = { half: null };
+/* Follow the sun's half at this moment: Dawn from sunrise, Dusk from sunset at look.place (sun.js, worked out here).
+   Until a place is set it matches the computer, and Settings says so. */
+function sunState(look) { const p = look.place || {}; return LuneteSun.state(Date.now(), p.lat, p.lon); }
 function isDark(look) {
-  if (look.mode === "sun") return (SUN.half || (store.get("look") || {}).sun) === "dusk";
+  if (look.mode === "sun") { const st = sunState(look); return st ? st.half === "dusk" : darkQuery.matches; }
   return look.mode === "dark" || (look.mode === "system" && darkQuery.matches);
 }
+/* The switch at sunrise and sunset. The timer is set for the next one, but never more than an hour ahead, because a
+   laptop that slept runs its timers late; coming back to the tab looks again at once. It never switches while a
+   dialog is open (it tries again every 5 s), and it cross-fades in 800 ms unless Animations is off or the computer
+   asks for less motion. */
+const SUN = { timer: 0 };
+function watchSun() {
+  clearTimeout(SUN.timer);
+  if (!PREFS || PREFS.look.mode !== "sun") return;
+  const st = sunState(PREFS.look), hour = 3600000;
+  SUN.timer = setTimeout(turnWithSun, st && st.next ? Math.max(1000, Math.min(st.next - Date.now() + 1000, hour)) : hour);
+}
+function turnWithSun() {
+  if (!PREFS || PREFS.look.mode !== "sun") return;
+  if (document.querySelector(".modal-back")) { clearTimeout(SUN.timer); SUN.timer = setTimeout(turnWithSun, 5000); return; }
+  const root = document.documentElement;
+  if (themeId(PREFS.look) !== root.dataset.theme && !stillMotion()) {
+    root.classList.add("sun-fade");
+    setTimeout(() => root.classList.remove("sun-fade"), 800);
+  }
+  applyLook(PREFS);  // wears the half and sets the next timer
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) turnWithSun(); });
 function themeId(look) { return isDark(look) ? "dusk" : "dawn"; }
 /* Faces before theme: the page wears a theme only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
@@ -1433,8 +1456,11 @@ function applyLook(prefs) {
   applyLayout(prefs.layout);
   // What first-paint.js puts on <html> at the next load, before anything is drawn, so a reload never flashes another
   // theme. Only the settings in force are kept: a preview in the setup window (a draft) is not.
-  if (prefs === PREFS) store.set("look", { mode: look.mode, sun: id, brightness: look.brightness, contrast: !!look.contrast,
-    animations: !!look.animations, font_size: look.font_size, density: look.density });
+  if (prefs === PREFS) {
+    store.set("look", { mode: look.mode, lat: (look.place || {}).lat, lon: (look.place || {}).lon, brightness: look.brightness,
+      contrast: !!look.contrast, animations: !!look.animations, font_size: look.font_size, density: look.density });
+    watchSun();
+  }
   const wear = () => {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
@@ -1614,13 +1640,102 @@ const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidde
 function lookSection(draft, set) {
   return [
     field("Light and dark", "Dawn is the light half, Dusk the dark half.", Object.assign(segCtl(LOOK_MODES, draft.look.mode, v => set("look.mode", v)), { className: "seg four" })),
+    field("Place", "For Follow the sun. Worked out on this computer; nothing is looked up online.", placeCtl(draft, set)),
     field("Density", "How much room things get.", segCtl([["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]], draft.look.density, v => set("look.density", v))),
     field("Text size", null, rangeCtl(12, 20, 1, draft.look.font_size, v => v + " px", v => set("look.font_size", v))),
-    field("Animations", "Off stops the page's animations. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
+    field("Animations", "Off stops the page's animations, including the cross-fade at sunrise and sunset. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
     field("Higher contrast", "Grey text and the edges of buttons and fields stand out more from the background.", toggleCtl(draft.look.contrast, v => set("look.contrast", v), "On")),
     field("Brightness", "Dims or lifts the background and panels. Text stays readable at every position.",
       rangeCtl(0, 100, 1, draft.look.brightness, v => v + "%", v => set("look.brightness", v))),
   ];
+}
+/* Follow the sun's city list, fetched from Lunete's own server the first time Settings > Look shows the Place row
+   (static/places/cities.tsv: GeoNames data, CC BY 4.0, biggest city first). Each city: its label as shown and saved,
+   the same folded for search (case and accents dropped, so "sao paulo" finds São Paulo), lat and lon. */
+let CITIES = null;
+const fold = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function loadCities() {
+  CITIES = CITIES || fetch("/static/places/cities.tsv").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(text => {
+    const lines = text.split("\n"), country = {};
+    for (const l of lines) if (l[0] === "=") { const [cc, name] = l.slice(1).split("\t"); country[cc] = name; }
+    return lines.filter(l => l && l[0] !== "#" && l[0] !== "=").map(l => {
+      const [name, region, cc, lat, lon] = l.split("\t"), label = [name, region, country[cc] || cc].filter(Boolean).join(", ");
+      return { label, key: fold(label), lat: +lat, lon: +lon };
+    });
+  }).catch(e => { CITIES = null; throw e; });
+  return CITIES;
+}
+function findCities(list, typed, max = 8) {
+  const q = fold(typed.trim());
+  if (!q) return [];
+  const starts = [], inside = [];
+  for (const c of list) {
+    if (c.key.startsWith(q)) { if (starts.push(c) >= max) break; }
+    else if (inside.length < max && c.key.includes(q)) inside.push(c);
+  }
+  return [...starts, ...inside].slice(0, max);
+}
+/* Today's line under Place: when Dawn and Dusk begin on this computer's clock, or why they don't. */
+function sunLine(place) {
+  const p = place || {};
+  if (LuneteSun.state(Date.now(), p.lat, p.lon) === null) return "Pick a city or type coordinates. Until then, Follow the sun matches the computer.";
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  const today = LuneteSun.events(+start, +end, p.lat, p.lon), at = half => today.find(e => e.half === half);
+  const hm = e => new Date(Math.round(e.at / 60000) * 60000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });  // to the nearest minute
+  if (!today.length) return LuneteSun.state(Date.now(), p.lat, p.lon).half === "dusk"
+    ? "Today the sun doesn't rise there, so it stays on Dusk." : "Today the sun doesn't set there, so it stays on Dawn.";
+  return "Today: " + [at("dawn") ? `Dawn from ${hm(at("dawn"))} (sunrise)` : "", at("dusk") ? `Dusk from ${hm(at("dusk"))} (sunset)` : ""]
+    .filter(Boolean).join(", ") + ".";
+}
+/* Settings > Look > Place: a city from the shipped list (a combobox: type, then arrows and Enter, or click), or
+   latitude and longitude typed in. Saves look.place as {city, lat, lon}; typed coordinates leave city empty. */
+function placeCtl(draft, set) {
+  const place = draft.look.place || {}, uid = "place-" + Math.random().toString(36).slice(2, 8);
+  let saved = place, byHand = place.lat != null && !place.city, shown = [], active = -1;
+  const line = h("div", { class: "sunline", "aria-live": "polite", text: sunLine(place) });
+  const pick = p => { saved = p; set("look.place", p); line.textContent = sunLine(p); };
+  const list = h("ul", { class: "place-list", id: uid + "-list", role: "listbox", "aria-label": "Cities", hidden: true });
+  const city = h("input", { type: "text", value: place.city || "", placeholder: "Type a city", spellcheck: "false", autocomplete: "off",
+    role: "combobox", "aria-label": "City", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": uid + "-list" });
+  const paint = () => {
+    list.replaceChildren(...shown.map((c, i) => h("li", { role: "option", id: `${uid}-${i}`, "aria-selected": String(i === active),
+      onmousedown: e => { e.preventDefault(); choose(i); } }, c.label)));
+    list.hidden = !shown.length;
+    city.setAttribute("aria-expanded", String(!!shown.length));
+    if (active >= 0) city.setAttribute("aria-activedescendant", `${uid}-${active}`); else city.removeAttribute("aria-activedescendant");
+  };
+  const choose = i => {
+    const c = shown[i]; if (!c) return;
+    city.value = c.label; shown = []; active = -1; paint();
+    pick({ city: c.label, lat: c.lat, lon: c.lon });
+  };
+  city.addEventListener("input", () => loadCities().then(all => { shown = findCities(all, city.value); active = shown.length ? 0 : -1; paint(); },
+    () => { line.textContent = "The city list didn't load. Type coordinates instead."; }));
+  city.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!shown.length) return;
+      e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; paint();
+    } else if (e.key === "Enter" && shown.length) { e.preventDefault(); choose(Math.max(0, active)); }
+    else if (e.key === "Escape" && shown.length) { e.preventDefault(); e.stopPropagation(); shown = []; active = -1; paint(); }
+  });
+  city.addEventListener("blur", () => { shown = []; active = -1; paint(); if (saved.city && !city.value.trim()) city.value = saved.city; });
+  const coord = (label, key, min, max) => h("label", { class: "place-coord" }, h("span", { text: label }),
+    h("input", { type: "number", step: "0.01", min, max, value: place[key] ?? "", inputmode: "decimal", "data-k": key, onchange: () => {
+      const [lat, lon] = [...hand.querySelectorAll("input")].map(x => x.value === "" ? NaN : +x.value);
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) pick({ city: null, lat, lon });
+      else line.textContent = "Latitude runs from -90 to 90 and longitude from -180 to 180, north and east positive.";
+    } }));
+  const hand = h("div", { class: "place-hand" }, coord("Latitude", "lat", -90, 90), coord("Longitude", "lon", -180, 180));
+  const find = h("div", { class: "place-find" }, city, list);
+  const swap = h("button", { type: "button", class: "linkish" });
+  const show = () => { find.hidden = byHand; hand.hidden = !byHand; swap.textContent = byHand ? "Pick a city" : "Use coordinates"; };
+  swap.addEventListener("click", () => { byHand = !byHand; show(); (byHand ? hand.querySelector("input") : city).focus(); });
+  show();
+  const credit = h("small", { class: "place-credit" }, "City list from ",
+    h("a", { href: "https://www.geonames.org/", target: "_blank", rel: "noopener noreferrer" }, "GeoNames"), ", ",
+    h("a", { href: "https://creativecommons.org/licenses/by/4.0/", target: "_blank", rel: "noopener noreferrer" }, "CC BY 4.0"), ".");
+  return h("div", { class: "place" }, h("div", { class: "place-row" }, find, hand, swap), line, credit);
 }
 /* A look's card face in the first visit, drawn in that look (its face carries data-theme): a small page, its name
    and a line on when it shows. Follow the sun's small page is half Dawn, half Dusk. */

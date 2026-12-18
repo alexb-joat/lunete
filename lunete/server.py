@@ -49,7 +49,7 @@ HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a g
 YOU = {"kind": "person", "name": "You"}  # on an alert for something the owner did from a paired page (the page's actorMark)
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("brightness.js", "first-paint.js", "icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js")
+SCRIPTS = ("brightness.js", "sun.js", "first-paint.js", "icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 # The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in
@@ -358,6 +358,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             elif url.path.startswith("/static/fonts/") and url.path[14:] in FONTS:  # an exact name from the list, so no traversal
                 data = resources.files("lunete").joinpath("static/fonts/" + url.path[14:]).read_bytes()
                 self._headers(200, FONTS[url.path[14:]], len(data))
+                self.wfile.write(data)
+            elif url.path == "/static/places/cities.tsv":  # Follow the sun's city list (tools/cities.py, from GeoNames)
+                data = resources.files("lunete").joinpath("static/places/cities.tsv").read_bytes()
+                self._headers(200, "text/tab-separated-values; charset=utf-8", len(data))
                 self.wfile.write(data)
             elif url.path.startswith("/static/vendor/") and url.path[15:] in VENDOR:
                 data = resources.files("lunete").joinpath("static/vendor/" + url.path[15:]).read_bytes()

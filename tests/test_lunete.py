@@ -1831,6 +1831,22 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.get(path)[0], 404, path)
         self.assertEqual(self.get("/static/fonts/alegreya-sans.woff2", host="evil.example")[0], 403)
 
+    def test_city_list_and_sun_maths_are_served(self):
+        """Follow the sun's city list comes from /static/places/cities.tsv (the page fetches it when Settings > Look
+        opens), and sun.js with the other scripts; the list's SOURCES.md and anything else in places/ is 404."""
+        status, data, r = self.get("/static/places/cities.tsv")
+        self.assertEqual((status, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")),
+                         (200, "text/tab-separated-values; charset=utf-8", "nosniff"))
+        self.assertIn("Belgrade\t\tRS\t44.80\t20.47\n", data.decode("utf-8"))
+        self.assertEqual(int(r.getheader("Content-Length")), len(data))
+        status, data, r = self.get("/static/sun.js")
+        self.assertEqual((status, r.getheader("Content-Type")), (200, "text/javascript; charset=utf-8"))
+        self.assertIn(b"const LuneteSun", data)
+        for path in ("/static/places/SOURCES.md", "/static/places/", "/static/places/../server.py", "/static/places/%2e%2e/server.py",
+                     "/static/places/cities.tsv/", "/static/places//cities.tsv", "/static/cities.tsv"):
+            self.assertEqual(self.get(path)[0], 404, path)
+        self.assertEqual(self.get("/static/places/cities.tsv", host="evil.example")[0], 403)
+
     def test_content_security_policy_is_exact(self):
         """Nothing from another site: fonts and styles are 'self' (no Google Fonts), scripts are our files only."""
         from lunete.server import csp

@@ -3,6 +3,7 @@
 <title>Lunete</title>
 <meta name="description" content="A local, live view of your coding workflow.">
 <script src="/static/brightness.js"></script>
+<script src="/static/sun.js"></script>
 <script src="/static/first-paint.js"></script>
 <style>
 /* The faces Dawn and Dusk use, bundled (static/fonts/SOURCES.md has sources, licences and checksums): Alegreya Sans
@@ -72,6 +73,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::placeholder { color: var(--muted); opacity: 1; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .wrap { max-width: 1320px; margin: 0 auto; padding-inline: 16px; padding-block: 0 48px; }
+/* Follow the sun's switch at sunrise and sunset: app.js holds html.sun-fade for 800 ms, so the colours cross-fade like
+   the light changing. Never with Animations off or reduce-motion (app.js doesn't add it then). */
+html.sun-fade, html.sun-fade *, html.sun-fade *::before, html.sun-fade *::after { transition: background-color .8s ease, color .8s ease, border-color .8s ease, fill .8s ease, stroke .8s ease, box-shadow .8s ease !important; }
 html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none !important; transition: none !important; }
 
 /* ---------- header */
@@ -434,6 +438,24 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .range { display: flex; align-items: center; gap: 10px; }
 .range input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .range output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: calc(var(--u) * 13); }
+/* Settings > Look > Place: the city box (its suggestions drop below it) or two coordinate boxes, the switch between
+   them flush right, then today's sunrise and sunset and the city list's credit. */
+.place { display: grid; gap: 6px; min-width: 0; }
+.place-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.place-find { position: relative; flex: 1; min-width: 0; }
+.place-list { position: absolute; z-index: 2; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); max-height: 280px; overflow: auto; }
+.place-list li { padding: 6px 8px; border-radius: var(--radius-s); cursor: pointer; }
+.place-list li[aria-selected="true"], .place-list li:hover { background: var(--well); }
+.place-hand { flex: 1; display: flex; gap: 10px; min-width: 0; }
+.place-coord { flex: 1; display: grid; gap: 2px; min-width: 0; font-size: calc(var(--u) * 12.5); color: var(--muted); }
+.place-coord input { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; color: var(--text); font-variant-numeric: tabular-nums; }
+.place-coord input { appearance: textfield; -moz-appearance: textfield; }  /* no spin arrows: a step of 0.01 is no use */
+.place-coord input::-webkit-inner-spin-button, .place-coord input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.place [hidden] { display: none; }
+.linkish { margin-left: auto; flex: none; border: 0; background: none; padding: 4px 0; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-size: calc(var(--u) * 13); }
+.sunline { font-size: calc(var(--u) * 13.5); font-variant-numeric: tabular-nums; }
+.place-credit { color: var(--muted); font-size: calc(var(--u) * 12); }
+.place-credit a { color: inherit; }
 .navpick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .navpick button { border: 1px solid var(--line); background: var(--bg); border-radius: var(--radius); padding: 8px; cursor: pointer; display: grid; gap: 6px; justify-items: center; font-size: calc(var(--u) * 12.5); }
 .navpick button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }

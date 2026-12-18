@@ -19,7 +19,8 @@ function wearBrightness(root, theme, position) {
    it after 1500 ms whatever happens, so a font that fails or a script that breaks never leaves the page blank.
    It also puts on the look this browser showed last (app.js keeps it as lunete.look each time the settings in
    force are applied), so a reload never flashes another theme: Dawn or Dusk, with "system" read from the
-   computer's light or dark setting right now, brightness, higher contrast, animations, text size and density.
+   computer's light or dark setting right now and "sun" from the place's sunrise and sunset, brightness, higher
+   contrast, animations, text size and density.
    Once app.js has the settings from the server, those have the last word. */
 (() => {
   const root = document.documentElement;
@@ -29,9 +30,11 @@ function wearBrightness(root, theme, position) {
   // Lunete 0.5 kept it as arcade.look; app.js copies that over on its first start, which comes after this.
   try { look = JSON.parse(localStorage.getItem("lunete.look") ?? localStorage.getItem("arcade.look")); } catch { return; }
   if (!look || typeof look !== "object" || typeof look.mode !== "string") return;
-  // "sun": app.js keeps the half it wore last as look.sun; Follow the sun works out the real one once it starts.
-  const dark = look.mode === "dark" || (look.mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
-    || (look.mode === "sun" && look.sun === "dusk");
+  // "sun": the half for this moment at the place app.js kept (sun.js, loaded just before); with no place yet, the
+  // computer's, as app.js does.
+  const sun = look.mode === "sun" && typeof LuneteSun === "object" ? LuneteSun.state(Date.now(), look.lat, look.lon) : null;
+  const computer = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = look.mode === "dark" || (look.mode === "system" && computer) || (look.mode === "sun" && (sun ? sun.half === "dusk" : computer));
   root.dataset.theme = dark ? "dusk" : "dawn";
   wearBrightness(root, root.dataset.theme, look.brightness);
   if (look.contrast === true) root.dataset.contrast = "more";
