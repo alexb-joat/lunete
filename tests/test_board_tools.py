@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 import unittest
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from lunete.board import AgentTools, Board
@@ -23,7 +23,7 @@ SECRET = "hunter2-do-not-show"
 
 
 def stamp(t):
-    return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
+    return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 class Transcript:
@@ -236,7 +236,7 @@ class BoardLaneTest(unittest.TestCase):
         # 16 Dec: the text said "Settings → Sources"; Sources is a part of Settings → Watching
         lane = self.lane(Board(self.nodes, clock=self.clock))
         named = re.search(r"Settings → ([^.]+?)\.", lane["empty"]).group(1).split(" → ")
-        app = (Path(__file__).resolve().parents[1] / "lunete" / "static" / "app.js").read_text()
+        app = (Path(__file__).resolve().parents[1] / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
         block = app[app.index("const sections = ["):app.index('const list = h("nav"')]
         section = re.search(r'\["[a-z]+", "' + re.escape(named[0]) + r'", [^\n]*(?:\n(?!    \[")[^\n]*)*', block)
         self.assertIsNotNone(section, f"Settings has no section {named[0]!r}")

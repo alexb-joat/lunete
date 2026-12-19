@@ -173,12 +173,15 @@ def _resolve(word: Word) -> tuple[str, bool]:
 def _through_link(joined: str) -> bool:
     """Whether a `..` in this path comes right after a symbolic link. The system takes `..` from the folder the link
     leads to, and text can't tell where that is, so `link/../x` is not `x` of the folder holding the link."""
-    cur = "/"
-    for part in joined.split("/"):
+    drive, rest = os.path.splitdrive(joined)
+    if os.altsep:  # Windows: the folder a cd led to is spelled with \ and the word after it with /, and both divide
+        rest = rest.replace(os.altsep, os.sep)
+    cur = drive + os.sep
+    for part in rest.split(os.sep):
         if part == "..":
             if os.path.islink(cur):
                 return True
-            cur = os.path.dirname(cur) or "/"
+            cur = os.path.dirname(cur) or os.sep
         elif part and part != ".":
             cur = os.path.join(cur, part)
     return False

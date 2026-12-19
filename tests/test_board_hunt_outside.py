@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 import unittest
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from lunete.board import GH_EVERY_S, Board
 from tests.test_board import Clock
@@ -152,7 +152,7 @@ class GhTest(OutsideTest):
                 self.ci([r, r])
 
     def test_updated_before_created_and_in_the_future(self):
-        iso = lambda t: datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")  # noqa: E731
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
         r = {**run(), "createdAt": iso(T0), "updatedAt": iso(T0 - 600)}
         row = self.ci([r])
         self.assertNotIn("last run on main took", [x["label"] for x in row["numbers"] + row.get("more", [])])

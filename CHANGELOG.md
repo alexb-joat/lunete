@@ -28,6 +28,8 @@ Patch: adds the Dashboard, and the Dawn and Dusk look with Follow the sun and a 
 - Review → *Waiting on you*: a stop that a resumed session copied into its new transcript is listed once, under the transcript touched last, and the team view counts it once.
 - Team view: one damaged file in the team folder no longer hides every teammate and stops this computer's own file from being written. Out-of-range stop times and control characters in a teammate's names are left out, and a clock set back no longer pauses this computer's heartbeat.
 - The permission-prompt hook stays silent and exits cleanly on input nested too deep or a closed input, instead of showing a traceback in Claude Code.
+- Windows: `lunete gate install` and `remove` edit a read-only Claude Code settings file and leave it read-only, as on other systems. Before, Windows refused to replace the file, and the command said it couldn't be written and changed nothing.
+- Windows: when two sessions wait on a permission prompt at the same moment, Review lists both and each raises its alert. Before, one hook's line could land on top of the other's, and that prompt was neither listed nor alerted.
 
 ## 0.8.1 (2026-12-16)
 

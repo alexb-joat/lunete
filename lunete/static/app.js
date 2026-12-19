@@ -209,7 +209,7 @@ const SHELL_CONTINUED = /\\\r?\n/g;
 const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
 // Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
-const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|\S+)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
@@ -1769,8 +1769,9 @@ function sunLine(place) {
 }
 /* Settings > Look > Place: a city from the shipped list (a combobox: type, then arrows and Enter, or click), or
    latitude and longitude typed in. Saves look.place as {city, lat, lon}; typed coordinates leave city empty. */
+let placeIds = 0;  // each Place field on the page gets its own ids for its list and options
 function placeCtl(draft, set) {
-  const place = draft.look.place || {}, uid = "place-" + Math.random().toString(36).slice(2, 8);
+  const place = draft.look.place || {}, uid = "place-" + (++placeIds);
   let saved = place, byHand = place.lat != null && !place.city, shown = [], active = -1;
   const line = h("div", { class: "sunline", "aria-live": "polite", text: sunLine(place) });
   const pick = p => { saved = p; set("look.place", p); line.textContent = sunLine(p); };
