@@ -7,7 +7,7 @@ slider from 0 to 100% with 50% as standard). This tool is where they live; it wr
 
 - lunete/static/index.html, between the two marker comments: each theme's colours as #RRGGBB, and the Higher
   contrast lines (Settings > Look puts data-contrast="more" on <html>);
-- lunete/static/brightness.js: the four tokens the slider moves (background, panels, wells, lines) at every
+- lunete/static/brightness.js: the tokens the slider moves (background, panels, wells, lines, control borders) at every
   position from 0 to 100, for the page to put on.
 
 Below 50% those four step out along the board's Dimmer direction, above it along Brighter, by OKLCH lightness alone,
@@ -91,6 +91,9 @@ STEPS = {
              "Brighter": {"bg": .250, "surface": .290, "well": .225, "line": .390}},
 }
 MOVE = ("bg", "surface", "well", "line")
+# The table also carries the control border: at each position the nearest lightness to the theme's own that keeps
+# 3:1 on every ground it sits on, so the borders follow the slider instead of setting its ends (Alex, 19 Dec 2026).
+TABLE_TOKENS = MOVE + ("control",)
 END_STEP, END_CAP = 0.05, 2.5
 
 
@@ -237,7 +240,8 @@ def tokens(mode: str) -> dict[str, str]:
 
 
 def at(mode: str, p: int, ends: dict[str, float]) -> dict[str, str]:
-    """One theme's colours at brightness p (0-100): the four moving tokens step out by lightness alone."""
+    """One theme's colours at brightness p (0-100): the four moving tokens step out by lightness alone, and the control
+    border takes the nearest lightness that keeps 3:1 on them."""
     t = tokens(mode)
     if p == 50:
         return t
@@ -247,6 +251,10 @@ def at(mode: str, p: int, ends: dict[str, float]) -> dict[str, str]:
     for k in MOVE:
         L, C, h = src[k]
         t[k] = _hex((min(1.0, max(0.0, L + f * (STEPS[mode][side][k] - L))), C, h))
+    try:
+        t["control"] = lift(t["control"], [t[g] for g in CONTROL_GROUNDS], CONTROL_FLOOR, darker=mode == "dawn")
+    except ValueError:
+        pass  # no lightness keeps 3:1 here: problems() names it, so the ends stop short of it
     return t
 
 
@@ -280,7 +288,7 @@ def ends(mode: str) -> dict[str, float]:
 
 def table(mode: str, e: dict[str, float]) -> dict[str, list[str]]:
     rows = [at(mode, p, e) for p in range(101)]
-    return {k: [r[k] for r in rows] for k in MOVE}
+    return {k: [r[k] for r in rows] for k in TABLE_TOKENS}
 
 
 def more(mode: str, e: dict[str, float]) -> dict[str, str]:
@@ -332,8 +340,8 @@ def render_table(all_ends: dict[str, dict[str, float]]) -> str:
     data.update({m: table(m, all_ends[m]) for m in MODES})
     body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, separators=(',', ':'))}" for k, v in data.items())
     return ("// SPDX-License-Identifier: FSL-1.1-ALv2\n// SPDX-FileCopyrightText: 2026 Alex Bubnov\n"
-            "// Written by tools/theme_contrast.py, not by hand. Settings > Look > Brightness: the background, panels, wells and\n"
-            "// lines of Dawn and Dusk at each position from 0 to 100 (50 is standard; index.html's theme blocks hold it).\n"
+            "// Written by tools/theme_contrast.py, not by hand. Settings > Look > Brightness: the background, panels, wells, lines\n"
+            "// and control borders of Dawn and Dusk at each position from 0 to 100 (50 is standard; index.html's theme blocks hold it).\n"
             "// \"ends\": how far 0 and 100 reach, as multiples of the design board's Dimmer and Brighter steps.\n"
             f"\"use strict\";\nconst LUNETE_BRIGHTNESS = {{\n{body}\n}};\n")
 

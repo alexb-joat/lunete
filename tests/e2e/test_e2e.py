@@ -35,7 +35,7 @@ ENABLED = "1" in (os.environ.get("LUNETE_E2E"), os.environ.get("HLIDSKJALV_E2E")
 # saves look.mode under 0.8's names; the two fixed ones put on a theme each.
 THEME_IDS = ["dawn", "dusk"]
 LOOK_MODES = {"light": ("Dawn", "dawn"), "dark": ("Dusk", "dusk"), "system": ("Match the computer", None), "sun": ("Follow the sun", None)}
-BRIGHTNESS_TOKENS = ("bg", "surface", "well", "line")
+BRIGHTNESS_TOKENS = ("bg", "surface", "well", "line", "control")  # control: borders follow the slider (Alex, 19 Dec 2026)
 # What a page wears before anything is drawn. "set": the theme <html> first wears and the scripts the page had run
 # by then (a mutation record is delivered right after the script that made it, before the parser reads on); "dcl":
 # the theme and the contrast attribute at DOMContentLoaded. Installed with add_init_script, so it runs at every load.
@@ -412,15 +412,15 @@ class Dashboard:
         finally:
             self.restore_look()
 
-    def test_brightness_moves_four_tokens_along_the_table_from_the_first_frame(self):
-        # Settings > Look > Brightness: 0 to 100%, 50 standard. Only the background, panels, wells and lines move, to
+    def test_brightness_moves_its_tokens_along_the_table_from_the_first_frame(self):
+        # Settings > Look > Brightness: 0 to 100%, 50 standard. Only the background, panels, wells, lines and control borders move, to
         # brightness.js's colours (tools/theme_contrast.py keeps every floor there); the arrows step 1%.
         table = brightness_table()
         self.page.add_init_script(FIRST_FRAME)
         self.pair()
         read = """() => { const r = document.documentElement, cs = getComputedStyle(r);
-            return [['bg', 'surface', 'well', 'line'].map(t => cs.getPropertyValue('--' + t).trim().toUpperCase()),
-                    getComputedStyle(document.body).backgroundColor]; }"""
+            return [TOKENS.map(t => cs.getPropertyValue('--' + t).trim().toUpperCase()),
+                    getComputedStyle(document.body).backgroundColor]; }""".replace("TOKENS", json.dumps(list(BRIGHTNESS_TOKENS)))
         try:
             self.open_look()
             slider = self.page.locator(".field", has_text="Brightness").locator("input[type=range]")
@@ -444,6 +444,28 @@ class Dashboard:
             # A reload puts the brightness on with the theme, before anything is drawn.
             self.assertEqual(self.reload_and_first_frame(), first_frame("dusk", bg=table["dusk"]["bg"][49]))
             self.assertEqual(self.page.evaluate(read)[0], [table["dusk"][t][49] for t in BRIGHTNESS_TOKENS])
+        finally:
+            self.restore_look()
+
+    def test_higher_contrast_borders_hold_at_any_brightness_and_after_a_reload(self):
+        # The slider moves the control borders (brightness.js), but Higher contrast has one border for every position
+        # (index.html), and it must win from the first frame on, not only after app.js runs.
+        table = brightness_table()
+        more = theme_contrast().more_blocks((ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8"))
+        self.pair()
+        border = "() => getComputedStyle(document.documentElement).getPropertyValue('--control').trim().toUpperCase()"
+        try:
+            self.open_look()
+            self.mode_button("dark").click()
+            self.wears("dusk")
+            self.page.locator(".field", has_text="Brightness").locator("input[type=range]").fill("100")
+            self.page.wait_for_function(f"want => ({border})() === want", arg=table["dusk"]["control"][100], timeout=5000)
+            self.page.locator(".field", has_text="Higher contrast").locator("input[type=checkbox]").check()
+            self.page.wait_for_function(f"want => ({border})() === want", arg=more["dusk"]["control"], timeout=5000)
+            self.wait_saved(brightness=100, contrast=True)
+            self.page.reload()
+            self.page.wait_for_function("() => document.documentElement.dataset.theme === 'dusk'")
+            self.assertEqual(self.page.evaluate(border), more["dusk"]["control"])
         finally:
             self.restore_look()
 

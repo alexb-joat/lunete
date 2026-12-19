@@ -1542,10 +1542,10 @@ function applyLook(prefs) {
   const wear = () => {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
+    if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
     wearBrightness(root, id, look.brightness);  // first-paint.js, from brightness.js's table
     paintLookNow(look, id);
     drawSky(look);
-    if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
     root.classList.remove("wait");
   };
   const loading = loadFaces(id);

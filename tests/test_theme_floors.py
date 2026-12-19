@@ -38,8 +38,8 @@ class ThemeFloors(unittest.TestCase):
             self.fail(f"{len(problems)} {what}:\n" + "\n".join(problems[:40]))
 
     def position(self, mode: str, p: int) -> dict[str, str]:
-        """The page's colours in one theme at brightness p: its block, with the table's four moving tokens."""
-        return {**self.themes[mode], **{k: self.table[mode][k][p] for k in tc.MOVE}}
+        """The page's colours in one theme at brightness p: its block, with every token the table moves."""
+        return {**self.themes[mode], **{k: v[p] for k, v in self.table[mode].items()}}
 
     def test_one_pair_dawn_and_dusk(self):
         self.assertEqual(sorted(self.themes), ["dawn", "dusk"])
@@ -81,6 +81,31 @@ class ThemeFloors(unittest.TestCase):
             self.assertTrue(all(a <= b for a, b in zip(L, L[1:], strict=False)), f"{mode}: the background should brighten steadily from 0 to 100")
             self.assertLess(L[0], L[50], f"{mode}: 0% should be dimmer than standard")
             self.assertLess(L[50], L[100], f"{mode}: 100% should be brighter than standard")
+
+    def test_control_borders_move_with_brightness_only_as_far_as_3_to_1_needs(self):
+        # Alex, 19 Dec 2026 ("Lift edges"): the borders of controls follow the slider, so they no longer set Dusk's top.
+        for mode in tc.MODES:
+            col = self.table[mode].get("control")
+            self.assertIsNotNone(col, f"{mode}: brightness.js should carry --control")
+            self.assertEqual(col[50], self.themes[mode]["control"], f"{mode}: at 50% the border is the theme's own")
+            base_L = tc.oklch(self.themes[mode]["control"])[0]
+            for p in range(101):
+                t = self.position(mode, p)
+                L, C, h = tc.oklch(t["control"])
+                if t["control"] == self.themes[mode]["control"]:
+                    continue
+                nearer = tc.hex_from_oklch(L + (0.004 if base_L > L else -0.004), C, h)
+                self.assertLess(min(tc.contrast(nearer, t[g]) for g in tc.CONTROL_GROUNDS), tc.CONTROL_FLOOR,
+                                f"{mode} {p}%: --control {t['control']} moved further from {self.themes[mode]['control']} than 3:1 needs")
+
+    def test_the_slider_ends_are_not_set_by_control_borders(self):
+        for mode in tc.MODES:
+            e = tc.ends(mode)
+            for side, probe in (("Dimmer", 0), ("Brighter", 100)):
+                if e[side] >= tc.END_CAP:
+                    continue
+                past = tc.problems(tc.at(mode, probe, {side: round(e[side] + tc.END_STEP, 2)}), mode)
+                self.assertFalse([x for x in past if "--control" in x], f"{mode} {side.lower()} end {e[side]}x is set by the borders: {past[:2]}")
 
     def test_rose_stays_apart_from_the_danger_red_for_every_kind_of_vision(self):
         # Yardstick: how far apart danger and warning are, two tones nobody mixes up today.
