@@ -50,10 +50,10 @@ STATIC = ROOT / "lunete" / "static"
 WORDS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
 
 
-def entry_unreleased():
-    """The Unreleased section of the changelog."""
-    m = re.search(r"^## Unreleased\n.*?(?=^## )", CHANGELOG, re.M | re.S)
-    assert m, "CHANGELOG.md has no Unreleased section"
+def entry_newest():
+    """The changelog's newest section: Unreleased, or the release it became (its heading renamed, RELEASING.md)."""
+    m = re.search(r"^## (?:Unreleased|\d+\.\d+\.\d+ \(\d{4}-\d\d-\d\d\))\n.*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md's first section is neither Unreleased nor a release"
     return m.group(0)
 
 
@@ -973,7 +973,7 @@ class DashboardDocsTest(unittest.TestCase):
     def test_privacy_lines(self):
         tools = "Agents' tools reads tool names, never their inputs or outputs."
         counts = "Teammates see four counts from your Dashboard, never which rows"
-        for name, text in (("README", README), ("guide", self.guide), ("changelog", entry_unreleased())):
+        for name, text in (("README", README), ("guide", self.guide), ("changelog", entry_newest())):
             with self.subTest(name):
                 self.assertIn(tools, text)
                 self.assertIn(counts, text)
@@ -1001,7 +1001,7 @@ class DashboardDocsTest(unittest.TestCase):
         self.assertNotIn("remote_repos", page)
 
     def test_the_changelog_entry_says_what_the_code_does(self):
-        entry = entry_unreleased()
+        entry = entry_newest()
         for said in ("Dashboard (key 8)", "a reading every 10 s", "up to three numbers", "at most once every two minutes per folder",
                      "heard from in the last half hour", "`runs.remote_repos`"):
             self.assertIn(said, entry)
@@ -1013,7 +1013,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
     STATIC = ROOT / "lunete" / "static"
 
     def docs(self):
-        return (("changelog", entry_unreleased()), ("guide", GUIDE))
+        return (("changelog", entry_newest()), ("guide", GUIDE))
 
     def test_the_four_choices_are_the_ones_settings_offers(self):
         app = js("app.js")
@@ -1027,7 +1027,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
             for old in ("Graphite", "Ledger", "Tide", "six themes", "six font"):
                 self.assertNotIn(old, text, f"{doc} still describes the six themes")
         # the changelog says what replaced them, by name
-        find(r"replaces the six themes \(Graphite, Ledger and Tide, each light and dark\)", entry_unreleased(), "changelog: what the pair replaces")
+        find(r"replaces the six themes \(Graphite, Ledger and Tide, each light and dark\)", entry_newest(), "changelog: what the pair replaces")
 
     def test_the_city_count_is_the_lists(self):
         rows = [ln for ln in (self.STATIC / "places" / "cities.tsv").read_text(encoding="utf-8").splitlines() if ln and ln[0] not in "#="]
@@ -1065,7 +1065,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
 
     def test_an_older_settings_file_keeps_its_half(self):
         # changelog: "light is Dawn, dark is Dusk, and the theme's name is dropped"
-        find(r"light is Dawn, dark is Dusk, and the theme.s name is dropped", entry_unreleased(), "changelog: older settings files")
+        find(r"light is Dawn, dark is Dusk, and the theme.s name is dropped", entry_newest(), "changelog: older settings files")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps({"version": 1, "look": {"theme": "tide", "mode": "dark", "brightness": -20}}), encoding="utf-8")
