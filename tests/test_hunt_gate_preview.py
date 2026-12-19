@@ -42,7 +42,7 @@ class Tree(unittest.TestCase):
             found = gp.operands(command, str(self.cwd))
         except gp.Unknown:
             return None
-        return [os.path.relpath(p, self.cwd) for p in found]
+        return [os.path.relpath(p, self.cwd).replace(os.sep, "/") for p in found]  # one spelling on every system
 
 
 class WhatTheShellPassesTest(Tree):
