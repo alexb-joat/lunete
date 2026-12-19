@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 (2026-12-19)
+
+Patch: adds the Dashboard, and the Dawn and Dusk look with Follow the sun and a brightness slider in place of the six themes, and Approvals holds more ways of writing a risky command.
 
 **Added**
 
