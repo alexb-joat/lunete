@@ -11,6 +11,7 @@ import os
 import stat
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import gate_install as gi
 from tests.test_gate import temp_home
@@ -187,6 +188,19 @@ class FilesystemTest(Base):
         self.assertEqual(self.remove(), 0)
         self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o444)
+
+    def test_a_system_that_wont_replace_a_read_only_file_still_gets_the_edit_and_the_flag_back(self):
+        # Windows refuses os.replace onto a read-only file (CI, 19 Dec: install gave 1); POSIX allows it, so a stand-in
+        # replace refuses the way Windows does
+        real = os.replace
+
+        def like_windows(src, dst):
+            if os.path.exists(dst) and not os.stat(dst).st_mode & 0o200:
+                raise PermissionError(13, "Access is denied", str(dst))
+            real(src, dst)
+        with mock.patch.object(gi.os, "replace", like_windows):
+            self.test_a_read_only_file_is_edited_in_place_and_comes_back_read_only()
+        self.assertEqual(self.leftovers(), [])
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs a folder that refuses writes")
     def test_a_folder_that_refuses_writes_gives_a_message_and_changes_nothing(self):
