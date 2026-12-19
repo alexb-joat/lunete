@@ -209,7 +209,7 @@ const SHELL_CONTINUED = /\\\r?\n/g;
 const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
 // Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
-const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|\S+)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|\S+)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");

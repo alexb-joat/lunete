@@ -48,7 +48,8 @@ _CONTINUED = re.compile(r"\\\r?\n")
 _DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")  # $'..' and $".." are quotes too
 _ESCAPED = re.compile(r"\\(.)", re.S)
 # Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
-_ARG = r"""(?:"[^"]*"|'[^']*'|\S+)"""
+# An unquoted one can't start with a quote, so "x" has one reading, not two (CodeQL js/redos on the page's copy, 19 Dec)
+_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"']\S*)"""
 _GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)=" + _ARG
                           + r"|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])")
 

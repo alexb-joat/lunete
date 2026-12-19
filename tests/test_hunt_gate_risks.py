@@ -71,6 +71,13 @@ class GitGlobalOptionsTest(unittest.TestCase):
                     "git --git-dir=.git push --force", "git --work-tree=. clean -fd", "git -C d -C e reset --hard"):
             self.assertTrue(held(cmd), cmd)
 
+    def test_an_argument_that_runs_on_past_its_quotes_is_still_read(self):
+        # 19 Dec: the unquoted form no longer starts with a quote (CodeQL js/redos: "x" matched it and the quoted form both)
+        for cmd in ('git -C "a"b push --force', "git -C 'a'b reset --hard", 'git --git-dir="a"b push -f', 'git -C "a push --force',
+                    'git\t-C\t""\t-C\t""\tpush --force'):
+            self.assertTrue(held(cmd), cmd)
+        self.assertFalse(held('git -C "a"b status'))
+
     def test_plain_ones_stay_unheld(self):
         for cmd in ("git -C d status", "git -C d push origin main", "git -C d reset --soft HEAD~1", "git -C d clean -n",
                     "git -c a=b log"):
