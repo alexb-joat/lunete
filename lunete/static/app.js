@@ -1769,8 +1769,9 @@ function sunLine(place) {
 }
 /* Settings > Look > Place: a city from the shipped list (a combobox: type, then arrows and Enter, or click), or
    latitude and longitude typed in. Saves look.place as {city, lat, lon}; typed coordinates leave city empty. */
+let placeIds = 0;  // each Place field on the page gets its own ids for its list and options
 function placeCtl(draft, set) {
-  const place = draft.look.place || {}, uid = "place-" + Math.random().toString(36).slice(2, 8);
+  const place = draft.look.place || {}, uid = "place-" + (++placeIds);
   let saved = place, byHand = place.lat != null && !place.city, shown = [], active = -1;
   const line = h("div", { class: "sunline", "aria-live": "polite", text: sunLine(place) });
   const pick = p => { saved = p; set("look.place", p); line.textContent = sunLine(p); };
