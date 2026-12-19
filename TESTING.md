@@ -37,4 +37,4 @@ Severity, for issues and hunts: **high** means a crash, data loss, a privacy or 
 
 ## Before a release
 
-Once the maintainer uses Lunete every day, the release commit runs in that use for at least three days first. Until then the soak is skipped: see "Soak" in [RELEASING.md](RELEASING.md).
+A release doesn't wait for a soak. Once the maintainer uses Lunete every day, the released version runs in that use for three days alongside the release; until then the soak is skipped: see "Soak" in [RELEASING.md](RELEASING.md).
