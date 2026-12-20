@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -80,6 +82,21 @@ def close_first_visit(page) -> None:
     if page.evaluate("!!(SETUP.el && !SETUP.el.hidden)"):
         page.keyboard.press("Escape")
         page.wait_for_function("() => SETUP.el.hidden", timeout=5000)
+
+
+def browser_noise(error: str, url: str) -> bool:
+    """A console line that is the test moving on, not a page fault.
+
+    Firefox logs a font a reload or close cut off as a failed download with status 2152398850 (NS_BINDING_ABORTED); a
+    missing font still fails with its own status. WebKit logs a fetch a reload cut off as "Fetch API cannot load <url>
+    due to access control checks", and Playwright passes it on as a page error even though the page catches it (CI,
+    first-visit test, 20 Dec 2026: an /api/session request during one of seven reloads). Access-control checks never
+    apply to the dashboard's own origin, so only that origin's lines are ignored; another origin's still fail."""
+    if "downloadable font: download failed" in error and "status=2152398850" in error:
+        return True
+    host = re.escape(urllib.parse.urlsplit(url).netloc)
+    return re.fullmatch(rf"(page error: )?(Fetch API cannot load )?(https?:)?/*{host}/\S* due to access control checks\.",
+                        error) is not None
 
 
 def free_port() -> int:
@@ -176,11 +193,10 @@ class Dashboard:
 
     def tearDown(self):
         self.page.close()
-        # A test may name the one console message it provokes on purpose (a refused request); anything else still fails.
-        # Firefox logs a font a reload or close cut off as a failed download with status 2152398850 (NS_BINDING_ABORTED):
-        # that one is the test moving on, not a missing font, which still fails with its own status.
+        # A test may name the one console message it provokes on purpose (a refused request); browser_noise() drops the
+        # lines a reload or close leaves behind; anything else still fails.
         self.errors = [e for e in self.errors if not any(want in e for want in self.expected_errors)
-                       and not ("downloadable font: download failed" in e and "status=2152398850" in e)]
+                       and not browser_noise(e, self.url)]
         self.assertEqual(self.errors, [], "console errors or CSP violations")
         self.assertEqual(self.offsite, [], "requests that left the dashboard's own origin")
 
@@ -756,6 +772,27 @@ class FirefoxTest(Dashboard, unittest.TestCase):
 
 class WebKitTest(Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+class BrowserNoiseTest(unittest.TestCase):
+    """browser_noise() drops only what a reload or close leaves behind; it needs no browser, so it runs with the unit tests."""
+    url = "http://127.0.0.1:43459/"
+
+    def test_a_fetch_a_reload_cut_off_on_the_dashboards_own_origin_is_noise(self):
+        for line in ("page error: /127.0.0.1:43459/api/session?id=20261220-130559-project.jsonl due to access control checks.",
+                     "Fetch API cannot load http://127.0.0.1:43459/api/session?id=x due to access control checks."):
+            self.assertTrue(browser_noise(line, self.url), line)
+
+    def test_the_same_line_for_any_other_origin_still_fails(self):
+        for line in ("Fetch API cannot load https://example.com/api due to access control checks.",
+                     "page error: /127.0.0.1:4345/api/session due to access control checks.",
+                     "page error: /example.com/?127.0.0.1:43459/ due to access control checks.",
+                     "page error: TypeError: Load failed"):
+            self.assertFalse(browser_noise(line, self.url), line)
+
+    def test_only_an_aborted_font_download_is_noise(self):
+        self.assertTrue(browser_noise("downloadable font: download failed (font-family: \"Inter\" status=2152398850)", self.url))
+        self.assertFalse(browser_noise("downloadable font: download failed (font-family: \"Inter\" status=2152857618)", self.url))
 
 
 if __name__ == "__main__":
