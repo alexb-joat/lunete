@@ -280,8 +280,8 @@ def _write(path: Path, data: bytes) -> None:
         except PermissionError:
             if mode & 0o200:
                 raise
-            # Windows won't replace a read-only file. Lift the flag for the swap: the new file already carries it.
-            os.chmod(path, mode | 0o200)
+            # Windows won't replace a read-only file. Lift the flag for the swap, owner only: the new file carries `mode`.
+            os.chmod(path, 0o600)
             try:
                 os.replace(tmp, path)
             except BaseException:
