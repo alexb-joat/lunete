@@ -185,16 +185,24 @@ class SummaryTest(unittest.TestCase):
         def reader():
             while not stop.is_set():
                 seen.append(board.summary())
+                time.sleep(0)  # hand over the GIL: a reader that never lets go made 50 samples take 21 s on a CI runner
 
-        t = threading.Thread(target=reader)
+        def sampler():
+            for _ in range(50):
+                board.sample()
+
+        # A watchdog, not a stopwatch: a deadlock never finishes, while a busy runner only finishes late. Daemon threads,
+        # so a deadlock fails this test instead of hanging the whole suite.
+        t = threading.Thread(target=reader, daemon=True)
+        s = threading.Thread(target=sampler, daemon=True)
         t.start()
-        t0 = time.monotonic()
-        for _ in range(50):
-            board.sample()
+        s.start()
+        s.join(60)
         stop.set()
         t.join(5)
+        self.assertFalse(s.is_alive(), "50 samples with a reader alongside did not finish in 60 s: a deadlock")
         self.assertFalse(t.is_alive())
-        self.assertLess(time.monotonic() - t0, 20)
+        self.assertTrue(seen)
         self.assertTrue(all(x is not None for x in seen))  # a sample in progress never makes the count vanish
 
     def test_summary_is_none_after_three_beats_of_silence_and_back_after_a_sample(self):
