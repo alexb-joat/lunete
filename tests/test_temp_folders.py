@@ -27,8 +27,9 @@ class TempFoldersTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_folders_a_test_makes_are_gone_when_the_run_ends(self):
-        run_in(self.tmp, "import tests, tempfile, subprocess, sys\n"
-                         "tempfile.mkdtemp(); tempfile.mkstemp(); tempfile.mkdtemp(prefix='lunete-e2e-')\n"
+        # mkstemp's file is closed, as a test's would be: Windows can't delete a file that is still open.
+        run_in(self.tmp, "import os, tests, tempfile, subprocess, sys\n"
+                         "tempfile.mkdtemp(); os.close(tempfile.mkstemp()[0]); tempfile.mkdtemp(prefix='lunete-e2e-')\n"
                          "subprocess.run([sys.executable, '-c', 'import tempfile; tempfile.mkdtemp()'], check=True)")
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), [], "left behind in the temp folder")
 
