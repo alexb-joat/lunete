@@ -20,6 +20,10 @@
 - Team view: one damaged file in the team folder no longer hides every teammate and stops this computer's own file from being written. Out-of-range stop times and control characters in a teammate's names are left out, and a clock set back no longer pauses this computer's heartbeat.
 - The permission-prompt hook stays silent and exits cleanly on input nested too deep or a closed input, instead of showing a traceback in Claude Code.
 
+**Docs**
+
+- Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
+
 ## 0.8.1 (2026-12-16)
 
 Patch: adds *Stalled agents* alerts and the team view, so an agent stopped on a usage limit, an API error or a permission prompt no longer waits unseen, for you or your team, and moves Lunete to the FSL-1.1-ALv2 licence.
