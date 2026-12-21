@@ -19,6 +19,7 @@ from lunete import (
     ENV_NAMES,
     auth,
     autostart,
+    board,
     cost_alerts,
     gate,
     gate_hook,
@@ -30,9 +31,11 @@ from lunete import (
     settings,
     sources,
     sync,
+    team,
     terminal,
     usage,
 )
+from lunete.nodes import MAX_NUMBERS, contract_numbers
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -44,13 +47,13 @@ APPROVALS = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
 POLICY = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
 CONTRIBUTING = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 STATIC = ROOT / "lunete" / "static"
-WORDS = {"a": 1, "one": 1, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
+WORDS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "ten": 10, "fourteen": 14}
 
 
-def entry_unreleased():
-    """The Unreleased section of the changelog."""
-    m = re.search(r"^## Unreleased\n.*?(?=^## )", CHANGELOG, re.M | re.S)
-    assert m, "CHANGELOG.md has no Unreleased section"
+def entry_newest():
+    """The changelog's newest section: Unreleased, or the release it became (its heading renamed, RELEASING.md)."""
+    m = re.search(r"^## (?:Unreleased|\d+\.\d+\.\d+ \(\d{4}-\d\d-\d\d\))\n.*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md's first section is neither Unreleased nor a release"
     return m.group(0)
 
 
@@ -329,7 +332,8 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         # "Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local" -- sync.py MACHINE_ONLY
         said = find(r"Machine-specific settings \(([^)]+)\) stay local", PAIRING, "sync: the settings that stay local").group(1).split(", ")
         self.assertEqual(len(said), len(sync.MACHINE_ONLY))
-        self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",)})
+        self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),
+                                                  ("runs", "remote_repos")})
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
         # the copy holds the settings, when each computer last synced, and what an older version put there (carried unread),
         # nothing else -- sync.py Syncer
@@ -416,13 +420,12 @@ class GuideNumbersTest(unittest.TestCase):
 
     def test_settings_counts(self):
         layout = settings.SCHEMA["layout"]
-        # "six fixed themes, three families each in light and dark" -- app.js THEME_FAMILIES, index.html's theme blocks
-        themes, families = map(self.n, find(r"(\w+) fixed themes, (\w+) families each in light and dark", GUIDE, "guide: N themes").groups())
-        fams = re.findall(r'(\w+): "', find(r"^const THEME_FAMILIES = \{([^}\n]*)\};", js("app.js"), "THEME_FAMILIES in app.js").group(1))
-        self.assertEqual((len(fams), 2 * len(fams)), (families, themes))
+        # "one pair of themes, Dawn (light) and Dusk (dark)" -- index.html's theme blocks: a pair is two
+        find(r"one pair of themes, Dawn \(light\) and Dusk \(dark\)", GUIDE, "guide: the Dawn-Dusk pair")
         page = (ROOT / "lunete" / "static" / "index.html").read_text(encoding="utf-8")
-        blocks = re.findall(r'^(?::root:not\(\[data-theme\]\), )?\[data-theme="([a-z]+-(?:light|dark))"\] \{', page, re.M)  # not the higher-contrast lines
-        self.assertEqual(sorted(blocks), sorted(f"{f}-{m}" for f in fams for m in ("light", "dark")), "one CSS block per theme")
+        blocks = re.findall(r'^(?::root:not\(\[data-theme\]\), )?\[data-theme="([a-z]+)"\] \{', page, re.M)  # hand blocks and written colour lines
+        self.assertEqual(sorted(set(blocks)), ["dawn", "dusk"], "one pair of theme blocks")
+        self.assertEqual(len(set(blocks)), 2)
         # "at the top, bottom, left or right" -- layout.nav_position
         self.assertEqual(layout["nav_position"][2], re.split(r", | or ", find(r"at the (top, bottom, left or right)", GUIDE, "guide: nav positions").group(1)))
         # "(grouped by severity, the default; timeline; compact)" -- alerts.view
@@ -891,6 +894,186 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIn(gate.fallback(mode, "down")["hookSpecificOutput"]["permissionDecision"], ("ask", "deny"))
         self.assertIn("docs/approvals.md", text)
         self.assertTrue((ROOT / "docs" / "approvals.md").is_file())
+
+
+class DashboardDocsTest(unittest.TestCase):
+    """The README, the guide's Dashboard section, the security and pairing pages and the changelog on the Dashboard: each
+    number and promise they give is the one board.py, nodes.py, team.py and settings.py hold. What the rows do is tested
+    in tests/test_board*.py; this keeps the words in step with it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.guide = section(GUIDE, "Dashboard")
+        cls.board_src = (ROOT / "lunete" / "board.py").read_text(encoding="utf-8")
+
+    def test_the_numbers_the_guide_gives_are_the_codes(self):
+        g = self.guide
+        for said, held, want in (
+            ("one reading of everything every 10 s", board.INTERVAL_S, 10),
+            ("each line keeps the last hour", board.POINTS * board.INTERVAL_S, 3600),
+            ("up to three numbers", board.SHOWN, 3),
+            ("at most once every two minutes per folder", board.GH_EVERY_S, 120),
+            ("how many of the last 5 runs failed", board.GH_LIMIT, 5),
+            ("Up to 10 folders", settings.SCHEMA["runs"]["remote_repos"][2], 10),
+            ("failed its last 3 calls", board.DOWN_AFTER, 3),
+            ("has waited over a minute", board.STUCK_S, 60),
+            ("heard from in the last half hour", team.STALE_AFTER_S, 1800),
+            ("from the team folder every 30 s", board.TEAM_EVERY_S, 30),
+            ("the key `8` opens it", settings.VIEWS.index("dashboard") + 1, 8),
+        ):
+            with self.subTest(said):
+                self.assertIn(said, g)
+                self.assertEqual(held, want)
+        # the folder list is cut to 10 where it is read too, not only where it is saved
+        self.assertIn("for w in want if isinstance(w, str) and w.strip()))[:10]", self.board_src)
+
+    def test_the_lanes_and_states_are_the_ones_the_page_draws(self):
+        titles = re.findall(r'"title": "([^"]+)"', self.board_src)
+        self.assertEqual(titles, ["On this computer", "Agents' tools", "Outside services", "Team"])
+        self.assertIn("**The four lanes.**", self.guide)
+        for t in titles:
+            self.assertIn(f"- **{t}:**", self.guide)
+        for word in board.WORDS.values():
+            self.assertIn(f"- *{word}:*", self.guide)
+        row = next(r for r in table_rows(section(README, "What you get")) if r[0] == "**Dashboard**")
+        self.assertIn("four lanes", row[1])
+        self.assertIn("ok, slow, down or no data", row[1])
+
+    def test_both_views_tables_have_a_dashboard_row(self):
+        for name, text in (("README", section(README, "What you get")), ("guide", section(GUIDE, "The views"))):
+            with self.subTest(name):
+                self.assertIn("**Dashboard**", [r[0] for r in table_rows(text)])
+        self.assertIn('VIEWS.dashboard = { label: "Dashboard"', js("dashboard.js"))
+
+    def test_the_numbers_contract_is_the_one_nodes_checks(self):
+        g = self.guide
+        example = find(r"```json\n(\{\"ok\": true, \"numbers\".*?)\n```", g, "guide: the `numbers` example").group(1)
+        self.assertEqual(len(contract_numbers(example.encode())), len(json.loads(example)["numbers"]), "the example is valid")
+        for said in ("1 to 40 characters", "up to 12 characters", "a number of 0 or more (not `true` or `false`)",
+                     f"Lunete reads up to {MAX_NUMBERS} entries", "a bad one is dropped while the rest still show"):
+            self.assertIn(said, g)
+
+        def kept(**entry):
+            return contract_numbers(json.dumps({"numbers": [entry, {"label": "other", "value": 1}]}).encode())
+
+        self.assertEqual(len(kept(label="x" * 40, value=0)), 2)
+        self.assertEqual(len(kept(label="x" * 41, value=0)), 1)
+        self.assertEqual(len(kept(label="a", value=1, unit="u" * 12)), 2)
+        self.assertEqual(len(kept(label="a", value=1, unit="u" * 13)), 1)
+        self.assertEqual(len(kept(label="a", value=-1)), 1)
+        self.assertEqual(len(kept(label="a", value=True)), 1)
+        many = json.dumps({"numbers": [{"label": f"n{i}", "value": i} for i in range(MAX_NUMBERS + 3)]}).encode()
+        self.assertEqual(len(contract_numbers(many)), MAX_NUMBERS)
+        # "the address Lunete already asks, such as Ninshubur's `/healthz` or Trioditis's `/health`"
+        self.assertIn("Ninshubur's `/healthz` or Trioditis's `/health`", g)
+        nodes_src = (ROOT / "lunete" / "nodes.py").read_text(encoding="utf-8")
+        find(r'Service\("ninshubur-page", [^\n]*path="/healthz"', nodes_src, "Ninshubur's health address")
+        find(r'Service\("trioditis-service", [^\n]*path="/health",', nodes_src, "Trioditis's health address")
+
+    def test_privacy_lines(self):
+        tools = "Agents' tools reads tool names, never their inputs or outputs."
+        counts = "Teammates see four counts from your Dashboard, never which rows"
+        for name, text in (("README", README), ("guide", self.guide), ("changelog", entry_newest())):
+            with self.subTest(name):
+                self.assertIn(tools, text)
+                self.assertIn(counts, text)
+        # the four counts are all a team file can carry from a Dashboard (team._board), whatever else is offered
+        offered = {"worst": "down", "down": 1, "slow": 2, "rows": 9, "which": ["trioditis"], "names": "x"}
+        self.assertEqual(sorted(team._board(offered)), ["down", "rows", "slow", "worst"])
+        for name, text in (("security", SECURITY), ("pairing", PAIRING)):
+            with self.subTest(name):
+                self.assertIn("four counts from your", text)
+                self.assertIn("never which rows", text)
+
+    def test_github_actions_is_opt_in_listed_and_has_no_settings_field_yet(self):
+        # README and guide: the one network call runs only for listed folders; security.md lists it with the others
+        self.assertIn("exe = self._gh() if folders else None", self.board_src)
+        self.assertIn('[exe, "run", "list", "--json"', self.board_src)
+        self.assertIn("with none listed it makes none", README)
+        self.assertIn("it makes none while the list is empty", self.guide)
+        table = find(r"^## Outbound connections\n(.*?)^## ", SECURITY, "security: the outbound table").group(1)
+        self.assertIn("`gh run list`", table)
+        self.assertIn("`runs.remote_repos`", table)
+        # guide: "The Settings page has no field for this yet": when one is added, say where it is
+        self.assertIn("The Settings page has no field for this yet", self.guide)
+        page = "\n".join(p.read_text(encoding="utf-8") for p in STATIC.glob("*.js"))
+        page = re.sub(r"/\*DEFAULTS\*/.*?/\*END\*/", "", page)
+        self.assertNotIn("remote_repos", page)
+
+    def test_the_changelog_entry_says_what_the_code_does(self):
+        entry = entry_newest()
+        for said in ("Dashboard (key 8)", "a reading every 10 s", "up to three numbers", "at most once every two minutes per folder",
+                     "heard from in the last half hour", "`runs.remote_repos`"):
+            self.assertIn(said, entry)
+
+
+class DawnDuskClaimsTest(unittest.TestCase):
+    """What the changelog, the guide and the security page say about the Dawn-Dusk look."""
+
+    STATIC = ROOT / "lunete" / "static"
+
+    def docs(self):
+        return (("changelog", entry_newest()), ("guide", GUIDE))
+
+    def test_the_four_choices_are_the_ones_settings_offers(self):
+        app = js("app.js")
+        for name in ("Dawn", "Dusk", "Match the computer", "Follow the sun"):
+            self.assertIn(f'"{name}"', app, "Settings no longer offers this choice")
+            for doc, text in self.docs():
+                self.assertIn(name, text, f"{doc}: the choice isn't named")
+
+    def test_the_six_themes_are_gone_from_the_pages_that_describe_today(self):
+        for doc, text in (("README", README), ("guide", GUIDE), ("security", SECURITY)):
+            for old in ("Graphite", "Ledger", "Tide", "six themes", "six font"):
+                self.assertNotIn(old, text, f"{doc} still describes the six themes")
+        # the changelog says what replaced them, by name
+        find(r"replaces the six themes \(Graphite, Ledger and Tide, each light and dark\)", entry_newest(), "changelog: what the pair replaces")
+
+    def test_the_city_count_is_the_lists(self):
+        rows = [ln for ln in (self.STATIC / "places" / "cities.tsv").read_text(encoding="utf-8").splitlines() if ln and ln[0] not in "#="]
+        for doc, text in self.docs():
+            said = find(r"([\d,]+) cities", text, f"{doc}: how many cities").group(1)
+            self.assertEqual(int(said.replace(",", "")), len(rows), doc)
+
+    def test_the_city_list_is_credited_and_nothing_is_looked_up(self):
+        head = (self.STATIC / "places" / "cities.tsv").read_text(encoding="utf-8")[:600]
+        for doc, text in (*self.docs(), ("security", SECURITY), ("the list's header", head)):
+            self.assertIn("GeoNames", text, doc)
+            self.assertIn("CC BY 4.0", text, doc)
+        for doc, text in self.docs():
+            self.assertIn("nothing is looked up online", text, doc)
+        self.assertNotRegex(js("sun.js"), r"fetch\(|XMLHttpRequest|WebSocket|import\(", "sun.js asks another program for something")
+        self.assertEqual(re.findall(r'fetch\("([^"]*cities[^"]*)"', js("app.js")), ["/static/places/cities.tsv"], "the list comes from Lunete's own server")
+
+    def test_the_brightness_range_is_the_settings(self):
+        kind, default, low, high = settings.SCHEMA["look"]["brightness"]
+        for doc, text in self.docs():
+            said = find(r"from (\d+) to (\d+)%[^.]*?(\d+)% (?:as|is) the standard", text, f"{doc}: the brightness range").groups()
+            self.assertEqual([int(n) for n in said], [low, high, default], doc)
+
+    def test_the_cross_fade_and_the_fonts(self):
+        self.assertIn("html.sun-fade", (self.STATIC / "index.html").read_text(encoding="utf-8"))
+        files = sorted(f.name for f in (self.STATIC / "fonts").glob("*.woff2"))
+        said = find(r"The (\w+) font files \(([^)]+)\) ship with Lunete", SECURITY, "security: the font files")
+        self.assertEqual(WORDS[said.group(1)], len(files), files)
+        self.assertEqual(said.group(2), "Alegreya Sans in three weights and Geist Mono")
+        self.assertEqual(sum(f.startswith("alegreya-sans") for f in files), 3)
+        self.assertEqual(sum(f.startswith("geist-mono") for f in files), 1)
+        for doc, text in self.docs():
+            self.assertIn("Alegreya Sans", text, doc)
+            self.assertIn("Geist Mono", text, doc)
+
+    def test_an_older_settings_file_keeps_its_half(self):
+        # changelog: "light is Dawn, dark is Dusk, and the theme's name is dropped"
+        find(r"light is Dawn, dark is Dusk, and the theme.s name is dropped", entry_newest(), "changelog: older settings files")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text(json.dumps({"version": 1, "look": {"theme": "tide", "mode": "dark", "brightness": -20}}), encoding="utf-8")
+            look = settings.Settings(path).data["look"]
+        self.assertEqual(look["mode"], "dark")  # the saved name stays; the page shows it as Dusk
+        self.assertNotIn("theme", look)
+        self.assertEqual(look["brightness"], 50)
+        self.assertIn('id === "dusk" ? "Dusk" : "Dawn"', js("app.js"))
 
 
 if __name__ == "__main__":

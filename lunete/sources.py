@@ -559,7 +559,7 @@ def _tail_lines(path: Path, wanted: re.Pattern) -> list[bytes] | None:
 def stopped_turn(path: Path) -> dict | None:
     """The stop a Claude Code session ends on, from the end of its transcript: a "<synthetic>" line marked
     isApiErrorMessage with no user or assistant line after it (the bookkeeping lines Claude Code writes after a stop
-    don't count; a new prompt or a new turn does). {"kind", "text", "cwd", "at"}; None when the session moved on, never
+    don't count; a new prompt or a new turn does). {"kind", "text", "cwd", "at", "uuid"}; None when the session moved on, never
     stopped, or the file can't be read. The window grows like a question's until a user or assistant line is in it."""
     lines = _tail_lines(path, _TURN_LINE)
     if lines is None:
@@ -579,7 +579,8 @@ def stopped_turn(path: Path) -> dict | None:
             content = msg.get("content") if isinstance(msg.get("content"), list) else []
             stop = {"kind": r.get("apiError") if isinstance(r.get("apiError"), str) else "",
                     "text": " ".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)).strip(),
-                    "cwd": r.get("cwd") if isinstance(r.get("cwd"), str) else None, "at": _epoch(r.get("timestamp"))}
+                    "cwd": r.get("cwd") if isinstance(r.get("cwd"), str) else None, "at": _epoch(r.get("timestamp")),
+                    "uuid": r.get("uuid") if isinstance(r.get("uuid"), str) else None}
         else:
             stop = None  # the session moved on after it
     return stop
@@ -696,6 +697,10 @@ class ClaudeCodeWatcher:
         # <session>.jsonl, plus <session>/subagents/*.jsonl for agents it starts
         return sorted(((p, name) for d, name in folders if d.is_dir()
                        for p in [*d.glob("*.jsonl"), *d.glob("*/subagents/*.jsonl")]), key=lambda t: t[0])
+
+    def transcript_paths(self) -> list[Path]:
+        """The transcript files this watcher tails, for the Dashboard's Agents' tools lane (board.AgentTools)."""
+        return [p for p, _ in self._transcripts()]
 
     def _events(self, line: str, subagent: bool, worktree: str | None = None) -> list[dict]:
         if '"assistant"' not in line:  # cheap pre-filter: most lines are tool results
@@ -835,9 +840,11 @@ class ClaudeCodeWatcher:
     def waiting_stalls(self, now: float | None = None) -> list[dict]:
         """Sessions of this project (and its worktrees) that Claude Code stopped on its own (a usage limit, an API error)
         and that nobody has moved on since, newest first. Read only, masked and cut like the questions; a transcript
-        untouched for a day was left. A subagent's stop is left out: its session goes on or stops on its own line."""
+        untouched for a day was left. A subagent's stop is left out: its session goes on or stops on its own line.
+        A transcript can hold a copy of another's stop line, same uuid (a resumed session): that stop is listed once,
+        under the transcript touched last."""
         now = time.time() if now is None else now
-        out = []
+        found = []
         for p, worktree in self._transcripts():
             if p.parent.name == "subagents":
                 continue
@@ -847,11 +854,18 @@ class ClaudeCodeWatcher:
                 continue
             s = stopped_turn(p) if now - touched <= QUESTION_MAX_AGE_S else None
             if s:
-                resets = _RESETS.search(s["text"])
-                out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact(s["cwd"] or "", 500),
-                            "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
-                            "detail": redact(s["text"], 300) or "It wrote no reason.",
-                            "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or touched})
+                found.append((touched, p, worktree, s))
+        out, listed = [], set()
+        for touched, p, worktree, s in sorted(found, key=lambda f: -f[0]):
+            if s["uuid"]:
+                if s["uuid"] in listed:
+                    continue
+                listed.add(s["uuid"])
+            resets = _RESETS.search(s["text"])
+            out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact(s["cwd"] or "", 500),
+                        "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
+                        "detail": redact(s["text"], 300) or "It wrote no reason.",
+                        "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or touched})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def _owner(self, transcript: str) -> tuple[bool, str | None]:

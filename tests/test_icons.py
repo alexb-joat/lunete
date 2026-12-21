@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = "lunete/static"
 BOARD = {"grid": 24, "margin": 3, "stroke": 1.5}
 # The page's files. vendor/ is the terminal's third-party code.
-GLYPH_FILES = ("icons.js", "app.js", "nodes.js", "tour.js", "first-paint.js", "index.html")
-NAME_FILES = ("icons.js", "app.js", "nodes.js", "tour.js", "first-paint.js")
+GLYPH_FILES = ("icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js", "first-paint.js", "index.html")
+NAME_FILES = ("icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js", "first-paint.js")
 # Alex's pick from the board, kept exactly: Orbit's ellipse is 18.5 px wide. (left, top, right, bottom)
 MARGIN_EXCEPTIONS = {"activity": (2.75, 5.75, 21.25, 18.25)}
 # Marks that stay because they are text, not icons: (file, a piece of the one line it is on, the mark).
@@ -44,6 +44,7 @@ MAPS = (
     (r"VIEW_ICONS\[[^\]]+\]", "app.js", r"const VIEW_ICONS = \{(.*?)\};", r':\s*"([^"]*)"'),
     (r"EVENT_ICONS\[[^\]]+\]", "app.js", r"const EVENT_ICONS = \{(.*?)\};", r':\s*"([^"]*)"'),
     (r"STATE_ICONS\[[^\]]+\]", "nodes.js", r"const STATE_ICONS = \{(.*?)\};", r':\s*"([^"]*)"'),
+    (r"MARKS\[[^\]]+\]", "dashboard.js", r"const MARKS = \{(.*?)\};", r':\s*"([^"]*)"'),
     (r"SEV\[[^\]]+\]\.icon", "app.js", r"const SEV = \{(.*?)\};", r'icon:\s*"([^"]*)"'),
     (r"info\.icon", "app.js", r"return \{ kind, glyph, icon: (.*?), title", r'[?:]\s*"([^"]*)"'),
     (r"a\.icon", "app.js", r"const ACTOR = \{(.*?)\n\};", r'icon:\s*"([^"]*)"'),
@@ -60,7 +61,8 @@ PLANTS = (
     ("fill", "icons.js", "  play: '<path d=", "  play: '<path fill=\"currentColor\" d="),
     ("fill", "index.html", "\n.ic { width: 16px;", "\n.ic { fill: currentColor; width: 16px;"),
     ("names", "tour.js", 'icon("settings"), "Settings",', 'icon("v-settings"), "Settings",'),
-    ("names", "app.js", 'alerts: "review", nodes: "nodes", log: "log" };', 'alerts: "flag", nodes: "nodes", log: "log" };'),
+    ("names", "app.js", 'alerts: "review", nodes: "nodes", log: "log", dashboard: "dashboard" };',
+     'alerts: "flag", nodes: "nodes", log: "log", dashboard: "dashboard" };'),
     ("glyphs", "nodes.js", 'icon("back"), "Back to Nodes"', '"‹ Back to Nodes"'),
     ("glyphs", "app.js", '".env": ["secret", ""', '".env": ["secret", "🔒"'),
     ("glyphs", "app.js", 'html: ["web", "HTM"', 'html: ["web", "</>"'),

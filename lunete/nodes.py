@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import platform
 import re
 import secrets
@@ -47,7 +48,9 @@ CACHE_S = 5.0  # how long a read of the machine is reused
 PREVIEW_S = 120.0  # how long a switch preview can be confirmed
 MAX_BODY = 64 * 1024
 DEFAULT_NINSHUBUR_URL = "http://127.0.0.1:8790/"
-SHOW_PROPS = "LoadState,ActiveState,SubState,UnitFileState,Result,NextElapseUSecRealtime,LastTriggerUSec"
+SHOW_PROPS = ("LoadState,ActiveState,SubState,UnitFileState,Result,NextElapseUSecRealtime,LastTriggerUSec,"
+              "MemoryCurrent,CPUUsageNSec,NRestarts,ActiveEnterTimestamp,Triggers")
+MAX_NUMBERS = 8  # a tool's own figures in its /healthz `numbers`: at most this many are read
 
 ON, STOPPED, ATTENTION, UNKNOWN = "on", "stopped", "attention", "unknown"
 
@@ -238,8 +241,57 @@ def parse_show(text: str) -> dict[str, str]:
     return out
 
 
+def _count(text: str | None) -> int | None:
+    """A systemd counter or size; None for "[not set]", empty, or the all-ones value systemd prints for "unknown"."""
+    try:
+        n = int(text or "")
+    except ValueError:
+        return None
+    return n if 0 <= n < 2**64 - 1 else None
+
+
+def _finite(value: float) -> bool:
+    """Whether a number is an ordinary one: not NaN or Infinity, and (for an int) small enough to be a float."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an int of 400 digits
+        return False
+
+
+def contract_numbers(body: bytes) -> list[dict]:
+    """The optional `numbers` in a tool's /healthz reply: [{label, value, unit}], a tool's own figures.
+    Each entry is checked alone: a label of 1-40 characters, a finite value of 0 or more (not true/false), a unit of
+    at most 12 characters. Bad entries are dropped; anything else in the reply is ignored."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return []
+    items = data.get("numbers") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    out = []
+    for x in items:
+        if not isinstance(x, dict):
+            continue
+        label, value, unit = x.get("label"), x.get("value"), x.get("unit", "")
+        if (isinstance(label, str) and 0 < len(label.strip()) <= 40 and isinstance(value, (int, float)) and not isinstance(value, bool)
+                and _finite(value) and value >= 0 and isinstance(unit, str) and len(unit) <= 12):
+            out.append({"label": label.strip(), "value": value, "unit": unit.strip()})
+        if len(out) == MAX_NUMBERS:
+            break
+    return out
+
+
+def fmt(value: float) -> str:
+    """A figure as people read it: whole numbers with thousands separators, small ones with two significant digits."""
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{int(value):,}"
+    return f"{value:,.0f}" if abs(value) >= 10 else f"{value:.2g}"
+
+
 def unit_state(props: dict[str, str]) -> dict | None:
-    """What `systemctl show` said as {state, detail, next, last}, or None when the unit doesn't exist."""
+    """What `systemctl show` said as {state, detail, next, last, memory, cpu_ns, restarts, since},
+    or None when the unit doesn't exist."""
     load, active, sub = props.get("LoadState", ""), props.get("ActiveState", ""), props.get("SubState", "")
     filestate, result = props.get("UnitFileState", ""), props.get("Result", "")
     if not active or load == "not-found" or (not filestate and active == "inactive" and load != "loaded"):
@@ -258,7 +310,9 @@ def unit_state(props: dict[str, str]) -> dict | None:
     else:
         state = STOPPED
         detail = {"enabled": "stopped · starts at login", "disabled": "stopped · not started at login"}.get(filestate, "stopped")
-    return {"state": state, "detail": detail, "next": nxt if state == ON else None, "last": last}
+    return {"state": state, "detail": detail, "next": nxt if state == ON else None, "last": last,
+            "memory": _count(props.get("MemoryCurrent")), "cpu_ns": _count(props.get("CPUUsageNSec")),
+            "restarts": _count(props.get("NRestarts")), "since": parse_when(props.get("ActiveEnterTimestamp", ""))}
 
 
 def rollup(states: list[str]) -> str:
@@ -308,6 +362,7 @@ class _Read:
     systemd: str  # "ok" | "no-user-systemd" | "not-linux"
     units: dict[str, dict | None] = field(default_factory=dict)  # unit -> unit_state() or None (absent)
     ports: dict[int, bool] = field(default_factory=dict)
+    numbers: dict[int, list[dict]] = field(default_factory=dict)  # port -> contract_numbers() of its reply
     ninshubur_state: dict | None = None
     at: float = 0.0
 
@@ -355,7 +410,7 @@ class Nodes:
             for u, f in unit_f.items():
                 read.units[u] = f.result()
             for p, f in port_f.items():
-                read.ports[p] = f.result()
+                read.ports[p], read.numbers[p] = f.result()
             read.ninshubur_state = ns_f.result() if read.ports.get(self._ninshubur_port()) else None
         return read
 
@@ -375,14 +430,27 @@ class Nodes:
         return out
 
     def _show(self, s: Service) -> dict | None:
-        args = (["show"] if s.system else ["--user", "show"]) + [s.unit, "-p", SHOW_PROPS]
-        rc, out = self._systemctl(args)
-        return unit_state(parse_show(out)) if rc == 0 else None
+        show = ["show"] if s.system else ["--user", "show"]
+        rc, out = self._systemctl(show + [s.unit, "-p", SHOW_PROPS])
+        if rc != 0:
+            return None
+        props = parse_show(out)
+        u = unit_state(props)
+        ran = props.get("Triggers", "").split()
+        if u and u["state"] == ON and s.unit.endswith(".timer") and ran:
+            # A timer waits happily while the service it starts has failed: read that service too, or the row says ok
+            rc, out = self._systemctl(show + [ran[0], "-p", "ActiveState,Result"])
+            last = parse_show(out) if rc == 0 else {}
+            if last.get("ActiveState") == "failed":
+                why = last.get("Result") or "failed"
+                u = {**u, "state": ATTENTION, "detail": f"last run failed ({why}) · {u['detail']}"}
+        return u
 
-    def _answers(self, url: str) -> bool:
-        """True only when an HTTP request returned data: a bare connect proves nothing."""
+    def _answers(self, url: str) -> tuple[bool, list[dict]]:
+        """(whether an HTTP request returned data, the reply's own `numbers`): a bare connect proves nothing."""
         got = self._http_get(url, PROBE_TIMEOUT_S)
-        return bool(got and 200 <= got[0] < 300 and got[1].strip())
+        up = bool(got and 200 <= got[0] < 300 and got[1].strip())
+        return up, contract_numbers(got[1]) if up else []
 
     def _ninshubur_numbers(self) -> dict | None:
         got = self._http_get(origin_of(self.ninshubur_url()) + "/api/state", PROBE_TIMEOUT_S)
@@ -497,17 +565,28 @@ class Nodes:
         if not locked and read.systemd != "ok":
             locked = "can't see or change services on this system"
         return {"id": s.id, "label": s.label, "unit": s.unit, "kind": kind, "present": present, "state": state, "detail": detail,
-                "note": s.note, "next": nxt, "last": last, "locked": locked, "switch": not locked}
+                "note": s.note, "next": nxt, "last": last, "locked": locked, "switch": not locked,
+                **{k: (u or {}).get(k) for k in ("memory", "cpu_ns", "restarts", "since")}}
 
     def _numbers(self, node: Node, read: _Read) -> list[dict]:
+        """A node's figures, `value` as text for the page and `n` as the number: first what its own pages say in
+        the /healthz `numbers`, else (Ninshubur before that contract) the counts read from its /api/state."""
+        own = []
+        for s in node.services:
+            if s.port is not None and s.id != "lunete-page":
+                own += read.numbers.get(self._ninshubur_port() if s.id == "ninshubur-page" else s.port, [])
+        if own:
+            return [{"label": x["label"], "value": fmt(x["value"]) + (f" {x['unit']}" if x["unit"] else ""),
+                     "n": x["value"], "unit": x["unit"]} for x in own[:MAX_NUMBERS]]
         if node.id != "ninshubur" or not read.ninshubur_state:
             return []
         s, out = read.ninshubur_state, []
         if "new_suggestions" in s:
-            out.append({"label": "new suggestions", "value": f"{int(s['new_suggestions'])}"})
+            out.append({"label": "new suggestions", "value": f"{int(s['new_suggestions'])}", "n": s["new_suggestions"], "unit": ""})
         if "bytes_24h" in s:
             used = f"{s['bytes_24h'] / 1_000_000:.1f}"
-            out.append({"label": "fetched in the last 24 hours", "value": f"{used} of {s['bytes_cap'] / 1_000_000:g} MB" if "bytes_cap" in s else f"{used} MB"})
+            out.append({"label": "fetched in the last 24 hours", "value": f"{used} of {s['bytes_cap'] / 1_000_000:g} MB" if "bytes_cap" in s else f"{used} MB",
+                        "n": round(s["bytes_24h"] / 1_000_000, 1), "unit": "MB"})
         return out
 
     # -- switches

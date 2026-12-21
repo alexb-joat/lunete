@@ -191,17 +191,33 @@ const RISKS = [
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
-  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
-  [/\bgit\s+push\b.*(--force\b|\s-f\b)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
-  [/\bgit\s+reset\s+--hard\b/, "danger", "Throws away every unsaved change."],
-  [/\bgit\s+clean\s+-\w*f/, "danger", "Deletes files Git isn't tracking, which may include your work."],
-  [/\bchmod\s+(-R\s+)?(777|a\+w)\b/, "danger", "Lets every user on the computer change these files."],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
+  [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
+  [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
+  [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
+  [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
   [/--privileged\b/, "danger", "Gives a container full control of your computer."],
   [/\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)/i, "caution", "Prints secret values on screen, where they can end up in logs or AI chats."],
   [/\bgit\s+add\s+(\.|-A|--all)(\s|$)/, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."],
   [/\b(pip3?|npm)\s+(install|i)\s+(?!-r\b)(?!-e\b)[a-z]/i, "caution", "Installs from the internet. Check the name is spelled exactly right: look-alike packages exist."],
   [/\b(api[_-]?key|token|password|secret)\s*=/i, "caution", "Contains what looks like a secret. Keep keys in .env instead of typing them into commands."],
 ];
+/* The shell takes quotes, backslashes and line continuations out of a word before it runs it, so `r''m -rf x` and
+   `rm "-rf" x` are `rm -rf x`. The risk flag reads a command as written and again as the shell would see it, with the
+   server's patterns (risks.py _as_the_shell_reads_it; a test keeps them the same). */
+const SHELL_CONTINUED = /\\\r?\n/g;
+const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
+const SHELL_ESCAPED = /\\([\s\S])/g;
+// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+function asTheShellReadsIt(cmd) {
+  cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
+  return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
+}
+function risksOf(cmd) {
+  const plain = asTheShellReadsIt(cmd), texts = plain === cmd ? [cmd] : [cmd, plain];
+  return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
+}
 function tokenize(s) {
   const out = []; let i = 0;
   while (i < s.length) {
@@ -269,7 +285,7 @@ function explainCommand(cmd) {
     if (/[\\/.]/.test(t)) { parts.push({ t, cls: "path", tip: { title: t, body: "A file or folder." } }); continue; }
     parts.push({ t, cls: "unk", tip: { title: t, body: "A value given to the command, like a name or a number." } });
   }
-  const risks = RISKS.filter(([re]) => re.test(cmd)).map(([, level, text]) => ({ level, text }));
+  const risks = risksOf(cmd);
   const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
   return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
 }
@@ -1329,7 +1345,7 @@ function renderTerminal() {
       h("button", { class: "btn", type: "button", onclick: () => { TERM.term && TERM.term.clear(); } }, "Clear"),
       h("button", { class: "btn primary", type: "button", onclick: () => termConnect(true) }, "New shell")), box));
   loadVendor().then(() => {
-    const term = new Terminal({ fontFamily: '"JetBrains Mono", ui-monospace, monospace', fontSize: 13.5, cursorBlink: true, scrollback: 5000,
+    const term = new Terminal({ fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 13.5, cursorBlink: true, scrollback: 5000,
       theme: { background: "#04131a", foreground: "#e6f2ef", cursor: "#ffcc4d", selectionBackground: "#1d4f5c" } });
     const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(box); fit.fit();
     TERM.term = term; TERM.fit = fit;
@@ -1374,24 +1390,130 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"theme":"graphite","mode":"system","contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
   for (const [k, v] of Object.entries(change || {})) out[k] = v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" ? deepMerge(out[k], v) : clone(v);
   return out;
 }
-/* The six themes: three families, each light and dark. The family names live here and nowhere else, so a rename is
-   one edit; the colours, type, motion and corners are the [data-theme="<family>-<mode>"] blocks in index.html. */
-const THEME_FAMILIES = { graphite: "Graphite", ledger: "Ledger", tide: "Tide" };
-const DEFAULT_FAMILY = "graphite";
+/* One pair of themes since 17 Dec 2026: Dawn, the light half, and Dusk, the dark half ([data-theme="dawn|dusk"] in
+   index.html). look.mode keeps 0.8's names, so a synced copy still reads: "light" is Dawn, "dark" is Dusk, "system"
+   matches the computer and "sun" follows the sun at look.place. The names people see live here and nowhere else. */
+const LOOK_MODES = [["light", "Dawn"], ["dark", "Dusk"], ["system", "Match the computer"], ["sun", "Follow the sun"]];
+const lookName = mode => (LOOK_MODES.find(([m]) => m === mode) || LOOK_MODES[0])[1];
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-function isDark(look) { return look.mode === "dark" || (look.mode === "system" && darkQuery.matches); }
-const familyOf = look => THEME_FAMILIES[look.theme] ? look.theme : DEFAULT_FAMILY;
-function themeId(look) { return `${familyOf(look)}-${isDark(look) ? "dark" : "light"}`; }
-/* Faces before family: the page wears a family only once its two faces (the --sans and --mono its theme block in
+/* Follow the sun's half at this moment: Dawn from sunrise, Dusk from sunset at look.place (sun.js, worked out here).
+   Until a place is set it matches the computer, and Settings says so. */
+function sunState(look) { const p = look.place || {}; return LuneteSun.state(Date.now(), p.lat, p.lon); }
+function isDark(look) {
+  if (look.mode === "sun") { const st = sunState(look); return st ? st.half === "dusk" : darkQuery.matches; }
+  return look.mode === "dark" || (look.mode === "system" && darkQuery.matches);
+}
+/* The switch at sunrise and sunset. The timer is set for the next one, but never more than an hour ahead, because a
+   laptop that slept runs its timers late; coming back to the tab looks again at once. It never switches while a
+   dialog is open (it tries again every 5 s), and it cross-fades in 800 ms unless Animations is off or the computer
+   asks for less motion. */
+const SUN = { timer: 0 };
+function watchSun() {
+  clearTimeout(SUN.timer);
+  if (!PREFS || PREFS.look.mode !== "sun") return;
+  const st = sunState(PREFS.look), hour = 3600000;
+  SUN.timer = setTimeout(turnWithSun, st && st.next ? Math.max(1000, Math.min(st.next - Date.now() + 1000, hour)) : hour);
+}
+function turnWithSun() {
+  if (!PREFS || PREFS.look.mode !== "sun") return;
+  if (document.querySelector(".modal-back")) { clearTimeout(SUN.timer); SUN.timer = setTimeout(turnWithSun, 5000); return; }
+  const root = document.documentElement;
+  if (themeId(PREFS.look) !== root.dataset.theme && !stillMotion()) {
+    root.classList.add("sun-fade");
+    setTimeout(() => root.classList.remove("sun-fade"), 800);
+  }
+  applyLook(PREFS);  // wears the half and sets the next timer
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { turnWithSun(); drawSky(); } });
+function themeId(look) { return isDark(look) ? "dusk" : "dawn"; }
+/* The header's label: the half the page wears and, when it wasn't picked by hand, how it was chosen. Follow the sun
+   without a place matches the computer, and the label says that. A click opens Settings at the look. */
+function paintLookNow(look, id) {
+  const name = id === "dusk" ? "Dusk" : "Dawn", b = $("#look-now");
+  const how = look.mode === "sun" && sunState(look) ? "by the sun" : look.mode === "sun" || look.mode === "system" ? "matches the computer" : "";
+  b.replaceChildren(icon(id === "dusk" ? "moon" : "sun"), h("span", {}, name, how ? " " : null, how ? h("small", { text: how }) : null));
+  b.setAttribute("aria-label", `${name}${how ? " " + how : ""}: open the look settings`);
+  b.onclick = () => openSettings();
+  b.setAttribute("data-tip", "");
+  TIPS.set(b, { title: how ? `${name}, ${how}` : name, body: "The half the page wears now: Dawn is the light one, Dusk the dark one. Click to change it in Settings." });
+}
+/* The sky strip under the header: today's sun for the place in Settings > Look, on this computer's clock from
+   midnight to midnight. The dashed arc runs from sunrise to sunset and the upright line is now, with the sun on the
+   arc by day and a moon by night. It is drawn at the strip's own width, so its text keeps its size, and again each
+   minute and when the width changes. Until a place is set there is only the colour band (index.html). */
+const SKY = { look: null, timer: 0, width: 0 };
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  el.append(...kids.filter(Boolean));
+  return el;
+};
+const clockHm = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const sunHm = e => clockHm(Math.round(e.at / 60000) * 60000);  // a sunrise or a sunset, to the nearest minute
+function drawSky(look) {
+  if (look) SKY.look = look;
+  if (!SKY.look) return;
+  const box = $("#sky .sky-in"), place = SKY.look.place || {}, now = Date.now(), st = LuneteSun.state(now, place.lat, place.lon);
+  document.documentElement.classList.toggle("sky-on", !!st);
+  clearTimeout(SKY.timer);
+  if (!st) { box.replaceChildren(); return; }
+  SKY.timer = setTimeout(() => drawSky(), 60000 - now % 60000 + 250);  // just after the minute turns
+  if (document.hidden) return;
+  const cs = getComputedStyle(box), W = Math.floor(box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+  if (!(W >= 160)) return;
+  const phone = matchMedia("(max-width: 600px)").matches, H = phone ? 66 : 82, hy = H - 20, peak = 13, pad = 12;
+  const start = new Date(now); start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  const x = t => pad + (t - start) / (end - start) * (W - 2 * pad), r1 = n => Math.round(n * 10) / 10;
+  const today = LuneteSun.events(+start, +end, place.lat, place.lon);
+  const rise = today.find(e => e.half === "dawn"), set = today.find(e => e.half === "dusk");
+  const arc = rise && set && rise.at < set.at;  // a place far from this computer's clock can have its sunset first
+  const up = arc ? now >= rise.at && now < set.at : st.half === "dawn", xn = x(now);
+  const svg = svgEl("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img" },
+    svgEl("line", { class: "horizon", x1: 0, y1: hy, x2: W, y2: hy }));
+  let sunY = hy - 26;
+  if (arc) {
+    // A curve from sunrise to sunset whose top just reaches `peak`; the sun rides it by the share of the day gone.
+    const xr = x(rise.at), xs = x(set.at), xm = (xr + xs) / 2, cy = 2 * peak - hy, t = (now - rise.at) / (set.at - rise.at);
+    svg.append(svgEl("path", { class: "arc", d: `M${r1(xr)} ${hy}Q${r1(xm)} ${cy} ${r1(xs)} ${hy}` }));
+    sunY = (1 - t) ** 2 * hy + 2 * (1 - t) * t * cy + t * t * hy;
+  }
+  svg.append(svgEl("line", { class: "now-line", x1: r1(xn), y1: peak, x2: r1(xn), y2: hy }),
+    up ? svgEl("g", { class: "sun-mark" }, svgEl("circle", { class: "halo", cx: r1(xn), cy: r1(sunY), r: 11 }), svgEl("circle", { cx: r1(xn), cy: r1(sunY), r: 6.5 }))
+       : svgEl("g", { class: "moon-mark", transform: `translate(${r1(xn - 9)} ${hy - 24})` }, svgEl("path", { d: "M11.5 2.2a7 7 0 1 0 4.3 11.6A6 6 0 0 1 11.5 2.2z" })));
+  // The times under the horizon: sunrise, sunset and now, each under its place and moved apart where they would touch.
+  const mark = (ic, e) => { for (const [k, v] of [["class", "sky-ic"], ["x", 0], ["y", -11], ["width", 13], ["height", 13]]) ic.setAttribute(k, v);  // not .ic: its CSS size would win
+    return { at: x(e.at), g: svgEl("g", {}, ic, svgEl("text", { x: 16 }, sunHm(e))) }; };
+  const labels = [rise && mark(icon("sunrise"), rise), set && mark(icon("sunset"), set), { at: xn, g: svgEl("g", {}, svgEl("text", { class: "now" }, clockHm(now))) }]
+    .filter(Boolean).sort((a, b) => a.at - b.at);
+  for (const l of labels) svg.append(l.g);
+  const said = [...today.map(e => `${e.half === "dawn" ? "up" : "down"} ${sunHm(e)}`), ...(today.length ? [] : [st.half === "dusk" ? "it doesn't rise" : "it doesn't set"]), "now " + clockHm(now)];
+  svg.setAttribute("aria-label", `Today's sun ${place.city ? "in " + place.city : `at ${place.lat}, ${place.lon}`}: ${said.join(", ")}.`);
+  box.replaceChildren(svg);  // on the page before measuring: text has no width until then
+  const gap = 8;
+  let edge = 0;
+  for (const l of labels) { l.w = l.g.getBBox().width; l.left = Math.max(edge, Math.min(l.at - l.w / 2, W - l.w)); edge = l.left + l.w + gap; }
+  edge = W;
+  for (const l of [...labels].reverse()) { l.left = Math.max(0, Math.min(l.left, edge - l.w)); edge = l.left - gap; }
+  for (const l of labels) l.g.setAttribute("transform", `translate(${r1(l.left)} ${H - 5})`);
+  if (!phone) for (let hr = 3; hr <= 21; hr += 3) {
+    const at = x(new Date(start).setHours(hr));
+    if (labels.every(l => at + 7 + gap < l.left || at - 7 - gap > l.left + l.w))
+      svg.append(svgEl("text", { x: r1(at), y: H - 5, "text-anchor": "middle" }, String(hr).padStart(2, "0")));
+  }
+}
+// Redrawn a frame later: changing the strip inside its own size notice makes the browser report a loop (WebKit).
+new ResizeObserver(() => requestAnimationFrame(() => { const w = $("#sky").clientWidth; if (w !== SKY.width) { SKY.width = w; drawSky(); } })).observe($("#sky"));
+/* Faces before theme: the page wears a theme only once its two faces (the --sans and --mono its theme block in
    index.html names) are loaded, so no text changes face on screen. On the first load html.wait (first-paint.js)
-   hides the page meanwhile; a later switch keeps the old family until the new faces are in. */
+   hides the page meanwhile. */
 function familyFaces(id) {
   const probe = document.body.appendChild(h("i", { hidden: true, "data-theme": id })), cs = getComputedStyle(probe);
   const faces = ["--sans", "--mono"].map(v => cs.getPropertyValue(v).split(",")[0].trim().replace(/^["']|["']$/g, ""));
@@ -1412,12 +1534,18 @@ function applyLook(prefs) {
   applyLayout(prefs.layout);
   // What first-paint.js puts on <html> at the next load, before anything is drawn, so a reload never flashes another
   // theme. Only the settings in force are kept: a preview in the setup window (a draft) is not.
-  if (prefs === PREFS) store.set("look", { theme: familyOf(look), mode: look.mode, contrast: !!look.contrast, animations: !!look.animations,
-    font_size: look.font_size, density: look.density });
+  if (prefs === PREFS) {
+    store.set("look", { mode: look.mode, lat: (look.place || {}).lat, lon: (look.place || {}).lon, brightness: look.brightness,
+      contrast: !!look.contrast, animations: !!look.animations, font_size: look.font_size, density: look.density });
+    watchSun();
+  }
   const wear = () => {
     if (turn !== applyLook.turn) return;  // a newer look came in while these faces loaded
     root.dataset.theme = id;
     if (look.contrast) root.dataset.contrast = "more"; else delete root.dataset.contrast;  // higher contrast: index.html, computed blocks
+    wearBrightness(root, id, look.brightness);  // first-paint.js, from brightness.js's table
+    paintLookNow(look, id);
+    drawSky(look);
     root.classList.remove("wait");
   };
   const loading = loadFaces(id);
@@ -1428,7 +1556,7 @@ darkQuery.addEventListener("change", () => PREFS && applyLook(PREFS));
 /* =========================================================== views & navigation */
 /* Each view's icon, from icons.js. The ids live and alerts are kept inside the page and in settings.json (a saved
    file keeps working); people see Activity and Review, and the address bar says #activity and #review (VIEW_HASH). */
-const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes", log: "log" };
+const VIEW_ICONS = { live: "activity", replay: "replay", details: "details", terminal: "terminal", alerts: "review", nodes: "nodes", log: "log", dashboard: "dashboard" };
 /* Each event type's icon; anything else is drawn as a command. */
 const EVENT_ICONS = { file_created: "file-new", file_changed: "file-edit", file_deleted: "file-gone", command: "command", commit: "commit",
   branch: "branch", checkout: "checkout", ai_call: "ai", alert: "review" };
@@ -1580,7 +1708,8 @@ function toggleCtl(value, onPick, label) {
 }
 function rangeCtl(min, max, step, value, fmtV, onPick) {
   const out = h("output", { text: fmtV(value) });
-  const inp = h("input", { type: "range", min, max, step, value, oninput: e => { out.textContent = fmtV(+e.target.value); onPick(+e.target.value); } });
+  const inp = h("input", { type: "range", min, max, step, value, "aria-valuetext": fmtV(value), oninput: e => {
+    const v = +e.target.value; out.textContent = fmtV(v); e.target.setAttribute("aria-valuetext", fmtV(v)); onPick(v); } });
   return h("div", { class: "range" }, inp, out);
 }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -1589,61 +1718,115 @@ const STRUCTURAL = new Set(["layout.nav_position", "layout.views", "layout.hidde
 
 /* One builder per section. `draft` is what the controls read; `set(path, value)` changes it. */
 function lookSection(draft, set) {
-  const cards = themeCards(draft.look, set), wide = field("Theme", "Each one has its own colours, type and motion.", cards.group);
-  wide.classList.add("wide");
   return [
-    wide,
-    field("Match the computer", "Keeps the theme and goes light or dark with your computer, as it changes.", cards.match),
+    field("Light and dark", "Dawn is the light half, Dusk the dark half.", Object.assign(segCtl(LOOK_MODES, draft.look.mode, v => set("look.mode", v)), { className: "seg four" })),
+    field("Place", "For Follow the sun. Worked out on this computer; nothing is looked up online.", placeCtl(draft, set)),
     field("Density", "How much room things get.", segCtl([["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]], draft.look.density, v => set("look.density", v))),
     field("Text size", null, rangeCtl(12, 20, 1, draft.look.font_size, v => v + " px", v => set("look.font_size", v))),
-    field("Animations", "Off stops the page's animations. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
+    field("Animations", "Off stops the page's animations, including the cross-fade at sunrise and sunset. Your system's reduce-motion setting always wins.", toggleCtl(draft.look.animations, v => set("look.animations", v), "On")),
     field("Higher contrast", "Grey text and the edges of buttons and fields stand out more from the background.", toggleCtl(draft.look.contrast, v => set("look.contrast", v), "On")),
+    field("Brightness", "Dims or lifts the background and panels. Text stays readable at every position.",
+      rangeCtl(0, 100, 1, draft.look.brightness, v => v + "%", v => set("look.brightness", v))),
   ];
 }
-/* The six theme cards, each drawn in its own theme (its face carries data-theme, as the design board's look step
-   draws them), and the "Match the computer" switch. A card picks family and mode at once; the switch keeps the
-   family and sets mode to system. The cards are one radio group: Tab stops on the picked card, arrows move and pick. */
-/* A theme's card face, drawn in that theme: a small page, its name, light or dark, and its face. */
-function themeFace(id) {
-  const [fam, m] = id.split("-");
-  return h("span", { class: "theme-face", "data-theme": id },
-    h("span", { class: "theme-mini", "aria-hidden": "true" }, h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })),
-    h("b", { class: "theme-name", text: THEME_FAMILIES[fam] }),
-    h("span", { class: "theme-mode" }, `${m === "light" ? "Light" : "Dark"} · `, h("span", { text: familyFaces(id)[0] })));  // the face's name breaks as one
+/* Follow the sun's city list, fetched from Lunete's own server the first time Settings > Look shows the Place row
+   (static/places/cities.tsv: GeoNames data, CC BY 4.0, biggest city first). Each city: its label as shown and saved,
+   the same folded for search (case and accents dropped, so "sao paulo" finds São Paulo), lat and lon. */
+let CITIES = null;
+const fold = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function loadCities() {
+  CITIES = CITIES || fetch("/static/places/cities.tsv").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(text => {
+    const lines = text.split("\n"), country = {};
+    for (const l of lines) if (l[0] === "=") { const [cc, name] = l.slice(1).split("\t"); country[cc] = name; }
+    return lines.filter(l => l && l[0] !== "#" && l[0] !== "=").map(l => {
+      const [name, region, cc, lat, lon] = l.split("\t"), label = [name, region, country[cc] || cc].filter(Boolean).join(", ");
+      return { label, key: fold(label), lat: +lat, lon: +lon };
+    });
+  }).catch(e => { CITIES = null; throw e; });
+  return CITIES;
 }
-function themeCards(look, set) {
-  const cur = { theme: familyOf(look), mode: look.mode };
-  const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
-  // Every family's faces now, so each card shows its own type; until a face is in (they're local, so a moment),
-  // font-display: block keeps that card's words invisible rather than set in a stand-in face.
-  for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);
-  const cards = ids.map(id => {
-    const [fam, m] = id.split("-");
-    return h("button", { type: "button", role: "radio", class: "theme-card", "data-v": id, "aria-label": `${THEME_FAMILIES[fam]}, ${m}`, onclick: () => pick(id) }, themeFace(id));
+function findCities(list, typed, max = 8) {
+  const q = fold(typed.trim());
+  if (!q) return [];
+  const starts = [], inside = [];
+  for (const c of list) {
+    if (c.key.startsWith(q)) { if (starts.push(c) >= max) break; }
+    else if (inside.length < max && c.key.includes(q)) inside.push(c);
+  }
+  return [...starts, ...inside].slice(0, max);
+}
+/* Today's line under Place: when Dawn and Dusk begin on this computer's clock, or why they don't. */
+function sunLine(place) {
+  const p = place || {};
+  if (LuneteSun.state(Date.now(), p.lat, p.lon) === null) return "Pick a city or type coordinates. Until then, Follow the sun matches the computer.";
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const end = new Date(start); end.setDate(end.getDate() + 1);
+  const today = LuneteSun.events(+start, +end, p.lat, p.lon), at = half => today.find(e => e.half === half);
+  if (!today.length) return LuneteSun.state(Date.now(), p.lat, p.lon).half === "dusk"
+    ? "Today the sun doesn't rise there, so it stays on Dusk." : "Today the sun doesn't set there, so it stays on Dawn.";
+  return "Today: " + [at("dawn") ? `Dawn from ${sunHm(at("dawn"))} (sunrise)` : "", at("dusk") ? `Dusk from ${sunHm(at("dusk"))} (sunset)` : ""]
+    .filter(Boolean).join(", ") + ".";
+}
+/* Settings > Look > Place: a city from the shipped list (a combobox: type, then arrows and Enter, or click), or
+   latitude and longitude typed in. Saves look.place as {city, lat, lon}; typed coordinates leave city empty. */
+let placeIds = 0;  // each Place field on the page gets its own ids for its list and options
+function placeCtl(draft, set) {
+  const place = draft.look.place || {}, uid = "place-" + (++placeIds);
+  let saved = place, byHand = place.lat != null && !place.city, shown = [], active = -1;
+  const line = h("div", { class: "sunline", "aria-live": "polite", text: sunLine(place) });
+  const pick = p => { saved = p; set("look.place", p); line.textContent = sunLine(p); };
+  const list = h("ul", { class: "place-list", id: uid + "-list", role: "listbox", "aria-label": "Cities", hidden: true });
+  const city = h("input", { type: "text", value: place.city || "", placeholder: "Type a city", spellcheck: "false", autocomplete: "off",
+    role: "combobox", "aria-label": "City", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": uid + "-list" });
+  const paint = () => {
+    list.replaceChildren(...shown.map((c, i) => h("li", { role: "option", id: `${uid}-${i}`, "aria-selected": String(i === active),
+      onmousedown: e => { e.preventDefault(); choose(i); } }, c.label)));
+    list.hidden = !shown.length;
+    city.setAttribute("aria-expanded", String(!!shown.length));
+    if (active >= 0) city.setAttribute("aria-activedescendant", `${uid}-${active}`); else city.removeAttribute("aria-activedescendant");
+  };
+  const choose = i => {
+    const c = shown[i]; if (!c) return;
+    city.value = c.label; shown = []; active = -1; paint();
+    pick({ city: c.label, lat: c.lat, lon: c.lon });
+  };
+  city.addEventListener("input", () => loadCities().then(all => { shown = findCities(all, city.value); active = shown.length ? 0 : -1; paint(); },
+    () => { line.textContent = "The city list didn't load. Type coordinates instead."; }));
+  city.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!shown.length) return;
+      e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; paint();
+    } else if (e.key === "Enter" && shown.length) { e.preventDefault(); choose(Math.max(0, active)); }
+    else if (e.key === "Escape" && shown.length) { e.preventDefault(); e.stopPropagation(); shown = []; active = -1; paint(); }
   });
-  const group = h("div", { class: "themes-box" }, h("div", { class: "themes", role: "radiogroup", "aria-label": "Theme", onkeydown: keys }, ...cards));
-  const box = h("input", { type: "checkbox", onchange: e => { cur.mode = e.target.checked ? "system" : darkQuery.matches ? "dark" : "light"; paint(); set("look.mode", cur.mode); } });
-  function paint() {
-    const on = themeId(cur);
-    for (const c of cards) { c.setAttribute("aria-checked", String(c.dataset.v === on)); c.tabIndex = c.dataset.v === on ? 0 : -1; }
-    box.checked = cur.mode === "system";
-  }
-  function pick(id) {
-    const [theme, mode] = id.split("-");
-    Object.assign(cur, { theme, mode }); paint();
-    set("look", { theme, mode });
-  }
-  function keys(e) {
-    const i = cards.indexOf(document.activeElement), step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    const j = i < 0 ? -1 : step ? (i + step + cards.length) % cards.length : e.key === "Home" ? 0 : e.key === "End" ? cards.length - 1 : -1;
-    if (j < 0) return;
-    e.preventDefault(); pick(cards[j].dataset.v); cards[j].focus();
-  }
-  // While the system decides, the picked card follows the computer's light or dark live; the listener goes with the cards.
-  const follow = () => group.isConnected ? paint() : darkQuery.removeEventListener("change", follow);
-  darkQuery.addEventListener("change", follow);
-  paint();
-  return { group, match: h("label", { class: "toggle" }, box, h("span", { text: "On" })) };
+  city.addEventListener("blur", () => { shown = []; active = -1; paint(); if (saved.city && !city.value.trim()) city.value = saved.city; });
+  const coord = (label, key, min, max) => h("label", { class: "place-coord" }, h("span", { text: label }),
+    h("input", { type: "number", step: "0.01", min, max, value: place[key] ?? "", inputmode: "decimal", "data-k": key, onchange: () => {
+      const [lat, lon] = [...hand.querySelectorAll("input")].map(x => x.value === "" ? NaN : +x.value);
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) pick({ city: null, lat, lon });
+      else line.textContent = "Latitude runs from -90 to 90 and longitude from -180 to 180, north and east positive.";
+    } }));
+  const hand = h("div", { class: "place-hand" }, coord("Latitude", "lat", -90, 90), coord("Longitude", "lon", -180, 180));
+  const find = h("div", { class: "place-find" }, city, list);
+  const swap = h("button", { type: "button", class: "linkish" });
+  const show = () => { find.hidden = byHand; hand.hidden = !byHand; swap.textContent = byHand ? "Pick a city" : "Use coordinates"; };
+  swap.addEventListener("click", () => { byHand = !byHand; show(); (byHand ? hand.querySelector("input") : city).focus(); });
+  show();
+  const credit = h("small", { class: "place-credit" }, "City list from ",
+    h("a", { href: "https://www.geonames.org/", target: "_blank", rel: "noopener noreferrer" }, "GeoNames"), ", ",
+    h("a", { href: "https://creativecommons.org/licenses/by/4.0/", target: "_blank", rel: "noopener noreferrer" }, "CC BY 4.0"), ".");
+  return h("div", { class: "place" }, h("div", { class: "place-row" }, find, hand, swap), line, credit);
+}
+/* A look's card face in the first visit, drawn in that look (its face carries data-theme): a small page, its name
+   and a line on when it shows. Follow the sun's small page is half Dawn, half Dusk. */
+const LOOK_CARDS = { light: "The light half", dark: "The dark half", sun: "Dawn by day, Dusk after sunset" };
+function themeFace(mode) {
+  const page = () => [h("i", { class: "tm-bar" }), h("i", { class: "tm-pill" }), h("i", { class: "tm-line" }), h("i", { class: "tm-line s" })];
+  const mini = mode === "sun"
+    ? h("span", { class: "theme-mini halves", "aria-hidden": "true" }, ...["dawn", "dusk"].map(t => h("span", { class: "tm-half", "data-theme": t }, ...page())))
+    : h("span", { class: "theme-mini", "aria-hidden": "true" }, ...page());
+  return h("span", { class: "theme-face", "data-theme": mode === "dark" ? "dusk" : "dawn" },
+    mini, h("b", { class: "theme-name", text: lookName(mode) }), h("span", { class: "theme-mode", text: LOOK_CARDS[mode] }));
 }
 function layoutSection(draft, set) {
   const L = draft.layout;
@@ -1697,10 +1880,10 @@ function sourcesSection(draft, set) {
    Seven have a start of their own: their tabs first, in their order, and the rest hidden, one switch away in Settings.
    The others get the general start, every tab on. No start switches a feature on or off. */
 const DEPARTMENTS = [
-  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes", "log"]],
+  ["engineering", "Engineering", ["live", "details", "alerts", "replay", "nodes", "log", "dashboard"]],
   ["data", "Data and analytics", ["live", "details", "replay", "log", "alerts"]],
   ["security", "IT and security", ["alerts", "log", "nodes", "live", "details"]],
-  ["operations", "Operations", ["nodes", "alerts", "log", "live", "details"]],
+  ["operations", "Operations", ["nodes", "alerts", "log", "live", "details", "dashboard"]],
   ["finance", "Finance", ["details", "log", "alerts"]],
   ["legal", "Legal and compliance", ["log", "alerts", "details"]],
   ["learning", "Learning and development", ["replay", "live", "details"]],
@@ -1734,7 +1917,6 @@ function startDiff(layout, id) {
   if (!shows.length && !hides.length && now.join() !== then.join()) parts.push("puts the tabs in the order " + andList(then.map(viewLabel)));
   return parts.length ? parts : null;
 }
-const lookName = id => `${THEME_FAMILIES[id.split("-")[0]]} ${id.endsWith("dark") ? "dark" : "light"}`;
 const msOf = v => { const s = getComputedStyle(document.documentElement).getPropertyValue(v).trim(), n = parseFloat(s) || 0; return /[^m]s$/.test(s) ? n * 1000 : n; };
 const stillMotion = () => document.documentElement.classList.contains("no-anim") || matchMedia("(prefers-reduced-motion: reduce)").matches;
 const pause = t => new Promise(r => setTimeout(r, t));
@@ -1744,12 +1926,10 @@ const pageParts = () => [...document.body.children].filter(el => !["setup", "tip
 const SETUP = { el: null, step: 0, busy: false, closing: false, opener: null, picks: { dept: null, look: null }, change: {} };
 function buildSetup() {
   const head = (id, title, lede) => h("header", { class: "sh" }, h("h2", { id, tabindex: "-1", text: title }), h("p", { text: lede }));
-  for (const f of Object.keys(THEME_FAMILIES)) loadFaces(`${f}-light`);  // each card wears its own type
-  const ids = ["light", "dark"].flatMap(m => Object.keys(THEME_FAMILIES).map(f => `${f}-${m}`));
   const depts = DEPARTMENTS.map(d => h("button", { type: "button", class: "opt dept", "data-kind": "dept", "data-v": d.id, "aria-pressed": "false", tabindex: "-1" },
     h("b", { text: d.name }), h("span", { class: "sub" }, ...(d.lead ? [icon(VIEW_ICONS[d.lead]), viewLabel(d.lead)] : ["Every tab"]))));
-  const looks = ids.map(id => h("button", { type: "button", class: "opt theme-card", "data-kind": "look", "data-v": id, "aria-pressed": "false", tabindex: "-1",
-    "aria-label": `${lookName(id)}, ${familyFaces(id)[0]}` }, themeFace(id)));
+  const looks = ["light", "dark", "sun"].map(m => h("button", { type: "button", class: "opt theme-card", "data-kind": "look", "data-v": m, "aria-pressed": "false",
+    tabindex: "-1", "aria-label": `${lookName(m)}: ${LOOK_CARDS[m].toLowerCase()}` }, themeFace(m)));
   const mark = $(".logo svg").cloneNode(true);
   mark.querySelector("mask").id = "logo-cut-done"; mark.querySelector("[mask]").setAttribute("mask", "url(#logo-cut-done)");
   const el = h("div", { class: "setup", id: "setup", hidden: true },
@@ -1762,7 +1942,7 @@ function buildSetup() {
       h("div", { class: "stage", id: "setup-stage" },
         h("div", { class: "step", id: "s-dept" }, head("h-dept", "Which department do you work in?", "Each shows the tab it opens on. Nothing is locked: every tab stays one switch away in Settings."),
           h("div", { class: "opts depts", role: "group", "aria-labelledby": "h-dept" }, ...depts)),
-        h("div", { class: "step", id: "s-look", hidden: true }, head("h-look", "Choose a look", "Six looks, each with its own type and motion. A click changes the whole page."),
+        h("div", { class: "step", id: "s-look", hidden: true }, head("h-look", "Choose a look", "Dawn is the light half, Dusk the dark half. A click changes the whole page; brightness and the rest are in Settings, under Look."),
           h("div", { class: "opts looks", role: "group", "aria-labelledby": "h-look" }, ...looks)))),
     h("section", { class: "done", id: "setup-done", role: "dialog", "aria-modal": "true", "aria-labelledby": "done-h", hidden: true },
       h("span", { class: "dmark" }, mark),
@@ -1837,10 +2017,9 @@ function setupDept(id) {
   }, stillMotion() ? 0 : out);
   return Promise.all(dims.map(a => a.finished.catch(() => null)));
 }
-async function setupLook(id) {
-  const [theme, mode] = id.split("-");
-  await loadFaces(id);
-  const wear = () => { setupPreview({ look: { theme, mode } }); applyLook(PREFS); };
+async function setupLook(mode) {
+  await loadFaces(themeId({ mode }));
+  const wear = () => { setupPreview({ look: { mode } }); applyLook(PREFS); };
   if (!stillMotion() && document.startViewTransition) {
     document.documentElement.style.setProperty("--vt", msOf("--t-win") + "ms");
     await document.startViewTransition(wear).finished.catch(() => null);
@@ -1879,7 +2058,7 @@ function openSetup(from) {
   const open = document.querySelector(".modal-back"); if (open) open.close();
   hideTip();
   SETUP.opener = from || null; SETUP.closing = false; SETUP.change = {};
-  SETUP.picks = { dept: PREFS.profile.department, look: themeId(PREFS.look) };
+  SETUP.picks = { dept: PREFS.profile.department, look: PREFS.look.mode };
   el.hidden = false;
   for (const p of pageParts()) p.inert = true;
   setupPart("setup-done").hidden = true; setupPart("setup-done").classList.remove("arrive"); setupPart("setup-win").hidden = false;

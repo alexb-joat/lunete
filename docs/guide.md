@@ -4,7 +4,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [← Back to the README](../README.md)
 
-[The views](#the-views) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
+[The views](#the-views) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Dashboard](#dashboard) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
 ---
 
@@ -19,6 +19,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
 | **Nodes** | The programs working with Lunete on this computer as circles, what travels between them, and a switch for each service you may start or stop (see [Nodes](#nodes)) |
 | **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
+| **Dashboard** | Everything your work leans on, one row each in four lanes (programs on this computer, agents' tools, outside services, your team): whether it is ok, slow or down, up to three numbers and the last hour as a line (see [Dashboard](#dashboard)) |
 
 Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
@@ -130,6 +131,48 @@ Reading the log changes nothing: the view and its address (`GET /api/log`, open 
 
 One mark says who did something, the same everywhere it appears: a person icon with "You", or the AI icon with "AI", the agent and its model (for example "AI · Claude Code · claude-opus-5-5"). Hover over it for the details. It is on the commands an AI ran and the AI steps in Activity and Replay, on the "By" line in Details, on alerts in Review (a risky command an AI ran; a switch, two-factor or root change you made on the page), on rows in the Log, and in Nodes (Claude Code's card, and the "by hand" line of the legend). File changes don't say who made them, so they carry no mark.
 
+## Dashboard
+
+The **Dashboard** view puts everything your work leans on in one place, one row each, with its state on the row. With the tabs in their default order, the key `8` opens it (the number keys open the tabs you show, in their order). The Engineering and Operations starts from the first visit show it as their last tab; the other five departments with a start of their own hide it, and Settings → Appearance → Layout shows it again.
+
+**A row** has a status mark and a word for its state, the tool's name, up to three numbers and a line of the last hour of its first number. A row that isn't OK says why and when it was last OK. Hover over a row (or tap it once on a touch screen) for what it is and all of its numbers, not only the first three. A row for a program on this computer opens that program's card on [Nodes](#nodes): click it, or press Enter on it.
+
+**States.** Each state has its own mark, so they differ by shape, not only by colour:
+- *ok:* it answers and nothing is wrong.
+- *slow:* it works, but something needs watching: a service is starting or restarting, an MCP server's last call failed or one of its calls has waited over a minute, a provider's last call failed, a rate limit is used up or a spending cap is reached, a session here couldn't reach the API, or the last CI run on main was cancelled or waits for an approval.
+- *down:* it doesn't work: a service stopped or failed, or runs but its page doesn't answer, an MCP server or a provider failed its last 3 calls, a usage limit stopped a session here, or the last CI run on main failed.
+- *no data:* nothing has answered yet, or there is nothing to count (a provider with no calls in the last hour, no Claude Code turns this week).
+
+The header counts the rows that need a look, and each lane does the same for its own rows.
+
+**The four lanes.**
+- **On this computer:** each program [Nodes](#nodes) finds here, with Lunete's own page last. Its numbers: memory, CPU and restarts from `systemctl --user show`, Trioditis's requests and errors in the last hour from its `metrics.db` (opened read only), the program's own figures (see [Your own numbers on a row](#your-own-numbers-on-a-row)) and, on Lunete's row, how long its own read took.
+- **Agents' tools:** the tool calls Claude Code's agents made in the last hour in the folder Lunete watches, read from Claude Code's transcripts: one row for Claude Code's own tools (Bash, Read, Edit and the rest) and one for each MCP server. Its numbers: calls and failed calls in the last hour, and the median wait from a call to its answer (which includes any time it waited for your permission). Claude Code's own tools stay *ok* when a call fails, because a failed command is not a broken tool. It needs Claude Code switched on in Settings → Watching → Sources.
+- **Outside services:** each model provider Trioditis sends calls to (calls and errors in the last hour, spent today and this month, and the credit left where Trioditis knows it), your Claude plan's 5-hour and weekly windows (turns counted from Claude Code's transcripts on this computer, as in Details, and when the 5-hour window resets), and GitHub Actions for the repo folders you list (below).
+- **Team:** only while the [team view](pairing-and-sync.md#team-view) is on. One row per teammate's computer heard from in the last half hour, with the worst state on their Dashboard and how many of their rows are down or slow, read from the team folder every 30 s.
+
+**GitHub Actions.** To see a repo's last CI runs, add its folder to `~/.lunete/settings.json` and restart Lunete:
+
+```json
+"runs": {"remote_repos": ["~/code/my-project"]}
+```
+
+Up to 10 folders, each a full path (`~` is fine). The Settings page has no field for this yet. Lunete runs `gh run list` in each folder, in the background and at most once every two minutes per folder, and shows how many of the last 5 runs failed, how many are running and how long the last run on main took. It needs the [GitHub CLI](https://cli.github.com/) installed and logged in (`gh auth login`); the row says so when it isn't. This is the only network call the Dashboard makes, and it makes none while the list is empty.
+
+**History.** Lunete takes one reading of everything every 10 s for as long as it runs, so the lines already have history when you open the view; each line keeps the last hour. The history lives in memory only and is gone when Lunete stops. The page fetches each new reading only while the view is open and the window visible.
+
+### Your own numbers on a row
+
+A program in Nodes can show its own figures on its Dashboard row and on its Nodes card: add `numbers` to the JSON its health address answers (the address Lunete already asks, such as Ninshubur's `/healthz` or Trioditis's `/health`):
+
+```json
+{"ok": true, "numbers": [{"label": "jobs waiting", "value": 3}, {"label": "queue age", "value": 1.5, "unit": "min"}]}
+```
+
+Each entry is checked on its own, and a bad one is dropped while the rest still show: `label` is text of 1 to 40 characters, `value` a number of 0 or more (not `true` or `false`), `unit` optional text of up to 12 characters. Lunete reads up to 8 entries. They come before memory, CPU and restarts on the row, so the first one draws the line (on Trioditis's row, its requests and errors in the last hour come first). Anything else in the answer is ignored.
+
+**Privacy.** Agents' tools reads tool names, never their inputs or outputs. Teammates see four counts from your Dashboard, never which rows: the worst state, how many rows are down, how many are slow and how many there are in all, over every lane but Team. They travel in the sealed team file, so only while the team view is on.
+
 ## Your terminal commands
 
 A small hook records commands typed in the project, by you or by your AI helper in VS Code's terminal, into the activity log:
@@ -165,7 +208,8 @@ The terminal display is [xterm.js](https://xtermjs.org/) (MIT), shipped unmodifi
 
 The first time you open it, one window over the working page asks your department, then the look, and ends with "You’re set, enjoy your work session!". A department only puts its tabs first and hides the rest, and they are one switch away in Settings; close the window and every tab stays. Settings, Appearance, "Department and look" opens it again. Change anything later in **Settings** (the gear icon):
 
-- **Look:** six fixed themes, three families each in light and dark, every one with its own colours, type, motion and corners; light, dark or follow the system; text size, density, animations (off, or your system's reduce-motion setting, keeps the page still) and higher contrast (grey text at 7:1 and the edges of controls at 4.5:1 on their backgrounds).
+- **Look:** one pair of themes, Dawn (light) and Dusk (dark), sharing their type (Alegreya Sans, with Geist Mono for commands and code), motion and corners. *Light and dark* picks Dawn, Dusk, Match the computer or Follow the sun. *Brightness* dims or lifts the background and panels from 0 to 100%, where 50% is the standard look; text and the edges of controls keep their contrast at every position. Then text size, density, animations (off, or your system's reduce-motion setting, keeps the page still) and higher contrast (grey text at 7:1 and the edges of controls at 4.5:1 on their backgrounds). The header names the half the page wears, and a click on it opens Settings.
+- **Follow the sun:** Dawn from sunrise, Dusk from sunset, at the place you set under *Place*: a city from the 5,931 cities that ship with Lunete, or a latitude and longitude you type. Sunrise and sunset are worked out on your computer, and nothing is looked up online. The switch cross-fades unless animations are off. On a day when the sun doesn't rise or set there, the page stays on Dusk or Dawn, and until a place is set the mode matches the computer. With a place set, the strip under the header draws today's sunrise, sunset and now. The city list is made from [GeoNames](https://www.geonames.org/) data (CC BY 4.0).
 - **Layout:** the icon navigation at the top, bottom, left or right, with or without names; which views to show, in what order, and which one opens first.
 - **Features and sources:** the in-page terminal, Trioditis's log, Claude Code, and folders to leave out of watching. Up to 5,000 files are watched (build and library folders, and Claude Code's worktree copies under `.claude/worktrees/`, are skipped already); past that the page says how many were left out, and *Skip folders* in Settings → Watching brings a big project back under the cap. A folder inside a bigger Git repository (a package in a monorepo) shows the repository's commits and branch switches; turn on *Git: this folder only* to list only the commits that change the folder. Branch switches, resets and rebases show either way. Each source polls on its own thread, so a slow one (a huge folder, a sluggish system journal) never holds the others back; a source that hasn't answered for 30 seconds shows a "stalled" pill next to the source chips.
 - **Your settings:** export, import or reset.

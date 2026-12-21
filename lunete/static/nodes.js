@@ -35,7 +35,7 @@ const hhmm = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit",
 
 /* Each state's status mark (icons.js), beside its word: they differ by shape, not only by colour. */
 const STATE_ICONS = { on: "ok", stopped: "danger", attention: "warn", unknown: "none" };
-VIEWS.nodes = { label: "Nodes", tip: "The programs connected to Lunete: what each one is running, what travels between them, and a switch for the services you may turn on or off.", onShow };
+VIEWS.nodes = { label: "Nodes", tip: "The programs connected to Lunete: what each one is running, what travels between them, and a switch for the services you may turn on or off.", onShow, openCard };
 
 /* ------------------------------------------------------------------ loading */
 async function load() {
@@ -55,6 +55,13 @@ async function load() {
 function startPolling() { stopPolling(); N.timer = setInterval(() => { if (currentTab === "nodes" && !document.hidden) load(); }, 8000); }
 function stopPolling() { if (N.timer) clearInterval(N.timer); N.timer = null; }
 function subOf(hash) { return /^#nodes\/ninshubur\/?$/.test(hash || "") ? "ninshubur" : null; }
+/* Another tab (the Dashboard) opens one program's card: open it, show Nodes, and put the focus on it. */
+function openCard(id) {
+  if (!N.open.has(id)) { N.open.add(id); persist(); }
+  N.focus = id;
+  if (/^#nodes\//.test(location.hash)) history.replaceState(null, "", "#nodes");  // the map, not Ninshubur's own page
+  showTab("nodes");
+}
 function onShow() {
   N.sub = subOf(location.hash);
   if (!N.sub && /^#nodes\//.test(location.hash)) history.replaceState(null, "", "#nodes");  // an address that isn't a page here
@@ -85,6 +92,8 @@ function render() {
   for (const n of nodes) N.stage.append(N.els[n.id].root);  // keeps the Tab order the same as the reading order
   N.stage.append(N.legend);
   paintHead(); layout(false);
+  const want = N.focus && N.els[N.focus];
+  if (want) { N.focus = null; want.toggle.focus({ preventScroll: true }); want.root.scrollIntoView({ block: "nearest" }); }
 }
 function buildStage(slot) {
   N.els = {};
@@ -465,7 +474,7 @@ function paintSentences() {
 
 /* ------------------------------------------------------------------ Nodes, then Ninshubur's page */
 function frameSrc(base) {
-  const parent = location.origin + location.pathname + "#nodes", theme = /-dark$/.test(document.documentElement.dataset.theme || "") ? "dark" : "light";
+  const parent = location.origin + location.pathname + "#nodes", theme = document.documentElement.dataset.theme === "dusk" ? "dark" : "light";
   return `${base}?parent=${encodeURIComponent(parent)}&theme=${theme}`;
 }
 function renderPage(slot) {

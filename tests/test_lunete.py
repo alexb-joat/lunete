@@ -756,8 +756,8 @@ class SettingsTest(unittest.TestCase):
 
     def test_defaults_then_partial_update_is_saved(self):
         self.assertEqual(self.s.data, defaults())
-        data, restart = self.s.update({"look": {"mode": "dark", "theme": "tide"}})
-        self.assertEqual((data["look"]["mode"], data["look"]["theme"]), ("dark", "tide"))
+        data, restart = self.s.update({"look": {"mode": "dark", "brightness": 70}})
+        self.assertEqual((data["look"]["mode"], data["look"]["brightness"]), ("dark", 70))
         self.assertEqual(data["look"]["density"], "comfortable")  # untouched fields keep their value
         self.assertFalse(restart)
         self.assertEqual(Settings(self.path).data, data)
@@ -767,46 +767,77 @@ class SettingsTest(unittest.TestCase):
     def test_a_hand_edit_made_while_running_survives_a_save_from_the_page(self):
         # live, 5 Dec: approvals.other_gates was added to the file by hand (it has no switch on the page) while Lunete
         # ran; the next save from the page wrote the copy Lunete loaded at start and dropped it
-        self.s.update({"look": {"theme": "tide"}})
+        self.s.update({"look": {"brightness": 30}})
         on_disk = json.loads(self.path.read_text(encoding="utf-8"))
         on_disk["approvals"]["other_gates"] = ["blast-radius"]
         self.path.write_text(json.dumps(on_disk), encoding="utf-8")
         data, _ = self.s.update({"look": {"mode": "dark"}})
         self.assertEqual(data["approvals"]["other_gates"], ["blast-radius"])
-        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("tide", "dark"))
+        self.assertEqual((data["look"]["brightness"], data["look"]["mode"]), (30, "dark"))
         self.assertEqual(Settings(self.path).data["approvals"]["other_gates"], ["blast-radius"])
 
     def test_a_save_over_an_unreadable_file_keeps_what_lunete_holds(self):
-        self.s.update({"look": {"theme": "ledger"}})
+        self.s.update({"look": {"brightness": 20}})
         self.path.write_text("{ half a file", encoding="utf-8")
         data, _ = self.s.update({"look": {"mode": "dark"}})
-        self.assertEqual((data["look"]["theme"], data["look"]["mode"]), ("ledger", "dark"))  # not reset to defaults
+        self.assertEqual((data["look"]["brightness"], data["look"]["mode"]), (20, "dark"))  # not reset to defaults
 
     def test_server_options_need_restart(self):
         self.assertTrue(self.s.update({"features": {"terminal": True}})[1])
 
-    def test_look_is_a_theme_family_a_mode_and_access_dials(self):
-        self.assertEqual(defaults()["look"], {"theme": "graphite", "mode": "system", "contrast": False, "font_size": 16,
-                                              "density": "comfortable", "animations": True})
-        data, restart = self.s.update({"look": {"theme": "ledger", "contrast": True, "font_size": 18}})
-        self.assertEqual((data["look"]["theme"], data["look"]["contrast"], data["look"]["font_size"], restart), ("ledger", True, 18, False))
-        for gone in ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background"):
+    def test_look_is_dawn_or_dusk_a_brightness_a_place_and_access_dials(self):
+        # Alex, 17 Dec 2026: one Dawn-Dusk pair replaces the six themes, a brightness slider 0-100% (50 standard), and
+        # Follow the sun from a place. The saved modes keep light and dark (shown as Dawn and Dusk), so a computer
+        # still on 0.8 reads a synced copy the same way.
+        self.assertEqual(defaults()["look"], {"mode": "system", "brightness": 50, "place": {"city": None, "lat": None, "lon": None},
+                                              "contrast": False, "font_size": 16, "density": "comfortable", "animations": True})
+        data, restart = self.s.update({"look": {"mode": "sun", "brightness": 0, "place": {"city": "Belgrade", "lat": 44.804, "lon": 20.4651}}})
+        self.assertEqual((data["look"]["mode"], data["look"]["brightness"], data["look"]["place"], restart),
+                         ("sun", 0, {"city": "Belgrade", "lat": 44.804, "lon": 20.4651}, False))
+        self.assertEqual(self.s.update({"look": {"brightness": 100, "place": {"city": None, "lat": -33.87, "lon": 151.21}}})[0]["look"]["place"],
+                         {"city": None, "lat": -33.87, "lon": 151.21})  # typed coordinates, no city
+        for bad, msg in (({"brightness": 101}, "look.brightness: must be a whole number from 0 to 100"),
+                         ({"brightness": -1}, "look.brightness"), ({"brightness": True}, "look.brightness"), ({"brightness": 50.5}, "look.brightness"),
+                         ({"mode": "dawn"}, "look.mode: must be one of system, light, dark, sun"),
+                         ({"place": {"lat": 90.5}}, "look.place.lat: must be a number from -90 to 90, or empty"),
+                         ({"place": {"lon": -181}}, "look.place.lon: must be a number from -180 to 180, or empty"),
+                         ({"place": {"lat": float("nan")}}, "look.place.lat"),
+                         ({"place": {"city": "x" * 101}}, "look.place.city: must be a place name of up to 100 characters, or empty"),
+                         ({"place": {"city": "Novi\nSad"}}, "look.place.city")):
+            with self.assertRaisesRegex(SettingsError, msg):
+                self.s.update({"look": bad})
+        for gone in ("theme", "palette", "accent", "surface", "text", "font", "radius", "background"):
             with self.assertRaisesRegex(SettingsError, f"look.{gone}: unknown setting"):
                 self.s.update({"look": {gone: None}})
 
+    def test_a_0_8_file_with_a_theme_family_loads_into_dawn_and_dusk(self):
+        # As 0.8 writes it: a family and a mode. The family goes, light and dark stay (Dawn and Dusk), the dials stay.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "look": {
+            "theme": "tide", "mode": "dark", "contrast": True, "font_size": 18, "density": "spacious", "animations": False}}))
+        s = Settings(self.path)
+        self.assertEqual(s.data["look"], {"mode": "dark", "brightness": 50, "place": {"city": None, "lat": None, "lon": None},
+                                          "contrast": True, "font_size": 18, "density": "spacious", "animations": False})
+        s.update({"look": {"brightness": 60}})  # and the next save writes a clean file, in the new format
+        saved = json.loads(self.path.read_text())
+        self.assertEqual((saved["version"], saved["look"]["brightness"]), (2, 60))
+        self.assertNotIn("theme", saved["look"])
+        self.assertEqual(Settings(self.path).data["look"]["brightness"], 60)  # a version-2 file keeps its brightness
+
     def test_a_file_saved_before_the_fixed_themes_loads_with_the_new_defaults(self):
         # As 0.5.1 (main before the six themes) writes it: the whole schema, with an old palette, colours, a font and particles.
-        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "look": {
-            "mode": "dark", "palette": "mint", "accent": "#ff6600", "surface": "#101820", "text": None, "font": "readable",
-            "font_size": 17, "brightness": -20, "density": "compact", "radius": 4, "animations": False,
-            "background": {"type": "particles", "colors": ["#112233", "#445566"], "angle": 90,
-                           "particles": {"density": 120, "speed": 2.5, "size": 3.0, "color": "#ffcc00", "links": False}}},
-            "layout": {"nav_position": "left"}}, indent=2))
-        s = Settings(self.path)
-        self.assertEqual(s.data["look"], {"theme": "graphite", "mode": "dark", "contrast": False, "font_size": 17,
-                                          "density": "compact", "animations": False})  # removed keys gone, kept ones kept
-        self.assertEqual((s.data["setup_done"], s.data["layout"]["nav_position"]), (True, "left"))
-        data, _ = s.update({"look": {"theme": "tide"}})  # and the next save writes a clean file
+        # Its brightness meant something else (-40 to 40, towards white or black), so it is dropped, not read as 0-100.
+        for old_brightness in (-20, 10):
+            self.path.write_text(json.dumps({"version": 1, "setup_done": True, "look": {
+                "mode": "dark", "palette": "mint", "accent": "#ff6600", "surface": "#101820", "text": None, "font": "readable",
+                "font_size": 17, "brightness": old_brightness, "density": "compact", "radius": 4, "animations": False,
+                "background": {"type": "particles", "colors": ["#112233", "#445566"], "angle": 90,
+                               "particles": {"density": 120, "speed": 2.5, "size": 3.0, "color": "#ffcc00", "links": False}}},
+                "layout": {"nav_position": "left"}}, indent=2))
+            s = Settings(self.path)
+            self.assertEqual(s.data["look"], {"mode": "dark", "brightness": 50, "place": {"city": None, "lat": None, "lon": None},
+                                              "contrast": False, "font_size": 17, "density": "compact", "animations": False})
+            self.assertEqual((s.data["setup_done"], s.data["layout"]["nav_position"]), (True, "left"))
+        data, _ = s.update({"look": {"mode": "light"}})  # and the next save writes a clean file
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved["look"], data["look"])
         self.assertNotIn("palette", self.path.read_text())
@@ -824,8 +855,18 @@ class SettingsTest(unittest.TestCase):
             "views": ["alerts", "details", "live", "replay", "terminal", "nodes"],
             "hidden": ["live", "replay", "terminal", "nodes"], "default_view": "alerts"}}))
         lay = Settings(self.path).data["layout"]
-        self.assertEqual(lay["views"], ["alerts", "details", "live", "replay", "terminal", "nodes", "log"])
+        self.assertEqual(lay["views"], ["alerts", "details", "live", "replay", "terminal", "nodes", "log", "dashboard"])
         self.assertNotIn("log", lay["hidden"])
+
+    def test_a_file_saved_before_the_dashboard_gets_it_last_and_shown(self):
+        # Moved tabs stay where the owner put them; the Dashboard is new, so it comes in shown, after the Log, on key 8.
+        self.path.write_text(json.dumps({"version": 1, "setup_done": True, "layout": {
+            "views": ["nodes", "alerts", "log", "live", "details", "replay", "terminal"],
+            "hidden": ["replay", "terminal"], "default_view": "nodes"}}))
+        lay = Settings(self.path).data["layout"]
+        self.assertEqual(lay["views"], ["nodes", "alerts", "log", "dashboard", "live", "details", "replay", "terminal"])
+        self.assertNotIn("dashboard", lay["hidden"])
+        self.assertEqual(lay["default_view"], "nodes")
 
     def test_a_0_5_file_that_names_learn_and_study_loads_without_them(self):
         # Learn and Study left: a file that orders, hides or opens on them loads, keeps the rest and opens where this version does.
@@ -834,7 +875,7 @@ class SettingsTest(unittest.TestCase):
             "hidden": ["learn", "terminal"], "default_view": "study"}}))
         s = Settings(self.path)
         lay = s.data["layout"]
-        self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes", "log"])
+        self.assertEqual(lay["views"], ["alerts", "live", "replay", "details", "terminal", "nodes", "log", "dashboard"])
         self.assertEqual((lay["hidden"], lay["default_view"]), (["terminal"], "live"))
         self.assertEqual(s.data["features"], {"terminal": True, "terminal_root": False})  # levels and XP left: its switch is dropped
         self.assertTrue(s.data["setup_done"])
@@ -848,7 +889,7 @@ class SettingsTest(unittest.TestCase):
         old["layout"] = {**old["layout"], "views": ["learn", "study", "live", "replay", "details", "terminal", "alerts", "nodes"],
                          "hidden": ["study", "nodes"], "default_view": "learn"}
         data, _ = self.s.update(S._merge_settings(self.s.data, old))
-        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "nodes", "log"])
+        self.assertEqual(data["layout"]["views"], ["live", "replay", "details", "terminal", "alerts", "nodes", "log", "dashboard"])
         self.assertEqual((data["layout"]["hidden"], data["layout"]["default_view"]), (["nodes"], "live"))
 
     def test_a_synced_copy_from_an_older_lunete_still_applies(self):
@@ -859,8 +900,17 @@ class SettingsTest(unittest.TestCase):
                        "brightness": 10, "density": "spacious", "radius": 20, "animations": True,
                        "background": {"type": "linear", "colors": [], "angle": 135, "particles": {}}}
         data, _ = self.s.update(S._merge_settings(self.s.data, old))
-        self.assertEqual(data["look"], {"theme": "graphite", "mode": "dark", "contrast": False, "font_size": 15,
-                                        "density": "spacious", "animations": True})
+        self.assertEqual(data["look"], {"mode": "dark", "brightness": 50, "place": {"city": None, "lat": None, "lon": None},
+                                        "contrast": False, "font_size": 15, "density": "spacious", "animations": True})  # its brightness 10 meant -40..40
+
+    def test_a_synced_copy_from_0_8_drops_its_theme_family(self):
+        from lunete import sync as S
+        self.s.update({"look": {"brightness": 35}})
+        old = defaults()
+        old["look"] = {"theme": "ledger", "mode": "light", "contrast": True, "font_size": 16, "density": "comfortable", "animations": True}
+        data, _ = self.s.update(S._merge_settings(self.s.data, old))
+        self.assertEqual((data["look"]["mode"], data["look"]["contrast"], data["look"]["brightness"]), ("light", True, 35))  # 0.8 has no slider: ours stays
+        self.assertNotIn("theme", data["look"])
 
     def test_saved_and_synced_alert_colours_are_dropped(self):
         # Alerts wear the theme's status colours now; a file or a synced copy that still sets them loads without them.
@@ -876,18 +926,6 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaisesRegex(SettingsError, "alerts.colors: unknown setting"):
             s.update({"alerts": {"colors": {"high": "#123456"}}})
 
-    def test_server_theme_families_match_the_page(self):
-        """settings.THEMES and app.js THEME_FAMILIES name the same families in the same order."""
-        import re
-        from importlib import resources
-
-        from lunete.settings import THEMES
-        page = resources.files("lunete").joinpath("static/app.js").read_text(encoding="utf-8")
-        fams = re.findall(r'(\w+): "', re.search(r"^const THEME_FAMILIES = \{([^}\n]*)\};", page, re.M).group(1))
-        self.assertEqual(fams, THEMES)
-        self.assertIn(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), THEMES)
-        self.assertEqual(re.search(r'^const DEFAULT_FAMILY = "(\w+)";', page, re.M).group(1), defaults()["look"]["theme"])
-
     def test_server_departments_match_the_page(self):
         """settings.DEPARTMENTS and app.js DEPARTMENTS name the same 16 departments in the same order."""
         import re
@@ -899,6 +937,18 @@ class SettingsTest(unittest.TestCase):
         ids = re.findall(r'\["([a-z]+)", "[A-Z]', block)
         self.assertEqual(ids, DEPARTMENTS)
         self.assertEqual(len(DEPARTMENTS), 16)
+
+    def test_engineering_and_operations_start_with_the_dashboard(self):
+        """Alex, 17 Dec 2026: the Engineering and Operations starts show the Dashboard, last; the other five starts hide it."""
+        import re
+        from importlib import resources
+        page = resources.files("lunete").joinpath("static/app.js").read_text(encoding="utf-8")
+        block = re.search(r"^const DEPARTMENTS = \[\n(.*?)\n\]\.map", page, re.M | re.S).group(1)
+        starts = {d: json.loads(v) for d, v in re.findall(r'\["([a-z]+)", "[^"]+", (\[[^\]]*\])\]', block)}
+        self.assertEqual(len(starts), 7)
+        self.assertEqual([d for d, v in starts.items() if "dashboard" in v], ["engineering", "operations"])
+        self.assertEqual(starts["engineering"][-1], "dashboard")
+        self.assertEqual(starts["operations"][-1], "dashboard")
 
     def test_profile_department_takes_the_16_ids_and_empty(self):
         from lunete.settings import DEPARTMENTS
@@ -1766,20 +1816,36 @@ class ServerTest(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", r.getheader("Content-Security-Policy"))
 
     def test_fonts_are_served_from_the_allowlist_only(self):
-        """The six bundled faces come from /static/fonts/ by exact name, as font/woff2; anything else there is 404."""
+        """The four bundled faces come from /static/fonts/ by exact name, as font/woff2; anything else there is 404."""
         from lunete.server import FONTS
-        self.assertEqual(len(FONTS), 6)
+        self.assertEqual(len(FONTS), 4)
         for name in FONTS:
             status, data, r = self.get(f"/static/fonts/{name}")
             self.assertEqual((status, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")), (200, "font/woff2", "nosniff"), name)
             self.assertEqual(data[:4], b"wOF2", name)
             self.assertEqual(int(r.getheader("Content-Length")), len(data))
-        for path in ("/static/fonts/golos-text-OFL.txt", "/static/fonts/SOURCES.md", "/static/fonts/", "/static/fonts/inter.woff2",
-                     "/static/fonts/GolosText[wght].woff2", "/static/fonts/../server.py", "/static/fonts/..%2fserver.py",
-                     "/static/fonts/%2e%2e/%2e%2e/server.py", "/static/fonts/../vendor/xterm.js", "/static/fonts/golos-text.woff2/",
-                     "/static/fonts//golos-text.woff2", "/static/fonts/./golos-text.woff2"):
+        for path in ("/static/fonts/alegreya-sans-OFL.txt", "/static/fonts/SOURCES.md", "/static/fonts/", "/static/fonts/inter.woff2",
+                     "/static/fonts/AlegreyaSans-Regular.woff2", "/static/fonts/../server.py", "/static/fonts/..%2fserver.py",
+                     "/static/fonts/%2e%2e/%2e%2e/server.py", "/static/fonts/../vendor/xterm.js", "/static/fonts/alegreya-sans.woff2/",
+                     "/static/fonts/golos-text.woff2", "/static/fonts//alegreya-sans.woff2", "/static/fonts/./alegreya-sans.woff2"):
             self.assertEqual(self.get(path)[0], 404, path)
-        self.assertEqual(self.get("/static/fonts/golos-text.woff2", host="evil.example")[0], 403)
+        self.assertEqual(self.get("/static/fonts/alegreya-sans.woff2", host="evil.example")[0], 403)
+
+    def test_city_list_and_sun_maths_are_served(self):
+        """Follow the sun's city list comes from /static/places/cities.tsv (the page fetches it when Settings > Look
+        opens), and sun.js with the other scripts; the list's SOURCES.md and anything else in places/ is 404."""
+        status, data, r = self.get("/static/places/cities.tsv")
+        self.assertEqual((status, r.getheader("Content-Type"), r.getheader("X-Content-Type-Options")),
+                         (200, "text/tab-separated-values; charset=utf-8", "nosniff"))
+        self.assertIn("Belgrade\t\tRS\t44.80\t20.47\n", data.decode("utf-8"))
+        self.assertEqual(int(r.getheader("Content-Length")), len(data))
+        status, data, r = self.get("/static/sun.js")
+        self.assertEqual((status, r.getheader("Content-Type")), (200, "text/javascript; charset=utf-8"))
+        self.assertIn(b"const LuneteSun", data)
+        for path in ("/static/places/SOURCES.md", "/static/places/", "/static/places/../server.py", "/static/places/%2e%2e/server.py",
+                     "/static/places/cities.tsv/", "/static/places//cities.tsv", "/static/cities.tsv"):
+            self.assertEqual(self.get(path)[0], 404, path)
+        self.assertEqual(self.get("/static/places/cities.tsv", host="evil.example")[0], 403)
 
     def test_content_security_policy_is_exact(self):
         """Nothing from another site: fonts and styles are 'self' (no Google Fonts), scripts are our files only."""
@@ -2003,14 +2069,14 @@ class InputHardeningTest(unittest.TestCase):
 
 class VendorTest(unittest.TestCase):
     def test_bundled_fonts_match_their_checksums(self):
-        """static/fonts holds the six served faces, each with its licence beside it, byte for byte as SOURCES.md lists them."""
+        """static/fonts holds the served faces, one licence per family beside them, byte for byte as SOURCES.md lists them."""
         import hashlib
         import re
 
         from lunete.server import FONTS
         fonts = Path(__file__).resolve().parent.parent / "lunete" / "static" / "fonts"
         sums = dict((name, digest) for digest, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", (fonts / "SOURCES.md").read_text(encoding="utf-8"), re.M))
-        licences = {name.replace(".woff2", "-OFL.txt") for name in FONTS}
+        licences = {re.sub(r"(-medium|-bold)?\.woff2$", "-OFL.txt", name) for name in FONTS}  # a family's weights share one
         self.assertEqual(set(sums), set(FONTS) | licences)  # every served font and its licence is listed, nothing else
         self.assertEqual({p.name for p in fonts.iterdir()}, set(sums) | {"SOURCES.md"})  # and nothing unlisted sits in the folder
         for name, digest in sums.items():
@@ -2143,7 +2209,8 @@ class SyncTest(unittest.TestCase):
         S = self.S
         share = Path(tempfile.mkdtemp()); A, B = self.home(), self.home()
         sa = Settings(A / "settings.json")
-        sa.update({"look": {"mode": "dark"}, "features": {"terminal_root": True}, "sources": {"trioditis_log": "/a/log"}})
+        sa.update({"look": {"mode": "dark"}, "features": {"terminal_root": True}, "sources": {"trioditis_log": "/a/log"},
+                   "runs": {"remote_repos": [str(A)]}})
         ya = S.Syncer(A, sa, device="laptop")
         self.assertFalse(ya.configured)
         with self.assertRaises(S.SyncError):
@@ -2162,11 +2229,12 @@ class SyncTest(unittest.TestCase):
         st = yb.setup("folder", "correct horse battery", path=str(share))
         self.assertEqual(sb.data["look"]["mode"], "dark")  # settings followed the copy ...
         self.assertEqual((sb.data["features"]["terminal_root"], sb.data["sources"]["trioditis_log"]), (False, None))  # ... except machine-only ones
+        self.assertEqual(sb.data["runs"]["remote_repos"], [])  # this computer's folders (Alex, 17 Dec 2026)
         self.assertEqual(list(st["devices"]), ["laptop"])
         self.assertNotIn("xp", st["devices"]["laptop"])
         self.assertTrue(ya.pull())
-        sb.update({"look": {"theme": "ledger"}}); yb.push()
-        self.assertTrue(ya.pull()); self.assertEqual(sa.data["look"]["theme"], "ledger")
+        sb.update({"look": {"brightness": 70}}); yb.push()
+        self.assertTrue(ya.pull()); self.assertEqual(sa.data["look"]["brightness"], 70)
         self.assertFalse(ya.pull())  # nothing newer
         fp = ya.fingerprint(); sa.update({"look": {"font_size": 18}}); self.assertNotEqual(ya.fingerprint(), fp)
         ya._pushed_fp = None; ya._changed_at = time.time() - 60
@@ -2196,9 +2264,9 @@ class SyncTest(unittest.TestCase):
         with self.as_0_5():
             yb.setup("folder", "correct horse battery", path=str(share))  # 0.5 reads only the old name: it joins
         self.assertEqual(sb.data["look"]["mode"], "dark")
-        sb.update({"look": {"theme": "tide"}}); yb.push()  # 0.5 writes only the old name
+        sb.update({"look": {"density": "spacious"}}); yb.push()  # 0.5 writes only the old name
         self.assertTrue(ya.pull())  # the old name is newer now, so it's the one read
-        self.assertEqual(sa.data["look"]["theme"], "tide")
+        self.assertEqual(sa.data["look"]["density"], "spacious")
         sa.update({"look": {"density": "compact"}}); ya.push()
         self.assertTrue(yb.pull()); self.assertEqual(sb.data["look"]["density"], "compact")  # and 0.5 sees the answer
         self.assertEqual(new.read_text(), old.read_text())
@@ -2482,6 +2550,24 @@ class RisksTest(unittest.TestCase):
         self.assertEqual(len(rows), len(risks.RULES))
         for (pattern, flag, level, text), rule in zip(rows, risks.RULES, strict=True):
             self.assertEqual((pattern, flag == "i", level, text), rule)
+
+    def test_no_rule_has_a_slash_that_would_end_the_pages_regex(self):
+        """A bare / ends a JS regex literal, and the page fails to load: the rules write it \\/ (as risks.py did not, once)."""
+        import re
+
+        from lunete import risks
+        for pattern, *_ in risks.RULES:
+            self.assertIsNone(re.search(r"(?<!\\)/", pattern), pattern)
+
+    def test_the_page_reads_a_command_as_the_shell_does_with_the_servers_patterns(self):
+        """The page's asTheShellReadsIt uses risks.py's patterns (Alex, 17 Dec 2026: port the quote reading). JS has no
+        re.S, so the escape's `.` is written [\\s\\S]."""
+        from lunete import risks
+        js = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
+        for name, rx in (("SHELL_CONTINUED", risks._CONTINUED), ("SHELL_DOLLAR_QUOTE", risks._DOLLAR_QUOTE),
+                         ("SHELL_ESCAPED", risks._ESCAPED), ("SHELL_GIT_OPTIONS", risks._GIT_OPTIONS)):
+            pattern = rx.pattern.replace("(.)", "([\\s\\S])") if rx is risks._ESCAPED else rx.pattern
+            self.assertIn(f"{name} = /{pattern}/g", js, name)
 
     def test_classify(self):
         from lunete import risks
