@@ -2,11 +2,26 @@
 
 ## Unreleased
 
+**Docs**
+
+- Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
+
+## 0.8.2 (2026-12-19)
+
+Patch: adds the Dashboard, and the Dawn and Dusk look with Follow the sun and a brightness slider in place of the six themes, and Approvals holds more ways of writing a risky command.
+
 **Added**
 
 - Dashboard (key 8): everything your work leans on in one view, one row each in four lanes: the programs on this computer, your agents' tools (Claude Code's own tools and each MCP server), outside services (each model provider Trioditis calls, your Claude plan's 5-hour and weekly windows, and GitHub Actions for the repo folders you list in `runs.remote_repos`) and your team. Each row says ok, slow, down or no data (and, when it isn't OK, why and when it last was), up to three numbers (all of them on hover) and the last hour of its first number as a line. Lunete takes a reading every 10 s and keeps the hour in memory only. Agents' tools reads tool names, never their inputs or outputs. GitHub Actions is read with `gh run list` at most once every two minutes per folder, and with no folder listed nothing is sent. The folder list stays on this computer: Sync doesn't carry it to your others. The Engineering and Operations starts from the first visit show it as their last tab; the other five department starts hide it. Details in the [guide](docs/guide.md#dashboard).
 - A program can put its own figures on its Dashboard row and its Nodes card: add `numbers` (`[{label, value, unit}]`) to the JSON its health address answers. Bad entries are dropped one by one; the [guide](docs/guide.md#your-own-numbers-on-a-row) has the rules.
 - The Dashboard's Team lane: with the team view on, one row per teammate's computer heard from in the last half hour, with the worst state on their Dashboard and how many of their rows are down or slow, so the whole team sees when something everyone leans on fails. Your Lunete adds the same four counts to your sealed team file. Teammates see four counts from your Dashboard, never which rows.
+- Follow the sun (Settings → Appearance → Look): Lunete wears Dawn from sunrise and Dusk from sunset at the place you pick, a city from the 5,931 cities that ship with Lunete or coordinates you type. The times are worked out on your computer, and nothing is looked up online. The switch cross-fades over less than a second (not at all with animations off), a day when the sun doesn't rise or set there stays on Dusk or Dawn, and until a place is set the mode matches the computer. The city list is made from GeoNames data (CC BY 4.0), credited under Place.
+- Brightness (Settings → Appearance → Look): a slider from 0 to 100% dims or lifts the background and panels, with 50% as the standard look. Text and the edges of controls keep their contrast at every position, with Higher contrast off or on; the edges lighten or darken with the slider where they need to, so Dusk goes a little brighter than the edges alone allowed.
+- The header says which half the page wears, Dawn or Dusk, and how it was chosen (*by the sun* or *matches the computer*); a click opens Settings. Under it, a sky strip draws today's sunrise, sunset and now for your place, with the sun on its arc by day and a moon after sunset. Until a place is set the strip is a band of colour.
+
+**Changed**
+
+- One pair of themes, Dawn (light) and Dusk (dark), replaces the six themes (Graphite, Ledger and Tide, each light and dark). The pair shares one type, Alegreya Sans with Geist Mono for commands and code, and the other five faces no longer ship. One control in Settings → Appearance → Look picks Dawn, Dusk, Match the computer or Follow the sun, and the first visit offers Dawn, Dusk or Follow the sun. An older settings file loads as it is: light is Dawn, dark is Dusk, and the theme's name is dropped. Brightness starts at 50%.
 
 **Fixed**
 
@@ -19,10 +34,8 @@
 - Review → *Waiting on you*: a stop that a resumed session copied into its new transcript is listed once, under the transcript touched last, and the team view counts it once.
 - Team view: one damaged file in the team folder no longer hides every teammate and stops this computer's own file from being written. Out-of-range stop times and control characters in a teammate's names are left out, and a clock set back no longer pauses this computer's heartbeat.
 - The permission-prompt hook stays silent and exits cleanly on input nested too deep or a closed input, instead of showing a traceback in Claude Code.
-
-**Docs**
-
-- Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
+- Windows: `lunete gate install` and `remove` edit a read-only Claude Code settings file and leave it read-only, as on other systems. Before, Windows refused to replace the file, and the command said it couldn't be written and changed nothing.
+- Windows: when two sessions wait on a permission prompt at the same moment, Review lists both and each raises its alert. Before, one hook's line could land on top of the other's, and that prompt was neither listed nor alerted.
 
 ## 0.8.1 (2026-12-16)
 

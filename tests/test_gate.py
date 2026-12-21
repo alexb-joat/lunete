@@ -714,6 +714,7 @@ class ServerTest(unittest.TestCase):
         until(self, lambda: len(self.pending()) == 1)
         c.close()
         until(self, lambda: self.pending() == [])
+        until(self, lambda: self.gate.log_rows()["rows"])  # the row is written just after the request leaves the list
         self.assertEqual(self.gate.log_rows()["rows"][0]["outcome"], "gone")
 
     def answer(self, command, how, reason=None, session="s1"):

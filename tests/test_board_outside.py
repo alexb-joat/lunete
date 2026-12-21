@@ -4,6 +4,7 @@
 windows and stops, and GitHub Actions through a fake `gh`. Nothing here reaches the network."""
 
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -21,8 +22,8 @@ T0 = 1_800_000_000.0
 
 
 def run(status="completed", conclusion="success", branch="main", created=T0 - 900, took=300, workflow="CI"):
-    from datetime import UTC, datetime
-    iso = lambda t: datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")  # noqa: E731
+    from datetime import datetime, timezone
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")  # noqa: E731
     return {"databaseId": int(created), "workflowName": workflow, "displayTitle": "a commit title", "status": status,
             "conclusion": conclusion if status == "completed" else "", "headBranch": branch, "event": "push",
             "createdAt": iso(created), "updatedAt": iso(created + took), "url": "https://github.com/o/r/actions/runs/1"}
@@ -235,7 +236,7 @@ class OutsideTest(unittest.TestCase):
         self.assertEqual(rows["ci:b"]["reason"], "gh run list printed something that isn't a JSON list")
 
     def test_no_gh_and_a_missing_folder_say_so(self):
-        self.repos += ["/nowhere/at/all", "relative/path"]
+        self.repos += [os.path.abspath("/nowhere/at/all"), "relative/path"]  # abspath: on Windows /nowhere has no drive, so it isn't absolute
         rows = self.rows(self.outside(gh=lambda: None))
         self.assertEqual(rows["ci:all"]["reason"], "the GitHub CLI gh isn't installed")
         rows = self.rows()

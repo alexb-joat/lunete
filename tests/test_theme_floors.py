@@ -1,43 +1,27 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""The six themes' floors, read from the page's own theme blocks in lunete/static/index.html.
+"""Dawn and Dusk's floors, read from what the page has: the theme blocks in lunete/static/index.html and the
+brightness table in lunete/static/brightness.js.
 
-A port of the token checks in the design board's check/theme-check.mjs: text, muted text, the accent and each status
-tone at 4.5:1 or better on the backgrounds they sit on, control borders at 3:1, no accent within 30 degrees of hue of
-the AI violet, motion between 80 and 250 ms and rising with no overshoot, a pop-up step of 800 ms with no empty moment.
-Higher contrast is computed by tools/theme_contrast.py; these tests check its floors (muted 7:1, control borders 4.5:1)
-on what the page has, that it moved lightness alone, and that the page's blocks are what the tool writes now.
-Standard library only, like the rest of the suite. A failure names the theme, the token, the background and the ratio.
+Text, muted text, the accent, each status tone and Lunete's own text colours at 4.5:1 or better on the backgrounds
+they sit on, the main button's label on the accent at 4.5:1, control borders at 3:1, panels and wells apart from the
+background, at every brightness position from 0 to 100 with Higher contrast off and on (muted 7:1 and control borders
+4.5:1 when on). Also: no accent within 30 degrees of hue of the AI violet; the rose accent further from the danger red
+than the warning is, under typical vision and protan, deutan and tritan simulation; motion between 80 and 250 ms and
+rising with no overshoot; a pop-up step of 800 ms with no empty moment; and both files are what
+tools/theme_contrast.py writes now. Standard library only. A failure names the theme, position, token, background and
+ratio.
 """
 import importlib.util
 import unittest
 from pathlib import Path
-
-from lunete.settings import THEMES
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("theme_contrast", ROOT / "tools" / "theme_contrast.py")
 tc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tc)
 
-# Lunete's own colours (the board has no token for them). All are drawn as text: file kinds and command strings,
-# asset files, the alert severities.
-OWN = ("docs", "web", "script", "str", "asset", "sev-critical", "sev-high", "sev-medium", "sev-info")
-# Those that fall short on a background today: (theme, token, background). They are Lunete's earlier values, kept
-# as they are until Alex picks new ones, so the gap stays visible here instead of being changed quietly. The test
-# fails on any other shortfall, and also when one of these clears the floor (take it off the list then).
-#   light --script #5C940D: 3.38 on graphite bg #F4F5F7, 3.69 on #FFFFFF, 3.27 / 3.53 on ledger bg / surface, 3.36 on tide bg
-#   light --docs #8A6A1F: 4.47 on ledger bg #F3F1EC
-KNOWN_SHORT = {
-    ("graphite-light", "script", "bg"), ("graphite-light", "script", "surface"),
-    ("ledger-light", "script", "bg"), ("ledger-light", "script", "surface"), ("ledger-light", "docs", "bg"),
-    ("tide-light", "script", "bg"), ("tide-light", "script", "surface"),
-}
-
-
-def _pair(theme_id: str, tone: str, tone_hex: str, ground: str, ground_hex: str, floor: float) -> str | None:
-    r = tc.contrast(tone_hex, ground_hex)
-    return None if r >= floor else f"{theme_id}: --{tone} {tone_hex} on --{ground} {ground_hex} is {r:.2f}:1 ({floor}:1 needed)"
+SEV = ("sev-critical", "sev-high", "sev-medium", "sev-info", "asset")   # drawn as text; worked out from the tones
 
 
 class ThemeFloors(unittest.TestCase):
@@ -45,20 +29,94 @@ class ThemeFloors(unittest.TestCase):
     def setUpClass(cls):
         cls.html = tc.INDEX.read_bytes().decode("utf-8")
         cls.themes = tc.themes(cls.html)
+        cls.more = tc.more_blocks(cls.html)
+        cls.table = tc.page_table(tc.TABLE.read_bytes().decode("utf-8")) if tc.TABLE.exists() else {}
 
     def check(self, problems: list, what: str = "below the floor") -> None:
         problems = [p for p in problems if p]
         if problems:
-            self.fail(f"{len(problems)} {what}:\n" + "\n".join(problems))
+            self.fail(f"{len(problems)} {what}:\n" + "\n".join(problems[:40]))
 
-    def test_six_themes_three_families_light_and_dark(self):
-        self.assertEqual(sorted(self.themes), sorted(f"{f}-{m}" for f in THEMES for m in ("light", "dark")))
+    def position(self, mode: str, p: int) -> dict[str, str]:
+        """The page's colours in one theme at brightness p: its block, with every token the table moves."""
+        return {**self.themes[mode], **{k: v[p] for k, v in self.table[mode].items()}}
 
-    def test_text_tones_clear_4_5_on_their_backgrounds(self):
-        self.check([_pair(i, tone, t[tone], g, t[g], tc.TEXT_FLOOR) for i, t in self.themes.items() for tone, g in tc.text_pairs(t)])
+    def test_one_pair_dawn_and_dusk(self):
+        self.assertEqual(sorted(self.themes), ["dawn", "dusk"])
+        self.assertEqual(sorted(self.more), ["dawn", "dusk"])
 
-    def test_control_borders_clear_3_on_every_background(self):
-        self.check([_pair(i, "control", t["control"], g, t[g], tc.CONTROL_FLOOR) for i, t in self.themes.items() for g in tc.CONTROL_GROUNDS])
+    def test_the_page_has_what_the_tool_writes(self):
+        all_ends = {m: tc.ends(m) for m in tc.MODES}
+        page = self.html[self.html.index(tc.BEGIN):self.html.index(tc.END) + len(tc.END)]
+        self.maxDiff = None
+        self.assertEqual(page, tc.render(all_ends), "index.html's theme colours are out of date or edited by hand: run python3 tools/theme_contrast.py")
+        self.assertEqual(tc.TABLE.read_bytes().decode("utf-8"), tc.render_table(all_ends),
+                         "brightness.js is out of date or edited by hand: run python3 tools/theme_contrast.py")
+
+    def test_every_brightness_position_keeps_the_floors(self):
+        problems, failing = [], {}
+        for mode in tc.MODES:
+            self.assertEqual({len(v) for k, v in self.table[mode].items()}, {101}, f"{mode}: the table needs 101 positions per token")
+            for more in (False, True):
+                bad = 0
+                for p in range(101):
+                    t = self.position(mode, p)
+                    floors = dict(tc.MORE) if more else {}
+                    if more:
+                        t.update(self.more[mode])
+                    found = tc.problems(t, f"{mode} {p}%{' higher contrast' if more else ''}")
+                    found += [f"{mode} {p}% higher contrast: --muted on --{g} is {tc.contrast(t['muted'], t[g]):.2f}:1 (7:1 needed)"
+                              for g in tc.MUTED_GROUNDS if more and tc.contrast(t["muted"], t[g]) < floors["muted"]]
+                    found += [f"{mode} {p}% higher contrast: --control on --{g} is {tc.contrast(t['control'], t[g]):.2f}:1 (4.5:1 needed)"
+                              for g in tc.CONTROL_GROUNDS if more and tc.contrast(t["control"], t[g]) < floors["control"]]
+                    bad += bool(found)
+                    problems += found
+                failing[(mode, more)] = bad
+        self.check(problems, f"below a floor (failing positions of 101: {failing})")
+
+    def test_standard_is_50_and_the_ends_move_away_from_it(self):
+        for mode in tc.MODES:
+            self.assertEqual({k: self.table[mode][k][50] for k in tc.MOVE}, {k: self.themes[mode][k] for k in tc.MOVE})
+            L = [tc.oklch(self.table[mode]["bg"][p])[0] for p in range(101)]
+            self.assertTrue(all(a <= b for a, b in zip(L, L[1:], strict=False)), f"{mode}: the background should brighten steadily from 0 to 100")
+            self.assertLess(L[0], L[50], f"{mode}: 0% should be dimmer than standard")
+            self.assertLess(L[50], L[100], f"{mode}: 100% should be brighter than standard")
+
+    def test_control_borders_move_with_brightness_only_as_far_as_3_to_1_needs(self):
+        # Alex, 19 Dec 2026 ("Lift edges"): the borders of controls follow the slider, so they no longer set Dusk's top.
+        for mode in tc.MODES:
+            col = self.table[mode].get("control")
+            self.assertIsNotNone(col, f"{mode}: brightness.js should carry --control")
+            self.assertEqual(col[50], self.themes[mode]["control"], f"{mode}: at 50% the border is the theme's own")
+            base_L = tc.oklch(self.themes[mode]["control"])[0]
+            for p in range(101):
+                t = self.position(mode, p)
+                L, C, h = tc.oklch(t["control"])
+                if t["control"] == self.themes[mode]["control"]:
+                    continue
+                nearer = tc.hex_from_oklch(L + (0.004 if base_L > L else -0.004), C, h)
+                self.assertLess(min(tc.contrast(nearer, t[g]) for g in tc.CONTROL_GROUNDS), tc.CONTROL_FLOOR,
+                                f"{mode} {p}%: --control {t['control']} moved further from {self.themes[mode]['control']} than 3:1 needs")
+
+    def test_the_slider_ends_are_not_set_by_control_borders(self):
+        for mode in tc.MODES:
+            e = tc.ends(mode)
+            for side, probe in (("Dimmer", 0), ("Brighter", 100)):
+                if e[side] >= tc.END_CAP:
+                    continue
+                past = tc.problems(tc.at(mode, probe, {side: round(e[side] + tc.END_STEP, 2)}), mode)
+                self.assertFalse([x for x in past if "--control" in x], f"{mode} {side.lower()} end {e[side]}x is set by the borders: {past[:2]}")
+
+    def test_rose_stays_apart_from_the_danger_red_for_every_kind_of_vision(self):
+        # Yardstick: how far apart danger and warning are, two tones nobody mixes up today.
+        problems = []
+        for mode in tc.MODES:
+            t = self.themes[mode]
+            for kind in (None, "protan", "deutan", "tritan"):
+                rose, yard = tc.delta_e(t["accent"], t["danger"], kind), tc.delta_e(t["danger"], t["warn"], kind)
+                if rose < yard:
+                    problems.append(f"{mode}, {kind or 'typical'} vision: the accent is ΔE {rose:.3f} from danger, under danger-warning's {yard:.3f}")
+        self.check(problems, "too close to the danger red")
 
     def test_no_accent_near_the_ai_violet(self):
         problems = []
@@ -68,6 +126,19 @@ class ThemeFloors(unittest.TestCase):
             if chroma >= tc.GREY_CHROMA and gap < tc.ACCENT_HUE_GAP:  # a grey accent has no hue to confuse
                 problems.append(f"{i}: --accent {t['accent']} sits {gap:.0f} degrees of hue from the AI violet ({tc.ACCENT_HUE_GAP} needed)")
         self.check(problems, "too near the AI violet")
+
+    def test_severities_and_assets_read_as_text(self):
+        problems = []
+        for mode in tc.MODES:
+            own = tc.lunete_colours(self.html, mode, SEV)
+            for p in (0, 50, 100):
+                t = self.position(mode, p)
+                for name in SEV:
+                    for g in ("bg", "surface"):
+                        r = tc.contrast(own[name], t[g])
+                        if r < tc.TEXT_FLOOR:
+                            problems.append(f"{mode} {p}%: --{name} {own[name]} on --{g} {t[g]} is {r:.2f}:1")
+        self.check(problems)
 
     def test_motion_within_80_to_250_ms_rising_without_overshoot(self):
         problems = []
@@ -98,49 +169,19 @@ class ThemeFloors(unittest.TestCase):
                 problems.append(f"{i}: pop-up corners ({t['radius-win']}) should be rounder than cards ({t['radius']})")
         self.check(problems, "pop-up problems")
 
-    def test_lunete_own_colours_as_text(self):
-        short, problems = set(), []
-        for i, t in self.themes.items():
-            own = tc.lunete_colours(self.html, i, OWN)
-            for name in OWN:
-                for g in ("bg", "surface"):
-                    p = _pair(i, name, own[name], g, t[g], tc.TEXT_FLOOR)
-                    if p:
-                        short.add((i, name, g))
-                        if (i, name, g) not in KNOWN_SHORT:
-                            problems.append(p)
-        problems += [f"{i}: --{name} on --{g} now clears {tc.TEXT_FLOOR}:1; take it off KNOWN_SHORT" for i, name, g in sorted(KNOWN_SHORT - short)]
-        self.check(problems, "below the floor or off the KNOWN_SHORT list")
-
-    # ------------------------------------------------------------- higher contrast
-
-    def test_higher_contrast_blocks_are_what_the_tool_writes(self):
-        page = self.html[self.html.index(tc.BEGIN):self.html.index(tc.END) + len(tc.END)]
-        self.maxDiff = None
-        self.assertEqual(page, tc.render(self.themes),
-                         "the higher-contrast blocks in index.html are out of date or edited by hand: run python3 tools/theme_contrast.py")
-
-    def test_higher_contrast_reaches_7_for_muted_and_4_5_for_control_borders(self):
-        more = tc.more_blocks(self.html)
-        self.assertEqual(sorted(more), sorted(self.themes))
-        problems = []
-        for i, t in self.themes.items():
-            self.assertEqual(sorted(more[i]), ["control", "muted"], f"{i}: higher contrast should change --muted and --control only")
-            problems += [_pair(f"{i} (higher contrast)", "muted", more[i]["muted"], g, t[g], tc.MORE["muted"]) for g in tc.MUTED_GROUNDS]
-            problems += [_pair(f"{i} (higher contrast)", "control", more[i]["control"], g, t[g], tc.MORE["control"]) for g in tc.CONTROL_GROUNDS]
-        self.check(problems)
-
     def test_higher_contrast_moves_lightness_alone(self):
         # Chroma and hue stay, up to the rounding to #RRGGBB (a step of 1 in 255 turns the hue of a near-grey by a few degrees).
-        more, problems = tc.more_blocks(self.html), []
+        problems = []
         for i, t in self.themes.items():
+            self.assertEqual(sorted(self.more[i]), ["control", "muted"], f"{i}: higher contrast should change --muted and --control only")
             for k in ("muted", "control"):
-                (l0, c0, h0), (l1, c1, h1) = tc.oklch(t[k]), tc.oklch(more[i][k])
-                darker = i.endswith("-light")
+                (l0, c0, h0), (l1, c1, h1) = tc.oklch(t[k]), tc.oklch(self.more[i][k])
+                darker = i == "dawn"
                 if (l1 > l0) if darker else (l1 < l0):
-                    problems.append(f"{i}: higher-contrast --{k} {more[i][k]} went {'lighter' if darker else 'darker'} than {t[k]}")
+                    problems.append(f"{i}: higher-contrast --{k} {self.more[i][k]} went {'lighter' if darker else 'darker'} than {t[k]}")
                 if abs(c1 - c0) > 0.002 or (c0 > 0.01 and tc.hue_gap(h0, h1) > 4):
-                    problems.append(f"{i}: higher-contrast --{k} {more[i][k]} changed chroma ({c0:.3f} to {c1:.3f}) or hue ({h0:.0f} to {h1:.0f}) of {t[k]}")
+                    problems.append(f"{i}: higher-contrast --{k} {self.more[i][k]} changed chroma ({c0:.3f} to {c1:.3f}) "
+                                    f"or hue ({h0:.0f} to {h1:.0f}) of {t[k]}")
         self.check(problems, "moved more than lightness")
 
 
@@ -170,6 +211,14 @@ class ColourMaths(unittest.TestCase):
     def test_color_mix_in_oklab(self):
         self.assertEqual(tc.resolve("color-mix(in oklab, var(--a) 50%, var(--a))", {"a": "#985D00"}), "#985D00")
         self.assertEqual(tc.resolve("color-mix(in oklab, #000000 50%, #FFFFFF)", {}), tc.hex_from_oklab(0.5, 0, 0))
+
+    def test_colour_vision_simulation(self):
+        # Greys stay grey (each Machado row sums to about 1), and red and green collapse for deutan but not for typical vision.
+        for kind in tc.CVD:
+            self.assertLess(tc.delta_e("#808080", "#808080", kind), 1e-9)
+            for row in tc.CVD[kind]:
+                self.assertAlmostEqual(sum(row), 1.0, places=2)
+        self.assertLess(tc.delta_e("#D04040", "#6A8A00", "deutan"), tc.delta_e("#D04040", "#6A8A00") / 2)
 
 
 if __name__ == "__main__":

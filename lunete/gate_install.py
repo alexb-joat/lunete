@@ -275,7 +275,22 @@ def _write(path: Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            was = os.stat(path).st_mode & 0o777
+            if was & 0o200:
+                raise
+            # Windows won't replace a read-only file. Lift the flag for the swap, owner only: the new file carries `mode`.
+            os.chmod(path, 0o600)
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.chmod(path, was)  # the old file stays read-only, as it was
+                except OSError:
+                    pass
+                raise
     except BaseException:
         try:
             os.unlink(tmp)

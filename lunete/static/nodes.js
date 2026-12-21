@@ -474,7 +474,7 @@ function paintSentences() {
 
 /* ------------------------------------------------------------------ Nodes, then Ninshubur's page */
 function frameSrc(base) {
-  const parent = location.origin + location.pathname + "#nodes", theme = /-dark$/.test(document.documentElement.dataset.theme || "") ? "dark" : "light";
+  const parent = location.origin + location.pathname + "#nodes", theme = document.documentElement.dataset.theme === "dusk" ? "dark" : "light";
   return `${base}?parent=${encodeURIComponent(parent)}&theme=${theme}`;
 }
 function renderPage(slot) {

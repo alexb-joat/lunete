@@ -202,7 +202,9 @@ def _merge_settings(local: dict, remote: dict) -> dict:
             dst[path[-1]] = src[path[-1]]
     out.pop("version", None)
     look = out.get("look")
-    if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes replaced
+    if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes and Dawn-Dusk replaced
+        if any(k in look for k in RETIRED_LOOK):
+            look.pop("brightness", None)  # a copy that old meant -40..40 by it, not the Dawn-Dusk slider
         for k in RETIRED_LOOK:
             look.pop(k, None)
     alerts = out.get("alerts")
