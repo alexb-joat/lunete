@@ -64,6 +64,13 @@ def entry_050():
     return m.group(0)
 
 
+def release_082():
+    """The 0.8.2 section of the changelog, where these claims were made (they were Unreleased until then)."""
+    m = re.search(r"^## 0\.8\.2 .*?(?=^## )", CHANGELOG, re.M | re.S)
+    assert m, "CHANGELOG.md has no 0.8.2 section"
+    return m.group(0)
+
+
 def release_070():
     """The 0.7.0 section of the changelog, where these claims were made (they were Unreleased until then)."""
     m = re.search(r"^## 0\.7\.0 .*?(?=^## )", CHANGELOG, re.M | re.S)
@@ -973,7 +980,7 @@ class DashboardDocsTest(unittest.TestCase):
     def test_privacy_lines(self):
         tools = "Agents' tools reads tool names, never their inputs or outputs."
         counts = "Teammates see four counts from your Dashboard, never which rows"
-        for name, text in (("README", README), ("guide", self.guide), ("changelog", entry_newest())):
+        for name, text in (("README", README), ("guide", self.guide), ("changelog", release_082())):
             with self.subTest(name):
                 self.assertIn(tools, text)
                 self.assertIn(counts, text)
@@ -1001,7 +1008,7 @@ class DashboardDocsTest(unittest.TestCase):
         self.assertNotIn("remote_repos", page)
 
     def test_the_changelog_entry_says_what_the_code_does(self):
-        entry = entry_newest()
+        entry = release_082()
         for said in ("Dashboard (key 8)", "a reading every 10 s", "up to three numbers", "at most once every two minutes per folder",
                      "heard from in the last half hour", "`runs.remote_repos`"):
             self.assertIn(said, entry)
@@ -1013,7 +1020,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
     STATIC = ROOT / "lunete" / "static"
 
     def docs(self):
-        return (("changelog", entry_newest()), ("guide", GUIDE))
+        return (("changelog", release_082()), ("guide", GUIDE))
 
     def test_the_four_choices_are_the_ones_settings_offers(self):
         app = js("app.js")
@@ -1027,7 +1034,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
             for old in ("Graphite", "Ledger", "Tide", "six themes", "six font"):
                 self.assertNotIn(old, text, f"{doc} still describes the six themes")
         # the changelog says what replaced them, by name
-        find(r"replaces the six themes \(Graphite, Ledger and Tide, each light and dark\)", entry_newest(), "changelog: what the pair replaces")
+        find(r"replaces the six themes \(Graphite, Ledger and Tide, each light and dark\)", release_082(), "changelog: what the pair replaces")
 
     def test_the_city_count_is_the_lists(self):
         rows = [ln for ln in (self.STATIC / "places" / "cities.tsv").read_text(encoding="utf-8").splitlines() if ln and ln[0] not in "#="]
@@ -1065,7 +1072,7 @@ class DawnDuskClaimsTest(unittest.TestCase):
 
     def test_an_older_settings_file_keeps_its_half(self):
         # changelog: "light is Dawn, dark is Dusk, and the theme's name is dropped"
-        find(r"light is Dawn, dark is Dusk, and the theme.s name is dropped", entry_newest(), "changelog: older settings files")
+        find(r"light is Dawn, dark is Dusk, and the theme.s name is dropped", release_082(), "changelog: older settings files")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps({"version": 1, "look": {"theme": "tide", "mode": "dark", "brightness": -20}}), encoding="utf-8")
