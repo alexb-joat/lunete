@@ -239,6 +239,18 @@ class TeamFolder(unittest.TestCase):
         self.assertIsNone(kofi.team.status()["last_error"])
         self.assertEqual(kofi.team.status()["last_write"], NOW + 60)
 
+    def test_leaving_without_the_folder_does_not_claim_the_file_was_removed(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        details = []
+        kofi.team.alerter.raise_ = lambda severity, source, title, detail="", **_: details.append(detail)
+        shared.rename(self.folder / "away")
+        kofi.team.leave()
+        self.assertFalse((kofi.home / "team.json").exists())
+        self.assertIn("couldn't be removed", details[-1])
+        self.assertNotIn("was removed", details[-1])
+
     def test_a_team_json_from_a_broken_write_reads_as_not_set_up(self):
         home = Path(tempfile.mkdtemp())
         (home / "team.json").write_text("{half")

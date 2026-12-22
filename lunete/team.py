@@ -203,19 +203,26 @@ class Team:
         with self.lock:
             if not self.cfg:
                 return
-            self._remove_mine()
+            removed = self._remove_mine()
             self.cfg = {}
             try:
                 self.file.unlink()
             except OSError:
                 pass
-        self._alert("info", "You left the team view", "This computer's file was removed from the team folder; the others stay.", "team-off")
+        self._alert("info", "You left the team view",
+                    "This computer's file was removed from the team folder; the others stay." if removed else
+                    "The team folder couldn't be reached, so this computer's file couldn't be removed. Teammates stop seeing it "
+                    "within half an hour; delete it by hand if it stays.", "team-off")
 
-    def _remove_mine(self) -> None:
+    def _remove_mine(self) -> bool:
+        """True when this computer's file is no longer in the team folder."""
         try:
             self._mine().unlink()
+        except FileNotFoundError:
+            return self._dir().is_dir()  # a folder that is away may still hold it
         except OSError:
-            pass
+            return False
+        return True
 
     def set_hide(self, hide: bool, now: float | None = None) -> dict:
         with self.lock:
