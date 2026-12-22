@@ -40,3 +40,10 @@ def redact(text: str, limit: int = 500) -> str:
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text
+
+
+def redact_path(path: str, limit: int = 500) -> str:
+    """`redact` for a folder's path, one name at a time: "/" is in the long-random-string pattern, so an ordinary path
+    of 40 letters, digits and hyphens would otherwise be masked whole."""
+    out = "".join(redact(part, len(part) + len(MASK)) for part in re.split(r"([\\/])", path))
+    return out if len(out) <= limit else out[: limit - 1] + "…"

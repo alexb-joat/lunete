@@ -12,6 +12,7 @@
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
+- Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
 **Docs**

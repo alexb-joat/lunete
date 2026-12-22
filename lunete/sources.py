@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import permission_prompts, risks
 from .programs import which
-from .redact import redact
+from .redact import redact, redact_path
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", "__pycache__",
@@ -784,7 +784,7 @@ class ClaudeCodeWatcher:
         cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
         self.alerter.raise_("medium", "stalls", f"{agent} stopped: {STALL_KINDS.get(kind, 'an API error')}",
                             redact(text, 300) or "It wrote no reason.", fingerprint="stall-" + uid[:80],
-                            data={"session": session[:100], "cwd": redact(cwd, 500), "kind": kind[:60],
+                            data={"session": session[:100], "cwd": redact_path(cwd, 500), "kind": kind[:60],
                                   **({"worktree": worktree[:60]} if worktree else {}),
                                   "actor": {"kind": "ai", "name": agent}})
 
@@ -867,7 +867,7 @@ class ClaudeCodeWatcher:
                     continue
                 listed.add(s["uuid"])
             resets = _RESETS.search(s["text"])
-            out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact(s["cwd"] or "", 500),
+            out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact_path(s["cwd"] or "", 500),
                         "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
                         "detail": redact(s["text"], 300) or "It wrote no reason.",
                         "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or self._untimed[(p, s["uuid"] or s["text"])]})
@@ -907,7 +907,7 @@ class ClaudeCodeWatcher:
             cwd = r.get("cwd") if isinstance(r.get("cwd"), str) else ""
             self.alerter.raise_("medium", "stalls", "Claude Code waits for a permission answer",
                                 redact(str(r.get("message") or ""), 300) or "Claude needs your permission",
-                                fingerprint=key, data={"session": str(r.get("session") or "")[:100], "cwd": redact(cwd, 500),
+                                fingerprint=key, data={"session": str(r.get("session") or "")[:100], "cwd": redact_path(cwd, 500),
                                                        "kind": "permission_prompt", **({"worktree": worktree[:60]} if worktree else {}),
                                                        "actor": {"kind": "ai", "name": "Claude Code"}})
 
@@ -926,7 +926,7 @@ class ClaudeCodeWatcher:
             mine, worktree = self._owner(transcript)
             if mine and not moved_on_since(Path(transcript), r["at"]):
                 out.append({"session": str(r.get("session") or Path(transcript).stem)[:100], "worktree": worktree,
-                            "cwd": redact(str(r.get("cwd") or ""), 500), "message": redact(str(r.get("message") or ""), 300),
+                            "cwd": redact_path(str(r.get("cwd") or ""), 500), "message": redact(str(r.get("message") or ""), 300),
                             "at": r["at"]})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
