@@ -2381,7 +2381,7 @@ function syncPane(render) {
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
   if (!OWNER.key) { fill(box, h("p", { class: "muted", text: "Pair this browser to set up sync." })); return [box]; }
   fetch("/api/sync", { cache: "no-store" }).then(r => r.json()).then(st => {
-    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
+    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier can't read them; only this computer's name, the time and an id stay readable. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
     if (st.configured) {
       const others = Object.entries(st.devices || {});
       fill(box, intro,
