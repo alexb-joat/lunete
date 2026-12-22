@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
+//! Lunete in its own window. What to show, start and stop is decided in core/; this file is the window and its dialogs.
+//! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, PORT};
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
+use tauri::window::Color;
+use tauri::{AppHandle, Manager, RunEvent, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+type Shown = Arc<Mutex<Option<Lunete>>>;
+
+fn main() {
+    let app_handle: Arc<OnceLock<AppHandle>> = Arc::default();
+    let to_show = app_handle.clone();
+    let home = data_home();
+    let instance = match Instance::first(&home, move || {
+        if let Some(app) = to_show.get() {
+            come_forward(app);
+        }
+    }) {
+        Ok(Some(i)) => Ok(i),
+        Ok(None) => return, // the window that is open already has come forward
+        Err(f) => Err(f),
+    };
+    let shown: Shown = Arc::default();
+    let ours = shown.clone();
+    let app = tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let _ = app_handle.set(handle.clone());
+            let window = window(app)?;
+            std::thread::spawn(move || match instance {
+                Ok(_held) => run(&handle, &window, home, &ours),
+                Err(f) => give_up(&handle, &f),
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("the app's own configuration is valid");
+    app.run(move |_, event| {
+        if let RunEvent::Exit = event {
+            if let Some(l) = shown.lock().unwrap().take() {
+                l.quit();
+            }
+        }
+    });
+}
+
+/// Opens Lunete's page, then watches over a Lunete the app started for as long as the window is open.
+fn run(app: &AppHandle, window: &WebviewWindow, home: PathBuf, shown: &Shown) {
+    let setup = setup(app, home);
+    let lunete = match setup.open(|| pick_folder(app)) {
+        Ok(Some(l)) => l,
+        Ok(None) => return app.exit(0),
+        Err(f) => return give_up(app, &f),
+    };
+    let port = lunete.port();
+    *shown.lock().unwrap() = Some(lunete);
+    // Unpaired, the page still shows everything; only changes need the link, and Settings > Pairing can do it too.
+    let url = pair(&setup, port).unwrap_or_else(|f| {
+        eprintln!("lunete-app: {} {}", f.what, f.details);
+        format!("http://127.0.0.1:{port}/")
+    });
+    if let Err(e) = window.navigate(url.parse().expect("a link made from a port number")) {
+        eprintln!("lunete-app: the page couldn't be opened: {e}");
+    }
+    let mut started = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let mut shown = shown.lock().unwrap();
+        let Some(l) = shown.as_mut() else { return }; // quitting
+        if l.died() {
+            if started.elapsed() < Duration::from_secs(60) {
+                drop(shown);
+                return give_up(app, &Failure { what: "Lunete keeps stopping.".into(), details: "What it printed is in app.log, in its data folder.".into() });
+            }
+            started = Instant::now();
+            if let Err(f) = l.start_again(&setup) {
+                drop(shown);
+                return give_up(app, &f);
+            }
+        }
+    }
+}
+
+fn window(app: &tauri::App) -> tauri::Result<WebviewWindow> {
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Lunete")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(360.0, 480.0)
+        .on_navigation(|url| {
+            let inside = url.scheme() == "tauri" || is_lunete(url);
+            if !inside {
+                open_outside(url);
+            }
+            inside
+        })
+        .on_new_window(|url, _| {
+            open_outside(&url);
+            NewWindowResponse::Deny
+        })
+        .on_download(|webview, event| {
+            if let DownloadEvent::Requested { destination, .. } = event {
+                match (webview.path().download_dir().or_else(|_| webview.path().home_dir()), destination.file_name()) {
+                    (Ok(dir), Some(name)) => *destination = free_name(dir.join(name)),
+                    _ => return false,
+                }
+            }
+            true
+        })
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Notifications => PermissionResponse::Allow, // the page asks only after its own switch is on
+            _ => PermissionResponse::Deny,
+        })
+        .visible(false)
+        .build()?;
+    // The page's own background, before the first page is drawn: no white flash in Dusk.
+    let dusk = matches!(window.theme(), Ok(Theme::Dark));
+    window.set_background_color(Some(if dusk { Color(0x0D, 0x16, 0x2A, 255) } else { Color(0xF1, 0xF6, 0xFC, 255) }))?;
+    window.show()?;
+    Ok(window)
+}
+
+/// This computer's own addresses only: the page Lunete serves, the Ninshubur page it may frame, and files the page makes
+/// for a download (blob:http://127.0.0.1:8788/...).
+fn is_lunete(url: &Url) -> bool {
+    if url.scheme() == "blob" {
+        return url.path().parse().is_ok_and(|made_by: Url| is_lunete(&made_by));
+    }
+    url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+}
+
+/// Web links go to the normal browser; anything else (file:, a program's own scheme) goes nowhere.
+fn open_outside(url: &Url) {
+    if matches!(url.scheme(), "http" | "https" | "mailto") {
+        if let Ok(mut child) = std::process::Command::new("xdg-open").arg(url.as_str()).spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+/// `name.json`, or `name (1).json` when that is taken: a download never replaces a file.
+fn free_name(path: PathBuf) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    std::iter::once(path.clone()).chain((1..).map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))).find(|p| !p.exists()).unwrap_or(path)
+}
+
+fn come_forward(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// GTK's dialogs open on the main thread; this waits for the answer on the calling one.
+fn ask<T: Send + 'static, F>(app: &AppHandle, dialog: impl FnOnce() -> F + Send + 'static) -> Option<T>
+where
+    F: std::future::Future<Output = T> + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let answer = dialog();
+        std::thread::spawn(move || tx.send(tauri::async_runtime::block_on(answer)));
+    })
+    .ok()?;
+    rx.recv().ok()
+}
+
+fn pick_folder(app: &AppHandle) -> Option<PathBuf> {
+    ask(app, || rfd::AsyncFileDialog::new().set_title("Which project should Lunete watch?").pick_folder())?.map(|f| f.path().to_owned())
+}
+
+fn give_up(app: &AppHandle, f: &Failure) {
+    eprintln!("lunete-app: {}\n{}", f.what, f.details);
+    let (title, text) = (f.what.clone(), f.details.clone());
+    ask(app, move || {
+        rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title.as_str()).set_description(format!("{title}\n\n{text}")).show()
+    });
+    app.exit(1);
+}
+
+/// Lunete's data folder, by the same names `python -m lunete` reads.
+fn data_home() -> PathBuf {
+    first_env(["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"])
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".lunete"))
+}
+
+fn first_env(names: [&str; 3]) -> Option<std::ffi::OsString> {
+    names.iter().filter_map(std::env::var_os).find(|v| !v.is_empty())
+}
+
+fn setup(app: &AppHandle, home: PathBuf) -> Setup {
+    // LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
+    let python = std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
+        app.path().resource_dir().unwrap_or_default().join("python/bin/python3").into()
+    });
+    let port = first_env(["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
+    Setup { home, python: vec![python, "-m".into(), "lunete".into()], env: vec![], port, patience: Duration::from_secs(60) }
+}

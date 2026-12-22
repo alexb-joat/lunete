@@ -1,0 +1,39 @@
+# Lunete in its own window
+
+A small program around the Lunete in this repository: it opens the same page in a window of its own, with no browser running. Linux first. The `lunete` package on PyPI doesn't include it.
+
+## Build and install
+
+Rust, and on Debian or Ubuntu:
+
+```
+sudo apt install libwebkit2gtk-4.1-dev build-essential
+python app/package.py
+sudo apt install ./app/bundle/lunete_0.8.2_amd64.deb
+```
+
+`package.py` downloads one file, a 30 MB Python, and checks it against a fixed hash. `--dry-run` says what it would do.
+
+## What it does
+
+- **A Lunete is running already:** the window shows that one. Closing the window leaves it running.
+- **None is running:** it starts one in the folder Lunete last watched, or asks for a folder the first time. Closing the window stops it.
+- **Port 8788 is taken by another program:** it uses the next free one, up to 8797.
+- **Lunete stops by itself:** it is started again on the same port. If that happens twice within a minute, the app says so and closes.
+- **Opened a second time:** the first window comes forward.
+
+The window is paired through the same one-time link as `python3 -m lunete pair`. The page can't reach the app: it defines no commands for it. Links to other sites open in your browser, downloads go to your downloads folder and never replace a file.
+
+To keep Lunete watching after the window closes, switch on **Settings → Start at login**.
+
+The app itself makes no network calls beyond `127.0.0.1`. What it keeps: `app.log` (what the Lunete it started printed), `app.lock` and `app.sock` in Lunete's data folder, and the page's own settings in `~/.local/share/io.github.alexb-joat.lunete`.
+
+## Work on it
+
+```
+cd app
+cargo test -p lunete-app-core     # what it decides, against a stand-in Lunete: about 7 s
+LUNETE_APP_PYTHON=python3 PYTHONPATH=.. LUNETE_HOME=/tmp/lunete-try LUNETE_PORT=8799 cargo run
+```
+
+`core/` decides, `src/main.rs` is the window. `tests/test_app_contract.py` checks that the real Lunete keeps what the app relies on.

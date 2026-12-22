@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Added**
+
+- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
+- `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
+
 **Fixed**
 
 - `lunete graph check` names the damaged change, or the missing table, in a damaged store. It ended in a traceback on the damage it is there to find; `graph rebuild` now leaves the view as it was when the log can't be replayed.
