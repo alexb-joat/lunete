@@ -13,6 +13,7 @@
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
 - Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
+- Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
 **Docs**

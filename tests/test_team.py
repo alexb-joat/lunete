@@ -227,6 +227,18 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual([a for a in kofi.alerts if a[0] == "medium"], [("medium", "sync", "Team view isn't working")])
         self.assertIn("not a folder", kofi.team.status()["last_error"])
 
+    def test_a_folder_that_comes_back_is_written_at_once_and_the_problem_clears(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        shared.rename(self.folder / "away")
+        kofi.team.tick(now=NOW + 30)
+        self.assertIn("not a folder", kofi.team.status()["last_error"])
+        (self.folder / "away").rename(shared)
+        kofi.team.tick(now=NOW + 60)
+        self.assertIsNone(kofi.team.status()["last_error"])
+        self.assertEqual(kofi.team.status()["last_write"], NOW + 60)
+
     def test_a_team_json_from_a_broken_write_reads_as_not_set_up(self):
         home = Path(tempfile.mkdtemp())
         (home / "team.json").write_text("{half")
