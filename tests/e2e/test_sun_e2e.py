@@ -106,6 +106,35 @@ class FollowTheSun:
         finally:
             self.restore_look()
 
+    def test_the_place_field_always_shows_the_place_in_force(self):
+        self.at("2026-12-17T12:00:00+01:00", BELGRADE)
+        try:
+            self.open_look()
+            field = self.place_field()
+            box = field.get_by_role("combobox", name="City")
+            # A name typed but not picked goes back to the saved city when the field is left.
+            box.fill("")
+            box.press_sequentially("paris")
+            field.get_by_role("option").first.wait_for()
+            box.press("Tab")
+            self.assertEqual(box.input_value(), "Belgrade, Serbia")
+            # The coordinates under "Use coordinates" are the picked city's, not the ones the window opened with.
+            box.fill("")
+            box.press_sequentially("novi sad")
+            field.get_by_role("option").first.wait_for()
+            box.press("Enter")
+            field.get_by_role("button", name="Use coordinates").click()
+            self.assertEqual([field.get_by_label("Latitude").input_value(), field.get_by_label("Longitude").input_value()],
+                             ["45.25", "19.84"])
+            # And once coordinates are typed, the city field no longer names the city they replaced.
+            field.get_by_label("Latitude").fill("60")
+            field.get_by_label("Latitude").press("Tab")
+            self.wait_saved(place={"city": None, "lat": 60, "lon": 19.84})
+            field.get_by_role("button", name="Pick a city").click()
+            self.assertEqual(box.input_value(), "")
+        finally:
+            self.restore_look()
+
     def test_it_switches_at_sunset_and_sunrise_with_a_cross_fade(self):
         self.at("2026-12-17T15:50:00+01:00", BELGRADE)
         try:

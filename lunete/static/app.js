@@ -1733,7 +1733,9 @@ function lookSection(draft, set) {
    (static/places/cities.tsv: GeoNames data, CC BY 4.0, biggest city first). Each city: its label as shown and saved,
    the same folded for search (case and accents dropped, so "sao paulo" finds São Paulo), lat and lon. */
 let CITIES = null;
-const fold = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// For searching: accents off, and the letters and marks Unicode has no plain form for turned into what a plain keyboard types.
+const PLAIN = { "ł": "l", "đ": "d", "ð": "d", "ı": "i", "ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "þ": "th", "–": "-", "’": "", "‘": "", "'": "" };
+const fold = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[łđðıøæœßþ–’‘']/g, c => PLAIN[c]);
 function loadCities() {
   CITIES = CITIES || fetch("/static/places/cities.tsv").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(text => {
     const lines = text.split("\n"), country = {};
@@ -1790,7 +1792,8 @@ function placeCtl(draft, set) {
     city.value = c.label; shown = []; active = -1; paint();
     pick({ city: c.label, lat: c.lat, lon: c.lon });
   };
-  city.addEventListener("input", () => loadCities().then(all => { shown = findCities(all, city.value); active = shown.length ? 0 : -1; paint(); },
+  city.addEventListener("input", () => loadCities().then(all => { if (document.activeElement !== city) return;  // left before the list came
+      shown = findCities(all, city.value); active = shown.length ? 0 : -1; paint(); },
     () => { line.textContent = "The city list didn't load. Type coordinates instead."; }));
   city.addEventListener("keydown", e => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1799,7 +1802,7 @@ function placeCtl(draft, set) {
     } else if (e.key === "Enter" && shown.length) { e.preventDefault(); choose(Math.max(0, active)); }
     else if (e.key === "Escape" && shown.length) { e.preventDefault(); e.stopPropagation(); shown = []; active = -1; paint(); }
   });
-  city.addEventListener("blur", () => { shown = []; active = -1; paint(); if (saved.city && !city.value.trim()) city.value = saved.city; });
+  city.addEventListener("blur", () => { shown = []; active = -1; paint(); city.value = saved.city || ""; });  // a name typed but not picked changes nothing
   const coord = (label, key, min, max) => h("label", { class: "place-coord" }, h("span", { text: label }),
     h("input", { type: "number", step: "0.01", min, max, value: place[key] ?? "", inputmode: "decimal", "data-k": key, onchange: () => {
       const [lat, lon] = [...hand.querySelectorAll("input")].map(x => x.value === "" ? NaN : +x.value);
@@ -1810,7 +1813,12 @@ function placeCtl(draft, set) {
   const find = h("div", { class: "place-find" }, city, list);
   const swap = h("button", { type: "button", class: "linkish" });
   const show = () => { find.hidden = byHand; hand.hidden = !byHand; swap.textContent = byHand ? "Pick a city" : "Use coordinates"; };
-  swap.addEventListener("click", () => { byHand = !byHand; show(); (byHand ? hand.querySelector("input") : city).focus(); });
+  swap.addEventListener("click", () => {
+    byHand = !byHand; show();
+    city.value = saved.city || "";  // both ways in show the place in force, whichever one set it
+    for (const x of hand.querySelectorAll("input")) x.value = saved[x.dataset.k] ?? "";
+    (byHand ? hand.querySelector("input") : city).focus();
+  });
   show();
   const credit = h("small", { class: "place-credit" }, "City list from ",
     h("a", { href: "https://www.geonames.org/", target: "_blank", rel: "noopener noreferrer" }, "GeoNames"), ", ",
