@@ -453,6 +453,8 @@ class Dashboard:
                     slider.fill(str(at))
                     want = [table[theme_id][t][at] for t in BRIGHTNESS_TOKENS]
                     self.page.wait_for_function(f"want => ({read})()[0].join() === want.join()", arg=want, timeout=5000)
+                    # Firefox can still give the body the last position's colour here (twice on 22 Dec 2026): it has 5 s to follow.
+                    self.page.wait_for_function(f"want => ({read})()[1] === want", arg=rgb(want[0]), timeout=5000)
                     self.assertEqual(self.page.evaluate(read)[1], rgb(want[0]), f"{theme_id} at {at}%")
                     self.assertEqual(out.inner_text(), f"{at}%")
                 self.assertNotEqual(table[theme_id]["bg"][0], table[theme_id]["bg"][100], "the ends look the same, so nothing moved")
