@@ -11,11 +11,12 @@ the same coordinates; they are written out here so the test needs nothing but No
 a missing Node fails; on a computer without it the tests are skipped and say so.
 """
 import json
+import math
 import os
 import shutil
 import subprocess
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 SUN_JS = Path(__file__).resolve().parent.parent / "lunete" / "static" / "sun.js"
@@ -47,6 +48,19 @@ def run(expr):
     if out.returncode:
         raise AssertionError(out.stderr)
     return json.loads(out.stdout)
+
+
+def altitude(at_ms, lat, lon):
+    """The sun's top edge above the horizon in degrees, by the Astronomical Almanac's low-precision position (about
+    0.01 degrees): a different method from sun.js's, so the two can disagree."""
+    n = at_ms / 86400000 + 2440587.5 - 2451545.0
+    g = math.radians(357.528 + 0.9856003 * n)
+    lam = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    tilt = math.radians(23.439 - 4e-7 * n)
+    ra, dec = math.atan2(math.cos(tilt) * math.sin(lam), math.cos(lam)), math.asin(math.sin(tilt) * math.sin(lam))
+    hour = math.radians((18.697374558 + 24.06570982441908 * n) % 24 * 15 + lon) - ra
+    la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(dec) + math.cos(la) * math.cos(dec) * math.cos(hour))) + 0.833
 
 
 @unittest.skipIf(not NODE and not os.environ.get("CI"), "Node is not installed here, so sun.js can't run (CI has it)")
@@ -99,6 +113,20 @@ class SunTimes(unittest.TestCase):
         for lat, lon in (("null", "20"), ("44", "null"), ("91", "20"), ("44", "181"), ("NaN", "0")):
             with self.subTest(lat=lat, lon=lon):
                 self.assertIsNone(run(f"LuneteSun.state({ms('2026-12-17T11:00:00Z')}, {lat}, {lon})"))
+
+    def test_the_half_is_right_all_year_in_the_far_north_and_south(self):
+        # Until 22 Dec 2026 the days when polar night or midnight sun begins or ends could wear the wrong half for 48
+        # hours: that day has a sunrise but no sunset (or the other way round), and the lone one was believed.
+        start, step, count = ms("2026-01-01T00:00:00Z"), 3 * 3600000, 365 * 8
+        for lat, lon in [(66.6, 19), (68, 19), (68, -150), TROMSO, (72, -150), (78, -150), (86, 19), (-67, 19), (-78, 19)]:
+            got = run(f"Array.from({{length: {count}}}, (_, i) => LuneteSun.state({start} + i * {step}, {lat}, {lon}).half)")
+            wrong = []
+            for i, half in enumerate(got):
+                up = altitude(start + i * step, lat, lon)
+                if abs(up) > 0.3 and half != ("dawn" if up > 0 else "dusk"):  # 0.3: closer than that, either is fair
+                    wrong.append(datetime.fromtimestamp((start + i * step) / 1000, timezone.utc).strftime("%d %b %H:%M"))
+            with self.subTest(lat=lat, lon=lon):
+                self.assertEqual(wrong, [])
 
 
 if __name__ == "__main__":

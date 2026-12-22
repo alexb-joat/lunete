@@ -35,12 +35,14 @@ const LuneteSun = (() => {
      "dusk" at sunset. */
   function events(from, to, lat, lon) {
     if (!valid(lat, lon)) return [];
-    const out = [];
+    const out = [], add = (at, half) => { if (at >= from && at < to) out.push({ at, half }); };
     for (let day = Math.floor(from / DAY) * DAY - DAY; day <= to + DAY; day += DAY) {
-      for (const rising of [true, false]) {
-        const at = crossing(day, lat, lon, rising);
-        if (typeof at === "number" && at >= from && at < to) out.push({ at, half: rising ? "dawn" : "dusk" });
-      }
+      // On the days polar night or midnight sun begins or ends, the method can give one crossing without its partner
+      // (a sunrise, then "down" for that evening). The sun then only grazes the horizon, so the lone one isn't an
+      // event: believed, it would hold the wrong half until the next, days or weeks on.
+      const rise = crossing(day, lat, lon, true), set = crossing(day, lat, lon, false);
+      if (typeof rise === "number" && set !== "down" && crossing(day - DAY, lat, lon, false) !== "up") add(rise, "dawn");
+      if (typeof set === "number" && rise !== "down" && crossing(day + DAY, lat, lon, true) !== "up") add(set, "dusk");
     }
     return out.sort((a, b) => a.at - b.at);
   }
@@ -52,8 +54,8 @@ const LuneteSun = (() => {
     const near = events(now - 2 * DAY, now + 2 * DAY, lat, lon);
     const before = near.filter(e => e.at <= now).pop(), after = near.find(e => e.at > now);
     if (before || after) return { half: before ? before.half : after.half === "dawn" ? "dusk" : "dawn", next: after ? after.at : null, polar: null };
-    const sky = crossing(Math.floor(now / DAY) * DAY, lat, lon, true);
-    return sky === "up" ? { half: "dawn", next: null, polar: "day" } : { half: "dusk", next: null, polar: "night" };
+    const day = Math.floor(now / DAY) * DAY, down = [true, false].some(rising => crossing(day, lat, lon, rising) === "down");
+    return down ? { half: "dusk", next: null, polar: "night" } : { half: "dawn", next: null, polar: "day" };
   }
   return { events, state };
 })();
