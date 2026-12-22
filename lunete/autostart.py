@@ -89,13 +89,30 @@ def _home_env() -> dict:
     return {"LUNETE_HOME": home} if home else {}
 
 
+def _unit_text(v) -> str:
+    """A value as systemd reads it back: % starts one of its codes (%h is the home folder), %% is the sign itself."""
+    return str(v).replace("%", "%%")
+
+
+def _unit_arg(v: str, program: bool = False) -> str:
+    """One word of ExecStart. systemd reads backslashes and quotes in it, and $NAME as a variable except in the program's
+    own path; it isn't a shell, so shlex's quoting only fits plain words."""
+    q = _unit_text(v) if program else _unit_text(v).replace("$", "$$")
+    return q if shlex.quote(v) == v else "'" + q.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _unit_env(k: str, v: str) -> str:
+    text = _unit_text(v).replace("\\", "\\\\").replace('"', '\\"')
+    return f'Environment="{k}={text}"'
+
+
 def render_unit(folder: Path, port: int) -> str:
     env = {"PYTHONPATH": PKG_PARENT, "PYTHONUNBUFFERED": "1", **_home_env()}  # unbuffered: messages reach the journal
-    lines = ["[Unit]", "Description=Lunete: live view of your work in " + str(folder),
+    lines = ["[Unit]", "Description=Lunete: live view of your work in " + _unit_text(folder),
              "After=default.target", "", "[Service]",
-             f"WorkingDirectory={folder}",
-             *(f'Environment="{k}={v}"' for k, v in env.items()),
-             "ExecStart=" + " ".join(shlex.quote(a) for a in command(folder, port)),
+             f"WorkingDirectory={_unit_text(folder)}",
+             *(_unit_env(k, v) for k, v in env.items()),
+             "ExecStart=" + " ".join(_unit_arg(a, program=i == 0) for i, a in enumerate(command(folder, port))),
              "RestartSec=5", *HARDENING, "", "[Install]", "WantedBy=default.target", ""]
     return "\n".join(lines)
 
@@ -201,7 +218,7 @@ def _run(*args: str, timeout: float = 15) -> tuple[int, str]:
     if not exe:
         return 127, f"{args[0]} not found"
     try:
-        r = subprocess.run([exe, *args[1:]], capture_output=True, text=True, timeout=timeout,
+        r = subprocess.run([exe, *args[1:]], capture_output=True, text=True, errors="replace", timeout=timeout,
                            stdin=subprocess.DEVNULL)
         return r.returncode, (r.stdout + r.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -438,9 +455,17 @@ def enable(folder: Path, port: int, home: Path, dry_run: bool = False) -> str:
                           f"1. write   {new.where}", f"2. start   {new.name}, now and at every login", "",
                           f"{new.where}:" if new.file else "PowerShell:", _indent(text)])
     if sysname == "linux":
+        stale = new.installed() and new.file.read_bytes() != text.encode() and new.running()[0]  # runs what the unit said before
         new.write(home, text)
         code, out = _run("systemctl", "--user", "enable", "--now", UNIT)
-        return out if code else f"on: starts at login. Unit: {new.file}\nlogs: journalctl --user -u {UNIT} -f"
+        note = ""
+        if stale and not code:
+            if _in_page_terminal():
+                note = (f"\nLunete still runs with the old folder and port: this terminal is inside its page, and a restart would end it. "
+                        f"In another terminal: {new.say('start')}")
+            else:
+                code, out = new.start()
+        return out if code else f"on: starts at login. Unit: {new.file}\nlogs: journalctl --user -u {UNIT} -f{note}"
     if sysname == "darwin":
         new.write(home, text)
         code, out = new.start()

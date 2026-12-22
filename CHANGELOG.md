@@ -4,6 +4,11 @@
 
 **Fixed**
 
+- `lunete graph check` names the damaged change, or the missing table, in a damaged store. It ended in a traceback on the damage it is there to find; `graph rebuild` now leaves the view as it was when the log can't be replayed.
+- Two Lunete programs starting at the same moment on a new computer both open the store. One of them could fail with *database is locked*, and one stopped halfway left a store that no longer opened.
+- Start at login, Linux: `autostart enable` with another folder or port takes effect at once. The running Lunete kept the old ones until the next login, while the command said *on*.
+- Start at login, Linux: a folder with `%`, `$`, a quote or a backslash in its name works. systemd read *100%done* as one of its own codes, and Lunete was started on a folder that doesn't exist.
+- Start at login: `autostart status` no longer fails when a system tool prints text that isn't UTF-8.
 - Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
