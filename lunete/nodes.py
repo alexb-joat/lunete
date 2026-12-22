@@ -264,7 +264,7 @@ def contract_numbers(body: bytes) -> list[dict]:
     at most 12 characters. Bad entries are dropped; anything else in the reply is ignored."""
     try:
         data = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
         return []
     items = data.get("numbers") if isinstance(data, dict) else None
     if not isinstance(items, list):
@@ -458,7 +458,7 @@ class Nodes:
             return None
         try:
             data = json.loads(got[1])
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         if not isinstance(data, dict):
             return None
@@ -468,7 +468,7 @@ class Nodes:
             at = data
             for key in path:
                 at = at.get(key) if isinstance(at, dict) else None
-            return at if isinstance(at, (int, float)) and not isinstance(at, bool) and at >= 0 else None
+            return at if isinstance(at, (int, float)) and not isinstance(at, bool) and _finite(at) and at >= 0 else None
         found = {"new_suggestions": count("totals", "suggestions", "new"), "bytes_24h": count("budgets", "bytes", "used"),
                  "bytes_cap": count("budgets", "bytes", "cap")}
         return {k: v for k, v in found.items() if v is not None}

@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bug hunt, usage and caps (22 Dec 2026): `usage.budget`, `CostWatcher` and `ClaudeUsage` on files a person edits by
+hand or a crash cut short. One bad value costs that value, never the whole page or the cap alerts."""
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lunete import __main__ as lunete_main
+from lunete import usage
+from lunete.cost_alerts import CostWatcher
+from lunete.usage import ClaudeUsage, budget
+
+NODE = shutil.which("node")
+
+
+def metrics(home: Path, *costs: float) -> None:
+    con = sqlite3.connect(home / "metrics.db")
+    con.execute("CREATE TABLE calls (ts REAL, model TEXT, local INTEGER, status INTEGER, cost REAL, provider TEXT)")
+    con.executemany("INSERT INTO calls VALUES (?, 'm', 0, 200, ?, 'openrouter')", [(time.time(), c) for c in costs])
+    con.commit()
+    con.close()
+
+
+class Alerts:
+    def __init__(self):
+        self.raised = []
+
+    def enabled(self, _kind):
+        return True
+
+    def raise_(self, severity, _kind, title, *_, **__):
+        self.raised.append((severity, title))
+
+
+class BudgetFile(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+
+    def write(self, text: str) -> None:
+        (self.home / "budget.json").write_text(text, encoding="utf-8")
+
+    def test_a_providers_part_of_the_wrong_shape_keeps_the_caps(self):
+        metrics(self.home, 0.5)
+        for providers in ('["openrouter"]', '"openrouter"', "5", "true"):
+            with self.subTest(providers=providers):
+                self.write('{"daily_usd": 2, "providers": ' + providers + "}")
+                self.assertEqual(budget(self.home)["caps"]["daily_usd"], 2.0)
+
+    def test_a_cap_that_is_no_ordinary_number_means_no_cap_as_it_does_to_trioditis(self):
+        metrics(self.home, 0.5)
+        for bad in ("NaN", "Infinity", "9" * 400):
+            with self.subTest(bad=bad[:10]):
+                self.write('{"daily_usd": BAD, "monthly_usd": 7, "providers": {"openrouter": {"daily_usd": BAD, "monthly_usd": 3}}}'.replace("BAD", bad))
+                b = budget(self.home)
+                self.assertEqual(b["caps"], {"daily_usd": None, "monthly_usd": 7.0})
+                self.assertEqual(b["providers"]["openrouter"]["caps"], {"monthly_usd": 3.0})
+                json.dumps(b, allow_nan=False)  # what the page can parse
+
+    def test_a_cap_alert_still_comes_with_a_damaged_providers_part(self):
+        metrics(self.home, 1.5)
+        self.write('{"daily_usd": 1, "providers": ["openrouter"]}')
+        alerts = Alerts()
+        with mock.patch.object(usage, "trioditis_home", lambda _: self.home):
+            CostWatcher(self.home, alerts).poll()
+        self.assertIn("high", [s for s, _ in alerts.raised], alerts.raised)
+
+    def test_status_prints_without_a_cap(self):
+        metrics(self.home, 0.5)
+        self.write('{"daily_usd": Infinity}')
+        with mock.patch.dict(os.environ, {"TRIODITIS_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.home / "claude")}):
+            text = lunete_main.status_text(self.home)
+        self.assertRegex(text, r"today +\$0\.50 \(no cap\)")
+        self.assertRegex(text, r"this month +\$0\.50 of \$15\.00")
+
+
+@unittest.skipIf(not NODE and not os.environ.get("CI"), "Node is not installed here, so the page's meter can't run (CI has it)")
+class CapMeter(unittest.TestCase):
+    """`meter` in app.js, cut out of the file and run in Node with stand-ins that keep only the text."""
+
+    def said(self, value, cap) -> str:
+        app = (Path(usage.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        meter = re.search(r"^function meter\(.*?^}$", app, re.M | re.S).group(0)
+        script = ("const money = v => '$' + v.toFixed(2); const h = (t, a, ...kids) => [(a || {}).text || '', ...kids].filter(Boolean).join(' | ');"
+                  f"{meter}\nprocess.stdout.write(meter('Today', {json.dumps(value)}, {json.dumps(cap)}, 'today'));")
+        out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def test_a_cap_of_zero_says_cloud_is_off_not_under_the_cap(self):
+        self.assertIn("The cap is $0: cloud models are skipped", self.said(0, 0))
+        self.assertIn("Under the cap", self.said(0.2, 1))
+        self.assertIn("Cap reached", self.said(1, 1))
+
+    def test_no_cap_says_so(self):
+        self.assertIn("No cap", self.said(0.2, None))
+
+
+class DamagedTranscripts(unittest.TestCase):
+    def test_a_damaged_line_costs_only_itself(self):
+        good = {"type": "assistant", "timestamp": "2026-12-22T05:00:00Z",
+                "message": {"id": "m1", "model": "claude-opus-5-6", "content": [], "usage": {"input_tokens": 10, "output_tokens": 5}}}
+        for name, message in {"message is text": "cut", "content is a number": {**good["message"], "id": "m2", "content": 5},
+                              "usage is a list": {**good["message"], "id": "m2", "usage": [1]},
+                              "tokens are text": {**good["message"], "id": "m2", "usage": {"input_tokens": "10"}},
+                              "id is a list": {**good["message"], "id": ["m2"]}}.items():
+            with self.subTest(name):
+                d = Path(tempfile.mkdtemp())
+                (d / "s1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in ({**good, "message": message}, good)))
+                s = ClaudeUsage(d).report()["sessions"]
+                self.assertEqual([(x["id"], x["out"]) for x in s if x["out"]], [("s1", s[0]["out"])])
+                self.assertGreaterEqual(s[0]["out"], 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

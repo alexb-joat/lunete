@@ -344,6 +344,15 @@ class NinshuburTests(unittest.TestCase):
         self.assertEqual(s["ninshubur"]["origin"], "http://127.0.0.1:8790")
         self.assertFalse(any("evil.example" in u for u in h.urls))
 
+    def test_a_reply_nested_past_the_parser_or_with_an_endless_number_costs_only_its_figures(self):
+        # Until 22 Dec 2026 either one raised out of the whole read, so the Nodes page and the Dashboard showed nothing.
+        for name, bad in (("nested", b"[" * nodes.MAX_BODY), ("Infinity", b'{"totals": {"suggestions": {"new": Infinity}}}')):
+            with self.subTest(name):
+                n, _, _ = make({"ninshubur.service": ACTIVE}, {self.URL + "/healthz": (200, bad), self.URL + "/api/state": (200, bad)})
+                node = by_id(n.state(), "ninshubur")
+                self.assertEqual(node["numbers"], [])
+                self.assertEqual(service(n.state(), "ninshubur", "ninshubur-page")["state"], "on")
+
     def test_real_http_get_refuses_anything_not_loopback(self):
         for url in ("http://example.com:80/", "https://127.0.0.1:8790/", "http://10.0.0.1:80/", "file:///etc/passwd"):
             self.assertIsNone(nodes.real_http_get(url), url)

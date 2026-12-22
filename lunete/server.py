@@ -501,7 +501,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "wrong key"}, HTTPStatus.UNAUTHORIZED)
             try:
                 body = json.loads(raw or b"{}")
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
             if not isinstance(body, dict) or not isinstance(body.get("command"), str):
                 return self._json({"error": "send an object with the command as text"}, HTTPStatus.BAD_REQUEST)
@@ -619,7 +619,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             try:
                 body = json.loads(self.rfile.read(int(length)) or b"{}")
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
             if not isinstance(body, dict):
                 return self._json({"error": "body must be a JSON object"}, HTTPStatus.BAD_REQUEST)
