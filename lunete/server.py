@@ -699,7 +699,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 try:
                     if path == "/api/team/setup":
                         return self._json(team.setup(body.get("path"), body.get("passphrase"), body.get("name"),
-                                                     hide_project=body.get("hide_project") is True))
+                                                     hide_project=body.get("hide_project") is True,
+                                                     new_team=body.get("new_team") is True))
                     if path == "/api/team/off":
                         team.leave()
                         return self._json(team.status())

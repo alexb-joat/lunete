@@ -483,6 +483,37 @@ class GateTeam(GateHarness):
                 return boxes
             time.sleep(0.1)
 
+    def test_a_folder_with_no_teammate_file_asks_before_starting_a_new_team(self):
+        import tempfile
+        from pathlib import Path
+
+        from tests.test_team import PASS
+        folder = Path(tempfile.mkdtemp(prefix="lunete-team-e2e-"))
+        self.addCleanup(lambda: self.api("POST", "/api/team/off", {}))
+        self.pair()
+        self.page.click("#open-settings")
+        self.page.click(".set-nav button:has-text('Team')")
+        self.page.wait_for_selector("input[aria-label='Team folder']", timeout=15000)
+        self.page.fill("input[aria-label='Team folder']", str(folder))
+        self.page.fill("input[aria-label='Team passphrase']", PASS)
+        self.page.fill("input[aria-label='Your name']", "Kofi")
+        focused = "document.activeElement.textContent"
+        self.page.click(".set-pane button:has-text('Join')")
+        self.shows("No teammate's file is in this folder, so joining starts a new team.")
+        self.assertEqual(self.page.evaluate(focused), "Go back")  # Enter twice must not start a second team
+        self.page.keyboard.press("Enter")
+        self.assertEqual(self.page.evaluate(focused), "Join")
+        self.assertEqual(list(folder.iterdir()), [])
+        self.page.keyboard.press("Enter")
+        self.page.wait_for_selector(".set-pane button:has-text('Start a new team')")
+        self.page.keyboard.press("Tab")
+        self.assertEqual(self.page.evaluate(focused), "Start a new team")
+        self.page.keyboard.press("Enter")
+        self.shows("Your team sees you as 'Kofi'.")
+        self.assertEqual(self.page.evaluate(focused), "Team")  # the form is gone, and the keyboard stays in Settings
+        self.assertEqual(len(list(folder.glob("lunete-team-*.json"))), 1)
+        self.page.keyboard.press("Escape")
+
     def test_join_then_help_and_i_know_from_review(self):
         import datetime
         import tempfile
@@ -512,6 +543,7 @@ class GateTeam(GateHarness):
         self.page.fill("input[aria-label='Team passphrase']", PASS)
         self.page.fill("input[aria-label='Your name']", "Kofi")
         self.page.click(".set-pane button:has-text('Join')")
+        self.page.click(".set-pane button:has-text('Start a new team')")  # the folder has no teammate's file yet
         self.shows("Your team sees you as 'Kofi'.")
         joined = self.field_boxes("You", "Folder")
         self.assertEqual(joined["Folder"], join["Folder"])  # the folder keeps its box and place once you have joined

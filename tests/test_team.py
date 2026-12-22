@@ -44,7 +44,7 @@ class Computer:
         self.stalls, self.prompts = list(stalls), list(prompts)
         self.alerts = alerts if alerts is not None else []
         self.team = T.Team(self.home, stalls=lambda **_: self.stalls, permissions=lambda **_: self.prompts, alerter=self)
-        self.team.setup(str(folder), passphrase, name, hide_project=hide, now=NOW)
+        self.team.setup(str(folder), passphrase, name, hide_project=hide, now=NOW, new_team=True)
 
     def raise_(self, severity, source, title, detail="", fingerprint=None, expected=True, data=None):
         self.alerts.append((severity, source, title))
@@ -69,6 +69,14 @@ class TeamFolder(unittest.TestCase):
             self.assertEqual(oct(os.stat(kofi.home / "team.json").st_mode & 0o777), "0o600")
         self.assertEqual(kofi.team.status()["configured"], True)
         self.assertEqual(kofi.alerts[-1][:2], ("info", "sync"))
+
+    def test_a_folder_with_no_team_file_is_not_joined_until_a_new_team_is_confirmed(self):
+        ana = T.Team(Path(tempfile.mkdtemp()))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana"), {"configured": False, "needs": "new_team"})
+        self.assertEqual((list(self.folder.iterdir()), ana.configured), ([], False))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana", new_team=True)["configured"], True)
+        ben = T.Team(Path(tempfile.mkdtemp()))  # a teammate's file is there: no question
+        self.assertEqual(ben.setup(str(self.folder), PASS, "Ben")["configured"], True)
 
     def test_a_second_computer_joins_with_the_passphrase_and_a_wrong_or_short_one_is_refused(self):
         Computer(self.folder, "Kofi")
@@ -319,6 +327,8 @@ class TeamEndpoints(unittest.TestCase):
         status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": "short", "name": "Kofi"}, k)
         self.assertEqual((status, "8 characters" in body["error"]), (400, True))
         status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": PASS, "name": "Kofi"}, k)
+        self.assertEqual((status, body), (200, {"configured": False, "needs": "new_team"}))  # no teammate's file there yet
+        status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": PASS, "name": "Kofi", "new_team": True}, k)
         self.assertEqual((status, body["configured"], body["name"]), (200, True, "Kofi"))
         mei = T.Team(Path(tempfile.mkdtemp()), stalls=lambda **_: [stall(session="m1", at=time.time() - 900, cwd="/w/billing-api")])
         mei.setup(str(self.folder), PASS, "Mei")

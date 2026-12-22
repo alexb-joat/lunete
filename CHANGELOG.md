@@ -19,10 +19,14 @@
 - Team view: a shared folder that is gone shows as *not working* in Settings → Team as soon as you open it, and the message says what to do.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
+**Changed**
+
+- Team view: pressing Join on a folder with no teammate's file asks first, because it starts a new team. Before, it started one without a word, which couldn't see a team whose file hadn't synced yet.
+
 **Docs**
 
 - Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
-- Pairing and sync: wait for a teammate's file to arrive before joining, or you start a second team that can't see the first.
+- Pairing and sync: if a teammate already started the team, wait for their file to arrive before joining.
 - Pairing and sync: a teammate whose computer's clock is far off is left out of your list.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 

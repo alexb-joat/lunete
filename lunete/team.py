@@ -163,8 +163,10 @@ class Team:
                 "last_write": c.get("last_write"), "last_error": error, "teammates": teammates,
                 "share_after_s": SHARE_AFTER_S}
 
-    def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None) -> dict:
-        """Join the team whose files are in `path` (the passphrase must open them), or start one there."""
+    def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None,
+              new_team: bool = False) -> dict:
+        """Join the team whose files are in `path` (the passphrase must open them), or start one there. Starting one needs
+        `new_team`: without it, a folder with no team file is left alone and the answer says so ("needs": "new_team")."""
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise TeamError("the team passphrase needs at least 8 characters")
         name = _text(name, MAX_NAME)
@@ -175,8 +177,11 @@ class Team:
         folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
         if not folder.is_dir():
             raise TeamError(f"{folder} is not a folder")
+        files = sorted(folder.glob("lunete-team-*.json"))
+        if not files and not new_team:  # a teammate's file may not have synced yet, or this isn't the shared folder
+            return {"configured": bool(self.cfg), "needs": "new_team"}
         headers = []
-        for f in sorted(folder.glob("lunete-team-*.json")):
+        for f in files:
             text = self._read(f)
             h = peek(text) if text else None
             if h:

@@ -2452,18 +2452,31 @@ function teamPane(render) {
     const path = h("input", { type: "text", placeholder: "/home/you/Sync/team", spellcheck: "false", "aria-label": "Team folder" });
     const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: "Team passphrase (8+ characters, the same for everyone)", "aria-label": "Team passphrase" });
     const name = h("input", { type: "text", maxlength: "40", placeholder: "Your name, as your team will see it", "aria-label": "Your name" });
-    const join = h("button", { type: "button", class: "btn primary", onclick: async () => {
+    const send = async newTeam => {
       try {
-        await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share }));
+        const r = await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share, new_team: newTeam }));
+        if (r.needs === "new_team") return ask();
         toast("The team view is on."); render();
+        const here = $(".set-nav [aria-current='true']"); if (here) here.focus();  // the form is gone: don't drop the keyboard on the page
       } catch (e) { toast("Not joined: " + e.message); }
-    } }, "Join");
+    };
+    const join = h("button", { type: "button", class: "btn primary", onclick: () => send(false) }, "Join");
+    const joinRow = h("div", {}, join);
+    // No team file in the folder: nothing is joined until you say a new team is what you meant.
+    const ask = () => {
+      const back = h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => { unask(); join.focus(); } }, "Go back");
+      fill(joinRow, h("p", { class: "risk caution", id: "team-new-note", role: "alert", style: "margin:0 0 8px", text: "No teammate's file is in this folder, so joining starts a new team. If a teammate already started one, go back and wait for the folder to sync." }),
+        h("div", { class: "pwrow" }, back, h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => send(true) }, "Start a new team")));
+      back.focus();
+    };
+    const unask = () => { if (!join.isConnected) fill(joinRow, join); };  // an edited field is a new question
+    for (const i of [path, pass, name]) i.addEventListener("input", unask);
     fill(box, intro,
       field("Folder", ["A folder your team already shares. Lunete writes one file there for this computer, ", h("code", {}, "lunete-team-<random id>.json"), "."], path),
       field("Team passphrase", "Joining needs the passphrase the team started with. Nobody can recover it.", pass),
       field("Your name", "What your team sees beside your stops.", name),
       field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(true, v => { share = v; }, "Share project folder names")),
-      field("", null, join));
+      field("", null, joinRow));
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the team view's status." })));
   return [box];
 }
