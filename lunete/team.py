@@ -155,12 +155,13 @@ class Team:
             return {"configured": False}
         now = time.time() if now is None else now
         error = c.get("last_error")
+        ahead: list[str] = []  # teammates left out because their file is dated in our future
         try:
-            teammates = len(self._others(now))
+            teammates = len(self._others(now, ahead=ahead))
         except TeamError as e:  # the page may ask before the worker has looked
             teammates, error = 0, str(e)
         return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
-                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates,
+                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates, "clock_ahead": ahead,
                 "share_after_s": SHARE_AFTER_S}
 
     def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None,
@@ -306,8 +307,10 @@ class Team:
         except (OSError, UnicodeDecodeError):
             return None
 
-    def _others(self, now: float) -> list[dict]:
-        """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}."""
+    def _others(self, now: float, ahead: list[str] | None = None) -> list[dict]:
+        """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}.
+        `ahead` collects the names of members left out because their file is dated further ahead than a clock may run; only
+        files the team key opens count. An old file may just be an absent teammate, so those are never reported."""
         folder = self._dir()
         try:
             files = sorted(folder.iterdir())
@@ -321,7 +324,12 @@ class Team:
                 continue
             text = self._read(f)
             h = peek(text) if text else None
-            if not h or h["device"] != m.group(1) or not (-CLOCK_SKEW_S <= now - h["updated"] <= STALE_AFTER_S):
+            if not h or h["device"] != m.group(1) or now - h["updated"] > STALE_AFTER_S:
+                continue
+            if now - h["updated"] < -CLOCK_SKEW_S:
+                p = open_blob(key, text) if ahead is not None else None
+                if isinstance(p, dict):
+                    ahead.append(_text(p.get("name"), MAX_NAME) or "a teammate")
                 continue
             p = open_blob(key, text)
             if not isinstance(p, dict):

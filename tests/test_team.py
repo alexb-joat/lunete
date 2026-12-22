@@ -175,6 +175,19 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual(len(mei.team.view(now=NOW + T.STALE_AFTER_S - 1)["stops"]), 1)
         self.assertEqual(mei.team.view(now=NOW + T.STALE_AFTER_S + 1)["stops"], [])
 
+    def test_a_teammate_whose_clock_is_ahead_is_counted_and_named_only_with_the_team_key(self):
+        kofi = Computer(self.folder, "Kofi")
+        mei, ana = Computer(self.folder, "Mei"), Computer(self.folder, "Ana")
+        stranger = Computer(Path(tempfile.mkdtemp()), "Eve", passphrase="another passphrase")
+        mei.team.write(now=NOW + T.CLOCK_SKEW_S + 3600)
+        ana.team.write(now=NOW - T.STALE_AFTER_S - 60)  # old: she may simply be away
+        stranger.team.write(now=NOW + 7200)
+        stranger.team._mine().rename(self.folder / stranger.team._mine().name)
+        status = kofi.team.status(now=NOW)
+        self.assertEqual((status["clock_ahead"], status["teammates"]), (["Mei"], 0))
+        mei.team.write(now=NOW + T.CLOCK_SKEW_S - 1)
+        self.assertEqual(kofi.team.status(now=NOW)["clock_ahead"], [])
+
     def test_damaged_foreign_oversized_and_misnamed_files_are_skipped(self):
         kofi = Computer(self.folder, "Kofi", stalls=[stall()])
         mei = Computer(self.folder, "Mei")

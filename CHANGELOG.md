@@ -12,6 +12,7 @@
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
+- Team view: a teammate left out because a computer's clock is ahead is now said so, by name, in Settings → Team, with what to do. Before, they were missing without a word.
 - Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
 - Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
 - Team view: leaving while the shared folder is away no longer says this computer's file was removed; it says it stayed.
@@ -27,7 +28,7 @@
 
 - Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
 - Pairing and sync: if a teammate already started the team, wait for their file to arrive before joining.
-- Pairing and sync: a teammate whose computer's clock is far off is left out of your list.
+- Pairing and sync: a teammate whose computer's clock is far off is left out of your list, and Settings → Team says so when it is ahead.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.2 (2026-12-19)
