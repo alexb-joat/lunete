@@ -239,6 +239,42 @@ class TeamFolder(unittest.TestCase):
         mei.team.write(now=NOW + T.CLOCK_SKEW_S - 1)
         self.assertEqual(kofi.team.status(now=NOW)["clock_ahead"], [])
 
+    def behind(self, team, writer, at, ahead=3600):
+        """`writer` writes at `at` by its own clock; `team`, whose clock is `ahead` seconds further, looks then."""
+        if writer:
+            writer.team.write(now=at)
+        return team.team.status(now=at + ahead)["clock_behind"]
+
+    def test_a_teammate_whose_old_looking_file_keeps_changing_is_named_because_a_clock_is_wrong(self):
+        kofi, mei = Computer(self.folder, "Kofi"), Computer(self.folder, "Mei")
+        self.assertEqual(self.behind(kofi, mei, NOW), [])
+        self.assertEqual(self.behind(kofi, mei, NOW + 300), [])  # one change may be a file that arrived late
+        self.assertEqual(self.behind(kofi, mei, NOW + 600), ["Mei"])
+        self.assertEqual(self.behind(kofi, None, NOW + 900), ["Mei"])  # between two heartbeats
+        self.assertEqual(self.behind(kofi, None, NOW + 600 + T.MOVED_WITHIN_S + 1), [])  # it stopped changing: off
+        self.assertEqual(self.behind(kofi, mei, NOW + 2000), [])
+        self.assertEqual(self.behind(kofi, mei, NOW + 2300), ["Mei"])
+        self.assertEqual(self.behind(kofi, mei, NOW + 2600, ahead=0), [])  # a fresh file: the clocks agree again
+        self.assertEqual(self.behind(kofi, mei, NOW + 2900), [])
+
+    def test_an_absent_teammate_is_never_reported_as_a_wrong_clock(self):
+        kofi, mei = Computer(self.folder, "Kofi"), Computer(self.folder, "Mei")
+        mei.team.write(now=NOW)
+        for later in (3600, 3900, 4200, 86400):  # a file that stops changing
+            self.assertEqual(kofi.team.status(now=NOW + later)["clock_behind"], [])
+        for day in (1, 2, 3):  # her last file of each evening, arriving the next morning
+            self.assertEqual(self.behind(kofi, mei, NOW + day * 86400, ahead=40000), [])
+        for at in (NOW + 400_000, NOW + 400_010, NOW + 400_020):  # several writes within a minute are one change
+            self.assertEqual(self.behind(kofi, mei, at), [])
+
+    def test_a_file_the_team_key_does_not_open_is_never_named_for_its_clock(self):
+        kofi = Computer(self.folder, "Kofi")
+        stranger = Computer(Path(tempfile.mkdtemp()), "Eve", passphrase="another passphrase")
+        for at in (NOW, NOW + 300, NOW + 600):
+            stranger.team.write(now=at)
+            (self.folder / stranger.team._mine().name).write_bytes(stranger.team._mine().read_bytes())
+            self.assertEqual(kofi.team.status(now=at + 3600)["clock_behind"], [])
+
     def test_damaged_foreign_oversized_and_misnamed_files_are_skipped(self):
         kofi = Computer(self.folder, "Kofi", stalls=[stall()])
         mei = Computer(self.folder, "Mei")

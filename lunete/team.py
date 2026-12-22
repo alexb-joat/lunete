@@ -39,6 +39,8 @@ SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
 HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
 CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
+MOVE_S = 60  # an old-looking file has moved when its time is this much later than the last one counted
+MOVED_WITHIN_S = 900  # it counts as still moving for three heartbeats after its last move
 TICK_S = 30
 MAX_FILE = 64 * 1024
 MAX_NAME = 40
@@ -123,6 +125,7 @@ class Team:
         self.lock = threading.RLock()
         self.cfg: dict = {}
         self._written_sig: str | None = None
+        self._old_files: dict[str, tuple[float, int, float]] = {}  # member -> (its time, moves seen, when the last one was)
         try:
             cfg = json.loads(self.file.read_text(encoding="utf-8"))
             if isinstance(cfg, dict) and cfg.get("path") and _ID.fullmatch(str(cfg.get("member"))) and cfg.get("key") and cfg.get("salt"):
@@ -161,12 +164,14 @@ class Team:
         now = time.time() if now is None else now
         error = c.get("last_error")
         ahead: list[str] = []  # teammates left out because their file is dated in our future
+        behind: list[str] = []  # or looks old although it keeps changing
         try:
-            teammates = len(self._others(now, ahead=ahead))
+            teammates = len(self._others(now, ahead=ahead, behind=behind))
         except TeamError as e:  # the page may ask before the worker has looked
             teammates, error = 0, str(e)
         return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
                 "last_write": c.get("last_write"), "last_error": error, "teammates": teammates, "clock_ahead": ahead,
+                "clock_behind": behind,
                 "share_after_s": SHARE_AFTER_S}
 
     def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None,
@@ -342,10 +347,21 @@ class Team:
         except (OSError, UnicodeDecodeError):
             return None
 
-    def _others(self, now: float, ahead: list[str] | None = None) -> list[dict]:
+    def _keeps_moving(self, member: str, updated: float, now: float) -> bool:
+        """For a file that looks too old to show. An absent teammate's stops changing; one written by a computer that is on
+        moves every HEARTBEAT_S, so then a clock is wrong, ours or theirs. One move may be a late arrival: it takes two,
+        no further apart than MOVED_WITHIN_S."""
+        last, moves, at = self._old_files.get(member, (updated, 0, now))
+        if updated - last >= MOVE_S:
+            last, moves, at = updated, (moves if now - at <= MOVED_WITHIN_S else 0) + 1, now
+        self._old_files[member] = (last, moves, at)
+        return moves >= 2 and now - at <= MOVED_WITHIN_S
+
+    def _others(self, now: float, ahead: list[str] | None = None, behind: list[str] | None = None) -> list[dict]:
         """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}.
         `ahead` collects the names of members left out because their file is dated further ahead than a clock may run; only
-        files the team key opens count. An old file may just be an absent teammate, so those are never reported."""
+        files the team key opens count. An old file may just be an absent teammate, so `behind` collects only those whose old
+        file keeps changing."""
         folder = self._dir()
         try:
             files = sorted(folder.iterdir())
@@ -359,8 +375,15 @@ class Team:
                 continue
             text = self._read(f)
             h = peek(text) if text else None
-            if not h or h["device"] != m.group(1) or now - h["updated"] > STALE_AFTER_S:
+            if not h or h["device"] != m.group(1):
                 continue
+            if now - h["updated"] > STALE_AFTER_S:
+                if self._keeps_moving(m.group(1), h["updated"], now) and behind is not None:
+                    p = open_blob(key, text)
+                    if isinstance(p, dict):
+                        behind.append(_text(p.get("name"), MAX_NAME) or "a teammate")
+                continue
+            self._old_files.pop(m.group(1), None)
             if now - h["updated"] < -CLOCK_SKEW_S:
                 p = open_blob(key, text) if ahead is not None else None
                 if isinstance(p, dict):

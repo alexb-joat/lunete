@@ -2431,6 +2431,10 @@ function clockNote(names) {  // teammates whose file is dated ahead of this comp
   const one = names.length === 1;
   return `${names.length} ${one ? "teammate is" : "teammates are"} left out because a computer's clock is ahead: ${names.join(", ")}. Set the date and time to automatic on ${one ? "that computer" : "those computers"} and on this one.`;
 }
+function behindNote(names) {  // their files look old here but keep changing: the computers are on, so a clock is wrong
+  const one = names.length === 1;
+  return `${names.length} ${one ? "teammate is" : "teammates are"} left out: ${one ? "their file looks" : "their files look"} more than half an hour old but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. Set the date and time to automatic on this computer and on ${one ? "that one" : "those"}.`;
+}
 function teamPane(render) {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
@@ -2443,7 +2447,8 @@ function teamPane(render) {
         field("Folder", null, h("div", { class: "cmd", text: st.where })),
         field("Teammates", null, h("span", { class: "muted", text: st.teammates ? `${st.teammates} heard from in the last half hour.`
           : "None heard from in the last half hour. Each teammate joins from their own Lunete, with the same folder and passphrase." })),
-        st.clock_ahead && st.clock_ahead.length ? field("Clocks", null, h("p", { class: "risk caution", style: "margin:0", text: clockNote(st.clock_ahead) })) : null,
+        ...[[st.clock_ahead, clockNote], [st.clock_behind, behindNote]].map(([names, note]) =>
+          names && names.length ? field("Clocks", null, h("p", { class: "risk caution", style: "margin:0", text: note(names) })) : null),
         field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(!st.hide_project, async v => {
           try { await OWNER.post("/api/team/hide", { on: !v }); toast(v ? "Project names are shared." : "Project names are hidden."); } catch (e) { toast("Not changed: " + e.message); }
           render(); }, "Share project folder names")),

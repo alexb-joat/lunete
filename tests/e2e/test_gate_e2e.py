@@ -536,6 +536,32 @@ class GateTeam(GateHarness):
         self.assertEqual(len(list(folder.iterdir())), 2)
         self.page.keyboard.press("Escape")
 
+    def test_a_teammate_whose_old_looking_file_keeps_changing_is_said_to_mean_a_wrong_clock(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from lunete import sync as S
+        from lunete import team as T
+        from tests.test_team import PASS
+        folder = Path(tempfile.mkdtemp(prefix="lunete-team-e2e-"))
+        self.addCleanup(lambda: self.api("POST", "/api/team/off", {}))
+        self.pair()
+        self.assertEqual(self.api("POST", "/api/team/setup", {"path": str(folder), "passphrase": PASS, "name": "Kofi", "new_team": True})[0], 200)
+        mei = T.Team(Path(tempfile.mkdtemp()))
+        mei.setup(str(folder), PASS, "Mei")
+        named = []
+        for age in (4000, 3700, 3400):  # three heartbeats from a computer whose clock is about an hour behind this one
+            with mock.patch.object(S, "time", SimpleNamespace(time=lambda: 0.0)):  # seal() stamps the time given, not ours
+                mei.write(now=time.time() - age)
+            named.append(self.api("GET", "/api/team")[1]["clock_behind"])
+        self.assertEqual(named, [[], [], ["Mei"]])
+        self.page.click("#open-settings")
+        self.page.click(".set-nav button:has-text('Team')")
+        self.shows("1 teammate is left out: their file looks more than half an hour old but keeps changing, so a clock is wrong: Mei.")
+        self.page.keyboard.press("Escape")
+
     def test_join_then_help_and_i_know_from_review(self):
         import datetime
         import tempfile
