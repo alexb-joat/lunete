@@ -676,6 +676,7 @@ class ClaudeCodeWatcher:
         self.alerter = None  # set by watch(): risky commands the AI runs become alerts (risks.py)
         self.prompts_file: Path | None = None  # set by watch(): permission prompts the `gate notify` hook wrote down
         self._prompts_tail: Tail | None = None
+        self._untimed: dict[tuple[Path, str], float] = {}  # stops whose line has no readable time -> when first seen
         for p, _ in self._transcripts():
             self.tails[p] = Tail(p)  # skip transcript history predating this watch
 
@@ -855,6 +856,10 @@ class ClaudeCodeWatcher:
             s = stopped_turn(p) if now - touched <= QUESTION_MAX_AGE_S else None
             if s:
                 found.append((touched, p, worktree, s))
+        # A stop line without a readable time takes its file's modified time, kept from the first look: the bookkeeping
+        # lines Claude Code writes later move the file's time, and the stop's team id is made from this one.
+        self._untimed = {(p, s["uuid"] or s["text"]): self._untimed.get((p, s["uuid"] or s["text"]), touched)
+                         for touched, p, _, s in found if not s["at"]}
         out, listed = [], set()
         for touched, p, worktree, s in sorted(found, key=lambda f: -f[0]):
             if s["uuid"]:
@@ -865,7 +870,7 @@ class ClaudeCodeWatcher:
             out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact(s["cwd"] or "", 500),
                         "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
                         "detail": redact(s["text"], 300) or "It wrote no reason.",
-                        "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or touched})
+                        "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or self._untimed[(p, s["uuid"] or s["text"])]})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def _owner(self, transcript: str) -> tuple[bool, str | None]:

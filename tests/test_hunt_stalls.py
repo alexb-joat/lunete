@@ -146,9 +146,8 @@ class Waiting(Base):
         self.assertEqual(len(self.watcher().waiting_permissions(now=now)), 1)
         self.assertEqual(self.watcher().waiting_permissions(now=now + 1), [])
 
-    # Open (low): the id of a stop with no readable time is built from the file's modified time, which the bookkeeping
-    # lines Claude Code writes after a stop move. Real stop lines carry a time, so this needs a damaged line.
-    @unittest.expectedFailure
+    # Open from 16 to 22 Dec 2026: the id of a stop with no readable time was built from the file's modified time, which
+    # the bookkeeping lines Claude Code writes after a stop move. Real stop lines carry a time: this needs a damaged line.
     def test_a_stop_without_a_timestamp_keeps_the_same_team_id_while_nothing_moves(self):
         line = json.loads(stop_at(T0))
         del line["timestamp"]
