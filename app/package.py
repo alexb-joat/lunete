@@ -132,6 +132,7 @@ Homepage: https://github.com/alexb-joat/lunete
 Description: A live view of your coding workflow
  Lunete in its own window: files, commands, Git and AI steps, on this computer only.
 """, encoding="utf-8")
+    subprocess.run(["chmod", "-R", "u=rwX,go=rX", tree], check=True)  # noqa: S607  (whatever the umask here was)
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", tree, deb], check=True)  # noqa: S607
     shutil.rmtree(tree)
     print(f"{deb}  {deb.stat().st_size / 1e6:.0f} MB, {size // 1024} MB installed")

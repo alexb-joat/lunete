@@ -53,7 +53,7 @@ fn main() {
 
 /// Opens Lunete's page, then watches over a Lunete the app started for as long as the window is open.
 fn run(app: &AppHandle, window: &WebviewWindow, home: PathBuf, shown: &Shown) {
-    let setup = setup(app, home);
+    let setup = setup(home);
     let lunete = match setup.open(|| pick_folder(app)) {
         Ok(Some(l)) => l,
         Ok(None) => return app.exit(0),
@@ -197,10 +197,11 @@ fn first_env(names: [&str; 3]) -> Option<std::ffi::OsString> {
     names.iter().filter_map(std::env::var_os).find(|v| !v.is_empty())
 }
 
-fn setup(app: &AppHandle, home: PathBuf) -> Setup {
+fn setup(home: PathBuf) -> Setup {
     // LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
     let python = std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
-        app.path().resource_dir().unwrap_or_default().join("python/bin/python3").into()
+        let program = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default(); // not the link in /usr/bin
+        program.with_file_name("python").join("bin/python3").into()
     });
     let port = first_env(["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
     Setup { home, python: vec![python, "-m".into(), "lunete".into()], env: vec![], port, patience: Duration::from_secs(60) }
