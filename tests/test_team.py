@@ -21,7 +21,7 @@ from lunete.server import Hub, serve
 from lunete.settings import Settings
 from tests.test_gate import free_port
 
-NOW = 1_800_000_000.0
+NOW = 4_000_000_000.0  # in 2096: a file is stamped with the later of this and the real time, so it has to stay ahead
 PASS = "correct horse battery"
 
 
