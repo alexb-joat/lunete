@@ -43,6 +43,10 @@ class GraphError(Exception):
     """A store can't be opened or written. The message names the cause, the place and the fix."""
 
 
+class StoreExists(GraphError):
+    pass
+
+
 class Malformed(ValueError):
     """Input that doesn't parse under the strict rules (section 4)."""
 
@@ -211,6 +215,14 @@ def view_schema(conn: sqlite3.Connection) -> None:
 
 # ---------------------------------------------------------------- the store
 
+def _whole(text) -> int:
+    """A count kept as text in meta; -1, which no log ends at, when it isn't one."""
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return -1
+
+
 class Store:
     """One store file. Create it with `Store.create`, open it with `Store.open`.
 
@@ -229,7 +241,7 @@ class Store:
         if high:
             self.clock.seen(high, max_ahead_ms=None)
         seq, _ = self.head()
-        applied = int(self.meta.get("applied_seq", "0"))
+        applied = _whole(self.meta.get("applied_seq", "0"))
         if applied != seq:
             self.problem = (f"{self.path}: the view is at change {applied} but the log ends at {seq}, so it opened "
                             f"read-only. Run `lunete graph check` to see what differs.")
@@ -241,10 +253,31 @@ class Store:
         if space not in SPACES:
             raise GraphError(f"space {space!r}: use 'personal' or 'org'")
         if path.exists():
-            raise GraphError(f"{path} already exists; open it instead of creating it")
+            raise StoreExists(f"{path} already exists; open it instead of creating it")
         path.parent.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":
             os.chmod(path.parent, 0o700)
+        # Made whole under another name first: two programs starting together never see each other's half-made
+        # store, and one that is stopped halfway leaves nothing that can't be opened.
+        new = path.with_name(f".{path.name}.{uuid7().hex[-12:]}.new")
+        try:
+            cls._fill(new, space)
+            try:
+                os.link(new, path)  # unlike a rename on Linux and macOS, never replaces a store that is there
+            except FileExistsError:
+                raise
+            except OSError:  # a disk without hard links
+                if path.exists():
+                    raise FileExistsError(path) from None
+                os.rename(new, path)
+        except FileExistsError:
+            raise StoreExists(f"{path} already exists; open it instead of creating it") from None
+        finally:
+            new.unlink(missing_ok=True)
+        return cls.open(path)
+
+    @staticmethod
+    def _fill(path: Path, space: str) -> None:
         conn = _connect(path)
         if os.name == "posix":
             os.chmod(path, 0o600)
@@ -259,7 +292,7 @@ class Store:
         conn.execute("BEGIN IMMEDIATE")
         conn.executemany("INSERT INTO meta(key, value) VALUES(?, ?)", meta.items())
         conn.execute("COMMIT")
-        return cls(path, conn)
+        conn.close()  # the last connection: the write-ahead file goes back into the store
 
     @classmethod
     def open(cls, path) -> Store:
@@ -278,12 +311,22 @@ class Store:
             conn.close()
             raise GraphError(f"{path} has schema {row['value'] if row else 'none'}, this Lunete reads "
                              f"{SCHEMA_VERSION}; update Lunete or rebuild the store by replay")
-        return cls(path, conn)
+        try:
+            return cls(path, conn)
+        except (sqlite3.DatabaseError, KeyError, ValueError) as e:
+            conn.close()
+            raise GraphError(f"{path} is damaged ({type(e).__name__}: {e}); keep a copy of it, move it aside and start a new "
+                             "one") from None
 
     @classmethod
     def open_or_create(cls, path, space: str) -> Store:
         path = Path(path)
-        return cls.open(path) if path.exists() else cls.create(path, space)
+        if not path.exists():
+            try:
+                return cls.create(path, space)
+            except StoreExists:  # another program made it a moment ago
+                pass
+        return cls.open(path)
 
     def close(self) -> None:
         self.conn.close()
@@ -488,6 +531,10 @@ _EFFECTS = {1: _effect_v1}
 
 # ---------------------------------------------------------------- replay and check
 
+# What a change whose stored text was damaged can raise while it is applied.
+DAMAGED = (sqlite3.DatabaseError, KeyError, TypeError, ValueError, AttributeError)
+
+
 def replay(texts, conn: sqlite3.Connection) -> int:
     """Apply stored change texts, in seq order, to empty view tables in `conn`. Returns how many applied."""
     n = 0
@@ -503,13 +550,18 @@ def replay(texts, conn: sqlite3.Connection) -> int:
 def rebuild(store: Store) -> int:
     """Drop the view tables and rebuild them from the log (the migration path, section 2 item 10).
     This is also the repair for a store that opened read-only because its view lagged the log."""
-    store.problem = None
-    with store.transaction() as conn:
-        for t in VIEW_TABLES:
-            conn.execute(f"DROP TABLE IF EXISTS {t}")
-        view_schema(conn)
-        n = replay((r["text"] for r in store.ops()), conn)
-        store.set_meta("applied_seq", store.head()[0])
+    was, store.problem = store.problem, None
+    try:
+        with store.transaction() as conn:
+            for t in VIEW_TABLES:
+                conn.execute(f"DROP TABLE IF EXISTS {t}")
+            view_schema(conn)
+            n = replay((r["text"] for r in store.ops()), conn)
+            store.set_meta("applied_seq", store.head()[0])
+    except DAMAGED as e:  # rolled back: the view is as it was
+        store.problem = was
+        raise GraphError(f"{store.path}: the log can't be replayed ({type(e).__name__}: {e}), so the view is left as it was. "
+                         "Run `lunete graph check` to see which change is damaged.") from None
     return n
 
 
@@ -542,6 +594,10 @@ def check(store: Store) -> dict:
             problems.append(f"change {r['seq']}: stored text doesn't parse ({e})")
             prev = r["hash"]
             continue
+        if not isinstance(env, dict) or not isinstance(env.get("patch") or {}, dict):
+            problems.append(f"change {r['seq']}: stored text isn't a change")
+            prev = r["hash"]
+            continue
         if env.get("prev_hash") != prev:
             problems.append(f"change {r['seq']}: prev_hash inside the text isn't the previous change's hash")
         if env.get("payload_hash") != payload_hash(env.get("kind"), env.get("target"), env.get("patch")):
@@ -557,7 +613,7 @@ def check(store: Store) -> dict:
                 salted[ref] = env["payload_salted_hash"]
         prev = r["hash"]
     counts["rules_versions"] = sorted(v for v in versions if v is not None)
-    applied = int(store.get_meta("applied_seq", "0"))
+    applied = _whole(store.get_meta("applied_seq", "0"))
     if applied != counts["changes"]:
         problems.append(f"meta.applied_seq is {applied} but the log holds {counts['changes']} changes")
     for ref, want in salted.items():
@@ -576,18 +632,27 @@ def check(store: Store) -> dict:
     view_schema(mem)
     try:
         replay(texts, mem)
-    except (GraphError, sqlite3.DatabaseError, KeyError) as e:
+    except (GraphError, *DAMAGED) as e:
         problems.append(f"replay failed: {e}")
+    lost = set()
     for table in VIEW_TABLES:
-        want, have = _rows(mem, table), _rows(store.conn, table)
+        want = _rows(mem, table)
+        try:
+            have = _rows(store.conn, table)
+        except sqlite3.DatabaseError as e:
+            lost.add(table)
+            problems.append(f"view table {table}: can't be read ({e})")
+            continue
         if want != have:
             missing = len(set(want) - set(have))
             extra = len(set(have) - set(want))
             problems.append(f"view table {table}: {missing} row(s) the log makes are missing or differ, "
                             f"{extra} row(s) the log doesn't explain")
     mem.close()
-    counts["items"] = store.conn.execute("SELECT count(*) FROM items").fetchone()[0]
-    counts["links"] = store.conn.execute("SELECT count(*) FROM links WHERE live = 1").fetchone()[0]
+    if "items" not in lost:
+        counts["items"] = store.conn.execute("SELECT count(*) FROM items").fetchone()[0]
+    if "links" not in lost:
+        counts["links"] = store.conn.execute("SELECT count(*) FROM links WHERE live = 1").fetchone()[0]
     return {"counts": counts, "problems": problems, "ok": not problems}
 
 

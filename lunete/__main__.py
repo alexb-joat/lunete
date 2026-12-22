@@ -504,7 +504,15 @@ def graph_cli(args) -> int:
     except graph.GraphError as e:
         print(f"lunete graph check: {e}", file=sys.stderr)
         return 1
-    if args.action == "rebuild":
+    try:
+        return _graph_report(store, path, args.action == "rebuild")
+    finally:
+        store.close()
+
+
+def _graph_report(store, path: Path, rebuild: bool) -> int:
+    from . import graph
+    if rebuild:
         try:
             n = graph.rebuild(store)
         except graph.GraphError as e:
