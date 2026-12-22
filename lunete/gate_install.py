@@ -124,6 +124,11 @@ def hook_timeout(home: Path) -> int:
     return int(gate_hook.configured_wait(home)) + TIMEOUT_EXTRA_S
 
 
+def _not_json(name: str):
+    """NaN and Infinity are Python's, not JSON's: Claude Code can't read a file that holds them either."""
+    raise ValueError(f"{name} is not allowed")
+
+
 def _read(path: Path) -> tuple[str | None, dict]:
     """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely."""
     try:
@@ -135,7 +140,7 @@ def _read(path: Path) -> tuple[str | None, dict]:
     if not text.strip():
         return text, {}
     try:
-        data = json.loads(text)
+        data = json.loads(text, parse_constant=_not_json)
     except ValueError as e:
         raise InstallError(f"{path} isn't valid JSON ({e}); Lunete won't edit a file it can't read. "
                            "Fix it (or move it aside) and run this again") from None
@@ -164,7 +169,8 @@ def _groups(data: dict, path: Path, create: bool = False, event: str = "PreToolU
 
 def _commands(group) -> list[str]:
     inner = group.get("hooks") if isinstance(group, dict) else None
-    return [h.get("command") or f"({h.get('type', 'hook')})" if isinstance(h, dict) else "(hook)"
+    return [h["command"] if isinstance(h, dict) and isinstance(h.get("command"), str) and h["command"]
+            else f"({h.get('type', 'hook')})" if isinstance(h, dict) else "(hook)"
             for h in inner] if isinstance(inner, list) else []
 
 
@@ -269,7 +275,22 @@ def _write(path: Path, data: bytes) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            was = os.stat(path).st_mode & 0o777
+            if was & 0o200:
+                raise
+            # Windows won't replace a read-only file. Lift the flag for the swap, owner only: the new file carries `mode`.
+            os.chmod(path, 0o600)
+            try:
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.chmod(path, was)  # the old file stays read-only, as it was
+                except OSError:
+                    pass
+                raise
     except BaseException:
         try:
             os.unlink(tmp)
@@ -329,16 +350,26 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     if not yes and not (confirm and confirm("Write this change? [y/N] ")):
         out("Nothing was written. Run again with --yes to write it.")
         return 1
-    gate.ensure_token(home)
-    backup, made_dir = None, not path.parent.exists()
-    before = path.read_bytes() if text is not None else None
-    if before is not None:
-        stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
-        backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
-        while backup.exists():  # never over an earlier backup (one `remove` may still restore from)
-            backup, n = path.with_name(f"{path.name}.lunete-backup-{stamp}-{n}"), n + 1
-        backup.write_bytes(before)
-    _write(path, after.encode("utf-8"))
+    backup, made_dir, wrote = None, not path.parent.exists(), False
+    try:
+        gate.ensure_token(home)
+        before = path.read_bytes() if text is not None else None
+        if before is not None:
+            stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
+            backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
+            while backup.exists():  # never over an earlier backup (one `remove` may still restore from)
+                backup, n = path.with_name(f"{path.name}.lunete-backup-{stamp}-{n}"), n + 1
+            backup.write_bytes(before)
+        _write(path, after.encode("utf-8"))
+        wrote = True
+    except OSError as e:  # a folder or file that refuses the write: say so, and leave no backup of a change that wasn't made
+        if backup is not None and not wrote:
+            try:
+                backup.unlink()
+            except OSError:
+                pass
+        out(f"Nothing changed. {path} can't be written ({e}); fix its permissions and run this again.")
+        return 1
     st = _state(home)
     rec = st["installs"].get(str(path.resolve()))
     if have is None:
@@ -400,16 +431,20 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     if dry_run:
         out("Dry run: nothing was written.")
         return 0
-    if restore is None:
-        (path.resolve() if path.is_symlink() else path).unlink()  # a link stays as the user made it
-        if rec.get("made_dir"):  # `install` made the folder (a project's .claude): leave no empty one behind
-            try:
-                path.parent.rmdir()  # only an empty folder goes
-                out(f"Also removed the empty folder {path.parent}, which `gate install` made.")
-            except OSError:
-                pass
-    else:
-        _write(path, restore)
+    try:
+        if restore is None:
+            (path.resolve() if path.is_symlink() else path).unlink()  # a link stays as the user made it
+        else:
+            _write(path, restore)
+    except OSError as e:
+        out(f"Nothing changed. {path} can't be written ({e}); fix its permissions and run this again.")
+        return 1
+    if restore is None and rec.get("made_dir"):  # `install` made the folder (a project's .claude): leave no empty one behind
+        try:
+            path.parent.rmdir()  # only an empty folder goes
+            out(f"Also removed the empty folder {path.parent}, which `gate install` made.")
+        except OSError:
+            pass
     st["installs"].pop(str(path.resolve()), None)
     _save_state(home, st)
     out("Removed Lunete's hooks. " + ("The file is exactly as it was before `gate install`." if untouched else

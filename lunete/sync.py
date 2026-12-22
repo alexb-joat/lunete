@@ -132,11 +132,13 @@ def peek(text: str) -> dict | None:
     """The blob's unencrypted header (format, salt, device, updated), or None if it isn't one."""
     try:
         d = json.loads(text)
-        if d.get("v") != FORMAT or not isinstance(d.get("aad"), dict):
+        if not isinstance(d, dict) or d.get("v") != FORMAT or not isinstance(d.get("aad"), dict):
             return None
-        return {"salt": base64.b64decode(d["salt"]), "device": str(d["aad"].get("device", "?")),
-                "updated": float(d["aad"].get("updated", 0))}
-    except (ValueError, TypeError, KeyError):
+        updated = float(d["aad"].get("updated", 0))
+        if updated != updated or updated in (float("inf"), float("-inf")):  # a time that is no time
+            return None
+        return {"salt": base64.b64decode(d["salt"]), "device": str(d["aad"].get("device", "?")), "updated": updated}
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return None
 
 
@@ -154,15 +156,19 @@ def open_blob(key: bytes, text: str) -> dict | None:
     try:
         d = json.loads(text)
         aad_bytes = json.dumps(d["aad"], sort_keys=True, separators=(",", ":")).encode()
-        pt = aead_decrypt(key, base64.b64decode(d["nonce"]), aad_bytes, base64.b64decode(d["ct"]))
+        nonce = base64.b64decode(d["nonce"])
+        if len(nonce) != 12:  # the cipher takes exactly 12 bytes
+            return None
+        pt = aead_decrypt(key, nonce, aad_bytes, base64.b64decode(d["ct"]))
         return json.loads(pt) if pt is not None else None
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError):  # a file of any other shape is not a blob
         return None
 
 
 # ---------------------------------------------------------------- what travels, and how it merges
 
-MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",))  # never synced
+MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
+                ("runs", "remote_repos"))  # folder paths of this computer
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
@@ -196,7 +202,9 @@ def _merge_settings(local: dict, remote: dict) -> dict:
             dst[path[-1]] = src[path[-1]]
     out.pop("version", None)
     look = out.get("look")
-    if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes replaced
+    if isinstance(look, dict):  # an older Lunete still sends the look keys the fixed themes and Dawn-Dusk replaced
+        if any(k in look for k in RETIRED_LOOK):
+            look.pop("brightness", None)  # a copy that old meant -40..40 by it, not the Dawn-Dusk slider
         for k in RETIRED_LOOK:
             look.pop(k, None)
     alerts = out.get("alerts")

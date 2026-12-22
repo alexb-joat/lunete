@@ -34,12 +34,14 @@ Only commands at the **danger** level, and only commands Claude Code runs throug
 | `Remove-Item … -Recurse` (PowerShell) | Deletes a folder and everything in it. |
 | `rd /s` or `rmdir /s` (Windows) | Deletes a folder and everything in it. |
 | `sudo` | Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed. |
-| `curl`, `wget`, `iwr` or `Invoke-WebRequest` piped into `sh`, `bash`, `zsh` or `iex` | Downloads a script and runs it straight away, unseen. |
-| `git push --force` (or `-f`) | Overwrites history on GitHub. Other people's work can be lost. |
-| `git reset --hard` | Throws away every unsaved change. |
-| `git clean -f` | Deletes files Git isn't tracking, which may include your work. |
-| `chmod 777` or `chmod a+w` | Lets every user on the computer change these files. |
+| `curl`, `wget`, `iwr` or `Invoke-WebRequest` piped into a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, also by path like `/bin/sh` or through `env` or `sudo`) or `iex`, or run by one as `bash <(curl …)`, `source <(curl …)` or `sh -c "$(curl …)"` | Downloads a script and runs it straight away, unseen. |
+| `git push --force` (or `-f`, a flag group with `f` like `-fu`, or a `+` on the branch: `+main`) | Overwrites history on GitHub. Other people's work can be lost. |
+| `git reset --hard` (anywhere after `reset`: `git reset HEAD~1 --hard`) | Throws away every unsaved change. |
+| `git clean -f` (or `-fd`, `-d -f`, `--force`) | Deletes files Git isn't tracking, which may include your work. |
+| `chmod` with a mode that lets every user write: `777`, `0777`, `666`, `a+w`, `a+rwx`, `o+w`… | Lets every user on the computer change these files. |
 | `--privileged` (a container) | Gives a container full control of your computer. |
+
+The check reads a command as written and again the way the shell reads it (quotes, backslashes and line continuations taken out, and options like `git -C dir` before the subcommand), so `r''m -rf x` is held too. The page's risk marks (in Review and the Command decoder) read a command the same way. A command longer than 20,000 characters is held without being read, with the reason "Too long for Lunete to check": checking it would take too long, and a hook that runs out of time lets the command through.
 
 Every other command runs as before, with no wait and no network. **Caution** commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held: they run, and show in [Review](guide.md#review) afterwards, as they did before approvals.
 

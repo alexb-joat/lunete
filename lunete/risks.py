@@ -17,12 +17,15 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
-    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\|\s*iex\b", True, "danger",
+    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
+     r"|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b"
+     r"|\|\s*iex\b", True, "danger",
      "Downloads a script and runs it straight away, unseen."),
-    (r"\bgit\s+push\b.*(--force\b|\s-f\b)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
-    (r"\bgit\s+reset\s+--hard\b", False, "danger", "Throws away every unsaved change."),
-    (r"\bgit\s+clean\s+-\w*f", False, "danger", "Deletes files Git isn't tracking, which may include your work."),
-    (r"\bchmod\s+(-R\s+)?(777|a\+w)\b", False, "danger", "Lets every user on the computer change these files."),
+    (r"\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
+    (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b", False, "danger", "Throws away every unsaved change."),
+    (r"\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)", False, "danger", "Deletes files Git isn't tracking, which may include your work."),
+    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b", False, "danger",
+     "Lets every user on the computer change these files."),
     (r"--privileged\b", False, "danger", "Gives a container full control of your computer."),
     (r"\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)", True, "caution",
      "Prints secret values on screen, where they can end up in logs or AI chats."),
@@ -36,9 +39,38 @@ _COMPILED = [(re.compile(p, re.I if i else 0), level, text) for p, i, level, tex
 SEVERITY = {"danger": "high", "caution": "medium"}  # as the page's RISK_SEV
 
 
+MAX_CHECKED = 20_000  # characters; a longer command is held unread (see classify)
+TOO_LONG = "Too long for Lunete to check, so it is held. Read it before you approve it."
+
+# The shell takes quotes, backslashes and line continuations out of a word before it runs it, so `r''m -rf x` and
+# `rm "-rf" x` are `rm -rf x`. The rules read the command as written and again as the shell would see it.
+_CONTINUED = re.compile(r"\\\r?\n")
+_DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")  # $'..' and $".." are quotes too
+_ESCAPED = re.compile(r"\\(.)", re.S)
+# Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
+# An unquoted one can't start with a quote, so "x" has one reading, not two (CodeQL js/redos on the page's copy, 19 Dec)
+_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"']\S*)"""
+_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)=" + _ARG
+                          + r"|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])")
+
+
+def _as_the_shell_reads_it(cmd: str) -> str:
+    cmd = _GIT_OPTIONS.sub("git", _DOLLAR_QUOTE.sub("", _CONTINUED.sub(" ", cmd)))
+    cmd = _ESCAPED.sub(r"\1", cmd).replace("'", "").replace('"', "")
+    return _GIT_OPTIONS.sub("git", cmd)
+
+
 def classify(cmd: str) -> list[tuple[str, str]]:
-    """[(level, meaning)] for every rule the command matches, in table order."""
-    return [(level, text) for rx, level, text in _COMPILED if rx.search(cmd)]
+    """[(level, meaning)] for every rule the command matches, in table order, on the command as written and as the
+    shell reads it. A command longer than MAX_CHECKED is not read: some rules take time that grows with the square
+    of the length, and a hook that runs out of time lets the command through. It is held instead."""
+    if len(cmd) > MAX_CHECKED:
+        return [("danger", TOO_LONG)]
+    texts = [cmd]
+    plain = _as_the_shell_reads_it(cmd)
+    if plain != cmd:
+        texts.append(plain)
+    return [(level, text) for rx, level, text in _COMPILED if any(rx.search(t) for t in texts)]
 
 
 def holds(found: list[tuple[str, str]]) -> bool:

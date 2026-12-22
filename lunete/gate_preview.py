@@ -170,6 +170,23 @@ def _resolve(word: Word) -> tuple[str, bool]:
     return text, any(ch in "*?[" for ch, q in word if not q)
 
 
+def _through_link(joined: str) -> bool:
+    """Whether a `..` in this path comes right after a symbolic link. The system takes `..` from the folder the link
+    leads to, and text can't tell where that is, so `link/../x` is not `x` of the folder holding the link."""
+    drive, rest = os.path.splitdrive(joined)
+    if os.altsep:  # Windows: the folder a cd led to is spelled with \ and the word after it with /, and both divide
+        rest = rest.replace(os.altsep, os.sep)
+    cur = drive + os.sep
+    for part in rest.split(os.sep):
+        if part == "..":
+            if os.path.islink(cur):
+                return True
+            cur = os.path.dirname(cur) or os.sep
+        elif part and part != ".":
+            cur = os.path.join(cur, part)
+    return False
+
+
 def _segments(toks) -> list[list[Word]]:
     segments: list[list[Word]] = [[]]
     for kind, value in toks:
@@ -210,7 +227,12 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
             target, is_pattern = _resolve(args[0])
             if is_pattern:
                 raise Unknown("cd to a pattern")
-            here = Path(os.path.normpath(os.path.join(here, target)))
+            joined = os.path.join(here, target)
+            if not os.path.isdir(joined):  # a failed cd leaves a `;` list running in the folder it started in
+                raise Unknown("a cd to a folder that isn't there")
+            if _through_link(joined):
+                raise Unknown("a `..` after a link")
+            here = Path(os.path.normpath(joined))
         elif prog == "rm":
             flags_done = False
             for a in args:
@@ -221,6 +243,8 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
                     continue
                 else:
                     target, is_pattern = _resolve(a)
+                    if _through_link(os.path.join(here, target)):
+                        raise Unknown("a `..` after a link")
                     path = os.path.normpath(os.path.join(here, target))
                     if is_pattern:
                         matches = []

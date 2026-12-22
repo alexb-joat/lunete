@@ -166,6 +166,36 @@ class DetectionTests(unittest.TestCase):
                        {"http://127.0.0.1:8787/health": (200, b"{}")})
         self.assertEqual(by_id(n.state(), "trioditis")["state"], "attention")
 
+    def test_a_waiting_timer_whose_last_run_failed_needs_attention(self):
+        # 16 Dec: euboulia-catalog.service had failed (exit-code) while Nodes and the Dashboard showed Euboulia ok, because
+        # only the timer was read and the timer itself was waiting
+        timer = {**TIMER, "Triggers": "euboulia-catalog.service"}
+        n, sysctl, _ = make({"euboulia-catalog.timer": timer, "euboulia-catalog.service": FAILED})
+        s = n.state()
+        catalog = service(s, "euboulia", "euboulia-catalog")
+        self.assertEqual(catalog["state"], "attention")
+        self.assertIn("last run failed (exit-code)", catalog["detail"])
+        self.assertIn("waiting for its next run", catalog["detail"])
+        self.assertIsNotNone(catalog["next"])
+        self.assertEqual(by_id(s, "euboulia")["state"], "attention")
+        self.assertIn(["--user", "show", "euboulia-catalog.service", "-p", "ActiveState,Result"], sysctl.calls)
+
+    def test_a_waiting_timer_whose_last_run_succeeded_stays_on(self):
+        timer = {**TIMER, "Triggers": "euboulia-catalog.service"}
+        done = {**STOPPED, "UnitFileState": "static"}
+        for ran in (done, ABSENT):  # finished cleanly, or never ran since boot
+            n, _, _ = make({"euboulia-catalog.timer": timer, "euboulia-catalog.service": ran})
+            catalog = service(n.state(), "euboulia", "euboulia-catalog")
+            self.assertEqual((catalog["state"], catalog["detail"]), ("on", "waiting for its next run"))
+
+    def test_a_timer_reads_its_service_once_per_read_and_a_service_none(self):
+        n, sysctl, _ = make({"euboulia-catalog.timer": {**TIMER, "Triggers": "euboulia-catalog.service"},
+                             "trioditis.service": {**ACTIVE, "Triggers": "something-else.service"}})
+        n.state()
+        shown = [c[c.index("show") + 1] for c in sysctl.calls if "show" in c and c[-1] != "Version"]
+        self.assertEqual(shown.count("euboulia-catalog.service"), 1)
+        self.assertNotIn("something-else.service", shown)
+
     def test_outside_boxes_show_with_the_node_they_hang_off(self):
         n, _, _ = make({"trioditis.service": ACTIVE})
         s = n.state()
