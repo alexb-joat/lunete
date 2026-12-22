@@ -514,6 +514,28 @@ class GateTeam(GateHarness):
         self.assertEqual(len(list(folder.glob("lunete-team-*.json"))), 1)
         self.page.keyboard.press("Escape")
 
+    def test_a_folder_with_only_unreadable_team_files_says_how_many_before_starting_a_new_team(self):
+        import tempfile
+        from pathlib import Path
+
+        from tests.test_team import PASS
+        folder = Path(tempfile.mkdtemp(prefix="lunete-team-e2e-"))
+        for member in ("0123456789abcdef", "fedcba9876543210"):
+            (folder / f"lunete-team-{member}.json").write_text("")
+        self.addCleanup(lambda: self.api("POST", "/api/team/off", {}))
+        self.pair()
+        self.page.click("#open-settings")
+        self.page.click(".set-nav button:has-text('Team')")
+        self.page.wait_for_selector("input[aria-label='Team folder']", timeout=15000)
+        self.page.fill("input[aria-label='Team folder']", str(folder))
+        self.page.fill("input[aria-label='Team passphrase']", PASS)
+        self.page.fill("input[aria-label='Your name']", "Kofi")
+        self.page.click(".set-pane button:has-text('Join')")
+        self.shows("2 team files in this folder can't be read and may still be arriving")
+        self.assertEqual(self.page.evaluate("document.activeElement.textContent"), "Go back")
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.page.keyboard.press("Escape")
+
     def test_join_then_help_and_i_know_from_review(self):
         import datetime
         import tempfile

@@ -78,6 +78,14 @@ class TeamFolder(unittest.TestCase):
         ben = T.Team(Path(tempfile.mkdtemp()))  # a teammate's file is there: no question
         self.assertEqual(ben.setup(str(self.folder), PASS, "Ben")["configured"], True)
 
+    def test_a_folder_whose_team_files_cannot_be_read_is_not_joined_until_a_new_team_is_confirmed(self):
+        (self.folder / "lunete-team-0123456789abcdef.json").write_text("")  # created, not arrived yet
+        (self.folder / "lunete-team-fedcba9876543210.json").write_text('{"v": 1, "aad"')
+        ana = T.Team(Path(tempfile.mkdtemp()))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana"), {"configured": False, "needs": "new_team", "unreadable": 2})
+        self.assertEqual(len(self.files()), 2)
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana", new_team=True)["configured"], True)
+
     def test_a_second_computer_joins_with_the_passphrase_and_a_wrong_or_short_one_is_refused(self):
         Computer(self.folder, "Kofi")
         Computer(self.folder, "Mei")

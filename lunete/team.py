@@ -171,7 +171,8 @@ class Team:
     def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None,
               new_team: bool = False) -> dict:
         """Join the team whose files are in `path` (the passphrase must open them), or start one there. Starting one needs
-        `new_team`: without it, a folder with no team file is left alone and the answer says so ("needs": "new_team")."""
+        `new_team`: without it, a folder with no readable team file is left alone and the answer says so ("needs": "new_team",
+        and "unreadable": how many team files are there but can't be read)."""
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise TeamError("the team passphrase needs at least 8 characters")
         name = _text(name, MAX_NAME)
@@ -191,6 +192,8 @@ class Team:
             h = peek(text) if text else None
             if h:
                 headers.append((h["updated"], h["salt"], text))
+        if files and not headers and not new_team:  # still arriving, or damaged: the team they belong to mustn't be doubled
+            return {"configured": bool(self.cfg), "needs": "new_team", "unreadable": len(files)}
         key = salt = None
         for _, s, text in sorted(headers, key=lambda x: x[0]):  # the team's salt: whichever copy the passphrase opens
             k = derive_key(passphrase, s)

@@ -2460,7 +2460,7 @@ function teamPane(render) {
     const send = async newTeam => {
       try {
         const r = await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share, new_team: newTeam }));
-        if (r.needs === "new_team") return ask();
+        if (r.needs === "new_team") return ask(r.unreadable);
         toast("The team view is on."); render();
         const here = $(".set-nav [aria-current='true']"); if (here) here.focus();  // the form is gone: don't drop the keyboard on the page
       } catch (e) {
@@ -2473,10 +2473,12 @@ function teamPane(render) {
     };
     const join = h("button", { type: "button", class: "btn primary", onclick: () => send(false) }, "Join");
     const joinRow = h("div", {}, join);
-    // No team file in the folder: nothing is joined until you say a new team is what you meant.
-    const ask = () => {
+    // No team file in the folder, or none that can be read: nothing is joined until you say a new team is what you meant.
+    const ask = unreadable => {
       const back = h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => { unask(); join.focus(); } }, "Go back");
-      fill(joinRow, h("p", { class: "risk caution", id: "team-new-note", role: "alert", style: "margin:0 0 8px", text: "No teammate's file is in this folder, so joining starts a new team. If a teammate already started one, go back and wait for the folder to sync." }),
+      fill(joinRow, h("p", { class: "risk caution", id: "team-new-note", role: "alert", style: "margin:0 0 8px", text: unreadable
+          ? `${unreadable} team ${unreadable === 1 ? "file" : "files"} in this folder can't be read and may still be arriving, so joining now starts a new team. Go back and wait for the folder to sync.`
+          : "No teammate's file is in this folder, so joining starts a new team. If a teammate already started one, go back and wait for the folder to sync." }),
         h("div", { class: "pwrow" }, back, h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => send(true) }, "Start a new team")));
       back.focus();
     };
