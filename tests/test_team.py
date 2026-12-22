@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import gate as G
 from lunete import server
@@ -77,6 +78,26 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual(ana.setup(str(self.folder), PASS, "Ana", new_team=True)["configured"], True)
         ben = T.Team(Path(tempfile.mkdtemp()))  # a teammate's file is there: no question
         self.assertEqual(ben.setup(str(self.folder), PASS, "Ben")["configured"], True)
+
+    def test_a_join_whose_write_fails_leaves_the_team_as_it_was(self):
+        kofi = Computer(self.folder, "Kofi")
+        other, fresh = Path(tempfile.mkdtemp()), T.Team(Path(tempfile.mkdtemp()))
+        before, mine, saved = dict(kofi.team.cfg), self.files(), (kofi.home / "team.json").read_text()
+
+        def fail(*a, **k):
+            raise OSError(28, "No space left on device")
+
+        for target in ((T.os, "replace"), (T, "write_private")):  # the team folder, then this computer's settings
+            for team in (kofi.team, fresh):
+                with mock.patch.object(*target, fail), self.assertRaisesRegex(T.TeamError, "No space left"):
+                    team.setup(str(other), PASS, "Kofi", new_team=True)
+                self.assertEqual(list(other.iterdir()), [])
+            self.assertEqual((kofi.team.cfg, self.files(), (kofi.home / "team.json").read_text()), (before, mine, saved))
+            self.assertEqual((fresh.cfg, fresh.file.exists()), ({}, False))
+
+    def test_a_folder_under_a_home_that_does_not_exist_is_a_team_error(self):
+        with self.assertRaisesRegex(T.TeamError, "is not a folder"):
+            T.Team(Path(tempfile.mkdtemp())).setup("~no-such-user-lunete/team", PASS, "Ana")
 
     def test_a_folder_whose_team_files_cannot_be_read_is_not_joined_until_a_new_team_is_confirmed(self):
         (self.folder / "lunete-team-0123456789abcdef.json").write_text("")  # created, not arrived yet

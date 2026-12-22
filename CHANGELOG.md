@@ -5,6 +5,8 @@
 **Fixed**
 
 - Team view: Join asks before it starts a new team when the folder's team files can't be read, and says how many; they may still be arriving. It started a second team without a word.
+- Team view: a Join that can't write its files leaves you in the team you were in, or in none. The page showed a team that was never joined, and your old file was already gone.
+- Team view: a folder typed as *~someone*, with no such user on this computer, gets a message instead of a dropped request.
 - Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.

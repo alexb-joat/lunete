@@ -21,6 +21,7 @@ Known limit: anyone with the passphrase can write a file under any name; a team 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import math
@@ -180,7 +181,10 @@ class Team:
             raise TeamError("give the name your team will see")
         if not path or not isinstance(path, str):
             raise TeamError("which folder does your team share?")
-        folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
+        try:
+            folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
+        except RuntimeError as e:  # ~someone, and there is no such user here
+            raise TeamError(f"{path} is not a folder") from e
         if not folder.is_dir():
             raise TeamError(f"{folder} is not a folder")
         files = sorted(folder.glob("lunete-team-*.json"))
@@ -217,13 +221,24 @@ class Team:
                 raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial."
                                 + (f" If that was you on an earlier setup, delete {f.name} from the folder and join again." if old else ""))
         with self.lock:
-            if self.cfg:
-                self._remove_mine()
+            before, sig = self.cfg, self._written_sig
+            old_file = self._mine() if before else None
             self.cfg = {"path": str(folder), "member": secrets.token_hex(8), "name": name, "hide_project": bool(hide_project),
                         "salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
                         "known": {}, "helping": {}, "last_write": None, "last_error": None}
             self._written_sig = None
-            self.write(now=now)
+            try:
+                self.write(now=now)
+            except BaseException as e:  # nothing was joined: what was in force stays, here and in the folder
+                with contextlib.suppress(OSError):
+                    self._mine().unlink()
+                self.cfg, self._written_sig = before, sig
+                if isinstance(e, OSError):
+                    raise TeamError(f"can't save the team settings: {e.strerror or e}") from e
+                raise
+            if old_file:  # only now that the new one is written
+                with contextlib.suppress(OSError):
+                    old_file.unlink()
         self._alert("info", f"Team view on: {folder}",
                     f"Your team sees you as '{name}'. Only stops that last ten minutes travel, sealed with the team passphrase.", "team-on")
         return self.status(now)
@@ -308,6 +323,8 @@ class Team:
                 tmp.write_text(text, encoding="utf-8")
                 os.replace(tmp, self._mine())  # replaced whole: a teammate never reads half a file
             except OSError as e:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
                 raise TeamError(f"can't write into {folder}: {e.strerror or e}") from e
             self._written_sig = json.dumps(payload, sort_keys=True)
             self.cfg["last_write"] = now
