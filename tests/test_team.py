@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import gate as G
 from lunete import server
@@ -44,7 +45,7 @@ class Computer:
         self.stalls, self.prompts = list(stalls), list(prompts)
         self.alerts = alerts if alerts is not None else []
         self.team = T.Team(self.home, stalls=lambda **_: self.stalls, permissions=lambda **_: self.prompts, alerter=self)
-        self.team.setup(str(folder), passphrase, name, hide_project=hide, now=NOW)
+        self.team.setup(str(folder), passphrase, name, hide_project=hide, now=NOW, new_team=True)
 
     def raise_(self, severity, source, title, detail="", fingerprint=None, expected=True, data=None):
         self.alerts.append((severity, source, title))
@@ -70,6 +71,42 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual(kofi.team.status()["configured"], True)
         self.assertEqual(kofi.alerts[-1][:2], ("info", "sync"))
 
+    def test_a_folder_with_no_team_file_is_not_joined_until_a_new_team_is_confirmed(self):
+        ana = T.Team(Path(tempfile.mkdtemp()))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana"), {"configured": False, "needs": "new_team"})
+        self.assertEqual((list(self.folder.iterdir()), ana.configured), ([], False))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana", new_team=True)["configured"], True)
+        ben = T.Team(Path(tempfile.mkdtemp()))  # a teammate's file is there: no question
+        self.assertEqual(ben.setup(str(self.folder), PASS, "Ben")["configured"], True)
+
+    def test_a_join_whose_write_fails_leaves_the_team_as_it_was(self):
+        kofi = Computer(self.folder, "Kofi")
+        other, fresh = Path(tempfile.mkdtemp()), T.Team(Path(tempfile.mkdtemp()))
+        before, mine, saved = dict(kofi.team.cfg), self.files(), (kofi.home / "team.json").read_text()
+
+        def fail(*a, **k):
+            raise OSError(28, "No space left on device")
+
+        for target in ((T.os, "replace"), (T, "write_private")):  # the team folder, then this computer's settings
+            for team in (kofi.team, fresh):
+                with mock.patch.object(*target, fail), self.assertRaisesRegex(T.TeamError, "No space left"):
+                    team.setup(str(other), PASS, "Kofi", new_team=True)
+                self.assertEqual(list(other.iterdir()), [])
+            self.assertEqual((kofi.team.cfg, self.files(), (kofi.home / "team.json").read_text()), (before, mine, saved))
+            self.assertEqual((fresh.cfg, fresh.file.exists()), ({}, False))
+
+    def test_a_folder_under_a_home_that_does_not_exist_is_a_team_error(self):
+        with self.assertRaisesRegex(T.TeamError, "is not a folder"):
+            T.Team(Path(tempfile.mkdtemp())).setup("~no-such-user-lunete/team", PASS, "Ana")
+
+    def test_a_folder_whose_team_files_cannot_be_read_is_not_joined_until_a_new_team_is_confirmed(self):
+        (self.folder / "lunete-team-0123456789abcdef.json").write_text("")  # created, not arrived yet
+        (self.folder / "lunete-team-fedcba9876543210.json").write_text('{"v": 1, "aad"')
+        ana = T.Team(Path(tempfile.mkdtemp()))
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana"), {"configured": False, "needs": "new_team", "unreadable": 2})
+        self.assertEqual(len(self.files()), 2)
+        self.assertEqual(ana.setup(str(self.folder), PASS, "Ana", new_team=True)["configured"], True)
+
     def test_a_second_computer_joins_with_the_passphrase_and_a_wrong_or_short_one_is_refused(self):
         Computer(self.folder, "Kofi")
         Computer(self.folder, "Mei")
@@ -83,6 +120,19 @@ class TeamFolder(unittest.TestCase):
         with self.assertRaisesRegex(T.TeamError, "name"):
             T.Team(Path(tempfile.mkdtemp())).setup(str(self.folder), PASS, "  ")
         self.assertEqual(len(self.files()), 2)
+
+    def test_a_name_a_teammate_already_uses_is_refused_but_an_existing_pair_keeps_working(self):
+        ana = Computer(self.folder, "Ana")
+        other = T.Team(Path(tempfile.mkdtemp()))
+        for name in ("Ana", "  aNA "):
+            with self.assertRaisesRegex(T.TeamError, "already uses the name"):
+                other.setup(str(self.folder), PASS, name, now=NOW)
+        self.assertEqual((other.configured, len(list(self.folder.glob("lunete-team-*.json")))), (False, 1))
+        self.assertEqual(other.setup(str(self.folder), PASS, "Ana K.", now=NOW)["configured"], True)
+        self.assertEqual(ana.team.setup(str(self.folder), PASS, "Ana", now=NOW)["name"], "Ana")  # this computer, joining again
+        other.cfg["name"] = "Ana"  # a pair that already shares a name
+        other.write(now=NOW)
+        self.assertEqual([m["name"] for m in ana.team.members(now=NOW)["members"]], ["Ana"])
 
     def test_a_stop_reaches_the_team_after_ten_minutes_with_only_the_agreed_fields(self):
         young = stall(session="sess-young", at=NOW - 300)
@@ -103,6 +153,15 @@ class TeamFolder(unittest.TestCase):
         flat = json.dumps(plain)
         for never in ("/home/kofi", "sess-1", "sess-2", "sk-secret", "permission to use Bash", "5-hour"):
             self.assertNotIn(never, flat)
+
+    def test_a_name_held_by_an_old_file_says_which_file_it_is(self):
+        # Left while the folder was away, or Lunete installed again: the file in the way is this person's own.
+        Computer(self.folder, "Ana")
+        name = next(self.folder.glob("lunete-team-*.json")).name
+        for later, named in ((60, False), (T.STALE_AFTER_S + 60, True)):
+            with self.subTest(later=later), self.assertRaises(T.NameTaken) as e:
+                T.Team(Path(tempfile.mkdtemp())).setup(str(self.folder), PASS, "Ana", now=NOW + later)
+            self.assertEqual(name in str(e.exception), named, e.exception)
 
     def test_project_names_can_be_hidden(self):
         kofi = Computer(self.folder, "Kofi", stalls=[stall()], hide=True)
@@ -166,6 +225,55 @@ class TeamFolder(unittest.TestCase):
         mei = Computer(self.folder, "Mei")
         self.assertEqual(len(mei.team.view(now=NOW + T.STALE_AFTER_S - 1)["stops"]), 1)
         self.assertEqual(mei.team.view(now=NOW + T.STALE_AFTER_S + 1)["stops"], [])
+
+    def test_a_teammate_whose_clock_is_ahead_is_counted_and_named_only_with_the_team_key(self):
+        kofi = Computer(self.folder, "Kofi")
+        mei, ana = Computer(self.folder, "Mei"), Computer(self.folder, "Ana")
+        stranger = Computer(Path(tempfile.mkdtemp()), "Eve", passphrase="another passphrase")
+        mei.team.write(now=NOW + T.CLOCK_SKEW_S + 3600)
+        ana.team.write(now=NOW - T.STALE_AFTER_S - 60)  # old: she may simply be away
+        stranger.team.write(now=NOW + 7200)
+        stranger.team._mine().rename(self.folder / stranger.team._mine().name)
+        status = kofi.team.status(now=NOW)
+        self.assertEqual((status["clock_ahead"], status["teammates"]), (["Mei"], 0))
+        mei.team.write(now=NOW + T.CLOCK_SKEW_S - 1)
+        self.assertEqual(kofi.team.status(now=NOW)["clock_ahead"], [])
+
+    def behind(self, team, writer, at, ahead=3600):
+        """`writer` writes at `at` by its own clock; `team`, whose clock is `ahead` seconds further, looks then."""
+        if writer:
+            writer.team.write(now=at)
+        return team.team.status(now=at + ahead)["clock_behind"]
+
+    def test_a_teammate_whose_old_looking_file_keeps_changing_is_named_because_a_clock_is_wrong(self):
+        kofi, mei = Computer(self.folder, "Kofi"), Computer(self.folder, "Mei")
+        self.assertEqual(self.behind(kofi, mei, NOW), [])
+        self.assertEqual(self.behind(kofi, mei, NOW + 300), [])  # one change may be a file that arrived late
+        self.assertEqual(self.behind(kofi, mei, NOW + 600), ["Mei"])
+        self.assertEqual(self.behind(kofi, None, NOW + 900), ["Mei"])  # between two heartbeats
+        self.assertEqual(self.behind(kofi, None, NOW + 600 + T.MOVED_WITHIN_S + 1), [])  # it stopped changing: off
+        self.assertEqual(self.behind(kofi, mei, NOW + 2000), [])
+        self.assertEqual(self.behind(kofi, mei, NOW + 2300), ["Mei"])
+        self.assertEqual(self.behind(kofi, mei, NOW + 2600, ahead=0), [])  # a fresh file: the clocks agree again
+        self.assertEqual(self.behind(kofi, mei, NOW + 2900), [])
+
+    def test_an_absent_teammate_is_never_reported_as_a_wrong_clock(self):
+        kofi, mei = Computer(self.folder, "Kofi"), Computer(self.folder, "Mei")
+        mei.team.write(now=NOW)
+        for later in (3600, 3900, 4200, 86400):  # a file that stops changing
+            self.assertEqual(kofi.team.status(now=NOW + later)["clock_behind"], [])
+        for day in (1, 2, 3):  # her last file of each evening, arriving the next morning
+            self.assertEqual(self.behind(kofi, mei, NOW + day * 86400, ahead=40000), [])
+        for at in (NOW + 400_000, NOW + 400_010, NOW + 400_020):  # several writes within a minute are one change
+            self.assertEqual(self.behind(kofi, mei, at), [])
+
+    def test_a_file_the_team_key_does_not_open_is_never_named_for_its_clock(self):
+        kofi = Computer(self.folder, "Kofi")
+        stranger = Computer(Path(tempfile.mkdtemp()), "Eve", passphrase="another passphrase")
+        for at in (NOW, NOW + 300, NOW + 600):
+            stranger.team.write(now=at)
+            (self.folder / stranger.team._mine().name).write_bytes(stranger.team._mine().read_bytes())
+            self.assertEqual(kofi.team.status(now=at + 3600)["clock_behind"], [])
 
     def test_damaged_foreign_oversized_and_misnamed_files_are_skipped(self):
         kofi = Computer(self.folder, "Kofi", stalls=[stall()])
@@ -319,9 +427,16 @@ class TeamEndpoints(unittest.TestCase):
         status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": "short", "name": "Kofi"}, k)
         self.assertEqual((status, "8 characters" in body["error"]), (400, True))
         status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": PASS, "name": "Kofi"}, k)
+        self.assertEqual((status, body), (200, {"configured": False, "needs": "new_team"}))  # no teammate's file there yet
+        status, body = self.request("POST", "/api/team/setup", {"path": str(self.folder), "passphrase": PASS, "name": "Kofi", "new_team": True}, k)
         self.assertEqual((status, body["configured"], body["name"]), (200, True, "Kofi"))
         mei = T.Team(Path(tempfile.mkdtemp()), stalls=lambda **_: [stall(session="m1", at=time.time() - 900, cwd="/w/billing-api")])
         mei.setup(str(self.folder), PASS, "Mei")
+        other = {"path": str(self.folder), "passphrase": PASS, "name": "kofi "}
+        self.team.cfg, kept = {}, self.team.cfg  # as another computer would ask
+        status, body = self.request("POST", "/api/team/setup", other, k)
+        self.team.cfg = kept
+        self.assertEqual((status, "already uses the name 'Kofi'" in body["error"]), (409, True))
         status, body = self.request("GET", "/api/gate", key=k)
         stop = body["team"]["stops"][0]
         self.assertEqual((stop["name"], stop["project"], stop["helping"]), ("Mei", "billing-api", False))

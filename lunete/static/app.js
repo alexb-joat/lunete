@@ -2427,6 +2427,14 @@ function syncPane(render) {
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the sync status." })));
   return [box];
 }
+function clockNote(names) {  // teammates whose file is dated ahead of this computer's clock: one of the two is wrong
+  const one = names.length === 1;
+  return `${names.length} ${one ? "teammate is" : "teammates are"} left out because a computer's clock is ahead: ${names.join(", ")}. Set the date and time to automatic on ${one ? "that computer" : "those computers"} and on this one.`;
+}
+function behindNote(names) {  // their files look old here but keep changing: the computers are on, so a clock is wrong
+  const one = names.length === 1;
+  return `${names.length} ${one ? "teammate is" : "teammates are"} left out: ${one ? "their file looks" : "their files look"} more than half an hour old but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. Set the date and time to automatic on this computer and on ${one ? "that one" : "those"}.`;
+}
 function teamPane(render) {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
@@ -2439,6 +2447,8 @@ function teamPane(render) {
         field("Folder", null, h("div", { class: "cmd", text: st.where })),
         field("Teammates", null, h("span", { class: "muted", text: st.teammates ? `${st.teammates} heard from in the last half hour.`
           : "None heard from in the last half hour. Each teammate joins from their own Lunete, with the same folder and passphrase." })),
+        ...[[st.clock_ahead, clockNote], [st.clock_behind, behindNote]].map(([names, note]) =>
+          names && names.length ? field("Clocks", null, h("p", { class: "risk caution", style: "margin:0", text: note(names) })) : null),
         field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(!st.hide_project, async v => {
           try { await OWNER.post("/api/team/hide", { on: !v }); toast(v ? "Project names are shared." : "Project names are hidden."); } catch (e) { toast("Not changed: " + e.message); }
           render(); }, "Share project folder names")),
@@ -2452,18 +2462,39 @@ function teamPane(render) {
     const path = h("input", { type: "text", placeholder: "/home/you/Sync/team", spellcheck: "false", "aria-label": "Team folder" });
     const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: "Team passphrase (8+ characters, the same for everyone)", "aria-label": "Team passphrase" });
     const name = h("input", { type: "text", maxlength: "40", placeholder: "Your name, as your team will see it", "aria-label": "Your name" });
-    const join = h("button", { type: "button", class: "btn primary", onclick: async () => {
+    const send = async newTeam => {
       try {
-        await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share }));
+        const r = await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share, new_team: newTeam }));
+        if (r.needs === "new_team") return ask(r.unreadable);
         toast("The team view is on."); render();
-      } catch (e) { toast("Not joined: " + e.message); }
-    } }, "Join");
+        const here = $(".set-nav [aria-current='true']"); if (here) here.focus();  // the form is gone: don't drop the keyboard on the page
+      } catch (e) {
+        if (e.status !== 409) return toast("Not joined: " + e.message);
+        // A name a teammate has: the words stay until the name is changed, with the cursor in it.
+        fill(joinRow, h("p", { class: "risk caution", id: "team-name-note", role: "alert", style: "margin:0 0 8px", text: e.message }), join);
+        name.setAttribute("aria-describedby", "team-name-note");
+        name.focus(); name.select();
+      }
+    };
+    const join = h("button", { type: "button", class: "btn primary", onclick: () => send(false) }, "Join");
+    const joinRow = h("div", {}, join);
+    // No team file in the folder, or none that can be read: nothing is joined until you say a new team is what you meant.
+    const ask = unreadable => {
+      const back = h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => { unask(); join.focus(); } }, "Go back");
+      fill(joinRow, h("p", { class: "risk caution", id: "team-new-note", role: "alert", style: "margin:0 0 8px", text: unreadable
+          ? `${unreadable} team ${unreadable === 1 ? "file" : "files"} in this folder can't be read and may still be arriving, so joining now starts a new team. Go back and wait for the folder to sync.`
+          : "No teammate's file is in this folder, so joining starts a new team. If a teammate already started one, go back and wait for the folder to sync." }),
+        h("div", { class: "pwrow" }, back, h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => send(true) }, "Start a new team")));
+      back.focus();
+    };
+    const unask = () => { if (joinRow.firstChild !== join) fill(joinRow, join); name.removeAttribute("aria-describedby"); };  // an edited field is a new question
+    for (const i of [path, pass, name]) i.addEventListener("input", unask);
     fill(box, intro,
       field("Folder", ["A folder your team already shares. Lunete writes one file there for this computer, ", h("code", {}, "lunete-team-<random id>.json"), "."], path),
       field("Team passphrase", "Joining needs the passphrase the team started with. Nobody can recover it.", pass),
       field("Your name", "What your team sees beside your stops.", name),
       field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(true, v => { share = v; }, "Share project folder names")),
-      field("", null, join));
+      field("", null, joinRow));
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the team view's status." })));
   return [box];
 }

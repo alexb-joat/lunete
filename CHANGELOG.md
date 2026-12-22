@@ -21,6 +21,9 @@
 - Sync: a computer that only started, or sent your own settings back, no longer raises *Settings arrived* and reloads the page.
 - Sync: a shared folder typed without its full path is kept as the full path, so it is still found when Lunete starts from another folder.
 - A damaged `sync.json` no longer stops Lunete from starting: sync is off and an alert says why. A file in the shared folder that isn't text gets a message instead of a dropped connection.
+- Team view: Join asks before it starts a new team when the folder's team files can't be read, and says how many; they may still be arriving. It started a second team without a word.
+- Team view: a Join that can't write its files leaves you in the team you were in, or in none. The page showed a team that was never joined, and your old file was already gone.
+- Team view: a folder typed as *~someone*, with no such user on this computer, gets a message instead of a dropped request.
 - Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
@@ -29,6 +32,8 @@
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
+- Team view: a teammate left out because a computer's clock is ahead is now said so, by name, in Settings → Team, with what to do. Before, they were missing without a word.
+- Team view: when your clock runs more than half an hour ahead, every teammate looked switched off. Settings → Team now names those whose old-looking file keeps changing and says a clock is wrong; it takes about ten minutes to tell.
 - Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
 - Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
 - Team view: leaving while the shared folder is away no longer says this computer's file was removed; it says it stayed.
@@ -36,11 +41,16 @@
 - Team view: a shared folder that is gone shows as *not working* in Settings → Team as soon as you open it, and the message says what to do.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
+**Changed**
+
+- Team view: pressing Join on a folder with no teammate's file asks first, because it starts a new team. Before, it started one without a word, which couldn't see a team whose file hadn't synced yet.
+- Team view: Join refuses a name a teammate already uses and asks for another. Before, the team could end up with two people shown under one name. When the name is in a file not written to for half an hour, it says which file, in case it is your own from an earlier setup.
+
 **Docs**
 
 - Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
-- Pairing and sync: wait for a teammate's file to arrive before joining, or you start a second team that can't see the first.
-- Pairing and sync: a teammate whose computer's clock is far off is left out of your list.
+- Pairing and sync: if a teammate already started the team, wait for their file to arrive before joining.
+- Pairing and sync: a teammate whose computer's clock is far off is left out of your list, and Settings → Team says so when it is ahead.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.2 (2026-12-19)
