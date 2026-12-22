@@ -209,7 +209,10 @@ class Team:
             p = open_blob(key, text) if text else None
             taken = _text(p.get("name"), MAX_NAME) if isinstance(p, dict) else None
             if taken and taken.casefold() == name.casefold():
-                raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial.")
+                h = peek(text)
+                old = h and (time.time() if now is None else now) - h["updated"] > STALE_AFTER_S
+                raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial."
+                                + (f" If that was you on an earlier setup, delete {f.name} from the folder and join again." if old else ""))
         with self.lock:
             if self.cfg:
                 self._remove_mine()

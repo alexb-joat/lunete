@@ -125,6 +125,15 @@ class TeamFolder(unittest.TestCase):
         for never in ("/home/kofi", "sess-1", "sess-2", "sk-secret", "permission to use Bash", "5-hour"):
             self.assertNotIn(never, flat)
 
+    def test_a_name_held_by_an_old_file_says_which_file_it_is(self):
+        # Left while the folder was away, or Lunete installed again: the file in the way is this person's own.
+        Computer(self.folder, "Ana")
+        name = next(self.folder.glob("lunete-team-*.json")).name
+        for later, named in ((60, False), (T.STALE_AFTER_S + 60, True)):
+            with self.subTest(later=later), self.assertRaises(T.NameTaken) as e:
+                T.Team(Path(tempfile.mkdtemp())).setup(str(self.folder), PASS, "Ana", now=NOW + later)
+            self.assertEqual(name in str(e.exception), named, e.exception)
+
     def test_project_names_can_be_hidden(self):
         kofi = Computer(self.folder, "Kofi", stalls=[stall()], hide=True)
         mei = Computer(self.folder, "Mei")
