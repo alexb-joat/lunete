@@ -21,6 +21,7 @@
 **Docs**
 
 - Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
+- Pairing and sync: wait for a teammate's file to arrive before joining, or you start a second team that can't see the first.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.2 (2026-12-19)
