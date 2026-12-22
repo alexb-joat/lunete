@@ -349,7 +349,8 @@ class Syncer:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError, SyncError):
             self._alert("medium", "Sync is off: its configuration can't be read",
-                        f"{self.file} is damaged or unreadable. Set sync up again in Settings; the copy itself is untouched.",
+                        "The file sync.json in Lunete's own folder is damaged or unreadable. Set sync up again in Settings; the "
+                        "copy itself is untouched.",
                         "sync-config", expected=False)
         self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
 

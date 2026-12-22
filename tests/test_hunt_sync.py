@@ -9,6 +9,7 @@ from unittest import mock
 
 from lunete import sync as S
 from lunete.auth import Owner
+from lunete.redact import redact
 from lunete.settings import Settings
 
 PASS = "a long passphrase"
@@ -16,10 +17,11 @@ PASS = "a long passphrase"
 
 class Alerts:
     def __init__(self):
-        self.titles = []
+        self.titles, self.details = [], []
 
     def raise_(self, severity, source, title, detail="", **kw):
         self.titles.append(title)
+        self.details.append(redact(detail, 2000))  # as the real alerter keeps it
 
 
 class SyncHuntTest(unittest.TestCase):
@@ -130,6 +132,7 @@ class SyncHuntTest(unittest.TestCase):
             s.tick()
             self.assertFalse(s.configured, text[:40])
             self.assertEqual(s.alerter.titles, ["Sync is off: its configuration can't be read"], text[:40])
+            self.assertIn("sync.json", s.alerter.details[0])  # a full path would be masked
 
     def test_setup_says_what_is_wrong_with_the_folder_or_the_words_typed(self):
         a = self.computer("a", "A", setup=False)
