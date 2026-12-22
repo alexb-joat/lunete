@@ -14,6 +14,13 @@
 - Signing in: a code typed with full-width or another script's digits is read. It ended in a dropped connection before.
 - Signing in keeps working when `web-sessions.json` or `totp.json` holds damaged values: a damaged session is dropped, and a damaged second-factor file refuses codes instead of ending in an error.
 - Signing in: setting the computer's clock back no longer lengthens the one-minute lock by the same amount.
+- Sync: two computers with the same name (two *MacBook-Pro*, say) exchange their settings. Each took the other's copy for its own, so settings never arrived and nothing said so. The second one to join is now shown as *MacBook-Pro 2*.
+- Sync: a shared folder that is away (an unplugged drive, a cloud folder that isn't mounted) shows as *not working*. It read as synced a moment ago.
+- Sync: a copy that can't be written stays *not working* until it can. The error came and went every fifteen seconds.
+- Sync: a setup that fails sets nothing up, and a sync that was already on goes on. Before, the page showed the failed one as on until the next restart.
+- Sync: a computer that only started, or sent your own settings back, no longer raises *Settings arrived* and reloads the page.
+- Sync: a shared folder typed without its full path is kept as the full path, so it is still found when Lunete starts from another folder.
+- A damaged `sync.json` no longer stops Lunete from starting: sync is off and an alert says why. A file in the shared folder that isn't text gets a message instead of a dropped connection.
 - Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
