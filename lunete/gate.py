@@ -21,6 +21,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -83,6 +84,14 @@ REQUEST_HEADER = "X-Lunete-Gate"  # "<unix time>.<nonce>.<signature>"
 REPLY_HEADER = "X-Lunete-Gate-Reply"  # the signature of the reply body, bound to that request's header
 
 
+_SURROGATES = re.compile("[\ud800-\udfff]")
+
+
+def clean(text: str) -> str:
+    """The text with lone surrogates (which JSON can carry and a file or a reply can't) replaced by U+FFFD."""
+    return _SURROGATES.sub("\ufffd", text)
+
+
 def _mac(token: str, label: bytes, text: str, data: bytes) -> str:
     return hmac.new(token.encode(), label + b"\n" + text.encode() + b"\n" + data, "sha256").hexdigest()
 
@@ -96,8 +105,8 @@ def sign_request(token: str, body: bytes, now: float | None = None) -> str:
 def verify_request(token: str, header, body: bytes, now: float | None = None) -> bool:
     """Whether `header` is a signature of `body` made with `token`, fresh enough. Constant time."""
     parts = header.split(".") if isinstance(header, str) else []
-    if len(parts) != 3 or not parts[0].isascii() or not parts[0].isdigit() or len(token) < 40:
-        return False
+    if len(parts) != 3 or not parts[0].isascii() or not parts[0].isdigit() or len(parts[0]) > 15 or len(token) < 40:
+        return False  # (a stamp is ten digits for the next few thousand years; more than 15 is no time)
     if abs((time.time() if now is None else now) - int(parts[0])) > SIGN_WINDOW_S:
         return False
     return hmac.compare_digest(_mac(token, b"request", ".".join(parts[:2]), body).encode(), parts[2].encode())
@@ -135,12 +144,12 @@ class Request:
     """One risky command waiting for a person."""
 
     def __init__(self, body: dict, wait_s: float):
-        command = str(body.get("command") or "")
+        command = clean(str(body.get("command") or ""))
         self.id = secrets.token_hex(8)
-        self.session_id = str(body.get("session_id") or "")[:100]
-        self.cwd = str(body.get("cwd") or "")[:500]
-        self.tool_use_id = str(body.get("tool_use_id") or "")[:100]
-        self.mode = body.get("permission_mode") if isinstance(body.get("permission_mode"), str) else None
+        self.session_id = clean(str(body.get("session_id") or ""))[:100]
+        self.cwd = clean(str(body.get("cwd") or ""))[:500]
+        self.tool_use_id = clean(str(body.get("tool_use_id") or ""))[:100]
+        self.mode = clean(body["permission_mode"]) if isinstance(body.get("permission_mode"), str) else None
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
         self.severity = severity(self.rules)
         self.danger = any(level == "danger" for level, _ in self.rules)
@@ -209,7 +218,7 @@ class Gate:
         line = json.dumps({"ts": round(time.time(), 3), **rec}, ensure_ascii=False) + "\n"
         try:
             fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as f:
+            with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
                 f.write(line)
         except OSError:
             pass  # the answer matters more than its record; the in-memory state and the Hub event still exist
@@ -287,7 +296,7 @@ class Gate:
             raise GateError("decision must be allow or deny")
         if reason is not None and not isinstance(reason, str):
             raise GateError("reason must be text")
-        reason = (reason or "").strip()[:MAX_REASON] or None
+        reason = clean(reason or "").strip()[:MAX_REASON] or None
         with self.cond:
             req = next((r for r in self.items if r.id == rid), None)
             if req is None:

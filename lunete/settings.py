@@ -13,24 +13,26 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 from datetime import datetime
 from pathlib import Path
 
 from .auth import write_private
 
-VERSION = 1
+VERSION = 2  # 2: look.brightness is the Dawn-Dusk slider (0-100); in older files it meant -40..40 and is dropped
 NAME = re.compile(r"^[^/\\\0]{1,100}$")  # one folder name, not a path
 # The page shows live as Activity and alerts as Review; the ids stay, so a saved file keeps meaning the same tabs.
-VIEWS = ["live", "replay", "details", "terminal", "alerts", "nodes", "log"]  # nodes: new in 0.7; log: the change log, last as on the board
+# nodes: new in 0.7; log: the change log; dashboard: last, so it takes key 8 and no older key moves
+VIEWS = ["live", "replay", "details", "terminal", "alerts", "nodes", "log", "dashboard"]
 # Learn and Study left the product: a saved file or a synced copy that still names them loads without them.
 RETIRED_VIEWS = ("learn", "study")
 SEVERITIES = ["info", "medium", "high", "critical"]
-# The theme families (each light and dark). The page's names for them are app.js THEME_FAMILIES, which must list the
-# same ids in the same order; a test checks. palette, accent, surface, text, font, brightness, radius and background.*
-# left the schema with the six fixed themes: a saved file that still has them loads, and those keys are dropped.
-THEMES = ["graphite", "ledger", "tide"]
-RETIRED_LOOK = ("palette", "accent", "surface", "text", "font", "brightness", "radius", "background")
+# One Dawn-Dusk pair (Alex, 17 Dec 2026): look.theme (the six themes' family) left the schema, as palette,
+# accent, surface, text, font, radius and background.* did with the six fixed themes; a saved file or a synced copy
+# that still has them loads, and those keys are dropped. brightness came back as the Dawn-Dusk slider (0-100), so an
+# older file's brightness, which meant -40..40, is dropped too (Settings._load, sync._merge_settings).
+RETIRED_LOOK = ("theme", "palette", "accent", "surface", "text", "font", "radius", "background")
 # alerts.colors (a colour per severity) left too: alerts wear the theme's status colours. Dropped the same way.
 RETIRED_ALERTS = ("colors",)
 # features.xp (levels and XP in the top bar) left the product too. Dropped the same way.
@@ -47,8 +49,11 @@ SCHEMA: dict = {
     # Picked on the first visit or in Settings > Appearance. Only a label: the tabs it started with are in layout.
     "profile": {"department": ("enum", None, [None, *DEPARTMENTS])},
     "look": {
-        "theme": ("enum", "graphite", THEMES),
-        "mode": ("enum", "system", ["system", "light", "dark"]),
+        # light and dark are shown as Dawn and Dusk; sun switches at sunrise and sunset at look.place
+        "mode": ("enum", "system", ["system", "light", "dark", "sun"]),
+        "brightness": ("int", 50, 0, 100),  # Dawn and Dusk's background, panels, wells and lines; 50 is standard
+        # For Follow the sun: a city from the page's list, or typed coordinates (city empty). Worked out on this computer.
+        "place": {"city": ("place_name", None), "lat": ("coord", None, -90, 90), "lon": ("coord", None, -180, 180)},
         "contrast": ("bool", False),  # higher contrast: muted text and control borders pushed further from the background
         "font_size": ("int", 16, 12, 20),  # text in px; code is set at 14/16 of it
         "density": ("enum", "comfortable", ["compact", "comfortable", "spacious"]),
@@ -92,6 +97,11 @@ SCHEMA: dict = {
     "nodes": {
         # Where `ninshubur serve` listens, if not on this default (http://127.0.0.1:8790/). This computer only.
         "ninshubur_url": ("local_url", None),
+    },
+    "runs": {
+        # GitHub Actions runs: local repo folders whose last runs show on the Dashboard, read with `gh run list` (a network
+        # call to GitHub through the GitHub CLI). Empty: off, and gh is never run.
+        "remote_repos": ("paths", [], 10),
     },
     "security": {
         # A paired browser stays paired this long after its last request (sliding).
@@ -143,6 +153,15 @@ def _leaf(spec: tuple, value, where: str):
         if isinstance(value, (int, float)) and not isinstance(value, bool) and spec[2] <= value <= spec[3]:
             return float(value)
         raise SettingsError(f"{where}: must be a number from {spec[2]} to {spec[3]}")
+    elif kind == "coord":
+        if value is None or (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and spec[2] <= value <= spec[3]):
+            return None if value is None else float(value)
+        raise SettingsError(f"{where}: must be a number from {spec[2]} to {spec[3]}, or empty")
+    elif kind == "place_name":
+        if value is None or (isinstance(value, str) and 0 < len(value) <= 100 and value.strip() == value
+                             and not any(ord(c) < 32 or ord(c) == 127 for c in value)):
+            return value
+        raise SettingsError(f"{where}: must be a place name of up to 100 characters, or empty")
     elif kind == "views":
         if isinstance(value, list) and sorted(value) == sorted(VIEWS):
             return list(value)
@@ -170,6 +189,10 @@ def _leaf(spec: tuple, value, where: str):
         if value is None or value == "" or (isinstance(value, str) and clean_url(value)):
             return clean_url(value) if value else None
         raise SettingsError(f"{where}: must be an address on this computer like http://127.0.0.1:8790/, or empty")
+    elif kind == "paths":
+        if isinstance(value, list) and len(value) <= spec[2] and all(isinstance(v, str) and 0 < len(v.strip()) <= 1000 and "\0" not in v for v in value):
+            return list(dict.fromkeys(v.strip() for v in value))
+        raise SettingsError(f"{where}: must be a list of up to {spec[2]} folder paths")
     elif kind == "path":
         if value is None or (isinstance(value, str) and 0 < len(value) <= 1000 and "\0" not in value):
             return value
@@ -228,7 +251,9 @@ class Settings:
             return base if unreadable is None else unreadable
         if not isinstance(raw, dict):
             return base if unreadable is None else unreadable
-        raw.pop("version", None)
+        version = raw.pop("version", 1)
+        if not (isinstance(version, int) and version >= 2) and isinstance(raw.get("look"), dict):
+            raw["look"].pop("brightness", None)  # before 2 it meant -40..40, not the Dawn-Dusk slider
         src = raw.get("sources")
         if isinstance(src, dict) and "switchboard_log" in src and "trioditis_log" not in src:
             src["trioditis_log"] = src.pop("switchboard_log")  # renamed in 0.3

@@ -16,6 +16,7 @@ const ICONS = {
   review: '<path d="M6 20.5v-16"/><path d="M6 5h12.5l-3 4.25 3 4.25H6"/>',  // board: the flag (the Alerts tab, named Review in 3c)
   nodes: '<circle cx="6.5" cy="6.5" r="2.75"/><circle cx="17.5" cy="10" r="2.75"/><circle cx="8.5" cy="17.5" r="2.75"/><path d="M9.12 7.33l5.76 1.84M15.39 11.76l-4.78 3.98M6.99 9.21l1.02 5.58"/>',  // board
   log: '<circle cx="5" cy="6.5" r="1.75"/><path d="M5 10.25L6.75 12 5 13.75 3.25 12z"/><circle cx="5" cy="17.5" r="1.75"/><path d="M10 6.5h10.5M10 12h10.5M10 17.5h6.5"/>',  // board (the Log tab, 3d)
+  dashboard: '<path d="M4.64 18a8.5 8.5 0 1 1 14.72 0"/><path d="M12.88 12.87l3.37-3.37"/><circle cx="12" cy="13.75" r="1.25"/>',  // new: a gauge (the Dashboard tab)
   settings: '<path d="M3.5 8H11M16 8h4.5M3.5 16H7M12 16h8.5"/><circle cx="13.5" cy="8" r="2.5"/><circle cx="9.5" cy="16" r="2.5"/>',  // board
   help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.75 9.75a2.25 2.25 0 1 1 3.1 2.08c-.5.22-.85.7-.85 1.25v.67"/><path d="M12 16.5h.01"/>',  // new
   // who did it
@@ -45,6 +46,11 @@ const ICONS = {
   commit: '<circle cx="12" cy="12" r="3.25"/><path d="M3.5 12h5.25M15.25 12h5.25"/>',  // new
   branch: '<circle cx="7" cy="5.75" r="2.25"/><circle cx="7" cy="18.25" r="2.25"/><circle cx="17" cy="7.75" r="2.25"/><path d="M7 8v8"/><path d="M17 10c0 4.5-10 3.5-10 6"/>',  // new
   checkout: '<path d="M9.5 14.5L5 10l4.5-4.5"/><path d="M5 10h9.5a4.5 4.5 0 0 1 0 9H11"/>',  // new: back to an earlier point
+  // the sky: the header's Dawn or Dusk label, and sunrise and sunset on the sky strip
+  sun: '<circle cx="12" cy="12" r="3.75"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6L18 18M6 18l1.4-1.4M16.6 7.4L18 6"/>',  // new
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a7.75 7.75 0 1 0 10 10z"/>',  // new
+  sunrise: '<path d="M3.5 19.5h17"/><path d="M12 15.5v-11"/><path d="M7.5 9L12 4.5 16.5 9"/>',  // new: up from the horizon
+  sunset: '<path d="M3.5 19.5h17"/><path d="M12 4.5v11"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/>',  // new: down to the horizon
   lock: '<rect x="5.5" y="10.5" width="13" height="10" rx="2"/><path d="M8.5 10.5v-3a3.5 3.5 0 0 1 7 0v3"/><path d="M12 15v1.5"/>',  // new: secret, kept private
 };
 /* An icon as an <svg>. Decorative by default (the word beside it says what it means); give `label` when the icon

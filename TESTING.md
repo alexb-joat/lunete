@@ -37,4 +37,4 @@ Severity, for issues and hunts: **high** means a crash, data loss, a privacy or 
 
 ## Before a release
 
-The release commit runs in daily use for at least three days first: see "Soak" in [RELEASING.md](RELEASING.md).
+Nothing waits for a soak, a release included: the released version runs in the maintainer's use for three days alongside the work. See "Soak" in [RELEASING.md](RELEASING.md).

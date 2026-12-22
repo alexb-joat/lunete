@@ -49,12 +49,12 @@ HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a g
 YOU = {"kind": "person", "name": "You"}  # on an alert for something the owner did from a paired page (the page's actorMark)
 
 # Static files served: the page's scripts (read once at start) and these vendored terminal files (see static/vendor/README.md).
-SCRIPTS = ("first-paint.js", "icons.js", "app.js", "nodes.js", "tour.js")
+SCRIPTS = ("brightness.js", "sun.js", "first-paint.js", "icons.js", "app.js", "nodes.js", "dashboard.js", "tour.js")
 VENDOR = {"xterm.js": "text/javascript; charset=utf-8", "addon-fit.js": "text/javascript; charset=utf-8",
           "xterm.css": "text/css; charset=utf-8", "qrcode.js": "text/javascript; charset=utf-8"}
 # The themes' six font faces, bundled so the page asks nothing of another site (sources, licences and checksums in
 # static/fonts/SOURCES.md). Only these names are served; the licence files ship in the package but are not served.
-FONTS = {name + ".woff2": "font/woff2" for name in ("golos-text", "fira-code", "commissioner", "martian-mono", "geologica", "geist-mono")}
+FONTS = {name + ".woff2": "font/woff2" for name in ("alegreya-sans", "alegreya-sans-medium", "alegreya-sans-bold", "geist-mono")}
 
 
 NICE_HOST = "lunete.localhost"
@@ -217,7 +217,7 @@ class AlertsContext:
 def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
                  owner: Owner | None = None, settings: Settings | None = None, restart=None,
                  alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None):
+                 nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None, board=None):
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
@@ -249,6 +249,9 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 alerts.alerter.raise_(severity, "security", title, detail, fingerprint="nodes-" + secrets.token_hex(6), expected=True,
                                       data={"actor": YOU})
         nodes.log = _log_switch
+    if board is None:  # sampled when the tab asks; `lunete watch` passes one that samples in the background
+        from .board import Board
+        board = Board(nodes, lambda: usage.trioditis() / "metrics.db" if usage is not None else None)
 
     def policy() -> str:  # the framed Ninshubur page's origin may change in Settings, so it is read per response
         return csp(port, origin_of(nodes.ninshubur_url()))
@@ -343,6 +346,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._json(list_sessions(sessions))
             elif url.path == "/api/nodes":  # read only: systemd's word on a few units, and a few local pages
                 self._json(nodes.state())
+            elif url.path == "/api/dashboard":  # read only: one row per tool, its state, up to 3 numbers, 1 hour of trend
+                self._json(board.state())
             elif url.path in ICONS:
                 ctype, data = ICONS[url.path]
                 self._headers(200, ctype, len(data))
@@ -353,6 +358,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             elif url.path.startswith("/static/fonts/") and url.path[14:] in FONTS:  # an exact name from the list, so no traversal
                 data = resources.files("lunete").joinpath("static/fonts/" + url.path[14:]).read_bytes()
                 self._headers(200, FONTS[url.path[14:]], len(data))
+                self.wfile.write(data)
+            elif url.path == "/static/places/cities.tsv":  # Follow the sun's city list (tools/cities.py, from GeoNames)
+                data = resources.files("lunete").joinpath("static/places/cities.tsv").read_bytes()
+                self._headers(200, "text/tab-separated-values; charset=utf-8", len(data))
                 self.wfile.write(data)
             elif url.path.startswith("/static/vendor/") and url.path[15:] in VENDOR:
                 data = resources.files("lunete").joinpath("static/vendor/" + url.path[15:]).read_bytes()
@@ -844,11 +853,11 @@ class Server(ThreadingHTTPServer):
 def serve(hub: Hub, sessions: Path, port: int, terminal: Terminal | None = None,
           owner: Owner | None = None, settings: Settings | None = None, restart=None,
           alerts: AlertsContext | None = None, usage: UsageContext | None = None, syncer=None, sso=None,
-          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None) -> Server:
+          nodes: Nodes | None = None, changes: Path | None = None, gate: Gate | None = None, team=None, board=None) -> Server:
     if owner is not None and settings is not None:
         owner.ttl_provider = lambda: settings.data["security"]["session_minutes"] * 60
     httpd = Server(("127.0.0.1", port),
                    make_handler(hub, sessions, port, terminal, owner, settings, restart, alerts, usage, syncer,
-                                sso, nodes, changes, gate, team))
+                                sso, nodes, changes, gate, team, board))
     httpd.daemon_threads = True
     return httpd

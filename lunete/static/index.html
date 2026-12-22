@@ -2,114 +2,61 @@
 <!-- SPDX-FileCopyrightText: 2026 Alex Bubnov -->
 <title>Lunete</title>
 <meta name="description" content="A local, live view of your coding workflow.">
+<script src="/static/brightness.js"></script>
+<script src="/static/sun.js"></script>
 <script src="/static/first-paint.js"></script>
 <style>
-/* The six faces the themes use, bundled (static/fonts/SOURCES.md has sources, licences and checksums). The page is
-   hidden (html.wait, set by first-paint.js) until app.js has loaded the current family's two faces, and a family
-   switch loads the new faces first, so text never changes face on screen. font-display: block keeps text
-   invisible rather than drawing a stand-in face while a face is still loading, for the rare load past the cap. */
-@font-face { font-family: "Golos Text"; src: url("/static/fonts/golos-text.woff2") format("woff2"); font-weight: 400 900; font-style: normal; font-display: block; }
-@font-face { font-family: "Fira Code"; src: url("/static/fonts/fira-code.woff2") format("woff2"); font-weight: 300 700; font-style: normal; font-display: block; }
-@font-face { font-family: "Commissioner"; src: url("/static/fonts/commissioner.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
-@font-face { font-family: "Martian Mono"; src: url("/static/fonts/martian-mono.woff2") format("woff2"); font-weight: 100 800; font-stretch: 75% 112.5%; font-style: normal; font-display: block; }
-@font-face { font-family: "Geologica"; src: url("/static/fonts/geologica.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
+/* The faces Dawn and Dusk use, bundled (static/fonts/SOURCES.md has sources, licences and checksums): Alegreya Sans
+   for text and Geist Mono for code. The page is hidden (html.wait, set by first-paint.js) until app.js has loaded
+   both, so text never changes face on screen. font-display: block keeps text invisible rather than drawing a
+   stand-in face while a face is still loading, for the rare load past the cap. */
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans-medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: block; }
+@font-face { font-family: "Alegreya Sans"; src: url("/static/fonts/alegreya-sans-bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: block; }
 @font-face { font-family: "Geist Mono"; src: url("/static/fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: block; }
 html.wait body { opacity: 0; }
-/* Six fixed themes: three families (names in app.js THEME_FAMILIES), each light and dark. The theme is
-   <html data-theme="<family>-<mode>">, put on before the first paint by first-paint.js (the look this browser showed
-   last) and then by applyLook() in app.js; with neither, the page wears graphite-light.
-   Names and values are the approved design board's, one for one: don't tune one here to make something fit. */
-:root:not([data-theme]), [data-theme="graphite-light"] {
-  color-scheme: light; --bg: #F4F5F7; --surface: #FFFFFF; --well: #ECEEF2; --line: #DFE2E8; --text: #262A31; --muted: #5B6370; --control: #7D8795;
-  --accent: #2B55C9; --on-accent: #FFFFFF; --accent-soft: #EAEEFA; --focus: #2B55C9;
-  --ok: #007B36; --ok-soft: #E3F6E6; --info: #0071A3; --info-soft: #E2F3FF; --ai: #874FBD; --ai-soft: #F4ECFF;
-  --warn: #985D00; --warn-soft: #FEEDDB; --danger: #C33430; --danger-soft: #FFEBE8;
-  --sans: "Golos Text",system-ui,sans-serif; --mono: "Fira Code",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
+/* One pair of themes (Alex, 17 Dec 2026: one dawn-dusk pair replaces the six): Dawn, the light half, and Dusk, the
+   dark half. The theme is <html data-theme="dawn|dusk">, put on before the first paint by first-paint.js (the look
+   this browser showed last) and then by applyLook() in app.js; with neither, the page wears Dawn. Type, sizes,
+   corners and motion are here; the colours are written by tools/theme_contrast.py from the design board's OKLCH
+   tokens (between the theme-colour markers below), and Settings > Look > Brightness moves the background, panels,
+   wells and lines along brightness.js, which the same tool writes. */
+:root:not([data-theme]), [data-theme="dawn"] {
+  color-scheme: light;
+  --sans: "Alegreya Sans",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
+  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 700; --w-mid: 500; --w-body: 400;
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
-  --shadow: 0 1px 2px rgb(21 24 29 / 0.06), 0 6px 16px rgb(21 24 29 / 0.06);
+  --shadow: 0 1px 2px rgb(24 32 58 / 0.06), 0 6px 16px rgb(24 32 58 / 0.06);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
 }
-[data-theme="graphite-dark"] {
-  color-scheme: dark; --bg: #0F1114; --surface: #181B20; --well: #0B0D10; --line: #2A2F37; --text: #D8DBE1; --muted: #9BA3B0; --control: #757F8C;
-  --accent: #8AA4FF; --on-accent: #0F1114; --accent-soft: #2A3144; --focus: #8AA4FF;
-  --ok: #31A155; --ok-soft: #122A18; --info: #2495D0; --info-soft: #0B2737; --ai: #AA71E3; --ai-soft: #291E35;
-  --warn: #C57B0A; --warn-soft: #321F09; --danger: #EC5C52; --danger-soft: #371B18;
-  --sans: "Golos Text",system-ui,sans-serif; --mono: "Fira Code",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
+[data-theme="dusk"] {
+  color-scheme: dark;
+  --sans: "Alegreya Sans",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
+  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 700; --w-mid: 500; --w-body: 400;
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.3);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
 }
-[data-theme="ledger-light"] {
-  color-scheme: light; --bg: #F3F1EC; --surface: #FBFAF7; --well: #EBE8E1; --line: #D6D2C8; --text: #2B2926; --muted: #625D54; --control: #867E6F;
-  --accent: #1A1917; --on-accent: #FBFAF7; --accent-soft: #E5E4E1; --focus: #1A1917;
-  --ok: #1F743B; --ok-soft: #E5F5E8; --info: #176D9A; --info-soft: #E2F3FF; --ai: #7E53A9; --ai-soft: #F4ECFE;
-  --warn: #925A06; --warn-soft: #FBEEDF; --danger: #B0433C; --danger-soft: #FFEBE8;
-  --sans: "Commissioner",system-ui,sans-serif; --mono: "Martian Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.48; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
-  --radius: 6px; --radius-win: 10px; --radius-s: 4px; --radius-pill: 4px; --pad: 12px;
-  --shadow: none;
-  --t-micro: 90ms; --t-std: 120ms; --t-large: 160ms; --ease: cubic-bezier(0.3,0,0.7,1); --travel: 2px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="ledger-dark"] {
-  color-scheme: dark; --bg: #121211; --surface: #1C1B19; --well: #0C0C0B; --line: #35332F; --text: #DCD9D1; --muted: #A49F93; --control: #8F8878;
-  --accent: #EDEBE5; --on-accent: #121211; --accent-soft: #3D3C3A; --focus: #EDEBE5;
-  --ok: #4D9E62; --ok-soft: #17291B; --info: #4694C3; --info-soft: #122633; --ai: #A47AD3; --ai-soft: #282032;
-  --warn: #BB813B; --warn-soft: #302110; --danger: #DB6A5F; --danger-soft: #341D1A;
-  --sans: "Commissioner",system-ui,sans-serif; --mono: "Martian Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.48; --track: 0; --w-strong: 580; --w-mid: 500; --w-body: 400;
-  --radius: 6px; --radius-win: 10px; --radius-s: 4px; --radius-pill: 4px; --pad: 12px;
-  --shadow: none;
-  --t-micro: 90ms; --t-std: 120ms; --t-large: 160ms; --ease: cubic-bezier(0.3,0,0.7,1); --travel: 2px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="tide-light"] {
-  color-scheme: light; --bg: #F1F5F5; --surface: #FFFFFF; --well: #E8EFEF; --line: #DAE4E4; --text: #22302F; --muted: #54676A; --control: #728A8C;
-  --accent: #0B6B6B; --on-accent: #FFFFFF; --accent-soft: #E7F0F0; --focus: #0B6B6B;
-  --ok: #0E7A38; --ok-soft: #E4F6E7; --info: #0071A3; --info-soft: #E2F3FF; --ai: #8453B5; --ai-soft: #F4ECFF;
-  --warn: #985D00; --warn-soft: #FDEDDD; --danger: #BA3D37; --danger-soft: #FFEBE8;
-  --sans: "Geologica",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 500; --w-mid: 400; --w-body: 300;
-  --radius: 12px; --radius-win: 16px; --radius-s: 9px; --radius-pill: 999px; --pad: 16px;
-  --shadow: none;
-  --t-micro: 140ms; --t-std: 200ms; --t-large: 250ms; --ease: cubic-bezier(0.45,0,0.25,1); --travel: 8px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
-[data-theme="tide-dark"] {
-  color-scheme: dark; --bg: #0C1416; --surface: #142023; --well: #091012; --line: #24353A; --text: #D2DEDE; --muted: #94A9AC; --control: #6E8788;
-  --accent: #5CC8C4; --on-accent: #0C1416; --accent-soft: #203B3D; --focus: #5CC8C4;
-  --ok: #42A05C; --ok-soft: #152A19; --info: #3995CB; --info-soft: #0F2735; --ai: #A776DB; --ai-soft: #291F34;
-  --warn: #C07E29; --warn-soft: #31200D; --danger: #E36358; --danger-soft: #351C19;
-  --sans: "Geologica",system-ui,sans-serif; --mono: "Geist Mono",ui-monospace,monospace; --head: var(--sans);
-  --fs: 16px; --fs-mono: 14px; --lh: 1.5; --track: 0; --w-strong: 500; --w-mid: 400; --w-body: 300;
-  --radius: 12px; --radius-win: 16px; --radius-s: 9px; --radius-pill: 999px; --pad: 16px;
-  --shadow: none;
-  --t-micro: 140ms; --t-std: 200ms; --t-large: 250ms; --ease: cubic-bezier(0.45,0,0.25,1); --travel: 8px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
-}
 /* Reduced motion, as on the board: when Settings > Animations is off, and when the system asks for less motion. */
 html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; }
 @media (prefers-reduced-motion: reduce) { html[data-theme], html [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; } }
-/* Higher contrast (Settings > Look; <html data-contrast="more">) is computed, not picked: in each theme muted text
-   moves to 7:1 and control borders to 4.5:1 on the backgrounds the ordinary floors use, by OKLCH lightness alone
-   (same chroma and hue). tools/theme_contrast.py writes the lines between the markers from the blocks above, and
-   tests/test_theme_floors.py fails if they fall behind, so run the tool instead of editing them. The second selector
-   lets a theme card in Settings show it too. */
-/* higher contrast: begin (written by tools/theme_contrast.py, not by hand) */
-[data-contrast="more"][data-theme="graphite-light"], [data-contrast="more"] [data-theme="graphite-light"] { --muted: #48505D; --control: #646D7B; }
-[data-contrast="more"][data-theme="graphite-dark"], [data-contrast="more"] [data-theme="graphite-dark"] { --muted: #9EA6B3; --control: #8F9AA7; }
-[data-contrast="more"][data-theme="ledger-light"], [data-contrast="more"] [data-theme="ledger-light"] { --muted: #504B43; --control: #6D6557; }
-[data-contrast="more"][data-theme="ledger-dark"], [data-contrast="more"] [data-theme="ledger-dark"] { --muted: #AAA598; --control: #ADA595; }
-[data-contrast="more"][data-theme="tide-light"], [data-contrast="more"] [data-theme="tide-light"] { --muted: #405255; --control: #597072; }
-[data-contrast="more"][data-theme="tide-dark"], [data-contrast="more"] [data-theme="tide-dark"] { --muted: #97ACAF; --control: #8AA4A5; }
-/* higher contrast: end */
+/* The colours of both themes, and Higher contrast (Settings > Look; <html data-contrast="more">): muted text at 7:1
+   and control borders at 4.5:1 at every brightness position, moved by OKLCH lightness alone. tools/theme_contrast.py
+   writes the lines between the markers and tests/test_theme_floors.py fails if they fall behind, so run the tool
+   instead of editing them. */
+/* theme colours: begin (written by tools/theme_contrast.py, not by hand) */
+:root:not([data-theme]), [data-theme="dawn"] { --bg: #F1F6FC; --surface: #FBFEFF; --well: #E5EDF5; --line: #CCD7E5; --text: #15223B; --muted: #4E5B72; --accent: #984C70; --on-accent: #FEFBFC; --sky-zenith: #CDE1F5; --sky-belt: #F8C0C9; --sky-shadow: #7D93BB; --sun: #E9B452; --arc: #99A6B8; --control: #6F829B; --ok: #026F31; --ok-soft: #E3F6E6; --info: #006397; --info-soft: #DEF4FF; --ai: #70409E; --ai-soft: #F5ECFF; --warn: #8A4A00; --warn-soft: #FEEDDB; --danger: #A32825; --danger-soft: #FFE9E5; --accent-soft: #FFE8F2; --docs: #765600; --web: #AB004B; --script: #366D00; --str: #A72500; --focus: #984C70; }
+[data-theme="dusk"] { --bg: #0D162A; --surface: #162035; --well: #091122; --line: #2E394F; --text: #E3EAF3; --muted: #A6B2C5; --accent: #CF84A5; --on-accent: #0B152A; --sky-zenith: #23335C; --sky-belt: #A45976; --sky-shadow: #15233E; --sun: #CCE2EF; --arc: #4B5669; --control: #697A9E; --ok: #95DBA4; --ok-soft: #1A3520; --info: #8AD1FF; --info-soft: #123144; --ai: #D9B3FF; --ai-soft: #342742; --warn: #F4BB7C; --warn-soft: #3E290F; --danger: #FFA69A; --danger-soft: #442320; --accent-soft: #412330; --focus: #CF84A5; --docs: #E9C46A; --web: #FF9FCF; --script: #9BE36A; --str: #FFB4A2; }
+[data-contrast="more"][data-theme="dawn"], [data-contrast="more"] [data-theme="dawn"] { --muted: #3D4960; --control: #55677F; }
+[data-contrast="more"][data-theme="dusk"], [data-contrast="more"] [data-theme="dusk"] { --muted: #B5C2D5; --control: #899BC0; }
+/* theme colours: end */
 /* Lunete's own colours, which the board has no token for. Severities follow the status tones (high sits halfway
    between danger and warn), assets follow the accent; the other file kinds and command strings keep Lunete's
-   earlier light and dark values, the same in every family. */
+   earlier hues (the theme-colour lines above). */
 :root, [data-theme] {
   --sev-critical: var(--danger); --sev-high: color-mix(in oklab, var(--danger) 50%, var(--warn)); --sev-medium: var(--warn); --sev-info: var(--info);
   --asset: var(--accent);
 }
-:root:not([data-theme]), [data-theme$="-light"] { --docs: #8a6a1f; --web: #c2255c; --script: #5c940d; --str: #c2410c; }
-[data-theme$="-dark"] { --docs: #e9c46a; --web: #ff9fcf; --script: #9be36a; --str: #ffb4a2; }
 /* Sizes. Text scales from --fs and code from --fs-mono, both by Settings > Text size (--fz: 1 at 16 px); paddings
    scale from the theme's --pad by the density. Lengths are written as multiples of a unit (--u: 1/15 of the text
    size, --um: 1/13 of the code size, --sp: 1/14 of --pad) so the page keeps its proportions in every theme. */
@@ -126,6 +73,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::placeholder { color: var(--muted); opacity: 1; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .wrap { max-width: 1320px; margin: 0 auto; padding-inline: 16px; padding-block: 0 48px; }
+/* Follow the sun's switch at sunrise and sunset: app.js holds html.sun-fade for 800 ms, so the colours cross-fade like
+   the light changing. Never with Animations off or reduce-motion (app.js doesn't add it then). */
+html.sun-fade, html.sun-fade *, html.sun-fade *::before, html.sun-fade *::after { transition: background-color .8s ease, color .8s ease, border-color .8s ease, fill .8s ease, stroke .8s ease, box-shadow .8s ease !important; }
 html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none !important; transition: none !important; }
 
 /* ---------- header */
@@ -134,7 +84,10 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none 
   background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
-.hud-in { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+/* One right edge (Alex, 18 Dec 2026): whatever ends a header row ends on the row's edge. The spare room goes after the
+   Live or Demo mark, so the Dawn or Dusk label and the icons sit right on one row, and each sits right when they wrap. */
+.hud-in { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 18px; }
+.hud-in > .mode { margin-right: auto; }
 .logo { font-family: var(--head); font-weight: var(--w-strong); font-size: calc(var(--u) * 18); letter-spacing: -.01em; line-height: 1; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .logo svg { width: 24px; height: 24px; flex: none; }
 .logo small { display: block; font: var(--w-mid) calc(var(--u) * 11)/1.2 var(--sans); color: var(--muted); letter-spacing: .06em; text-transform: uppercase; margin-top: 4px; }
@@ -143,7 +96,31 @@ html.no-anim *, html.no-anim *::before, html.no-anim *::after { animation: none 
 .mode.live { color: var(--ok); } .mode.live::before { animation: blink 1.6s infinite; }
 .mode.demo { color: var(--warn); } .mode.off { color: var(--danger); }
 .chip.stalled { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-#nav-top-slot { margin-left: auto; max-width: 100%; }
+#nav-top-slot { max-width: 100%; }
+#nav-top-slot:empty { display: none; }  /* the icons are elsewhere: no gap is kept for them, so the label ends the row */
+/* The half the page wears, and how it was chosen; it opens Settings at the look. */
+.look-now { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; font: var(--w-mid) calc(var(--u) * 14)/1.2 var(--sans); white-space: nowrap; }
+.look-now small { color: var(--muted); font-size: calc(var(--u) * 12.5); margin-left: 2px; }
+.look-now:hover span { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+@media (max-width: 520px) { .look-now small { display: none; } }  /* the how stays in its tooltip and its spoken name */
+
+/* ---------- the sky strip: today's sun for the place in Settings > Look, then a band of the half's sky colours.
+   app.js draws it (drawSky) at the strip's own width; html.sky-on, set once a place is known (first-paint.js at a
+   reload), keeps its room so nothing below moves when the drawing arrives. */
+.sky { background: var(--surface); }
+.sky-in { max-width: 1320px; margin: 0 auto; padding: 4px 16px 0; }
+html:not(.sky-on) .sky-in { display: none; }
+html.sky-on .sky-in { min-height: 86px; }
+.sky svg { display: block; color: var(--muted); font-family: var(--sans); font-size: calc(var(--u) * 12); font-variant-numeric: tabular-nums; }
+.sky .horizon { stroke: var(--line); }
+.sky .arc { fill: none; stroke: var(--arc); stroke-width: 1.5; stroke-dasharray: 3 4; }
+.sky .now-line { stroke: var(--accent); stroke-width: 2; }
+.sky .sun-mark circle, .sky .moon-mark path { fill: var(--sun); }
+.sky .sun-mark .halo { opacity: .22; }
+.sky text { fill: var(--muted); }
+.sky text.now { fill: var(--text); font-weight: var(--w-strong); }
+.sky .band { height: 10px; background: linear-gradient(to bottom, var(--sky-zenith), var(--sky-belt) 55%, var(--sky-shadow)); }
+@media (max-width: 600px) { html.sky-on .sky-in { min-height: 70px; } }
 html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
 /* ---------- navigation: icons, at the top, bottom, left or right */
@@ -290,6 +267,8 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .seg { display: inline-flex; background: var(--well); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 3px; }
 .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: max(0px, calc(var(--radius-s) - 3px)); cursor: pointer; font-weight: var(--w-mid); color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+/* Settings > Look's Light and dark: on a narrow screen its four choices sit two by two, rather than one left alone on a row. */
+@media (max-width: 40rem) { .seg.four { display: grid; grid-template-columns: 1fr 1fr; } .seg.four button { text-align: center; } }
 .track { position: relative; height: 34px; }
 .track .marks { position: absolute; left: 8px; right: 8px; top: 4px; height: 10px; }
 .track .marks i { position: absolute; top: 0; width: 3px; height: 10px; border-radius: 2px; background: var(--c); transform: translateX(-1px); }
@@ -369,7 +348,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 /* ---------- cost and usage */
 .meter { display: grid; gap: 5px; }
 .meter-top { display: flex; justify-content: space-between; gap: 8px; font-size: calc(var(--u) * 14); }
-.meter-top span { color: var(--muted); }
+.meter-top span { color: var(--muted); font-variant-numeric: tabular-nums; }
 .meter-track { height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--m) 18%, var(--surface)); overflow: hidden; }
 .meter-track i { display: block; height: 100%; background: var(--m); border-radius: 0 4px 4px 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: calc(var(--u) * 12.5); color: var(--muted); }
@@ -486,6 +465,24 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .range { display: flex; align-items: center; gap: 10px; }
 .range input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .range output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: calc(var(--u) * 13); }
+/* Settings > Look > Place: the city box (its suggestions drop below it) or two coordinate boxes, the switch between
+   them flush right, then today's sunrise and sunset and the city list's credit. */
+.place { display: grid; gap: 6px; min-width: 0; }
+.place-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.place-find { position: relative; flex: 1; min-width: 0; }
+.place-list { position: absolute; z-index: 2; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); max-height: 280px; overflow: auto; }
+.place-list li { padding: 6px 8px; border-radius: var(--radius-s); cursor: pointer; }
+.place-list li[aria-selected="true"], .place-list li:hover { background: var(--well); }
+.place-hand { flex: 1; display: flex; gap: 10px; min-width: 0; }
+.place-coord { flex: 1; display: grid; gap: 2px; min-width: 0; font-size: calc(var(--u) * 12.5); color: var(--muted); }
+.place-coord input { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; color: var(--text); font-variant-numeric: tabular-nums; }
+.place-coord input { appearance: textfield; -moz-appearance: textfield; }  /* no spin arrows: a step of 0.01 is no use */
+.place-coord input::-webkit-inner-spin-button, .place-coord input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.place [hidden] { display: none; }
+.linkish { margin-left: auto; flex: none; border: 0; background: none; padding: 4px 0; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; font-size: calc(var(--u) * 13); }
+.sunline { font-size: calc(var(--u) * 13.5); font-variant-numeric: tabular-nums; }
+.place-credit { color: var(--muted); font-size: calc(var(--u) * 12); }
+.place-credit a { color: inherit; }
 .navpick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .navpick button { border: 1px solid var(--line); background: var(--bg); border-radius: var(--radius); padding: 8px; cursor: pointer; display: grid; gap: 6px; justify-items: center; font-size: calc(var(--u) * 12.5); }
 .navpick button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -497,15 +494,11 @@ details[open] > summary .ic { transform: rotate(180deg); }
    board's look step draws them. Three across, light above dark; in a narrow pane two across, one family a row. The
    ring and the focus outline are the page's own (--pick, --pick-focus are read on the card, outside the face). */
 .field.wide { grid-template-columns: minmax(0, 1fr); }
-.themes-box { container-type: inline-size; min-width: 0; }
-.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-@container (max-width: 34rem) { .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; } }
 .theme-card { --pick: var(--accent); --pick-focus: var(--focus); display: grid; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .theme-card:focus-visible { outline: none; }
 .theme-face { display: grid; gap: 2px; align-content: start; min-width: 0; padding: 10px 10px 12px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); color: var(--text);
   font: var(--w-body) calc(var(--fs) * var(--fz)) / var(--lh) var(--sans); letter-spacing: var(--track); transition: border-color var(--t-micro) var(--ease), box-shadow var(--t-micro) var(--ease); }
 .theme-card:hover .theme-face { border-color: var(--text); }
-.theme-card[aria-checked="true"] .theme-face { box-shadow: 0 0 0 2px var(--pick); }
 .theme-card:focus-visible .theme-face { outline: 2px solid var(--pick-focus); outline-offset: 4px; }
 .theme-mini { position: relative; display: block; height: 64px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--bg); overflow: hidden; }
 .theme-mini i { position: absolute; display: block; border-radius: 2px; }
@@ -513,6 +506,9 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .theme-mini .tm-pill { left: 8px; top: 22px; width: 34px; height: 9px; border-radius: var(--radius-pill); background: var(--accent); }
 .theme-mini .tm-line { left: 8px; right: 22px; top: 40px; height: 6px; background: var(--text); opacity: .75; }
 .theme-mini .tm-line.s { right: 48px; top: 52px; background: var(--muted); }
+/* Follow the sun's card: half Dawn, half Dusk. */
+.theme-mini.halves { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }
+.theme-mini .tm-half { position: relative; display: block; background: var(--bg); }
 .theme-name { font-weight: var(--w-strong); overflow-wrap: anywhere; }
 .theme-mode { color: var(--muted); overflow-wrap: anywhere; } .theme-mode span { display: inline-block; }
 .order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -709,15 +705,14 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
    and the new fades in (--t-win), in place: 800 ms a step. Reduced motion zeroes the travel and the hold (above). */
 .setup { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; overflow: hidden; }
 .setup[hidden] { display: none; }
-[data-theme$="light"] .setup { --scrim: rgb(18 20 26 / 0.28); }
-[data-theme$="dark"] .setup { --scrim: rgb(0 0 0 / 0.52); }
+[data-theme="dawn"] .setup { --scrim: rgb(18 20 26 / 0.28); }
+[data-theme="dusk"] .setup { --scrim: rgb(0 0 0 / 0.52); }
 .setup .scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity var(--t-large) var(--ease); }
 .setup.open .scrim { opacity: 1; }
 .setup .win, .setup .done { position: relative; grid-area: 1 / 1; box-sizing: border-box; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); margin: 0;
   background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-win);
   box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 24px 60px rgb(0 0 0 / .18); overflow: hidden; }
 .setup .win[hidden], .setup .done[hidden] { display: none; }
-[data-theme^="ledger"] .setup :is(.win, .done) { box-shadow: none; border-color: var(--control); }
 .setup .win { width: min(780px, calc(100vw - 32px)); display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .setup .wtop { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 12px clamp(12px, 2.5vw, 20px) 0; }
 .setup .wtop .eyebrow { margin: 0; text-align: center; white-space: nowrap; }
@@ -738,7 +733,8 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 .setup .opts[data-more="top"] { -webkit-mask-image: linear-gradient(transparent, #000 32px); mask-image: linear-gradient(transparent, #000 32px); }
 .setup .opts[data-more="top bottom"] { -webkit-mask-image: linear-gradient(transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 .setup .depts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); }
-.setup .looks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); grid-auto-rows: 1fr; align-content: stretch; gap: 12px; }
+.setup .looks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); grid-auto-rows: auto; align-content: start; gap: 12px; }
+.setup .looks .theme-mini { height: 104px; }  /* three cards on one row: the small page carries the card */
 .setup .dept { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0; margin: 0; padding: 9px 12px;
   border: 1px solid var(--control); border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
   transition: background var(--t-micro) var(--ease), border-color var(--t-micro) var(--ease), box-shadow var(--t-micro) var(--ease); }
@@ -771,6 +767,53 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 .dept-note button:hover { color: var(--text); }
 .dept-note button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .start-diff { margin: 6px 0 0; color: var(--muted); }
+/* ---------- the Dashboard: one row per tool, lanes stacked; mark + word, name, up to 3 numbers, the last hour as a line */
+#view-dashboard .db-stamp { font: calc(var(--um) * 12) var(--mono); font-variant-numeric: tabular-nums; }
+.db-msg { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: calc(var(--sp) * 10) calc(var(--sp) * 12); border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+.db-msg.warn { color: var(--text); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.db-msg.warn .ic { color: var(--warn); flex: none; }
+.db-msg .btn { margin-left: auto; }
+.db-lane { margin: 0 0 18px; }
+.db-lane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 6px; }
+.db-lane-head h3 { margin: 0; font: var(--w-strong) calc(var(--u) * 11)/1.2 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.db-lane-head .sum { font-size: calc(var(--u) * 12.5); color: var(--muted); }
+.db-lane-head .sum.bad { color: var(--text); font-weight: var(--w-strong); }
+.db-rows { margin: 0; padding: 0; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.db-rows > li + li { border-top: 1px solid var(--line); }
+.db-empty { margin: 0; padding: calc(var(--sp) * 12); color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); }
+.db-row { all: unset; box-sizing: border-box; width: 100%; display: grid; cursor: pointer; color: var(--text);
+  grid-template-columns: 18px minmax(7rem, 12rem) 4.75rem minmax(0, 1fr) 96px; grid-template-areas: "mark name word nums spark" ". why why why why";
+  align-items: center; gap: 2px 12px; padding: calc(var(--sp) * 8) calc(var(--sp) * 12); }
+.db-row[aria-disabled="true"] { cursor: default; }
+.db-row:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.db-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.db-row.slow { background: linear-gradient(90deg, var(--warn-soft), transparent 70%); }
+.db-row.down { background: linear-gradient(90deg, var(--danger-soft), transparent 70%); }
+.db-row .mk { grid-area: mark; display: inline-flex; width: 16px; height: 16px; }
+.db-row .mk .ic { width: 16px; height: 16px; }
+.db-row .mk.ok, .db-row .word.ok { color: var(--ok); }
+.db-row .mk.slow, .db-row .word.slow { color: var(--warn); }
+.db-row .mk.down, .db-row .word.down { color: var(--danger); }
+.db-row .mk.nodata, .db-row .word.nodata { color: var(--muted); }
+.db-row .name { grid-area: name; font-weight: var(--w-strong); min-width: 0; overflow-wrap: anywhere; }  /* long names wrap: nothing is cut off */
+.db-row .word { grid-area: word; font-weight: var(--w-strong); font-size: calc(var(--u) * 13); white-space: nowrap; }
+.db-row .nums { grid-area: nums; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; min-width: 0; }
+.db-row .n { display: grid; min-width: 0; line-height: 1.25; }
+.db-row .n b, .db-row .n small { overflow-wrap: anywhere; }
+.db-row .n b { font: var(--w-mid) calc(var(--um) * 13) var(--mono); font-variant-numeric: tabular-nums; }
+.db-row .n small { font-size: calc(var(--u) * 11.5); color: var(--muted); }
+.db-row .spark { grid-area: spark; display: block; width: 96px; height: 28px; overflow: visible; }
+.db-row .spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.db-row .spark circle { stroke: none; }
+.db-row .spark.ok { color: var(--accent); } .db-row .spark.slow { color: var(--warn); } .db-row .spark.down { color: var(--danger); } .db-row .spark.nodata { color: var(--muted); }
+.db-row .why { grid-area: why; font-size: calc(var(--u) * 12.5); color: var(--muted); overflow-wrap: anywhere; }
+.db-row .why b { color: var(--text); font-weight: var(--w-mid); }
+@media (max-width: 720px) {
+  .db-row { grid-template-columns: 18px minmax(0, 1fr) auto; grid-template-areas: "mark name word" ". nums nums" ". spark spark" ". why why"; gap: 4px 10px; }
+  .db-row .spark { width: 100%; }
+  .db-row .nums:empty, .db-row .spark.empty { display: none; }  /* a row with nothing to count is one line, not a gap */
+}
 </style>
 
 <header class="hud">
@@ -781,9 +824,11 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
       <div><span>Lunete</span><small id="project">loading…</small></div>
     </div>
     <span class="mode demo" id="mode">Demo</span>
+    <button type="button" class="look-now" id="look-now"></button>
     <div id="nav-top-slot"></div>
   </div>
 </header>
+<div class="sky" id="sky"><div class="sky-in"></div><div class="band"></div></div>
 <nav class="nav" id="nav" role="tablist" aria-label="Views"></nav>
 
 <main class="wrap">
@@ -886,6 +931,17 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
     </div>
     <div id="nodes-slot"></div>
   </section>
+  <section class="view" id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard" hidden>
+    <div class="intro">
+      <div class="title">
+        <div class="eyebrow">Dashboard</div>
+        <h2 id="db-count">Dashboard</h2>
+        <p>Everything your work leans on, one row each: whether it is OK, up to three of its numbers, and the last hour of the first one as a line. A row that needs a look says why. Open a row for its details.</p>
+        <p class="muted db-stamp" id="db-stamp" aria-live="off"></p>
+      </div>
+    </div>
+    <div id="dashboard-slot"></div>
+  </section>
 </main>
 
 <div id="tip" role="tooltip"></div>
@@ -894,4 +950,5 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 <script src="/static/icons.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/nodes.js"></script>
+<script src="/static/dashboard.js"></script>
 <script src="/static/tour.js"></script>

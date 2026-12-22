@@ -27,8 +27,8 @@ from tests.e2e.test_start_e2e import harness
 
 SIZES = [(320, 568), (360, 640), (390, 844), (844, 390), (768, 1024), (1024, 768), (1280, 600), (1366, 768), (1440, 900),
          (1920, 1080), (2560, 1440)]
-LOOKS = ["graphite-light", "ledger-light", "tide-light", "graphite-dark", "ledger-dark", "tide-dark"]
-TABS = ["Activity", "Replay", "Details", "Terminal", "Review", "Nodes", "Log"]
+LOOKS = ["light", "dark", "sun"]  # the first visit's cards: Dawn, Dusk, Follow the sun
+TABS = ["Activity", "Replay", "Details", "Terminal", "Review", "Nodes", "Log", "Dashboard"]
 
 # Runs in the page and returns every way it does not fit the window it is in. `want` is the window's text and code size.
 # Two boxes are made to scroll sideways: a command to copy (it must not wrap) and a table of figures. Both keep every
@@ -164,7 +164,7 @@ class Fit:
     def test_every_size_fits_with_the_window_open_and_without_it(self):
         texts = 0
         for i, (w, h) in enumerate(SIZES):
-            at, look = f"{self.engine} {w}x{h}", LOOKS[i % len(LOOKS)]  # a different look at each size, so all six are seen
+            at, look = f"{self.engine} {w}x{h}", LOOKS[i % len(LOOKS)]  # a different look at each size, so all three are seen
             self.resize(w, h)
             self.page.reload()
             self.opened()
@@ -196,7 +196,7 @@ class Fit:
         for w, h in [(360, 640), (1280, 600), (2560, 1440)]:
             self.resize(w, h)
             self.measure(f"{self.engine}: look step resized to {w}x{h}")
-        self.pick("look", "tide-dark")
+        self.pick("look", "dark")
         for w, h in [(390, 844), (1366, 768)]:
             self.resize(w, h)
             self.measure(f"{self.engine}: You're set resized to {w}x{h}")

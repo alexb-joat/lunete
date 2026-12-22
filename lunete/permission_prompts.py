@@ -28,7 +28,7 @@ def record(home: Path, raw: str, now: float | None = None) -> bool:
     for any other notification, input that isn't the expected shape, or a write that failed. Never raises."""
     try:
         e = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
         return False
     if not isinstance(e, dict) or e.get("notification_type") != "permission_prompt":
         return False
@@ -42,14 +42,47 @@ def record(home: Path, raw: str, now: float | None = None) -> bool:
     path = Path(home) / FILE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(line)
+        _append(path, line.encode("utf-8"))
+    except OSError:
+        return False
+    try:
         if path.stat().st_size > MAX_BYTES:
             _trim(path)
     except OSError:
-        return False
+        pass  # the line is in the file; the next prompt trims it
     return True
+
+
+_LOCK_AT = 0x7FFFFFF0  # Windows: a byte far past any line, so writers wait on it and readers never meet it
+
+
+def _append(path: Path, data: bytes) -> None:
+    """One line, whole, at the end, even with several hooks writing at once. POSIX appends each write whole at the
+    end. Windows doesn't: its C runtime seeks to the end, then writes, so two writers can land on the same place
+    and one line is lost. There the writers take turns on a lock."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        if os.name != "nt":
+            os.write(fd, data)
+            return
+        import msvcrt
+        deadline = time.monotonic() + 5
+        while True:
+            os.lseek(fd, _LOCK_AT, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.005)
+        try:
+            os.write(fd, data)  # O_APPEND: the runtime moves to the end first
+        finally:
+            os.lseek(fd, _LOCK_AT, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
 
 
 def _trim(path: Path) -> None:
