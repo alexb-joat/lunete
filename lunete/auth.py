@@ -80,7 +80,7 @@ def _same(a, b: str | None) -> bool:
 
 
 def _digest(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()  # JSON can carry half a character: no match, no error
 
 
 def hash_password(password: str) -> str:
@@ -118,7 +118,11 @@ def otpauth_uri(label: str, secret: str) -> str:
 
 
 def _recovery_hash(code: str) -> str:
-    return hashlib.sha256(code.replace("-", "").lower().encode()).hexdigest()
+    return hashlib.sha256(code.replace("-", "").lower().encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _is_time(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 class Owner:
@@ -171,7 +175,8 @@ class Owner:
         try:
             data = json.loads(self.sessions_file.read_text(encoding="utf-8"))
             self._sessions = {k: v for k, v in data.get("sessions", {}).items()
-                              if isinstance(k, str) and isinstance(v, dict) and "seen" in v and "created" in v}
+                              if isinstance(k, str) and isinstance(v, dict) and _is_time(v.get("seen")) and _is_time(v.get("created"))
+                              and _is_time(v.get("mfa", 0))}
             self._sessions_key = str(data.get("key", ""))
         except (OSError, ValueError, AttributeError):
             self._sessions, self._sessions_key = {}, ""
@@ -207,11 +212,12 @@ class Owner:
             return True
         if not self.check(given):
             return False
-        return time.time() - float(self._sessions[_digest(given)].get("mfa", 0)) <= STEP_UP_S
+        s = self._sessions.get(_digest(given)) or {}  # another tab may have signed out since the check
+        return time.time() - float(s.get("mfa", 0)) <= STEP_UP_S
 
     def mark_fresh(self, given) -> None:
-        if self.check(given):
-            with self._lock:
+        with self._lock:
+            if self.check(given):
                 self._sessions[_digest(given)]["mfa"] = time.time()
                 self._save_sessions()
 
@@ -238,9 +244,9 @@ class Owner:
             return True
 
     def session_info(self, given) -> dict | None:
-        if not self.check(given):
+        s = self._sessions.get(_digest(given)) if self.check(given) else None
+        if s is None:
             return None
-        s = self._sessions[_digest(given)]
         return {"expires_in": int(self.ttl_s - (time.time() - s["seen"])), "since": s["created"]}
 
     def end_session(self, given) -> None:
@@ -305,23 +311,24 @@ class Owner:
         """Seconds until a password may be tried again; 0 when it may be tried now."""
         now = time.time()
         with self._lock:
-            self._fails = [t for t in self._fails if now - t < PASSWORD_WINDOW_S]
+            # A try from the future was made before the clock was set back: it counts from now, not for hours.
+            self._fails = [min(t, now) for t in self._fails if now - t < PASSWORD_WINDOW_S]
             if len(self._fails) >= PASSWORD_TRIES:
                 return max(0, int(PASSWORD_LOCK_S - (now - self._fails[-1])) + 1)
         return 0
 
     def check_password(self, password) -> bool:
-        if self.password_lock_s():
-            return False
-        try:
-            stored = self.password_file.read_text(encoding="utf-8")
-        except OSError:
-            return False
-        ok = isinstance(password, str) and len(password) <= 1000 and check_password_hash(stored, password)
-        if not ok:
-            with self._lock:
+        with self._lock:  # one try at a time: tries sent together must not all pass the lock before the first one counts
+            if self.password_lock_s():
+                return False
+            try:
+                stored = self.password_file.read_text(encoding="utf-8")
+            except OSError:
+                return False
+            ok = isinstance(password, str) and len(password) <= 1000 and check_password_hash(stored, password)
+            if not ok:
                 self._fails.append(time.time())
-        return ok
+            return ok
 
     def login(self, password, code=None) -> str | None:
         """A session token for the right password (and, with two-factor on, the right code), else None."""
@@ -357,27 +364,29 @@ class Owner:
         if not isinstance(code, str):
             return None
         code = code.replace(" ", "")
-        if not (code.isdigit() and len(code) == TOTP_DIGITS):
+        if not (code.isdecimal() and len(code) == TOTP_DIGITS):
             return None
+        code = f"{int(code):0{TOTP_DIGITS}d}"  # full-width and other scripts' digits, as some keyboards type them
         now = int(time.time() // TOTP_STEP_S)
-        for c in range(now - TOTP_DRIFT, now + TOTP_DRIFT + 1):
-            if c > last_counter and hmac.compare_digest(totp_code(secret, c), code):
-                return c
+        try:
+            for c in range(now - TOTP_DRIFT, now + TOTP_DRIFT + 1):
+                if c > last_counter and hmac.compare_digest(totp_code(secret, c), code):
+                    return c
+        except ValueError:  # a damaged secret in totp.json: no code matches it
+            pass
         return None
 
     def totp_confirm(self, code) -> list[str] | None:
         """Finish the setup with a code from the app; returns the recovery codes (shown once), or None."""
         with self._lock:
             pending = self._totp_pending
-        if not pending or time.time() - pending[1] > PAIR_TTL_S or self.password_lock_s():
-            return None
-        counter = self._code_matches(pending[0], code)
-        if counter is None:
-            with self._lock:
+            if not pending or time.time() - pending[1] > PAIR_TTL_S or self.password_lock_s():
+                return None
+            counter = self._code_matches(pending[0], code)
+            if counter is None:
                 self._fails.append(time.time())
-            return None
-        codes = [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}" for _ in range(RECOVERY_CODES)]
-        with self._lock:
+                return None
+            codes = [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}" for _ in range(RECOVERY_CODES)]
             self._totp_pending = None
             self._totp_save({"secret": pending[0], "created": time.time(), "last_counter": counter,
                              "recovery": [_recovery_hash(c) for c in codes]})
@@ -385,26 +394,26 @@ class Owner:
 
     def totp_verify(self, code) -> bool:
         """A code from the app (each step counts once) or an unused recovery code (used up by this)."""
-        d = self._totp_load()
-        if d is None or self.password_lock_s():
-            return False
-        counter = self._code_matches(d["secret"], code, int(d.get("last_counter", -1)))
-        if counter is not None:
-            d["last_counter"] = counter
-            with self._lock:
+        with self._lock:  # read, compare and use up in one go: a code sent twice at the same moment counts once
+            d = self._totp_load()
+            if d is None or self.password_lock_s():
+                return False
+            last = d.get("last_counter")
+            counter = self._code_matches(d["secret"], code, last if isinstance(last, int) else -1)
+            if counter is not None:
+                d["last_counter"] = counter
                 self._totp_save(d)
-            return True
-        if isinstance(code, str) and 6 <= len(code) <= 12:
-            h = _recovery_hash(code)
-            left = [r for r in d.get("recovery", []) if not hmac.compare_digest(r, h)]
-            if len(left) < len(d.get("recovery", [])):
-                d["recovery"] = left
-                with self._lock:
-                    self._totp_save(d)
                 return True
-        with self._lock:
+            if isinstance(code, str) and 6 <= len(code) <= 12:
+                h = _recovery_hash(code)
+                have = [r for r in d["recovery"] if isinstance(r, str)] if isinstance(d.get("recovery"), list) else []
+                left = [r for r in have if not _same(r, h)]
+                if len(left) < len(have):
+                    d["recovery"] = left
+                    self._totp_save(d)
+                    return True
             self._fails.append(time.time())
-        return False
+            return False
 
     def totp_disable(self) -> None:
         try:
