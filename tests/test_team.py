@@ -261,6 +261,15 @@ class TeamFolder(unittest.TestCase):
         self.assertTrue(os.path.isabs(kofi.team.status()["where"]))
         self.assertTrue(kofi.team.write(now=NOW + 30))
 
+    def test_settings_names_a_missing_folder_at_once_and_says_what_to_do(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        shared.rename(self.folder / "away")  # no tick yet: the page asks first
+        error = kofi.team.status()["last_error"] or ""
+        self.assertIn("not a folder", error)
+        self.assertIn("join again", error)
+
     def test_a_team_json_from_a_broken_write_reads_as_not_set_up(self):
         home = Path(tempfile.mkdtemp())
         (home / "team.json").write_text("{half")

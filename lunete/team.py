@@ -55,6 +55,10 @@ class TeamError(Exception):
     pass
 
 
+def _gone(folder: Path) -> TeamError:
+    return TeamError(f"{folder} is not a folder any more: bring it back, or leave the team and join again with the right one")
+
+
 def stop_id(session: str, at: float) -> str:
     """A stop's id on the team: stable for one stop, and it names no session."""
     return hashlib.sha256(f"{session}|{float(at):.3f}".encode()).hexdigest()[:16]
@@ -150,12 +154,13 @@ class Team:
         if not c:
             return {"configured": False}
         now = time.time() if now is None else now
+        error = c.get("last_error")
         try:
             teammates = len(self._others(now))
-        except TeamError:
-            teammates = 0
+        except TeamError as e:  # the page may ask before the worker has looked
+            teammates, error = 0, str(e)
         return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
-                "last_write": c.get("last_write"), "last_error": c.get("last_error"), "teammates": teammates,
+                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates,
                 "share_after_s": SHARE_AFTER_S}
 
     def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None) -> dict:
@@ -273,7 +278,7 @@ class Team:
             text = seal(self.key(), self.salt(), self.cfg["member"], payload, after=now - 0.001)
             folder = self._dir()
             if not folder.is_dir():
-                raise TeamError(f"{folder} is not a folder any more")
+                raise _gone(folder)
             tmp = folder / f".lunete-team-{self.cfg['member']}.json.tmp"
             try:
                 tmp.write_text(text, encoding="utf-8")
@@ -302,7 +307,7 @@ class Team:
         try:
             files = sorted(folder.iterdir())
         except OSError as e:
-            raise TeamError(f"{folder} is not a folder any more") from e
+            raise _gone(folder) from e
         out = []
         key = self.key()
         for f in files:

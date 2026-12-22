@@ -16,6 +16,7 @@
 - Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
 - Team view: leaving while the shared folder is away no longer says this computer's file was removed; it says it stayed.
 - Team view: a shared folder typed without its full path is kept as the full path. It was kept as typed, so a Lunete started from another folder (at login, say) no longer found it.
+- Team view: a shared folder that is gone shows as *not working* in Settings → Team as soon as you open it, and the message says what to do.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
 **Docs**
