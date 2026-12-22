@@ -8,6 +8,9 @@
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
 - Nodes and the Dashboard: a program whose health reply can't be read loses only its own figures. Before, a reply nested thousands of levels deep, or an endless number from Ninshubur's page, left both views empty.
+- Usage: a cap of $0 in Trioditis's `budget.json` says that cloud models are skipped. It said *Under the cap* while Trioditis was holding every cloud call.
+- Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
+- Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 

@@ -1111,8 +1111,10 @@ function loadUsage(force) {
 /* A meter: one ratio against a limit. The fill carries the state (accent, warning, danger), the track is a
    lighter step of the same colour, and the state is also written out, never colour alone. */
 function meter(label, value, cap, period, balance) {
+  if (cap == null) return h("div", { class: "meter" },  // Infinity or NaN in budget.json: Trioditis never holds a call then
+    h("div", { class: "meter-top" }, h("b", { text: label }), h("span", { text: money(value) })), h("small", { class: "muted", text: "No cap" }));
   const pct = cap > 0 ? value / cap : 0;
-  const [tone, state] = balance
+  const [tone, state] = !balance && cap <= 0 ? ["warn", "The cap is $0: cloud models are skipped and local ones answer"] : balance
     ? (pct >= 1 ? ["danger", "Used up: top up before the next cloud call"] : pct >= 0.75 ? ["warn", `${money(cap - value)} left`] : ["accent", `${money(cap - value)} left`])
     : (pct >= 1 ? ["danger", "Cap reached: cloud models are skipped and local ones answer"] : pct >= 0.75 ? ["warn", "Close to the cap"] : ["accent", "Under the cap"]);
   return h("div", { class: "meter", style: `--m: var(--${tone})`, role: "meter", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": String(cap), "aria-valuenow": String(value),

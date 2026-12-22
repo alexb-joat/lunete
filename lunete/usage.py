@@ -23,6 +23,7 @@ Trioditis's files are in its own folder, found by trioditis_home(): ~/.trioditis
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import time
@@ -90,6 +91,20 @@ def _family(model: str) -> str:
     return "other"
 
 
+def _caps(d: dict) -> dict:
+    """The caps in one part of budget.json, which people edit by hand. None for NaN, Infinity or a number too big to
+    be a float: Trioditis never holds a call against those, so they mean no cap."""
+    out = {}
+    for k in ("daily_usd", "monthly_usd"):
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            try:
+                out[k] = float(v) if math.isfinite(v) else None
+            except OverflowError:  # an int of 400 digits
+                out[k] = None
+    return out
+
+
 def budget(home: Path, now: float | None = None) -> dict:
     now = now or time.time()
     caps = dict(DEFAULT_CAPS)
@@ -97,14 +112,12 @@ def budget(home: Path, now: float | None = None) -> dict:
     try:
         data = json.loads((home / "budget.json").read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            for k in caps:
-                if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool):
-                    caps[k] = float(data[k])
-            for name, c in (data.get("providers") or {}).items():
+            caps.update(_caps(data))
+            providers = data.get("providers")
+            for name, c in providers.items() if isinstance(providers, dict) else ():
                 if isinstance(c, dict):
-                    caps_per[str(name)] = {k: float(c[k]) for k in ("daily_usd", "monthly_usd")
-                                           if isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool)}
-    except (OSError, ValueError):
+                    caps_per[str(name)] = {k: v for k, v in _caps(c).items() if v is not None}
+    except (OSError, ValueError, RecursionError):
         pass
     db = home / "metrics.db"
     out = {"available": db.exists(), "caps": caps, "caps_file": (home / "budget.json").exists()}
@@ -176,6 +189,12 @@ def hardware(home: Path) -> dict:
     return {"available": True, **data}
 
 
+def _count(usage, key: str) -> int:
+    """A token count from a transcript line's usage; 0 when it isn't a plain count."""
+    n = usage.get(key) if isinstance(usage, dict) else None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+
 class ClaudeUsage:
     """Per-session token use from Claude Code's transcripts, re-parsed only when a file changes."""
 
@@ -202,22 +221,23 @@ class ClaudeUsage:
                     continue
                 if not isinstance(r, dict) or r.get("type") != "assistant":
                     continue
-                msg = r.get("message") or {}
-                for b in msg.get("content") or []:
-                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash" and b.get("id") not in tools:
-                        tools.add(b.get("id"))
+                msg = r.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                for b in msg["content"] if isinstance(msg.get("content"), list) else ():
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Bash" and str(b.get("id")) not in tools:
+                        tools.add(str(b.get("id")))
                         s["commands"] += 1
                 mid, model = msg.get("id"), msg.get("model")
-                if not mid or mid in seen or not isinstance(model, str) or model.startswith("<"):
+                if not isinstance(mid, str) or not mid or mid in seen or not isinstance(model, str) or model.startswith("<"):
                     continue
                 seen.add(mid)
-                u = msg.get("usage") or {}
-                tin = u.get("input_tokens") or 0
-                written, cached = u.get("cache_creation_input_tokens") or 0, u.get("cache_read_input_tokens") or 0
+                tin, written, cached, tout = (_count(msg.get("usage"), k) for k in (
+                    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
                 s["turns"] += 1
                 s["in"] += tin + written + cached
                 s["cached"] += cached
-                s["out"] += u.get("output_tokens") or 0
+                s["out"] += tout
                 s["peak"] = max(s["peak"], tin + written + cached)
                 s["models"][model[:60]] += 1
                 ts = r.get("timestamp")
@@ -226,7 +246,7 @@ class ClaudeUsage:
                     s["last"] = ts
                     epoch = _epoch(ts)
                     if epoch:
-                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, u.get("output_tokens") or 0))
+                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout))
         return s
 
     def _folders(self) -> list[tuple[Path, str | None]]:

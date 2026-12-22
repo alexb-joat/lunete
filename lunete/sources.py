@@ -861,7 +861,7 @@ class ClaudeCodeWatcher:
         self._untimed = {(p, s["uuid"] or s["text"]): self._untimed.get((p, s["uuid"] or s["text"]), touched)
                          for touched, p, _, s in found if not s["at"]}
         out, listed = [], set()
-        for touched, p, worktree, s in sorted(found, key=lambda f: -f[0]):
+        for _, p, worktree, s in sorted(found, key=lambda f: -f[0]):
             if s["uuid"]:
                 if s["uuid"] in listed:
                     continue
