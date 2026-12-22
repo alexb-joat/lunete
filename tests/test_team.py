@@ -227,6 +227,49 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual([a for a in kofi.alerts if a[0] == "medium"], [("medium", "sync", "Team view isn't working")])
         self.assertIn("not a folder", kofi.team.status()["last_error"])
 
+    def test_a_folder_that_comes_back_is_written_at_once_and_the_problem_clears(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        shared.rename(self.folder / "away")
+        kofi.team.tick(now=NOW + 30)
+        self.assertIn("not a folder", kofi.team.status()["last_error"])
+        (self.folder / "away").rename(shared)
+        kofi.team.tick(now=NOW + 60)
+        self.assertIsNone(kofi.team.status()["last_error"])
+        self.assertEqual(kofi.team.status()["last_write"], NOW + 60)
+
+    def test_leaving_without_the_folder_does_not_claim_the_file_was_removed(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        details = []
+        kofi.team.alerter.raise_ = lambda severity, source, title, detail="", **_: details.append(detail)
+        shared.rename(self.folder / "away")
+        kofi.team.leave()
+        self.assertFalse((kofi.home / "team.json").exists())
+        self.assertIn("couldn't be removed", details[-1])
+        self.assertNotIn("was removed", details[-1])
+
+    def test_a_folder_typed_without_its_full_path_is_kept_as_the_full_path(self):
+        (self.folder / "shared").mkdir()
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.folder)
+        kofi = Computer(Path("shared"), "Kofi")
+        os.chdir(before)  # as a later start at login would, from another folder
+        self.assertTrue(os.path.isabs(kofi.team.status()["where"]))
+        self.assertTrue(kofi.team.write(now=NOW + 30))
+
+    def test_settings_names_a_missing_folder_at_once_and_says_what_to_do(self):
+        shared = self.folder / "shared"
+        shared.mkdir()
+        kofi = Computer(shared, "Kofi")
+        shared.rename(self.folder / "away")  # no tick yet: the page asks first
+        error = kofi.team.status()["last_error"] or ""
+        self.assertIn("not a folder", error)
+        self.assertIn("join again", error)
+
     def test_a_team_json_from_a_broken_write_reads_as_not_set_up(self):
         home = Path(tempfile.mkdtemp())
         (home / "team.json").write_text("{half")

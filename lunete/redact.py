@@ -28,15 +28,27 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), MASK),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), MASK),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), MASK),
-    # Long random-looking strings (hex or base64-ish, 32+ chars)
-    (re.compile(r"\b[A-Za-z0-9+/_-]{40,}={0,2}"), MASK),
 ]
+# Long random-looking strings (hex or base64-ish, 40+ chars)
+_LONG = re.compile(r"\b[A-Za-z0-9+/_-]{40,}={0,2}")
+
+
+def _known(text: str) -> str:
+    for pat, repl in _PATTERNS:
+        text = pat.sub(repl, text)
+    return text
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def redact(text: str, limit: int = 500) -> str:
     """Return text with likely secrets masked, trimmed to `limit` characters."""
-    for pat, repl in _PATTERNS:
-        text = pat.sub(repl, text)
-    if len(text) > limit:
-        text = text[: limit - 1] + "…"
-    return text
+    return _cut(_LONG.sub(MASK, _known(text)), limit)
+
+
+def redact_path(path: str, limit: int = 500) -> str:
+    """`redact` for a folder's path. "/" is in the long-random-string pattern, so an ordinary path of 40 letters, digits
+    and hyphens would be masked whole: that pattern reads one name at a time, the others the whole path."""
+    return _cut("".join(_LONG.sub(MASK, part) for part in re.split(r"([\\/])", _known(path))), limit)

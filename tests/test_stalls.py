@@ -85,6 +85,17 @@ class StallAlerts(unittest.TestCase):
         alerts = self.write(stop_line("k1", "API Error: 401 bad key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", None))
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", alerts[0]["detail"])
 
+    def test_a_long_project_path_keeps_its_folder_name(self):
+        # the team view names a stop's project by this folder, so a path masked whole showed teammates "•••"
+        cwd = "/Users/benjamin/Documents/GitHub/acme-web-app-2"
+        self.write(stop_line("p1", "You've hit your session limit").replace('"/somewhere"', json.dumps(cwd)))
+        self.assertEqual(self.w.waiting_stalls()[0]["cwd"], cwd)
+
+    def test_a_key_shaped_folder_in_the_path_is_still_masked(self):
+        secret = "abcdefghij0123456789abcdefghij0123456789abcd"
+        self.write(stop_line("p2", "You've hit your session limit").replace('"/somewhere"', json.dumps("/home/a/" + secret)))
+        self.assertEqual(self.w.waiting_stalls()[0]["cwd"], "/home/a/•••")
+
     def test_stalls_is_an_alert_source_that_is_on_by_default_and_can_be_switched_off(self):
         s = Settings(Path(tempfile.mkdtemp()) / "settings.json")
         self.assertIs(s.data["alerts"]["stalls"], True)

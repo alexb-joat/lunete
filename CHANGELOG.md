@@ -12,10 +12,18 @@
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
 - A request nested that deep gets an error reply instead of a dropped connection.
+- Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
+- Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
+- Team view: leaving while the shared folder is away no longer says this computer's file was removed; it says it stayed.
+- Team view: a shared folder typed without its full path is kept as the full path. It was kept as typed, so a Lunete started from another folder (at login, say) no longer found it.
+- Team view: a shared folder that is gone shows as *not working* in Settings → Team as soon as you open it, and the message says what to do.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
 **Docs**
 
+- Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
+- Pairing and sync: wait for a teammate's file to arrive before joining, or you start a second team that can't see the first.
+- Pairing and sync: a teammate whose computer's clock is far off is left out of your list.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.2 (2026-12-19)

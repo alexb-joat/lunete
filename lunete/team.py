@@ -55,6 +55,10 @@ class TeamError(Exception):
     pass
 
 
+def _gone(folder: Path) -> TeamError:
+    return TeamError(f"{folder} is not a folder any more: bring it back, or leave the team and join again with the right one")
+
+
 def stop_id(session: str, at: float) -> str:
     """A stop's id on the team: stable for one stop, and it names no session."""
     return hashlib.sha256(f"{session}|{float(at):.3f}".encode()).hexdigest()[:16]
@@ -150,12 +154,13 @@ class Team:
         if not c:
             return {"configured": False}
         now = time.time() if now is None else now
+        error = c.get("last_error")
         try:
             teammates = len(self._others(now))
-        except TeamError:
-            teammates = 0
+        except TeamError as e:  # the page may ask before the worker has looked
+            teammates, error = 0, str(e)
         return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
-                "last_write": c.get("last_write"), "last_error": c.get("last_error"), "teammates": teammates,
+                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates,
                 "share_after_s": SHARE_AFTER_S}
 
     def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None) -> dict:
@@ -167,7 +172,7 @@ class Team:
             raise TeamError("give the name your team will see")
         if not path or not isinstance(path, str):
             raise TeamError("which folder does your team share?")
-        folder = Path(path).expanduser()
+        folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
         if not folder.is_dir():
             raise TeamError(f"{folder} is not a folder")
         headers = []
@@ -203,19 +208,26 @@ class Team:
         with self.lock:
             if not self.cfg:
                 return
-            self._remove_mine()
+            removed = self._remove_mine()
             self.cfg = {}
             try:
                 self.file.unlink()
             except OSError:
                 pass
-        self._alert("info", "You left the team view", "This computer's file was removed from the team folder; the others stay.", "team-off")
+        self._alert("info", "You left the team view",
+                    "This computer's file was removed from the team folder; the others stay." if removed else
+                    "The team folder couldn't be reached, so this computer's file couldn't be removed. Teammates stop seeing it "
+                    "within half an hour; delete it by hand if it stays.", "team-off")
 
-    def _remove_mine(self) -> None:
+    def _remove_mine(self) -> bool:
+        """True when this computer's file is no longer in the team folder."""
         try:
             self._mine().unlink()
+        except FileNotFoundError:
+            return self._dir().is_dir()  # a folder that is away may still hold it
         except OSError:
-            pass
+            return False
+        return True
 
     def set_hide(self, hide: bool, now: float | None = None) -> dict:
         with self.lock:
@@ -266,7 +278,7 @@ class Team:
             text = seal(self.key(), self.salt(), self.cfg["member"], payload, after=now - 0.001)
             folder = self._dir()
             if not folder.is_dir():
-                raise TeamError(f"{folder} is not a folder any more")
+                raise _gone(folder)
             tmp = folder / f".lunete-team-{self.cfg['member']}.json.tmp"
             try:
                 tmp.write_text(text, encoding="utf-8")
@@ -295,7 +307,7 @@ class Team:
         try:
             files = sorted(folder.iterdir())
         except OSError as e:
-            raise TeamError(f"{folder} is not a folder any more") from e
+            raise _gone(folder) from e
         out = []
         key = self.key()
         for f in files:
@@ -416,7 +428,7 @@ class Team:
                 sig = json.dumps(self._payload(now, others), sort_keys=True)
                 since_write = now - float(self.cfg.get("last_write") or 0)
                 # a clock stepped back makes the last write look like it is in the future: then it is due, not never
-                if sig != self._written_sig or not 0 <= since_write < HEARTBEAT_S:
+                if sig != self._written_sig or self.cfg.get("last_error") or not 0 <= since_write < HEARTBEAT_S:
                     self.write(now=now, others=others)
             except TeamError as e:
                 if self.cfg.get("last_error") != str(e):

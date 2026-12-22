@@ -91,10 +91,14 @@ def browser_noise(error: str, url: str) -> bool:
     missing font still fails with its own status. WebKit logs a fetch a reload cut off as "Fetch API cannot load <url>
     due to access control checks", and Playwright passes it on as a page error even though the page catches it (CI,
     first-visit test, 20 Dec 2026: an /api/session request during one of seven reloads). Access-control checks never
-    apply to the dashboard's own origin, so only that origin's lines are ignored; another origin's still fail."""
+    apply to the dashboard's own origin, so only that origin's lines are ignored; another origin's still fail.
+    Firefox logs the live event stream (/api/events) a reload cut off as "interrupted while the page was loading"
+    (22 Dec 2026: one of eleven window sizes, on a busy laptop). Only that address on this origin is ignored."""
     if "downloadable font: download failed" in error and "status=2152398850" in error:
         return True
     host = re.escape(urllib.parse.urlsplit(url).netloc)
+    if re.search(rf'"The connection to http://{host}/api/events\?\S* was interrupted while the page was loading\."', error):
+        return True
     return re.fullmatch(rf"(page error: )?(Fetch API cannot load )?(https?:)?/*{host}/\S* due to access control checks\.",
                         error) is not None
 
@@ -791,6 +795,10 @@ class BrowserNoiseTest(unittest.TestCase):
             self.assertFalse(browser_noise(line, self.url), line)
 
     def test_only_an_aborted_font_download_is_noise(self):
+        cut = '[JavaScript Error: "The connection to %sapi/events?after=0 was interrupted while the page was loading." {file: "x" line: 752}]'
+        self.assertTrue(browser_noise(cut % (self.url.rstrip("/") + "/"), self.url))
+        self.assertFalse(browser_noise(cut % "http://example.org/", self.url))
+        self.assertFalse(browser_noise((cut % (self.url.rstrip("/") + "/")).replace("api/events", "api/other"), self.url))
         self.assertTrue(browser_noise("downloadable font: download failed (font-family: \"Inter\" status=2152398850)", self.url))
         self.assertFalse(browser_noise("downloadable font: download failed (font-family: \"Inter\" status=2152857618)", self.url))
 
