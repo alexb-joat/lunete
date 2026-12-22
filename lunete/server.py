@@ -691,7 +691,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return self._json({"providers": sso.status()})
             if path.startswith("/api/team/"):
-                from .team import TeamError
+                from .team import NameTaken, TeamError
                 if team is None:
                     return self._json({"error": "the team view isn't available here"}, HTTPStatus.NOT_FOUND)
                 if path in ("/api/team/setup", "/api/team/off") and (r := step_up_needed()) is not None:
@@ -713,6 +713,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     else:
                         team.know(str(body.get("stop") or ""), body.get("on") is True)
                     return self._json({"ok": True})
+                except NameTaken as e:
+                    return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
                 except TeamError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
             if path.startswith("/api/sync/"):

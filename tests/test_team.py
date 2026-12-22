@@ -92,6 +92,19 @@ class TeamFolder(unittest.TestCase):
             T.Team(Path(tempfile.mkdtemp())).setup(str(self.folder), PASS, "  ")
         self.assertEqual(len(self.files()), 2)
 
+    def test_a_name_a_teammate_already_uses_is_refused_but_an_existing_pair_keeps_working(self):
+        ana = Computer(self.folder, "Ana")
+        other = T.Team(Path(tempfile.mkdtemp()))
+        for name in ("Ana", "  aNA "):
+            with self.assertRaisesRegex(T.TeamError, "already uses the name"):
+                other.setup(str(self.folder), PASS, name, now=NOW)
+        self.assertEqual((other.configured, len(list(self.folder.glob("lunete-team-*.json")))), (False, 1))
+        self.assertEqual(other.setup(str(self.folder), PASS, "Ana K.", now=NOW)["configured"], True)
+        self.assertEqual(ana.team.setup(str(self.folder), PASS, "Ana", now=NOW)["name"], "Ana")  # this computer, joining again
+        other.cfg["name"] = "Ana"  # a pair that already shares a name
+        other.write(now=NOW)
+        self.assertEqual([m["name"] for m in ana.team.members(now=NOW)["members"]], ["Ana"])
+
     def test_a_stop_reaches_the_team_after_ten_minutes_with_only_the_agreed_fields(self):
         young = stall(session="sess-young", at=NOW - 300)
         kofi = Computer(self.folder, "Kofi", stalls=[stall(), young], prompts=[prompt()])
@@ -345,6 +358,11 @@ class TeamEndpoints(unittest.TestCase):
         self.assertEqual((status, body["configured"], body["name"]), (200, True, "Kofi"))
         mei = T.Team(Path(tempfile.mkdtemp()), stalls=lambda **_: [stall(session="m1", at=time.time() - 900, cwd="/w/billing-api")])
         mei.setup(str(self.folder), PASS, "Mei")
+        other = {"path": str(self.folder), "passphrase": PASS, "name": "kofi "}
+        self.team.cfg, kept = {}, self.team.cfg  # as another computer would ask
+        status, body = self.request("POST", "/api/team/setup", other, k)
+        self.team.cfg = kept
+        self.assertEqual((status, "already uses the name 'Kofi'" in body["error"]), (409, True))
         status, body = self.request("GET", "/api/gate", key=k)
         stop = body["team"]["stops"][0]
         self.assertEqual((stop["name"], stop["project"], stop["helping"]), ("Mei", "billing-api", False))

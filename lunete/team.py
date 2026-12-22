@@ -55,6 +55,10 @@ class TeamError(Exception):
     pass
 
 
+class NameTaken(TeamError):
+    pass
+
+
 def _gone(folder: Path) -> TeamError:
     return TeamError(f"{folder} is not a folder any more: bring it back, or leave the team and join again with the right one")
 
@@ -198,6 +202,14 @@ class Team:
         if key is None:
             salt = os.urandom(16)
             key = derive_key(passphrase, salt)
+        mine = self.cfg.get("member")  # this computer joining again may keep its name
+        for f in files:
+            m = _FILE.fullmatch(f.name)
+            text = self._read(f) if m and m.group(1) != mine else None
+            p = open_blob(key, text) if text else None
+            taken = _text(p.get("name"), MAX_NAME) if isinstance(p, dict) else None
+            if taken and taken.casefold() == name.casefold():
+                raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial.")
         with self.lock:
             if self.cfg:
                 self._remove_mine()

@@ -23,6 +23,7 @@
 **Changed**
 
 - Team view: pressing Join on a folder with no teammate's file asks first, because it starts a new team. Before, it started one without a word, which couldn't see a team whose file hadn't synced yet.
+- Team view: Join refuses a name a teammate already uses and asks for another. Before, the team could end up with two people shown under one name.
 
 **Docs**
 

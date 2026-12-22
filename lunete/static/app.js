@@ -2463,7 +2463,13 @@ function teamPane(render) {
         if (r.needs === "new_team") return ask();
         toast("The team view is on."); render();
         const here = $(".set-nav [aria-current='true']"); if (here) here.focus();  // the form is gone: don't drop the keyboard on the page
-      } catch (e) { toast("Not joined: " + e.message); }
+      } catch (e) {
+        if (e.status !== 409) return toast("Not joined: " + e.message);
+        // A name a teammate has: the words stay until the name is changed, with the cursor in it.
+        fill(joinRow, h("p", { class: "risk caution", id: "team-name-note", role: "alert", style: "margin:0 0 8px", text: e.message }), join);
+        name.setAttribute("aria-describedby", "team-name-note");
+        name.focus(); name.select();
+      }
     };
     const join = h("button", { type: "button", class: "btn primary", onclick: () => send(false) }, "Join");
     const joinRow = h("div", {}, join);
@@ -2474,7 +2480,7 @@ function teamPane(render) {
         h("div", { class: "pwrow" }, back, h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => send(true) }, "Start a new team")));
       back.focus();
     };
-    const unask = () => { if (!join.isConnected) fill(joinRow, join); };  // an edited field is a new question
+    const unask = () => { if (joinRow.firstChild !== join) fill(joinRow, join); name.removeAttribute("aria-describedby"); };  // an edited field is a new question
     for (const i of [path, pass, name]) i.addEventListener("input", unask);
     fill(box, intro,
       field("Folder", ["A folder your team already shares. Lunete writes one file there for this computer, ", h("code", {}, "lunete-team-<random id>.json"), "."], path),
