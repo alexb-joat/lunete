@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Fixed**
+
+- Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
+- Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
+- The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
+- Nodes and the Dashboard: a program whose health reply can't be read loses only its own figures. Before, a reply nested thousands of levels deep, or an endless number from Ninshubur's page, left both views empty.
+- A request nested that deep gets an error reply instead of a dropped connection.
+- Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
+
 **Docs**
 
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).

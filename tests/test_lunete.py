@@ -1170,6 +1170,7 @@ class WriteApiTest(unittest.TestCase):
         self.assertEqual(self.post("/api/settings", change, key=key, ctype="text/plain")[0], 415)  # simple CORS request
         self.assertEqual(self.post("/api/settings", b"x" * 70000, key=key)[0], 413)
         self.assertEqual(self.post("/api/settings", b"{not json", key=key)[0], 400)
+        self.assertEqual(self.post("/api/settings", b"[" * 60_000, key=key)[0], 400)  # nested past the parser: a reply, not a dropped connection
         self.assertEqual(self.post("/api/pair", {"code": "guess"})[0], 403)
         self.assertEqual(self.post("/api/state", {}, key=key)[0], 405)
         self.assertEqual(self.settings.data["look"]["mode"], "system")  # nothing got through
