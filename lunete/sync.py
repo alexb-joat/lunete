@@ -4,8 +4,9 @@
 
 No account server: the copy lives in a folder that Dropbox, Drive, Nextcloud or Syncthing already
 carry, or in a private GitHub Gist. It is encrypted on this computer with a passphrase before it
-leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier only ever sees ciphertext.
-What travels: settings (minus machine-specific ones) and when each computer last synced. What an
+leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier can't read it; only
+the writing computer's name, the time and its id (writer_id) stay readable beside it.
+What travels: settings (minus machine-specific ones), when each computer last synced and its id. What an
 older Lunete put in the copy (its XP, its finished Learn levels) is carried back as it is, unread,
 so a computer still running that version loses nothing. What never travels: pairing, passwords,
 second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync configuration itself
