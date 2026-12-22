@@ -167,7 +167,7 @@ class Team:
             raise TeamError("give the name your team will see")
         if not path or not isinstance(path, str):
             raise TeamError("which folder does your team share?")
-        folder = Path(path).expanduser()
+        folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
         if not folder.is_dir():
             raise TeamError(f"{folder} is not a folder")
         headers = []

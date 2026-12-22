@@ -251,6 +251,16 @@ class TeamFolder(unittest.TestCase):
         self.assertIn("couldn't be removed", details[-1])
         self.assertNotIn("was removed", details[-1])
 
+    def test_a_folder_typed_without_its_full_path_is_kept_as_the_full_path(self):
+        (self.folder / "shared").mkdir()
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(self.folder)
+        kofi = Computer(Path("shared"), "Kofi")
+        os.chdir(before)  # as a later start at login would, from another folder
+        self.assertTrue(os.path.isabs(kofi.team.status()["where"]))
+        self.assertTrue(kofi.team.write(now=NOW + 30))
+
     def test_a_team_json_from_a_broken_write_reads_as_not_set_up(self):
         home = Path(tempfile.mkdtemp())
         (home / "team.json").write_text("{half")
