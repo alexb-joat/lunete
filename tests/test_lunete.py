@@ -2385,7 +2385,7 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(post("/api/sync/now", {}, tok)[0], 200)
             copy = S.open_blob(S.derive_key("correct horse battery", salt), (share / S.BLOB_NAME).read_text())
             self.assertEqual((copy["academy"], copy["devices"]["old-laptop"]["xp"]), ({"git": True}, 500))  # carried back unread
-            self.assertEqual(set(copy["devices"]["laptop"]), {"updated"})
+            self.assertEqual(set(copy["devices"]["laptop"]), {"updated", "id"})  # the id tells two computers of one name apart
             self.assertEqual(post("/api/sync/off", {}, tok)[1]["configured"], False)
             self.assertEqual(post("/api/sync/now", {}, tok)[0], 200)  # harmless when off
         finally:
