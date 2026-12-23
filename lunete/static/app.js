@@ -734,6 +734,104 @@ async function fetchState() {
   }
 }
 let BOOT = null;
+/* The live event stream. A browser allows 6 connections to one host, so the tabs of one browser share one: the tab
+   holding the lock reads it and passes it on over a BroadcastChannel. Closing that tab frees the lock for the next
+   one. A tab put to sleep keeps its lock, so the server sends a beat and a tab that hears nothing takes over.
+   Without locks or channels (an old browser, or a page not served from this computer) each tab opens its own.
+   Names carry the boot stamp: tabs share only with tabs of the same Lunete process.
+   `after` gives the last event id this tab has; `on` is told "hello", "health", "message" (with the server's text)
+   or "off". Returns a function that stops. */
+const STREAM_HELD = 3000;     // events the holding tab keeps for one that is behind
+const STREAM_SILENT = 6000;   // ms without a word before another tab takes the stream over
+function openStream(from, tell) {
+  const es = new EventSource("/api/events?after=" + from);
+  es.addEventListener("hello", e => tell("hello", e.data));
+  es.addEventListener("health", e => tell("health", e.data));
+  es.addEventListener("beat", e => tell("beat", e.data));
+  es.onmessage = m => tell("message", m.data);
+  es.onerror = () => tell("off");
+  return es;
+}
+function followStream(after, on) {
+  const name = "lunete-stream-" + BOOT;
+  const deliver = (kind, data) => { if (kind !== "beat") on(kind, data); };
+  let es = null, channel = null, release = null, waiting = null, watch = 0, shared = !!(navigator.locks && window.BroadcastChannel);
+  let term = 0, quiet = 0, ticks = 0;          // which holder we listen to, and how long it has said nothing
+  let held = [], floor = 0, seen = 0, hello = null, down = false;  // holder only: held is every event after floor, up to seen
+
+  const say = (kind, data) => channel.postMessage({ term, kind, data });
+  const pass = (kind, data) => {  // the holder's stream: to the other tabs, then this one
+    if (kind === "hello") { hello = data; down = false; }
+    if (kind === "off") down = true;
+    if (kind === "message") {
+      let ev; try { ev = JSON.parse(data); } catch { return; }
+      down = false;
+      if (ev.id <= seen) return;  // a reconnect asks from where the stream was opened, so the server says some again
+      if (ev.gap) { held = []; floor = ev.id - 1; }  // events fell off the server's ring: we hold nothing older
+      seen = ev.id; held.push([ev.id, data]);
+      if (held.length > STREAM_HELD) floor = held.shift()[0];
+    }
+    say(kind, data); deliver(kind, data);
+  };
+  const read = from => { if (es) es.close(); held = []; floor = seen = from; hello = null; down = false; es = openStream(from, pass); };
+  const answer = from => {  // another tab says how far it got
+    if (from < floor || es.readyState === EventSource.CLOSED) return read(Math.min(from, seen));
+    if (hello) say("hello", hello);
+    for (const [id, data] of held) if (id > from) say("message", data);
+    if (down) say("off");
+  };
+
+  const lead = () => new Promise(done => {  // the lock is ours for as long as this promise is open
+    release = done; clearInterval(watch);
+    term = Math.max(Date.now(), term + 1);
+    say("new"); read(after());
+  });
+  const want = options => navigator.locks.request(name, options, lead).catch(() => {
+    if (!shared || (options.signal && options.signal.aborted)) return;  // we gave up waiting ourselves
+    if (!release) { stop(); shared = false; start(); return; }  // refused: this tab reads for itself
+    release = null; es.close(); es = null;  // taken over while we slept
+    follow(); channel.postMessage({ join: after() });
+  });
+  const follow = () => {
+    const silent = STREAM_SILENT + Math.random() * 2000;  // so that two tabs rarely take over at once
+    quiet = Date.now(); ticks = 0;
+    waiting = new AbortController(); want({ signal: waiting.signal });
+    clearInterval(watch);
+    watch = setInterval(() => {
+      // two ticks as well as the time: a tab that just woke reads what was waiting for it first
+      if (++ticks < 2 || Date.now() - quiet < silent) return;
+      quiet = Date.now(); ticks = 0;
+      waiting.abort(); want({ steal: true });
+    }, 1000);
+  };
+
+  const start = () => {
+    if (!shared) { es = openStream(after(), deliver); return; }
+    channel = new BroadcastChannel(name);
+    channel.onmessage = ({ data: m }) => {
+      if (m.join !== undefined) { if (release) answer(m.join); return; }
+      if (release || m.term < term) return;  // a holder that was taken over is not listened to
+      term = m.term; quiet = Date.now(); ticks = 0;
+      if (m.kind === "new") channel.postMessage({ join: after() });
+      else deliver(m.kind, m.data);
+    };
+    follow(); channel.postMessage({ join: after() });
+  };
+  const halt = () => {
+    clearInterval(watch);
+    if (waiting) waiting.abort();
+    if (release) release();
+    if (channel) channel.close();
+    if (es) es.close();
+    es = channel = release = waiting = null;
+  };
+  const back = e => { if (e.persisted && shared) start(); };  // back from the back button's cache
+  const away = () => { if (shared) halt(); };
+  const stop = () => { removeEventListener("pagehide", away); removeEventListener("pageshow", back); halt(); };
+  addEventListener("pagehide", away); addEventListener("pageshow", back);
+  start();
+  return stop;
+}
 /* Trioditis's folder as the server found it (~/.trioditis since Trioditis 0.9.1, ~/.lunete before), for the tips that name its files. */
 let TRI = "~/.trioditis";
 const tri = name => TRI + "/" + name;
@@ -749,22 +847,24 @@ async function boot() {
     $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
-    const es = new EventSource("/api/events?after=" + last);
-    es.addEventListener("hello", e => {  // another process than the one this page loaded from: start over
-      let b = null; try { b = JSON.parse(e.data).boot; } catch {}
-      if (BOOT && b && b !== BOOT) { es.close(); location.reload(); }
-    });
-    es.addEventListener("health", e => {  // a source that stopped answering gets a "stalled" pill
-      try { HEALTH = JSON.parse(e.data) || {}; } catch { return; }
-      if (world) sourceChips(state.snapshot);
-    });
-    es.onmessage = m => {
-      const ev = JSON.parse(m.data);
-      if (ev.gap) { es.close(); boot(); return; }  // we fell behind the server's ring of events: reload the state
-      if (ev.id > last) { last = ev.id; liveEvent(ev); }
+    const stop = followStream(() => last, (kind, data) => {
+      if (kind === "off") return setMode("off");
+      let got = null; try { got = JSON.parse(data); } catch {}
+      if (kind === "health") {  // a source that stopped answering gets a "stalled" pill
+        if (!got) return;
+        HEALTH = got;
+        if (world) sourceChips(state.snapshot);
+        return;
+      }
+      if (kind === "hello") {  // another process than the one this page loaded from: start over
+        if (BOOT && got && got.boot && got.boot !== BOOT) { stop(); location.reload(); return; }
+        return setMode("live");  // the same Lunete after a lost connection: connected again, even if nothing has happened since
+      }
+      if (!got) return;
+      if (got.gap && got.id > last + 1) { stop(); boot(); return; }  // we fell behind the server's ring of events: reload the state
+      if (got.id > last) { last = got.id; liveEvent(got); }
       setMode("live");
-    };
-    es.onerror = () => setMode("off");
+    });
   } catch {
     setMode("demo");
     $("#world-eyebrow").textContent = "Example session";
@@ -2381,7 +2481,7 @@ function syncPane(render) {
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
   if (!OWNER.key) { fill(box, h("p", { class: "muted", text: "Pair this browser to set up sync." })); return [box]; }
   fetch("/api/sync", { cache: "no-store" }).then(r => r.json()).then(st => {
-    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier only sees ciphertext. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
+    const intro = h("p", { class: "muted", style: "margin:0", text: "Your settings on every computer you use, through a place you own: a folder that Dropbox, Drive, Nextcloud or Syncthing already carry, or a private GitHub Gist. Everything is encrypted here with a passphrase first, so the carrier can't read them; only this computer's name, the time and an id stay readable. Pairing, passwords, second-factor secrets, tokens and alerts never travel." });
     if (st.configured) {
       const others = Object.entries(st.devices || {});
       fill(box, intro,
@@ -2427,6 +2527,14 @@ function syncPane(render) {
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the sync status." })));
   return [box];
 }
+function clockNote(names) {  // teammates whose file is dated ahead of this computer's clock: one of the two is wrong
+  const one = names.length === 1;
+  return `${names.length} ${one ? "teammate is" : "teammates are"} left out because a computer's clock is ahead: ${names.join(", ")}. Set the date and time to automatic on ${one ? "that computer" : "those computers"} and on this one.`;
+}
+function behindNote(names) {  // their files look old here but keep changing: the computers are on, so a clock is wrong
+  const one = names.length === 1;
+  return `${names.length} ${one ? "teammate is" : "teammates are"} left out: ${one ? "their file looks" : "their files look"} more than half an hour old but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. Set the date and time to automatic on this computer and on ${one ? "that one" : "those"}.`;
+}
 function teamPane(render) {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { fill(box, h("p", { class: "muted", text: "Example only." })); return [box]; }
@@ -2439,6 +2547,8 @@ function teamPane(render) {
         field("Folder", null, h("div", { class: "cmd", text: st.where })),
         field("Teammates", null, h("span", { class: "muted", text: st.teammates ? `${st.teammates} heard from in the last half hour.`
           : "None heard from in the last half hour. Each teammate joins from their own Lunete, with the same folder and passphrase." })),
+        ...[[st.clock_ahead, clockNote], [st.clock_behind, behindNote]].map(([names, note]) =>
+          names && names.length ? field("Clocks", null, h("p", { class: "risk caution", style: "margin:0", text: note(names) })) : null),
         field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(!st.hide_project, async v => {
           try { await OWNER.post("/api/team/hide", { on: !v }); toast(v ? "Project names are shared." : "Project names are hidden."); } catch (e) { toast("Not changed: " + e.message); }
           render(); }, "Share project folder names")),
@@ -2452,18 +2562,39 @@ function teamPane(render) {
     const path = h("input", { type: "text", placeholder: "/home/you/Sync/team", spellcheck: "false", "aria-label": "Team folder" });
     const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: "Team passphrase (8+ characters, the same for everyone)", "aria-label": "Team passphrase" });
     const name = h("input", { type: "text", maxlength: "40", placeholder: "Your name, as your team will see it", "aria-label": "Your name" });
-    const join = h("button", { type: "button", class: "btn primary", onclick: async () => {
+    const send = async newTeam => {
       try {
-        await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share }));
+        const r = await withStepUp(() => OWNER.post("/api/team/setup", { path: path.value.trim(), passphrase: pass.value, name: name.value.trim(), hide_project: !share, new_team: newTeam }));
+        if (r.needs === "new_team") return ask(r.unreadable);
         toast("The team view is on."); render();
-      } catch (e) { toast("Not joined: " + e.message); }
-    } }, "Join");
+        const here = $(".set-nav [aria-current='true']"); if (here) here.focus();  // the form is gone: don't drop the keyboard on the page
+      } catch (e) {
+        if (e.status !== 409) return toast("Not joined: " + e.message);
+        // A name a teammate has: the words stay until the name is changed, with the cursor in it.
+        fill(joinRow, h("p", { class: "risk caution", id: "team-name-note", role: "alert", style: "margin:0 0 8px", text: e.message }), join);
+        name.setAttribute("aria-describedby", "team-name-note");
+        name.focus(); name.select();
+      }
+    };
+    const join = h("button", { type: "button", class: "btn primary", onclick: () => send(false) }, "Join");
+    const joinRow = h("div", {}, join);
+    // No team file in the folder, or none that can be read: nothing is joined until you say a new team is what you meant.
+    const ask = unreadable => {
+      const back = h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => { unask(); join.focus(); } }, "Go back");
+      fill(joinRow, h("p", { class: "risk caution", id: "team-new-note", role: "alert", style: "margin:0 0 8px", text: unreadable
+          ? `${unreadable} team ${unreadable === 1 ? "file" : "files"} in this folder can't be read and may still be arriving, so joining now starts a new team. Go back and wait for the folder to sync.`
+          : "No teammate's file is in this folder, so joining starts a new team. If a teammate already started one, go back and wait for the folder to sync." }),
+        h("div", { class: "pwrow" }, back, h("button", { type: "button", class: "btn", "aria-describedby": "team-new-note", onclick: () => send(true) }, "Start a new team")));
+      back.focus();
+    };
+    const unask = () => { if (joinRow.firstChild !== join) fill(joinRow, join); name.removeAttribute("aria-describedby"); };  // an edited field is a new question
+    for (const i of [path, pass, name]) i.addEventListener("input", unask);
     fill(box, intro,
       field("Folder", ["A folder your team already shares. Lunete writes one file there for this computer, ", h("code", {}, "lunete-team-<random id>.json"), "."], path),
       field("Team passphrase", "Joining needs the passphrase the team started with. Nobody can recover it.", pass),
       field("Your name", "What your team sees beside your stops.", name),
       field("Project names", "Off: your team sees “a project” instead of the folder's name.", toggleCtl(true, v => { share = v; }, "Share project folder names")),
-      field("", null, join));
+      field("", null, joinRow));
   }).catch(() => fill(box, h("p", { class: "risk caution", text: "Couldn't read the team view's status." })));
   return [box];
 }

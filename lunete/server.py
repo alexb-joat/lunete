@@ -43,6 +43,7 @@ from .terminal import Terminal, WebSocket, accept_key
 
 SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
+BEAT_EVERY_S = 2  # how often an idle stream says it is alive; app.js takes over after three missed
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
 HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a gate request held for a person is no such thing
@@ -77,6 +78,25 @@ ICONS = {path: (ctype, resources.files("lunete").joinpath("static/brand" + path)
                              ("/icon-32.png", "image/png"), ("/icon-180.png", "image/png"))}
 
 
+def number(text: str) -> int | None:
+    """A count from a request: ASCII digits only and short. isdigit() alone takes "²", and int() refuses thousands of digits."""
+    return int(text) if re.fullmatch(r"[0-9]{1,15}", text) else None
+
+
+def split_target(target: str):
+    """urlparse, but a target that is no URL ("//[") is just a path nothing answers to, not an exception."""
+    try:
+        return urlparse(target)
+    except ValueError:
+        return urlparse("")
+
+
+def utf8(text: str) -> bytes:
+    """JSON text as bytes. A request can carry half a character (\\ud800), which UTF-8 can't hold: it goes out as that
+    same JSON escape, instead of the encode failing and every later page load with it."""
+    return text.encode("utf-8", "backslashreplace")
+
+
 def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
@@ -94,7 +114,7 @@ def csp(port: int, frame_origin: str | None = None) -> str:
 def private_file(path: Path):
     """Open for append, creating with owner-only permissions."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    return os.fdopen(fd, "a", encoding="utf-8", buffering=1)
+    return os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace", buffering=1)  # see utf8()
 
 
 HISTORY_EVENTS = 3000  # how much of earlier sessions the live view starts with ...
@@ -109,7 +129,9 @@ def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_
     for s in list_sessions(folder):
         if len(out) >= limit:
             break
-        evs = [e for e in (read_session(folder, s["id"]) or []) if e.get("type") != "snapshot" and e.get("ts", 0) >= oldest]
+        evs = [e for e in (read_session(folder, s["id"]) or [])
+               if e.get("type") != "snapshot"
+               and isinstance(e.get("ts", 0), (int, float)) and e.get("ts", 0) >= oldest]
         out = evs[-(limit - len(out)):] + out if evs else out
     return out
 
@@ -168,7 +190,10 @@ def list_sessions(folder: Path) -> list[dict]:
     out = []
     for p in sorted(folder.glob("*.jsonl"), reverse=True):
         if SESSION_NAME.match(p.name):
-            st = p.stat()
+            try:
+                st = p.stat()
+            except OSError:  # deleted since the listing, or a link to nothing
+                continue
             out.append({"id": p.name, "bytes": st.st_size, "modified": st.st_mtime})
     return out
 
@@ -185,9 +210,12 @@ def read_session(folder: Path, sid: str) -> list[dict] | None:
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
-                events.append(json.loads(line))
-            except ValueError:
+                ev = json.loads(line)
+            except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
                 continue
+            if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
+                continue
+            events.append(ev)
             if len(events) > MAX_EVENTS:
                 break
     return events
@@ -279,7 +307,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             self.end_headers()
 
         def _json(self, obj, status=200):
-            data = json.dumps(obj, ensure_ascii=False).encode()
+            data = utf8(json.dumps(obj, ensure_ascii=False))
             self._headers(status, "application/json; charset=utf-8", len(data))
             self.wfile.write(data)
 
@@ -321,21 +349,21 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def do_GET(self):
             if self._foreign_host():
                 return
-            url = urlparse(self.path)
+            url = split_target(self.path)
             q = parse_qs(url.query)
             if url.path == "/":
                 self._headers(200, "text/html; charset=utf-8", len(page))
                 self.wfile.write(page)
             elif url.path == "/api/state":
-                with hub.cond:
-                    self._json({"snapshot": hub.snapshot, "events": list(hub.events),
-                                "sources": hub.health() if hub.health else {},
-                                "progress": {"history": hub.history_n}})
+                with hub.cond:  # only to copy: sending under it would make every publisher and stream wait for this reader
+                    events = list(hub.events)
+                self._json({"snapshot": hub.snapshot, "events": events, "sources": hub.health() if hub.health else {},
+                            "progress": {"history": hub.history_n}})
             elif url.path == "/api/events":
-                after = (q.get("after") or ["0"])[0]
-                if not after.isdigit():
+                after = number((q.get("after") or ["0"])[0])
+                if after is None:
                     return self._json({"error": "after must be a number"}, HTTPStatus.BAD_REQUEST)
-                self._stream(int(after))
+                self._stream(after)
             elif url.path == "/api/log":  # read only: the change log, newest first (changes.py)
                 self._log(q)
             elif url.path == "/api/gate":  # read only: the commands waiting for a person; a paired page only
@@ -487,10 +515,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "only the Claude Code hook may ask here"}, HTTPStatus.FORBIDDEN)
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
-            length = self.headers.get("Content-Length", "")
-            if not length.isdigit() or int(length) > MAX_POST:
+            length = number(self.headers.get("Content-Length", ""))
+            if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-            raw = self.rfile.read(int(length))
+            raw = self.rfile.read(length)
             asked = self.headers.get(GATE_KEY_HEADER)  # the hook's signature of this very body, made with the key
             if not gate.authorise(asked, raw):
                 refused("high", "A request with a wrong approval key was refused",
@@ -583,12 +611,14 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self.wfile.write(f"event: hello\ndata: {json.dumps({'boot': hub.boot})}\n\n".encode())  # which process this is
                 self.wfile.flush()
                 next_health = time.monotonic() + HEALTH_EVERY_S
+                next_beat = time.monotonic() + BEAT_EVERY_S
                 while True:
-                    new = hub.after(last, timeout=15)
-                    if not new:
-                        self.wfile.write(b": keep-alive\n\n")
+                    new = hub.after(last, timeout=BEAT_EVERY_S)
+                    if time.monotonic() >= next_beat:  # the tabs that share this stream listen for it (app.js)
+                        next_beat = time.monotonic() + BEAT_EVERY_S
+                        self.wfile.write(b"event: beat\ndata: 1\n\n")
                     for ev in new:
-                        self.wfile.write(f"id: {ev['id']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+                        self.wfile.write(utf8(f"id: {ev['id']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"))
                         last = ev["id"]
                     if hub.health and time.monotonic() >= next_health:  # how each source is doing, now and then
                         next_health = time.monotonic() + HEALTH_EVERY_S
@@ -600,7 +630,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def do_POST(self):
             if self._foreign_host():
                 return
-            path = urlparse(self.path).path
+            path = split_target(self.path).path
             if path == "/api/gate":
                 return self._gate_ask()
             if path not in ("/api/pair", "/api/gate/decide", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",
@@ -614,11 +644,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
-            length = self.headers.get("Content-Length", "")
-            if not length.isdigit() or int(length) > MAX_POST:
+            length = number(self.headers.get("Content-Length", ""))
+            if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             try:
-                body = json.loads(self.rfile.read(int(length)) or b"{}")
+                body = json.loads(self.rfile.read(length) or b"{}")
             except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
             if not isinstance(body, dict):
@@ -691,7 +721,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return self._json({"providers": sso.status()})
             if path.startswith("/api/team/"):
-                from .team import TeamError
+                from .team import NameTaken, TeamError
                 if team is None:
                     return self._json({"error": "the team view isn't available here"}, HTTPStatus.NOT_FOUND)
                 if path in ("/api/team/setup", "/api/team/off") and (r := step_up_needed()) is not None:
@@ -699,7 +729,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 try:
                     if path == "/api/team/setup":
                         return self._json(team.setup(body.get("path"), body.get("passphrase"), body.get("name"),
-                                                     hide_project=body.get("hide_project") is True))
+                                                     hide_project=body.get("hide_project") is True,
+                                                     new_team=body.get("new_team") is True))
                     if path == "/api/team/off":
                         team.leave()
                         return self._json(team.status())
@@ -712,6 +743,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     else:
                         team.know(str(body.get("stop") or ""), body.get("on") is True)
                     return self._json({"ok": True})
+                except NameTaken as e:
+                    return self._json({"error": str(e)}, HTTPStatus.CONFLICT)
                 except TeamError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
             if path.startswith("/api/sync/"):

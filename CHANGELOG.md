@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.8.3 (2026-12-23)
+
+Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.
+
+**Security**
+
+- Signing in: a second-factor or recovery code sent several times at the same moment counts once. Each copy was accepted before, and two recovery codes used together could leave one of them unused.
+- Signing in: the lock after five wrong tries also holds for tries sent at the same moment. Thirty wrong passwords sent together were all checked before.
+- Sync and team view: a link left in the shared folder is no longer written through. Someone who can write to that folder could have had Lunete overwrite another of your files with its encrypted copy.
 
 **Added**
 
@@ -9,19 +17,36 @@
 
 **Fixed**
 
+- A seventh tab of the same Lunete loads. The tabs of one browser now share one live connection; before, each held its own, and a browser allows six. When the tab holding it is closed or put to sleep, another takes over within about eight seconds. A browser that can't share keeps one connection per tab.
 - `lunete graph check` names the damaged change, or the missing table, in a damaged store. It ended in a traceback on the damage it is there to find; `graph rebuild` now leaves the view as it was when the log can't be replayed.
 - Two Lunete programs starting at the same moment on a new computer both open the store. One of them could fail with *database is locked*, and one stopped halfway left a store that no longer opened.
 - Start at login, Linux: `autostart enable` with another folder or port takes effect at once. The running Lunete kept the old ones until the next login, while the command said *on*.
 - Start at login, Linux: a folder with `%`, `$`, a quote or a backslash in its name works. systemd read *100%done* as one of its own codes, and Lunete was started on a folder that doesn't exist.
 - Start at login: `autostart status` no longer fails when a system tool prints text that isn't UTF-8.
+- Signing in: a code typed with full-width or another script's digits is read. It ended in a dropped connection before.
+- Signing in keeps working when `web-sessions.json` or `totp.json` holds damaged values: a damaged session is dropped, and a damaged second-factor file refuses codes instead of ending in an error.
+- Signing in: setting the computer's clock back no longer lengthens the one-minute lock by the same amount.
+- Sync: two computers with the same name (two *MacBook-Pro*, say) exchange their settings. Each took the other's copy for its own, so settings never arrived and nothing said so. The second one to join is now shown as *MacBook-Pro 2*.
+- Settings → Sync says what stays readable in the copy: this computer's name, when it was written, and an id (new, it tells two computers with one name apart). It said that whoever carries the file sees only encrypted text, but the name and the time were always readable.
+- Sync: a shared folder that is away (an unplugged drive, a cloud folder that isn't mounted) shows as *not working*. It read as synced a moment ago.
+- Sync: a copy that can't be written stays *not working* until it can. The error came and went every fifteen seconds.
+- Sync: a setup that fails sets nothing up, and a sync that was already on goes on. Before, the page showed the failed one as on until the next restart.
+- Sync: a computer that only started, or sent your own settings back, no longer raises *Settings arrived* and reloads the page.
+- Sync: a shared folder typed without its full path is kept as the full path, so it is still found when Lunete starts from another folder.
+- A damaged `sync.json` no longer stops Lunete from starting: sync is off and an alert says why. A file in the shared folder that isn't text gets a message instead of a dropped connection.
+- Team view: Join asks before it starts a new team when the folder's team files can't be read, and says how many; they may still be arriving. It started a second team without a word.
+- Team view: a Join that can't write its files leaves you in the team you were in, or in none. The page showed a team that was never joined, and your old file was already gone.
+- Team view: a folder typed as *~someone*, with no such user on this computer, gets a message instead of a dropped request.
 - Follow the sun, in the far north and south: on the days when polar night or midnight sun begins or ends, the page could wear the wrong half for up to 48 hours (Tromsø wore Dawn through two days of polar night in January). It now wears the half the sun is in.
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
 - Nodes and the Dashboard: a program whose health reply can't be read loses only its own figures. Before, a reply nested thousands of levels deep, or an endless number from Ninshubur's page, left both views empty.
+- A request nested thousands of levels deep gets an error reply instead of a dropped connection.
 - Usage: a cap of $0 in Trioditis's `budget.json` says that cloud models are skipped. It said *Under the cap* while Trioditis was holding every cloud call.
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
-- A request nested that deep gets an error reply instead of a dropped connection.
+- Team view: a teammate left out because a computer's clock is ahead is now said so, by name, in Settings → Team, with what to do. Before, they were missing without a word.
+- Team view: when your clock runs more than half an hour ahead, every teammate looked switched off. Settings → Team now names those whose old-looking file keeps changing and says a clock is wrong; it takes about ten minutes to tell.
 - Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.
 - Team view: once the shared folder is back, this computer writes its file at the next look (30 s). Settings → Team went on saying *not working* for up to five minutes.
 - Team view: leaving while the shared folder is away no longer says this computer's file was removed; it says it stayed.
@@ -29,11 +54,16 @@
 - Team view: a shared folder that is gone shows as *not working* in Settings → Team as soon as you open it, and the message says what to do.
 - Team view: a stopped session whose log line has no readable time keeps one place in the list. Before, each line Claude Code wrote after the stop made it look like a new stop.
 
+**Changed**
+
+- Team view: pressing Join on a folder with no teammate's file asks first, because it starts a new team. Before, it started one without a word, which couldn't see a team whose file hadn't synced yet.
+- Team view: Join refuses a name a teammate already uses and asks for another. Before, the team could end up with two people shown under one name. When the name is in a file not written to for half an hour, it says which file, in case it is your own from an earlier setup.
+
 **Docs**
 
 - Pairing and sync says which stops the team sees: Claude Code sessions in the watched folder, and permission prompts only with the gate hook installed.
-- Pairing and sync: wait for a teammate's file to arrive before joining, or you start a second team that can't see the first.
-- Pairing and sync: a teammate whose computer's clock is far off is left out of your list.
+- Pairing and sync: if a teammate already started the team, wait for their file to arrive before joining.
+- Pairing and sync: a teammate whose computer's clock is far off is left out of your list, and Settings → Team says so when it is ahead.
 - Releases soak again: the released version runs three days in the maintainer's use alongside the release, and nothing waits for it ([RELEASING.md](RELEASING.md)).
 
 ## 0.8.2 (2026-12-19)

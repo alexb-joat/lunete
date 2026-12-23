@@ -21,6 +21,7 @@ Known limit: anyone with the passphrase can write a file under any name; a team 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import math
@@ -32,12 +33,14 @@ import time
 from pathlib import Path
 
 from .auth import write_private
-from .sync import derive_key, open_blob, peek, seal
+from .sync import derive_key, open_blob, peek, seal, write_fresh
 
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
 HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
 CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
+MOVE_S = 60  # an old-looking file has moved when its time is this much later than the last one counted
+MOVED_WITHIN_S = 900  # it counts as still moving for three heartbeats after its last move
 TICK_S = 30
 MAX_FILE = 64 * 1024
 MAX_NAME = 40
@@ -52,6 +55,10 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 
 class TeamError(Exception):
+    pass
+
+
+class NameTaken(TeamError):
     pass
 
 
@@ -118,6 +125,7 @@ class Team:
         self.lock = threading.RLock()
         self.cfg: dict = {}
         self._written_sig: str | None = None
+        self._old_files: dict[str, tuple[float, int, float]] = {}  # member -> (its time, moves seen, when the last one was)
         try:
             cfg = json.loads(self.file.read_text(encoding="utf-8"))
             if isinstance(cfg, dict) and cfg.get("path") and _ID.fullmatch(str(cfg.get("member"))) and cfg.get("key") and cfg.get("salt"):
@@ -155,16 +163,22 @@ class Team:
             return {"configured": False}
         now = time.time() if now is None else now
         error = c.get("last_error")
+        ahead: list[str] = []  # teammates left out because their file is dated in our future
+        behind: list[str] = []  # or looks old although it keeps changing
         try:
-            teammates = len(self._others(now))
+            teammates = len(self._others(now, ahead=ahead, behind=behind))
         except TeamError as e:  # the page may ask before the worker has looked
             teammates, error = 0, str(e)
         return {"configured": True, "where": str(self._dir()), "name": c.get("name"), "hide_project": bool(c.get("hide_project")),
-                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates,
+                "last_write": c.get("last_write"), "last_error": error, "teammates": teammates, "clock_ahead": ahead,
+                "clock_behind": behind,
                 "share_after_s": SHARE_AFTER_S}
 
-    def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None) -> dict:
-        """Join the team whose files are in `path` (the passphrase must open them), or start one there."""
+    def setup(self, path: str, passphrase: str, name: str, hide_project: bool = False, now: float | None = None,
+              new_team: bool = False) -> dict:
+        """Join the team whose files are in `path` (the passphrase must open them), or start one there. Starting one needs
+        `new_team`: without it, a folder with no readable team file is left alone and the answer says so ("needs": "new_team",
+        and "unreadable": how many team files are there but can't be read)."""
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise TeamError("the team passphrase needs at least 8 characters")
         name = _text(name, MAX_NAME)
@@ -172,15 +186,23 @@ class Team:
             raise TeamError("give the name your team will see")
         if not path or not isinstance(path, str):
             raise TeamError("which folder does your team share?")
-        folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
+        try:
+            folder = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
+        except RuntimeError as e:  # ~someone, and there is no such user here
+            raise TeamError(f"{path} is not a folder") from e
         if not folder.is_dir():
             raise TeamError(f"{folder} is not a folder")
+        files = sorted(folder.glob("lunete-team-*.json"))
+        if not files and not new_team:  # a teammate's file may not have synced yet, or this isn't the shared folder
+            return {"configured": bool(self.cfg), "needs": "new_team"}
         headers = []
-        for f in sorted(folder.glob("lunete-team-*.json")):
+        for f in files:
             text = self._read(f)
             h = peek(text) if text else None
             if h:
                 headers.append((h["updated"], h["salt"], text))
+        if files and not headers and not new_team:  # still arriving, or damaged: the team they belong to mustn't be doubled
+            return {"configured": bool(self.cfg), "needs": "new_team", "unreadable": len(files)}
         key = salt = None
         for _, s, text in sorted(headers, key=lambda x: x[0]):  # the team's salt: whichever copy the passphrase opens
             k = derive_key(passphrase, s)
@@ -192,14 +214,36 @@ class Team:
         if key is None:
             salt = os.urandom(16)
             key = derive_key(passphrase, salt)
+        mine = self.cfg.get("member")  # this computer joining again may keep its name
+        for f in files:
+            m = _FILE.fullmatch(f.name)
+            text = self._read(f) if m and m.group(1) != mine else None
+            p = open_blob(key, text) if text else None
+            taken = _text(p.get("name"), MAX_NAME) if isinstance(p, dict) else None
+            if taken and taken.casefold() == name.casefold():
+                h = peek(text)
+                old = h and (time.time() if now is None else now) - h["updated"] > STALE_AFTER_S
+                raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial."
+                                + (f" If that was you on an earlier setup, delete {f.name} from the folder and join again." if old else ""))
         with self.lock:
-            if self.cfg:
-                self._remove_mine()
+            before, sig = self.cfg, self._written_sig
+            old_file = self._mine() if before else None
             self.cfg = {"path": str(folder), "member": secrets.token_hex(8), "name": name, "hide_project": bool(hide_project),
                         "salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
                         "known": {}, "helping": {}, "last_write": None, "last_error": None}
             self._written_sig = None
-            self.write(now=now)
+            try:
+                self.write(now=now)
+            except BaseException as e:  # nothing was joined: what was in force stays, here and in the folder
+                with contextlib.suppress(OSError):
+                    self._mine().unlink()
+                self.cfg, self._written_sig = before, sig
+                if isinstance(e, OSError):
+                    raise TeamError(f"can't save the team settings: {e.strerror or e}") from e
+                raise
+            if old_file:  # only now that the new one is written
+                with contextlib.suppress(OSError):
+                    old_file.unlink()
         self._alert("info", f"Team view on: {folder}",
                     f"Your team sees you as '{name}'. Only stops that last ten minutes travel, sealed with the team passphrase.", "team-on")
         return self.status(now)
@@ -281,9 +325,11 @@ class Team:
                 raise _gone(folder)
             tmp = folder / f".lunete-team-{self.cfg['member']}.json.tmp"
             try:
-                tmp.write_text(text, encoding="utf-8")
+                write_fresh(tmp, text)
                 os.replace(tmp, self._mine())  # replaced whole: a teammate never reads half a file
             except OSError as e:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
                 raise TeamError(f"can't write into {folder}: {e.strerror or e}") from e
             self._written_sig = json.dumps(payload, sort_keys=True)
             self.cfg["last_write"] = now
@@ -301,8 +347,21 @@ class Team:
         except (OSError, UnicodeDecodeError):
             return None
 
-    def _others(self, now: float) -> list[dict]:
-        """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}."""
+    def _keeps_moving(self, member: str, updated: float, now: float) -> bool:
+        """For a file that looks too old to show. An absent teammate's stops changing; one written by a computer that is on
+        moves every HEARTBEAT_S, so then a clock is wrong, ours or theirs. One move may be a late arrival: it takes two,
+        no further apart than MOVED_WITHIN_S."""
+        last, moves, at = self._old_files.get(member, (updated, 0, now))
+        if updated - last >= MOVE_S:
+            last, moves, at = updated, (moves if now - at <= MOVED_WITHIN_S else 0) + 1, now
+        self._old_files[member] = (last, moves, at)
+        return moves >= 2 and now - at <= MOVED_WITHIN_S
+
+    def _others(self, now: float, ahead: list[str] | None = None, behind: list[str] | None = None) -> list[dict]:
+        """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}.
+        `ahead` collects the names of members left out because their file is dated further ahead than a clock may run; only
+        files the team key opens count. An old file may just be an absent teammate, so `behind` collects only those whose old
+        file keeps changing."""
         folder = self._dir()
         try:
             files = sorted(folder.iterdir())
@@ -316,7 +375,19 @@ class Team:
                 continue
             text = self._read(f)
             h = peek(text) if text else None
-            if not h or h["device"] != m.group(1) or not (-CLOCK_SKEW_S <= now - h["updated"] <= STALE_AFTER_S):
+            if not h or h["device"] != m.group(1):
+                continue
+            if now - h["updated"] > STALE_AFTER_S:
+                if self._keeps_moving(m.group(1), h["updated"], now) and behind is not None:
+                    p = open_blob(key, text)
+                    if isinstance(p, dict):
+                        behind.append(_text(p.get("name"), MAX_NAME) or "a teammate")
+                continue
+            self._old_files.pop(m.group(1), None)
+            if now - h["updated"] < -CLOCK_SKEW_S:
+                p = open_blob(key, text) if ahead is not None else None
+                if isinstance(p, dict):
+                    ahead.append(_text(p.get("name"), MAX_NAME) or "a teammate")
                 continue
             p = open_blob(key, text)
             if not isinstance(p, dict):

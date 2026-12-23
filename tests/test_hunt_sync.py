@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Sync between computers, 22 Dec 2026 hunt: same names, a folder that is away, a setup that fails, damaged files."""
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lunete import sync as S
+from lunete.auth import Owner
+from lunete.redact import redact
+from lunete.settings import Settings
+
+PASS = "a long passphrase"
+
+
+class Alerts:
+    def __init__(self):
+        self.titles, self.details = [], []
+
+    def raise_(self, severity, source, title, detail="", **kw):
+        self.titles.append(title)
+        self.details.append(redact(detail, 2000))  # as the real alerter keeps it
+
+
+class SyncHuntTest(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+        self.folder = self.root / "shared"
+        self.folder.mkdir()
+
+    def computer(self, home, name, setup=True):
+        h = self.root / home
+        h.mkdir(exist_ok=True)
+        Owner(h)  # makes the owner key, as the server does
+        s = S.Syncer(h, Settings(h / "settings.json"), Alerts(), device=name)
+        if setup:
+            s.setup("folder", PASS, path=str(self.folder))
+        return s
+
+    def brightness(self, s, value=None):
+        if value is not None:
+            s.settings.update({"look": {**s.settings.data["look"], "brightness": value}})
+        return s.settings.data["look"]["brightness"]
+
+    def tick(self, s, at):
+        with mock.patch.object(S.time, "time", return_value=at):
+            s.tick()
+
+    @unittest.skipUnless(os.name == "posix", "symlinks need a right of their own on Windows")
+    def test_a_link_left_where_a_copy_is_first_written_is_not_followed(self):
+        a = self.computer("a", "laptop")
+        other = self.root / "notes.txt"
+        other.write_text("keep me")
+        names = (S.BLOB_NAME, S.OLD_BLOB_NAME)
+        for name in names:
+            (self.folder / (name + ".tmp")).symlink_to(other)
+        self.brightness(a, 33)
+        a.push()
+        self.assertEqual(other.read_text(), "keep me")
+        self.assertEqual([(self.folder / n).is_symlink() for n in names], [False, False])
+
+    def test_two_computers_with_one_name_still_exchange_settings(self):
+        a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
+        self.assertEqual((a.cfg["device"], b.cfg["device"]), ("MacBook-Pro", "MacBook-Pro 2"))
+        self.brightness(a, 33)
+        a.push()
+        self.assertTrue(b.pull())
+        self.assertEqual(self.brightness(b), 33)
+        b.cfg["device"] = "MacBook-Pro"  # set up by an older version, which let both have it
+        self.brightness(a, 34)
+        a.push()
+        b.pull()
+        self.assertEqual(self.brightness(b), 34)
+
+    def test_setting_sync_up_again_keeps_the_name_and_this_computers_settings(self):
+        a = self.computer("a", "laptop")
+        self.computer("b", "desktop")
+        a.pull()
+        a.push()
+        a.disconnect()
+        self.brightness(a, 21)
+        a.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual((a.cfg["device"], self.brightness(a)), ("laptop", 21))
+
+    def test_a_copy_that_changes_nothing_raises_no_alert(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        b.alerter.titles.clear()
+        a.pull()
+        a.push()  # what a restart does
+        self.assertTrue(b.pull())
+        self.assertEqual(b.alerter.titles, [])
+        self.brightness(a, 12)
+        a.push()
+        b.pull()
+        self.assertEqual(b.alerter.titles, ["Settings arrived from 'A'"])
+
+    def test_a_folder_that_is_away_is_an_error_until_it_is_back(self):
+        a = self.computer("a", "A")
+        t = a.cfg["last_pull"] or a.cfg["last_push"]
+        self.folder.rename(self.root / "away")
+        self.tick(a, t + 400)
+        self.assertIn("is not a folder", a.status()["last_error"])
+        (self.root / "away").rename(self.folder)
+        self.tick(a, t + 405)
+        self.assertIsNone(a.status()["last_error"])
+
+    def test_a_push_that_keeps_failing_stays_an_error(self):
+        a = self.computer("a", "A")
+        t = a.cfg["last_push"]
+        self.tick(a, t + 301)
+        self.brightness(a, 44)
+        seen = []
+        with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("can't write")):
+            for i in range(0, 60, 5):
+                self.tick(a, t + 305 + i)
+                seen.append(a.status()["last_error"])
+        first = seen.index("can't write")
+        self.assertEqual(set(seen[first:]), {"can't write"})
+        for i in range(0, 20, 5):
+            self.tick(a, t + 370 + i)
+        self.assertIsNone(a.status()["last_error"])
+
+    def test_a_setup_that_fails_sets_nothing_up(self):
+        a = self.computer("a", "A", setup=False)
+        with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("can't write")):
+            with self.assertRaises(S.SyncError):
+                a.setup("folder", PASS, path=str(self.folder))
+        self.assertFalse(a.status()["configured"])
+        a.setup("folder", PASS, path=str(self.folder))
+        with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("can't write")):
+            with self.assertRaises(S.SyncError):
+                a.setup("folder", PASS, device="other", path=str(self.folder))
+        self.assertEqual((a.status()["configured"], a.status()["device"]), (True, "A"))  # the sync it had goes on
+
+    def test_a_damaged_configuration_never_stops_lunete_from_starting(self):
+        h = self.root / "a"
+        h.mkdir()
+        for text in ("[]", '"x"', "5", '{"kind": "folder", "path": 5}', '{"kind": "folder", "path": "/tmp"}', "{", "[" * 100_000):
+            (h / "sync.json").write_text(text)
+            s = self.computer("a", "A", setup=False)
+            s.tick()
+            self.assertFalse(s.configured, text[:40])
+            self.assertEqual(s.alerter.titles, ["Sync is off: its configuration can't be read"], text[:40])
+            self.assertIn("sync.json", s.alerter.details[0])  # a full path would be masked
+
+    def test_setup_says_what_is_wrong_with_the_folder_or_the_words_typed(self):
+        a = self.computer("a", "A", setup=False)
+        (self.folder / S.BLOB_NAME).write_bytes(b"\xff\xfe\x00not text")
+        for kw, words in (({"path": str(self.folder)}, "isn't a Lunete sync copy"), ({"path": "~nobody-by-this-name/x"}, "is not a folder"),
+                          ({"path": 5}, "is not a folder")):
+            with self.assertRaisesRegex(S.SyncError, words):
+                a.setup("folder", PASS, **kw)
+        (self.folder / S.BLOB_NAME).unlink()
+        with self.assertRaisesRegex(S.SyncError, "type it again"):
+            a.setup("folder", "\ud800" * 10, path=str(self.folder))
+
+    def test_a_folder_typed_without_its_full_path_is_kept_as_the_full_path(self):
+        with mock.patch.object(S.os.path, "abspath", side_effect=lambda p: str(self.root / p)):
+            s = self.computer("a", "A", setup=False)
+            s.setup("folder", PASS, path="shared")
+        self.assertEqual(json.loads((self.root / "a" / "sync.json").read_text())["path"], str(self.folder))
+
+
+if __name__ == "__main__":
+    unittest.main()

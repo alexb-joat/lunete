@@ -4,8 +4,9 @@
 
 No account server: the copy lives in a folder that Dropbox, Drive, Nextcloud or Syncthing already
 carry, or in a private GitHub Gist. It is encrypted on this computer with a passphrase before it
-leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier only ever sees ciphertext.
-What travels: settings (minus machine-specific ones) and when each computer last synced. What an
+leaves (ChaCha20-Poly1305, RFC 8439, key from scrypt), so the carrier can't read it; only
+the writing computer's name, the time and its id (writer_id) stay readable beside it.
+What travels: settings (minus machine-specific ones), when each computer last synced and its id. What an
 older Lunete put in the copy (its XP, its finished Learn levels) is carried back as it is, unread,
 so a computer still running that version loses nothing. What never travels: pairing, passwords,
 second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync configuration itself
@@ -117,11 +118,13 @@ OLD_BLOB_NAME = "hlidskjalv-sync.json"
 FORMAT = 1
 
 
-def seal(key: bytes, salt: bytes, device: str, payload: dict, after: float = 0.0) -> str:
+def seal(key: bytes, salt: bytes, device: str, payload: dict, after: float = 0.0, writer: str | None = None) -> str:
     nonce = os.urandom(12)
     # `after`: the newest copy this computer has seen. A pull only takes a copy that is newer than what it
     # has seen, and a coarse clock (Windows ticks every ~15 ms) could stamp two quick pushes the same.
     aad = {"v": FORMAT, "device": device[:60], "updated": round(max(time.time(), after + 0.001), 3)}
+    if writer:  # which computer wrote it: two can share a name. An older Lunete reads past it and writes none.
+        aad["id"] = writer
     aad_bytes = json.dumps(aad, sort_keys=True, separators=(",", ":")).encode()
     ct = aead_encrypt(key, nonce, aad_bytes, json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
     return json.dumps({"v": FORMAT, "salt": base64.b64encode(salt).decode(), "nonce": base64.b64encode(nonce).decode(),
@@ -129,7 +132,7 @@ def seal(key: bytes, salt: bytes, device: str, payload: dict, after: float = 0.0
 
 
 def peek(text: str) -> dict | None:
-    """The blob's unencrypted header (format, salt, device, updated), or None if it isn't one."""
+    """The blob's unencrypted header (salt, device, updated, and the writer's id if it gave one), or None if it isn't one."""
     try:
         d = json.loads(text)
         if not isinstance(d, dict) or d.get("v") != FORMAT or not isinstance(d.get("aad"), dict):
@@ -137,7 +140,8 @@ def peek(text: str) -> dict | None:
         updated = float(d["aad"].get("updated", 0))
         if updated != updated or updated in (float("inf"), float("-inf")):  # a time that is no time
             return None
-        return {"salt": base64.b64decode(d["salt"]), "device": str(d["aad"].get("device", "?")), "updated": updated}
+        return {"salt": base64.b64decode(d["salt"]), "device": str(d["aad"].get("device", "?")), "updated": updated,
+                "id": d["aad"].get("id")}
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return None
 
@@ -221,11 +225,22 @@ def _merge_settings(local: dict, remote: dict) -> dict:
 
 # ---------------------------------------------------------------- carriers
 
+
+def write_fresh(file: Path, text: str) -> None:
+    """Write a new file. Whatever is under that name goes first, so a link left in a shared folder is never written through."""
+    file.unlink(missing_ok=True)
+    with file.open("x", encoding="utf-8") as f:
+        f.write(text)
+
+
 class FolderBackend:
     kind = "folder"
 
     def __init__(self, path: str):
-        self.dir = Path(path).expanduser()
+        try:
+            self.dir = Path(os.path.abspath(Path(path).expanduser()))  # the next start may be from another folder
+        except (RuntimeError, TypeError) as e:  # ~name of nobody here, or not text
+            raise SyncError(f"{path} is not a folder") from e
         self.file = self.dir / BLOB_NAME
         self.old_file = self.dir / OLD_BLOB_NAME
 
@@ -235,13 +250,15 @@ class FolderBackend:
     @staticmethod
     def _read(file: Path) -> str | None:
         try:
-            return file.read_text(encoding="utf-8")
+            return file.read_text(encoding="utf-8", errors="replace")  # bytes that aren't text: not a copy, says peek
         except FileNotFoundError:
             return None
         except OSError as e:
             raise SyncError(f"can't read {file}: {e.strerror or e}") from e
 
     def read(self) -> str | None:
+        if not self.dir.is_dir():  # an unplugged drive or a cloud folder that isn't mounted is not an empty one
+            raise SyncError(f"{self.dir} is not a folder")
         return newest(self._read(self.file), self._read(self.old_file))
 
     def write(self, text: str) -> None:
@@ -250,7 +267,7 @@ class FolderBackend:
         for file in (self.file, self.old_file):  # each file is replaced whole: a reader never sees half a copy
             try:
                 tmp = file.with_name(file.name + ".tmp")
-                tmp.write_text(text, encoding="utf-8")
+                write_fresh(tmp, text)
                 os.replace(tmp, file)
             except OSError as e:
                 raise SyncError(f"can't write {file}: {e.strerror or e}") from e
@@ -331,10 +348,18 @@ class Syncer:
         self._pushed_fp = None
         self._changed_at = 0.0
         try:
-            self.cfg = json.loads(self.file.read_text(encoding="utf-8"))
-            self.backend = self._backend(self.cfg)
-        except (OSError, ValueError, KeyError, SyncError):
-            self.cfg, self.backend = {}, None
+            cfg = json.loads(self.file.read_text(encoding="utf-8"))
+            if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
+                raise ValueError("not a sync configuration")
+            self.backend = self._backend(cfg)
+            self.cfg = cfg
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, SyncError):
+            self._alert("medium", "Sync is off: its configuration can't be read",
+                        "The file sync.json in Lunete's own folder is damaged or unreadable. Set sync up again in Settings; the "
+                        "copy itself is untouched.",
+                        "sync-config", expected=False)
         self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
 
     # ----- configuration
@@ -352,6 +377,26 @@ class Syncer:
 
     def _save(self) -> None:
         write_private(self.file, json.dumps(self.cfg))
+
+    def writer_id(self) -> str:
+        """Tells this computer's copies from those of another with the same name. The same after sync is set up again."""
+        try:
+            key = (self.home / "owner.key").read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            key = str(self.home.resolve())
+        return hashlib.sha256(f"sync|{socket.gethostname()}|{key}".encode("utf-8", "replace")).hexdigest()[:16]
+
+    def _free_name(self, name: str, payload: dict, header: dict) -> str:
+        """`name`, or "name 2" when another computer in the copy already has it."""
+        me = self.writer_id()
+        devices = payload.get("devices") if isinstance(payload.get("devices"), dict) else {}
+        taken = {k for k, v in devices.items() if isinstance(v, dict) and v.get("id") and v["id"] != me}
+        if header["id"] and header["id"] != me:
+            taken.add(header["device"])
+        n, free = 2, name
+        while free in taken:
+            free, n = f"{name[:56]} {n}", n + 1
+        return free
 
     def _alert(self, severity: str, title: str, detail: str = "", fp: str | None = None, expected: bool = True, data=None) -> None:
         if self.alerter:
@@ -388,19 +433,30 @@ class Syncer:
             if existing and header is None:
                 raise SyncError(f"{backend.where()} holds something that isn't a Lunete sync copy")
             salt = header["salt"] if header else os.urandom(16)
-            key = derive_key(passphrase, salt)
-            if header and open_blob(key, existing) is None:
+            try:
+                key = derive_key(passphrase, salt)
+            except UnicodeEncodeError as e:
+                raise SyncError("the passphrase holds a character that can't be used; type it again") from e
+            payload = open_blob(key, existing) if header else None
+            if header and payload is None:
                 raise SyncError("wrong passphrase for the existing copy")
-            self.cfg = {"kind": kind, "path": path if kind == "folder" else None, "gist_id": backend.gist_id if kind == "gist" else None,
+            if isinstance(payload, dict):
+                device = self._free_name(device, payload, header)
+            before = (self.cfg, self.backend, self._pushed_fp)
+            self.cfg = {"kind": kind, "path": str(backend.dir) if kind == "folder" else None, "gist_id": backend.gist_id if kind == "gist" else None,
                         "token": backend.token if kind == "gist" else None, "device": device,
                         "salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
                         "seen_updated": 0, "devices": {}, "last_push": None, "last_pull": None, "last_error": None}
             self.backend = backend
-            if existing:
-                self._apply(open_blob(key, existing), header)
-            self.push()
-            self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
-            self._save()
+            try:
+                if existing:
+                    self._apply(payload, header)
+                self.push()
+                self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
+                self._save()
+            except BaseException:  # nothing was set up: what was there before, if anything, goes on
+                self.cfg, self.backend, self._pushed_fp = before
+                raise
         self._alert("info", f"Sync set up: {backend.where()}",
                     f"This computer is called '{device}'. Settings travel encrypted; pairing and secrets never do.", "sync-setup")
         return self.status()
@@ -418,7 +474,7 @@ class Syncer:
     def _payload(self) -> dict:
         now = time.time()
         devices = {k: v for k, v in (self.cfg.get("devices") or {}).items() if k != self.cfg.get("device")}
-        devices[self.cfg["device"]] = {"updated": now}
+        devices[self.cfg["device"]] = {"updated": now, "id": self.writer_id()}
         # What an older Lunete put in the copy (its XP, its Learn levels) goes back unread, so a computer
         # still running that version loses nothing.
         return {**(self.cfg.get("carried") or {}), "settings": _strip(self.settings.data), "devices": devices}
@@ -434,12 +490,15 @@ class Syncer:
         others = {k: v for k, v in (payload.get("devices") or {}).items() if k != mine and isinstance(v, dict)}
         self.cfg["devices"] = others
         self.cfg["carried"] = {k: v for k, v in payload.items() if k not in ("settings", "devices")}
-        if header["device"] != mine and isinstance(payload.get("settings"), dict):
+        own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
+        if not own and isinstance(payload.get("settings"), dict):
+            had = self.fingerprint()
             try:
                 _, restart = self.settings.update(_merge_settings(self.settings.data, payload["settings"]))
-                self._alert("info", f"Settings arrived from '{header['device']}'",
-                            "They apply now" + (", some after a restart" if restart else "") + ".",
-                            "sync-pull", data={"reload": True})
+                if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
+                    self._alert("info", f"Settings arrived from '{header['device']}'",
+                                "They apply now" + (", some after a restart" if restart else "") + ".",
+                                "sync-pull", data={"reload": True})
             except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
         self.cfg["seen_updated"] = header["updated"]
@@ -472,7 +531,7 @@ class Syncer:
             if not self.backend:
                 return
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
-                        after=float(self.cfg.get("seen_updated") or 0))
+                        after=float(self.cfg.get("seen_updated") or 0), writer=self.writer_id())
             self.backend.write(text)
             self.cfg["seen_updated"] = peek(text)["updated"]
             self.cfg["last_push"] = time.time()
@@ -496,13 +555,13 @@ class Syncer:
                 self._changed_at = now
             if now - float(self.cfg.get("last_pull") or 0) >= PULL_EVERY_S:
                 self.pull()
+                if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
+                    self.cfg["last_error"] = None
+                    self._save()
             if self._changed_at and now - self._changed_at >= PUSH_AFTER_S:
                 self._changed_at = 0.0
                 if self.fingerprint() != self._pushed_fp:
-                    self.push()
-            if self.cfg.get("last_error"):
-                self.cfg["last_error"] = None
-                self._save()
+                    self.push()  # clears last_error; when it fails the error stays until a later push gets through
         except SyncError as e:
             if self.cfg.get("last_error") != str(e):
                 self.cfg["last_error"] = str(e)

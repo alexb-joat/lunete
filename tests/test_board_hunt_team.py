@@ -64,7 +64,9 @@ class TeamRowsTest(unittest.TestCase):
         return self.board(computer).sample()["lanes"][-1]
 
     def teammate(self, name, board=None, at=NOW):
-        c = Computer(self.folder, name)
+        # Join refuses a name in use, so take another and then rename: an older Lunete, or a pair from before, can share one.
+        c = Computer(self.folder, "Newcomer")
+        c.team.cfg["name"] = T._text(name, T.MAX_NAME)
         c.team.board = (lambda b=board: b) if board is not None else None
         c.team.write(now=at)
         return c

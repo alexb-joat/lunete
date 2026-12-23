@@ -85,7 +85,9 @@ class GraphHuntTest(unittest.TestCase):
     def test_a_disk_without_hard_links(self):
         with mock.patch.object(os, "link", side_effect=OSError(95, "Operation not supported")):
             G.Store.create(self.path, "org").close()
-        self.assertEqual(G.Store.open(self.path).space, "org")
+        store = G.Store.open(self.path)
+        self.addCleanup(store.close)  # Windows can't remove the folder while the store is open
+        self.assertEqual(store.space, "org")
         with self.assertRaisesRegex(G.GraphError, "already exists"):
             G.Store.create(self.path, "org")
 
