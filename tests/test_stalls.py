@@ -92,8 +92,8 @@ class StallAlerts(unittest.TestCase):
         self.assertEqual(self.w.waiting_stalls()[0]["cwd"], cwd)
 
     def test_a_key_shaped_folder_in_the_path_is_still_masked(self):
-        secret = "abcdefghij0123456789abcdefghij0123456789abcd"
-        self.write(stop_line("p2", "You've hit your session limit").replace('"/somewhere"', json.dumps("/home/a/" + secret)))
+        key_shaped = "abcdefghij0123456789abcdefghij0123456789abcd"
+        self.write(stop_line("p2", "You've hit your session limit").replace('"/somewhere"', json.dumps("/home/a/" + key_shaped)))
         self.assertEqual(self.w.waiting_stalls()[0]["cwd"], "/home/a/•••")
 
     def test_stalls_is_an_alert_source_that_is_on_by_default_and_can_be_switched_off(self):
