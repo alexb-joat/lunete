@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from lunete.server import Hub, serve
+from lunete.settings import Settings
 from tests.test_lunete import free_port
 
 ENABLED = "1" in (os.environ.get("LUNETE_E2E"), os.environ.get("HLIDSKJALV_E2E"))
@@ -44,7 +45,9 @@ class Stream:
         self.addCleanup(tmp.cleanup)
         port = free_port()
         self.hub = Hub("demo", [], None, {})
-        httpd = serve(self.hub, Path(tmp.name), port)
+        settings = Settings(Path(tmp.name) / "settings.json")
+        settings.update({"alerts": {"notify": True}})
+        httpd = serve(self.hub, Path(tmp.name), port, settings=settings)
         self.connections = []
         accept = httpd.get_request
 
@@ -77,8 +80,13 @@ class Stream:
             if self.streams:
                 break
             page.wait_for_timeout(50)
-        page.evaluate("PREFS.alerts.notify = true")
+        self.has_settings(page)
         return page
+
+    def has_settings(self, page):
+        # The page reads its settings after it says Live, and they replace what it held: a switch set by the test
+        # before that answer came was lost, and no notification followed. So the server holds it, and we wait for it.
+        page.wait_for_function("() => PREFS.alerts.notify", timeout=10000)
 
     def alert_reaches(self, pages, title, within=5000):
         self.hub.publish({"type": "alert", "severity": "high", "source": "persistence", "title": title, "detail": "made up"})
@@ -171,7 +179,7 @@ class Stream:
         for page in pages:
             page.wait_for_function("() => window.__before === undefined", timeout=15000)
             page.wait_for_function(MODE, arg="Live", timeout=10000)
-            page.evaluate("PREFS.alerts.notify = true")
+            self.has_settings(page)
         self.alert_reaches(pages, "after the restart")
 
     def each_tab_on_its_own(self, script):
