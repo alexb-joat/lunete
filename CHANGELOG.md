@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.
+
 ## 0.8.3 (2026-12-23)
 
 Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.

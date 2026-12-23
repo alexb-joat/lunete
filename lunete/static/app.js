@@ -2857,6 +2857,17 @@ function gateShell() {
   fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.permissions, s.stalls, s.team);
   return s;
 }
+/* A session that waits, by the name you know it by: the one you gave it or the title Claude Code wrote (sources.session_title).
+   The command only opens it again; while its window is open the answer belongs there. */
+const sessionName = x => x.title ? h("p", { class: "gate-name", text: x.title }) : null;
+const sessionChip = x => h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8));
+function reopen(x, verb = "Answer") {
+  if (!x.open) return h("p", { class: "muted gate-fine", text: verb + " it where the session runs, in VS Code or a terminal." });
+  return h("div", { class: "gate-actions gate-reopen" },
+    h("span", { class: "muted gate-fine", text: verb + " it in its own window, in VS Code or a terminal. Closed it?" }),
+    h("button", { type: "button", class: "btn small", tip: { title: "Open this session again", body: "Copies the command that opens it, for any terminal and any folder. If the session is still open somewhere, go there instead: with two windows on one session, messages can go missing.", where: x.open },
+      onclick: () => navigator.clipboard?.writeText(x.open).then(() => toast("Copied: " + x.open), () => toast("Couldn't copy. The command is: " + x.open)) }, "Copy the command to reopen it"));
+}
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
   const s = gateShell();
@@ -2865,7 +2876,7 @@ function paintGate() {
   s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
-    : ready && !n && others ? "No command is waiting for your answer here. The sessions below wait for you in VS Code."
+    : ready && !n && others ? "No command is waiting for your answer here. The sessions below wait for you where they run, in VS Code or a terminal."
     : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
     : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
   // one group per session, oldest first; a group is redrawn only when its items change
@@ -2899,34 +2910,35 @@ function paintGate() {
   fill(s.questions, qs.length ? [h("h4", { text: "Waiting on a question" }),
     h("p", { class: "muted gate-lead", text: "Claude asked these and is waiting for an answer. Lunete can't answer for you: open the session and answer it there." }),
     h("ul", { class: "gate-qlist" }, ...qs.map(q => h("li", { class: "gate-q" },
-      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+      sessionName(q), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
         h("span", { class: "chip", tip: { title: "Project", body: q.cwd || "unknown folder" } }, gateProject(q.cwd)),
-        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${q.session}` } }, "session " + String(q.session).slice(0, 8)),
+        sessionChip(q),
         q.worktree ? worktreeChip(q.worktree) : null),
       h("p", { class: "gate-qtext", text: q.question }),
-      h("p", { class: "muted gate-fine", text: "Answer it in VS Code." }))))] : null);
+      reopen(q))))] : null);
   const pm = ready ? GATE.permissions : [];
   fill(s.permissions, pm.length ? [h("h4", { text: "Waiting on a permission answer" }),
-    h("p", { class: "muted gate-lead", text: "Claude Code asked for permission in these sessions and waits for your answer there. Lunete can't answer it for you: answer it in VS Code." }),
+    h("p", { class: "muted gate-lead", text: "Claude Code asked for permission in these sessions and waits for your answer there. Lunete can't answer it for you." }),
     h("ul", { class: "gate-qlist" }, ...pm.map(x => h("li", { class: "gate-q gate-perm" },
-      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+      sessionName(x), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
         h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
-        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8)),
+        sessionChip(x),
         x.worktree ? worktreeChip(x.worktree) : null),
       h("p", { class: "gate-qtext", text: x.message }),
       h("p", { class: "muted gate-fine", text: "Asked " + ago(x.at) + ". It stays here until the session moves on, so a long command you allowed is listed until it finishes." }),
+      reopen(x),
       teamNote(x))))] : null);
   const st = ready ? GATE.stalls : [];
   fill(s.stalls, st.length ? [h("h4", { text: "Stopped on a limit or an error" }),
     h("p", { class: "muted gate-lead", text: "Claude Code stopped these sessions on its own, and they do nothing until you send a message in them. Lunete can't restart them: once the limit resets or the connection is back, open the session and continue." }),
     h("ul", { class: "gate-qlist" }, ...st.map(x => h("li", { class: "gate-q gate-stall" },
-      h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
+      sessionName(x), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
         h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
-        h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8)),
+        sessionChip(x),
         x.worktree ? worktreeChip(x.worktree) : null),
       h("p", { class: "gate-qtext", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
       h("p", { class: "muted gate-fine", text: x.detail }),
-      h("p", { class: "muted gate-fine", text: "Continue it in VS Code." }),
+      reopen(x, "Continue"),
       teamNote(x))))] : null);
   const tm = ready ? GATE.team : null;
   fill(s.team, tm ? [h("h4", { id: "team-h", tabindex: "-1", text: "Waiting on your team" }),

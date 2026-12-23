@@ -246,7 +246,7 @@ class GateCards(GateHarness):
         self.open_review()
         self.shows("Which database should it use?")
         q = self.page.locator(".gate-q")
-        for want in ("Answer it in VS Code.", "session sess-que", self.project.name, "Waiting on a question"):
+        for want in ("Answer it where the session runs, in VS Code or a terminal.", "session sess-que", self.project.name, "Waiting on a question"):
             self.assertIn(want, self.page.locator("#gate-slot").inner_text())
         self.assertEqual(q.count(), 1)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-q button, .gate-q input, .gate-q a').length"), 0)  # no button writes anything
@@ -272,7 +272,7 @@ class GateCards(GateHarness):
         self.open_review()
         self.shows("Waiting on a permission answer")
         slot = self.page.locator("#gate-slot").inner_text()
-        for want in ("Claude needs your permission to use Bash", "session sess-per", "answer it in VS Code",
+        for want in ("Claude needs your permission to use Bash", "session sess-per", "Answer it where the session runs",
                      "No command is waiting for your answer here."):
             self.assertIn(want, slot)
         self.assertNotIn("Nothing is waiting for you", slot)
@@ -286,6 +286,20 @@ class GateCards(GateHarness):
         self.assertEqual(self.page.locator(".gate-perm").count(), 0)
         self.assertIn("Nothing is waiting for you", self.page.locator("#gate-slot").inner_text())
 
+    def test_a_waiting_session_shows_its_name_and_copies_the_command_that_opens_it(self):
+        from lunete.sources import claude_code_project_dir
+        from tests.test_questions import ask, write
+        session = "3f2a9c1e-5b7d-4c11-9a52-0d6e8f1b2c34"
+        transcript = claude_code_project_dir(self.project.resolve(), self.home / ".claude") / f"{session}.jsonl"
+        write(transcript, ask("toolu_q1", "Which database should it use?", cwd=str(self.project)),
+              {"type": "ai-title", "aiTitle": "Fix the cart total", "sessionId": session})
+        self.addCleanup(transcript.unlink, True)
+        self.open_review()
+        self.shows("Which database should it use?")
+        self.assertEqual(self.page.locator(".gate-q .gate-name").inner_text(), "Fix the cart total")
+        self.page.click(".gate-reopen button")
+        self.assertIn(f"claude --resume {session}", self.page.locator(".toast").last.inner_text())  # copied, or shown when it can't be
+
     def test_a_session_stopped_on_a_limit_is_listed_with_its_reset_time_and_no_button(self):
         from lunete.sources import claude_code_project_dir
         from tests.test_stalls import prompt_line, stop_line
@@ -297,7 +311,7 @@ class GateCards(GateHarness):
         self.open_review()
         self.shows("Stopped: usage limit reached · resets 9:10pm (Europe/Belgrade)")
         slot = self.page.locator("#gate-slot").inner_text()
-        for want in ("Stopped on a limit or an error", "Continue it in VS Code.", "session sess-sto",
+        for want in ("Stopped on a limit or an error", "Continue it where the session runs, in VS Code or a terminal.", "session sess-sto",
                      "No command is waiting for your answer here."):
             self.assertIn(want, slot)
         self.assertNotIn("Nothing is waiting for you", slot)
