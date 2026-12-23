@@ -123,6 +123,22 @@ class OddRequests(Served):
 
 
 class Leaving(Served):
+    def test_a_reader_that_stalls_on_the_state_holds_nobody_up(self):
+        for i in range(4000):
+            self.hub.publish({"type": "note", "text": "x" * 2000, "n": i})
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        self.addCleanup(s.close)
+        s.connect(("127.0.0.1", self.port))
+        s.sendall(f"GET /api/state HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode())
+        s.recv(1)  # the answer has started and the rest doesn't fit anywhere
+        time.sleep(0.3)
+        done = threading.Event()
+        threading.Thread(target=lambda: (self.hub.publish({"type": "note"}), done.set()), daemon=True).start()
+        published = done.wait(3)
+        s.close()
+        self.assertTrue(published, "publishing waited for a client that doesn't read")
+
     def test_clients_that_leave_mid_answer_print_nothing(self):
         for _ in range(2000):
             self.hub.publish({"type": "note", "text": "x" * 500})

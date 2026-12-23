@@ -340,10 +340,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self._headers(200, "text/html; charset=utf-8", len(page))
                 self.wfile.write(page)
             elif url.path == "/api/state":
-                with hub.cond:
-                    self._json({"snapshot": hub.snapshot, "events": list(hub.events),
-                                "sources": hub.health() if hub.health else {},
-                                "progress": {"history": hub.history_n}})
+                with hub.cond:  # only to copy: sending under it would make every publisher and stream wait for this reader
+                    events = list(hub.events)
+                self._json({"snapshot": hub.snapshot, "events": events, "sources": hub.health() if hub.health else {},
+                            "progress": {"history": hub.history_n}})
             elif url.path == "/api/events":
                 after = number((q.get("after") or ["0"])[0])
                 if after is None:
