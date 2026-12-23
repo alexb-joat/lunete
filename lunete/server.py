@@ -82,6 +82,14 @@ def number(text: str) -> int | None:
     return int(text) if re.fullmatch(r"[0-9]{1,15}", text) else None
 
 
+def split_target(target: str):
+    """urlparse, but a target that is no URL ("//[") is just a path nothing answers to, not an exception."""
+    try:
+        return urlparse(target)
+    except ValueError:
+        return urlparse("")
+
+
 def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
@@ -326,7 +334,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def do_GET(self):
             if self._foreign_host():
                 return
-            url = urlparse(self.path)
+            url = split_target(self.path)
             q = parse_qs(url.query)
             if url.path == "/":
                 self._headers(200, "text/html; charset=utf-8", len(page))
@@ -605,7 +613,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def do_POST(self):
             if self._foreign_host():
                 return
-            path = urlparse(self.path).path
+            path = split_target(self.path).path
             if path == "/api/gate":
                 return self._gate_ask()
             if path not in ("/api/pair", "/api/gate/decide", "/api/ping", "/api/logout", "/api/password", "/api/settings", "/api/restart",

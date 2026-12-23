@@ -88,6 +88,13 @@ class OddRequests(Served):
                 self.assertEqual(self.status(reply), 413, f"{path} {length[:20]}")
         self.assertEqual(self.errors.getvalue(), "")
 
+    def test_a_target_that_is_no_url_is_refused(self):
+        for method in ("GET", "POST"):
+            for target in ("//[", "http://[::1", "//]/x"):
+                reply = self.raw(f"{method} {target} HTTP/1.0\r\nHost: 127.0.0.1:{self.port}")
+                self.assertEqual(self.status(reply), 404 if method == "GET" else 405, f"{method} {target}")
+        self.assertEqual(self.errors.getvalue(), "")
+
     def test_wrong_types_in_every_field_get_an_answer(self):
         token = self.owner.start_session()
         odd = (None, 0, -1, 1e999, True, [], [1], [{}], {}, {"a": []}, "", "x" * 5000, "\ud800", "a\x00b")
