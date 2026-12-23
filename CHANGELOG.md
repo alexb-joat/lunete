@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.8.3 (2026-12-23)
+
+Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.
+
+**Security**
+
+- Signing in: a second-factor or recovery code sent several times at the same moment counts once. Each copy was accepted before, and two recovery codes used together could leave one of them unused.
+- Signing in: the lock after five wrong tries also holds for tries sent at the same moment. Thirty wrong passwords sent together were all checked before.
 
 **Fixed**
 
@@ -10,12 +17,11 @@
 - Start at login, Linux: `autostart enable` with another folder or port takes effect at once. The running Lunete kept the old ones until the next login, while the command said *on*.
 - Start at login, Linux: a folder with `%`, `$`, a quote or a backslash in its name works. systemd read *100%done* as one of its own codes, and Lunete was started on a folder that doesn't exist.
 - Start at login: `autostart status` no longer fails when a system tool prints text that isn't UTF-8.
-- Signing in: a second-factor or recovery code sent several times at the same moment counts once. Each copy was accepted before, and two recovery codes used together could leave one of them unused.
-- Signing in: the lock after five wrong tries also holds for tries sent at the same moment. Thirty wrong passwords sent together were all checked before.
 - Signing in: a code typed with full-width or another script's digits is read. It ended in a dropped connection before.
 - Signing in keeps working when `web-sessions.json` or `totp.json` holds damaged values: a damaged session is dropped, and a damaged second-factor file refuses codes instead of ending in an error.
 - Signing in: setting the computer's clock back no longer lengthens the one-minute lock by the same amount.
 - Sync: two computers with the same name (two *MacBook-Pro*, say) exchange their settings. Each took the other's copy for its own, so settings never arrived and nothing said so. The second one to join is now shown as *MacBook-Pro 2*.
+- Settings → Sync says what stays readable in the copy: this computer's name, when it was written, and an id (new, it tells two computers with one name apart). It said that whoever carries the file sees only encrypted text, but the name and the time were always readable.
 - Sync: a shared folder that is away (an unplugged drive, a cloud folder that isn't mounted) shows as *not working*. It read as synced a moment ago.
 - Sync: a copy that can't be written stays *not working* until it can. The error came and went every fifteen seconds.
 - Sync: a setup that fails sets nothing up, and a sync that was already on goes on. Before, the page showed the failed one as on until the next restart.
@@ -29,10 +35,10 @@
 - Settings → Appearance → Look → Place: every city is found with a plain keyboard. *lodz*, *diyarbakir* and *xi'an* found nothing before, and 98 of the 5,931 names needed letters or marks of their own.
 - The same field always shows the place in force. A city typed but not picked used to stay in it while the page followed another, and *Use coordinates* and *Pick a city* showed what the window opened with, not what was picked since.
 - Nodes and the Dashboard: a program whose health reply can't be read loses only its own figures. Before, a reply nested thousands of levels deep, or an endless number from Ninshubur's page, left both views empty.
+- A request nested thousands of levels deep gets an error reply instead of a dropped connection.
 - Usage: a cap of $0 in Trioditis's `budget.json` says that cloud models are skipped. It said *Under the cap* while Trioditis was holding every cloud call.
 - Usage and the cost alerts keep working when a hand-edited `budget.json` has a `providers` part of the wrong shape: before, the page's caps failed to load and the cap alerts stopped without a word. A cap of `Infinity` or `NaN`, which Trioditis never holds a call against, now reads *No cap*.
 - Usage: a damaged line in a Claude Code transcript costs only that line, not the whole session table.
-- A request nested that deep gets an error reply instead of a dropped connection.
 - Team view: a teammate left out because a computer's clock is ahead is now said so, by name, in Settings → Team, with what to do. Before, they were missing without a word.
 - Team view: when your clock runs more than half an hour ahead, every teammate looked switched off. Settings → Team now names those whose old-looking file keeps changing and says a clock is wrong; it takes about ten minutes to tell.
 - Team view, Review and stall alerts: a project in a longer folder path keeps its name. A path of 40 or more letters, digits, hyphens and slashes was taken for a key and masked whole, so teammates saw *•••* for the project.

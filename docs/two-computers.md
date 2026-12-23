@@ -4,14 +4,14 @@ Lunete is a page on your own computer that shows your Claude Code sessions. Its 
 
 **You need:** Linux or macOS, Python 3.10 or newer, Claude Code, a folder you and your teammate already share (Syncthing, Dropbox, Drive, Nextcloud), and from them a team passphrase. Your teammate joins first.
 
-**Needs a version after 0.8.2, which is not released yet, so step 1 is a placeholder.** A † marks what was not tried: it was rehearsed with two installs on one Linux computer, a script copying the files, a made-up stop, and no clicks in a browser.
+**Needs Lunete 0.8.3 or newer, on both computers.** A † marks what was not tried: it was rehearsed with two installs on one Linux computer, a script copying the files, a made-up stop, and no clicks in a browser.
 
 1. **Install** † (a guess: under a minute):
    ```bash
    python3 -m venv ~/lunete-venv && ~/lunete-venv/bin/pip install lunete
    ~/lunete-venv/bin/lunete --version
    ```
-   You should see a number above 0.8.2. If not, stop and tell your teammate.
+   You should see 0.8.3 or higher. If not, stop and tell your teammate.
 2. **Start it** on the project where you use Claude Code, and leave that terminal open (a few seconds):
    ```bash
    ~/lunete-venv/bin/lunete watch ~/projects/my-app
