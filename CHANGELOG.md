@@ -6,6 +6,10 @@
 
 - Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
 
+**Fixed**
+
+- A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
+
 ## 0.8.3 (2026-12-23)
 
 Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.
