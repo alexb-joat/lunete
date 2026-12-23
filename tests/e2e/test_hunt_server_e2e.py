@@ -72,6 +72,11 @@ class Stream:
         page.wait_for_function(MODE, arg="Reconnecting", timeout=5000)
         page.wait_for_function(MODE, arg="Live", timeout=15000)
 
+    @unittest.expectedFailure  # open: a browser allows 6 connections to one host and each tab holds one for its stream
+    def test_a_seventh_tab_still_loads(self):
+        for _ in range(7):
+            self.open()
+
 
 @unittest.skipUnless(ENABLED, "set LUNETE_E2E=1 (needs playwright with its browsers)")
 class FirefoxTest(Stream, unittest.TestCase):
