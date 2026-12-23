@@ -563,7 +563,9 @@ def _tail_lines(path: Path, wanted: re.Pattern) -> list[bytes] | None:
 
 def session_title(path: Path) -> str | None:
     """A Claude Code session's name, from the end of its transcript: the one a person gave it, else the title Claude Code
-    wrote for it, the last of each (the order its own session list uses). One line, masked and cut; None without one."""
+    wrote for it, the last of each: Claude Code goes on writing ai-title lines after a rename, so the last line of either
+    kind would be wrong (format and order: github.com/sirmalloc/ccstatusline/issues/734). One line, masked and cut; None
+    without one."""
     given = written = None
     for raw in _tail_lines(path, _TITLE_LINE) or []:
         if not _TITLE_LINE.search(raw):

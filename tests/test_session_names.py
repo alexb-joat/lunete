@@ -19,6 +19,7 @@ SECRET = "sk-ant-api03-SUPERSECRETVALUE1234567890abcdef"
 
 
 def titled(text, kind="ai-title"):
+    """A made-up line in the shape github.com/sirmalloc/ccstatusline/issues/734 gives for both kinds."""
     return {"type": kind, {"ai-title": "aiTitle", "custom-title": "customTitle"}[kind]: text, "sessionId": SESSION}
 
 

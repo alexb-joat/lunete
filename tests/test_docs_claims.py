@@ -745,7 +745,8 @@ class ApprovalsDocsTest(unittest.TestCase):
         src = js("app.js")
         for words in ("Waiting on you", "Reason for Claude (optional)", "Allow means Lunete won't stop it; Claude Code's own checks still apply.",
                       "This session is paused until you answer.", "Next in this session, waiting behind the one above: ", "Waiting on a question",
-                      " it where the session runs, in VS Code or a terminal.", "Copy the command to reopen it", "It would delete", "Stopped on a limit or an error"):
+                      " it where the session runs, in VS Code or a terminal.", "Copy the command to reopen it",
+                      "It would delete", "Stopped on a limit or an error"):
             self.assertIn(words, src, words)
         for words in ("Waiting on you", "Next in this session, waiting behind the one above", "Waiting on a question", "what it would delete",
                       "answer them where the session runs", "Stopped on a limit or an error", "continue them where they run", "Copy the command to reopen it"):
