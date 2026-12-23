@@ -752,7 +752,8 @@ async function boot() {
     const es = new EventSource("/api/events?after=" + last);
     es.addEventListener("hello", e => {  // another process than the one this page loaded from: start over
       let b = null; try { b = JSON.parse(e.data).boot; } catch {}
-      if (BOOT && b && b !== BOOT) { es.close(); location.reload(); }
+      if (BOOT && b && b !== BOOT) { es.close(); location.reload(); return; }
+      setMode("live");  // the same Lunete after a lost connection: connected again, even if nothing has happened since
     });
     es.addEventListener("health", e => {  // a source that stopped answering gets a "stalled" pill
       try { HEALTH = JSON.parse(e.data) || {}; } catch { return; }
