@@ -128,7 +128,9 @@ def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_
     for s in list_sessions(folder):
         if len(out) >= limit:
             break
-        evs = [e for e in (read_session(folder, s["id"]) or []) if e.get("type") != "snapshot" and e.get("ts", 0) >= oldest]
+        evs = [e for e in (read_session(folder, s["id"]) or [])
+               if e.get("type") != "snapshot"
+               and isinstance(e.get("ts", 0), (int, float)) and e.get("ts", 0) >= oldest]
         out = evs[-(limit - len(out)):] + out if evs else out
     return out
 
@@ -187,7 +189,10 @@ def list_sessions(folder: Path) -> list[dict]:
     out = []
     for p in sorted(folder.glob("*.jsonl"), reverse=True):
         if SESSION_NAME.match(p.name):
-            st = p.stat()
+            try:
+                st = p.stat()
+            except OSError:  # deleted since the listing, or a link to nothing
+                continue
             out.append({"id": p.name, "bytes": st.st_size, "modified": st.st_mtime})
     return out
 
@@ -204,9 +209,12 @@ def read_session(folder: Path, sid: str) -> list[dict] | None:
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
-                events.append(json.loads(line))
-            except ValueError:
+                ev = json.loads(line)
+            except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
                 continue
+            if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
+                continue
+            events.append(ev)
             if len(events) > MAX_EVENTS:
                 break
     return events

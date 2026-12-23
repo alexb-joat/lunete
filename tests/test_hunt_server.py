@@ -5,8 +5,10 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -16,7 +18,7 @@ from pathlib import Path
 from lunete.alerts import Acks, Alerter
 from lunete.auth import Owner
 from lunete.gate import Gate
-from lunete.server import AlertsContext, Hub, read_session, serve
+from lunete.server import AlertsContext, Hub, list_sessions, load_history, read_session, serve
 from lunete.settings import Settings
 from tests.test_lunete import free_port
 
@@ -218,6 +220,24 @@ class DamagedSessions(unittest.TestCase):
 
     def write(self, *lines: str):
         (self.folder / SID).write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def test_lines_that_are_no_event_are_left_out_of_the_history(self):
+        now = time.time()
+        self.write("12", '"text"', "[1]", "null", '{"ts": "soon"}', '{"ts": null}', '{"ts": [1]}', "{half",
+                   json.dumps({"type": "note", "ts": now}))
+        self.assertEqual([e["type"] for e in load_history(self.folder)], ["note"])
+        self.assertTrue(all(isinstance(e, dict) for e in read_session(self.folder, SID)))
+
+    def test_a_deeply_nested_line_is_skipped(self):
+        self.write("[" * 100_000, json.dumps({"type": "note", "ts": time.time()}))
+        self.assertEqual(len(read_session(self.folder, SID)), 1)
+
+    @unittest.skipIf(sys.platform == "win32", "links need a privilege on Windows")
+    def test_a_broken_link_among_the_sessions_is_not_listed(self):
+        os.symlink(self.folder / "gone", self.folder / "20260101-000001-demo.jsonl")
+        self.write("{}")
+        self.assertEqual([s["id"] for s in list_sessions(self.folder)], [SID])
+
 
 if __name__ == "__main__":
     unittest.main()
