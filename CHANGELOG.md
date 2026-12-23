@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
+- `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
+
 ## 0.8.3 (2026-12-23)
 
 Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.
@@ -9,11 +16,6 @@ Patch: fixes sign-in, sync and the team view: a recovery code works once, two co
 - Signing in: a second-factor or recovery code sent several times at the same moment counts once. Each copy was accepted before, and two recovery codes used together could leave one of them unused.
 - Signing in: the lock after five wrong tries also holds for tries sent at the same moment. Thirty wrong passwords sent together were all checked before.
 - Sync and team view: a link left in the shared folder is no longer written through. Someone who can write to that folder could have had Lunete overwrite another of your files with its encrypted copy.
-
-**Added**
-
-- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
-- `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 
 **Fixed**
 

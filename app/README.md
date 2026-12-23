@@ -9,7 +9,7 @@ Rust, and on Debian or Ubuntu:
 ```
 sudo apt install libwebkit2gtk-4.1-dev build-essential
 python app/package.py
-sudo apt install ./app/bundle/lunete_0.8.2_amd64.deb
+sudo apt install ./app/bundle/lunete_0.8.3_amd64.deb
 ```
 
 `package.py` downloads one file, a 30 MB Python, and checks it against a fixed hash. `--dry-run` says what it would do.
