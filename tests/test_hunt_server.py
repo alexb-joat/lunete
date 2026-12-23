@@ -75,6 +75,19 @@ class Served(unittest.TestCase):
 
 
 class OddRequests(Served):
+    def test_after_that_is_no_number_is_refused(self):
+        for after in ("-1", "1.5", "abc", "%C2%B2", "²", "9" * 5000):
+            self.assertEqual(self.status(self.get(f"/api/events?after={after}")), 400, after[:20])
+        self.assertEqual(self.errors.getvalue(), "")
+
+    def test_a_content_length_that_is_no_number_is_refused(self):
+        for path in ("/api/gate", "/api/pair"):
+            for length in ("-1", "abc", "²", "9" * 5000):
+                reply = self.raw(f"POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\nContent-Type: application/json\r\n"
+                                 f"Content-Length: {length}" + (f"\r\nOrigin: http://127.0.0.1:{self.port}" if path == "/api/pair" else ""))
+                self.assertEqual(self.status(reply), 413, f"{path} {length[:20]}")
+        self.assertEqual(self.errors.getvalue(), "")
+
     def test_wrong_types_in_every_field_get_an_answer(self):
         token = self.owner.start_session()
         odd = (None, 0, -1, 1e999, True, [], [1], [{}], {}, {"a": []}, "", "x" * 5000, "\ud800", "a\x00b")

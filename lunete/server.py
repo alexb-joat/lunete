@@ -77,6 +77,11 @@ ICONS = {path: (ctype, resources.files("lunete").joinpath("static/brand" + path)
                              ("/icon-32.png", "image/png"), ("/icon-180.png", "image/png"))}
 
 
+def number(text: str) -> int | None:
+    """A count from a request: ASCII digits only and short. isdigit() alone takes "²", and int() refuses thousands of digits."""
+    return int(text) if re.fullmatch(r"[0-9]{1,15}", text) else None
+
+
 def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
@@ -332,10 +337,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                 "sources": hub.health() if hub.health else {},
                                 "progress": {"history": hub.history_n}})
             elif url.path == "/api/events":
-                after = (q.get("after") or ["0"])[0]
-                if not after.isdigit():
+                after = number((q.get("after") or ["0"])[0])
+                if after is None:
                     return self._json({"error": "after must be a number"}, HTTPStatus.BAD_REQUEST)
-                self._stream(int(after))
+                self._stream(after)
             elif url.path == "/api/log":  # read only: the change log, newest first (changes.py)
                 self._log(q)
             elif url.path == "/api/gate":  # read only: the commands waiting for a person; a paired page only
@@ -487,10 +492,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return self._json({"error": "only the Claude Code hook may ask here"}, HTTPStatus.FORBIDDEN)
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
-            length = self.headers.get("Content-Length", "")
-            if not length.isdigit() or int(length) > MAX_POST:
+            length = number(self.headers.get("Content-Length", ""))
+            if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-            raw = self.rfile.read(int(length))
+            raw = self.rfile.read(length)
             asked = self.headers.get(GATE_KEY_HEADER)  # the hook's signature of this very body, made with the key
             if not gate.authorise(asked, raw):
                 refused("high", "A request with a wrong approval key was refused",
@@ -614,11 +619,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 return
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
-            length = self.headers.get("Content-Length", "")
-            if not length.isdigit() or int(length) > MAX_POST:
+            length = number(self.headers.get("Content-Length", ""))
+            if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             try:
-                body = json.loads(self.rfile.read(int(length)) or b"{}")
+                body = json.loads(self.rfile.read(length) or b"{}")
             except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
             if not isinstance(body, dict):
