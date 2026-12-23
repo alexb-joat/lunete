@@ -90,6 +90,12 @@ def split_target(target: str):
         return urlparse("")
 
 
+def utf8(text: str) -> bytes:
+    """JSON text as bytes. A request can carry half a character (\\ud800), which UTF-8 can't hold: it goes out as that
+    same JSON escape, instead of the encode failing and every later page load with it."""
+    return text.encode("utf-8", "backslashreplace")
+
+
 def csp(port: int, frame_origin: str | None = None) -> str:
     # No [::1]: the server binds 127.0.0.1 only, and WebKit rejects an IPv6 literal in a CSP source list.
     ws = " ".join(f"ws://{h}:{port}" for h in ("127.0.0.1", "localhost", NICE_HOST, OLD_NICE_HOST))
@@ -107,7 +113,7 @@ def csp(port: int, frame_origin: str | None = None) -> str:
 def private_file(path: Path):
     """Open for append, creating with owner-only permissions."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    return os.fdopen(fd, "a", encoding="utf-8", buffering=1)
+    return os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace", buffering=1)  # see utf8()
 
 
 HISTORY_EVENTS = 3000  # how much of earlier sessions the live view starts with ...
@@ -292,7 +298,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             self.end_headers()
 
         def _json(self, obj, status=200):
-            data = json.dumps(obj, ensure_ascii=False).encode()
+            data = utf8(json.dumps(obj, ensure_ascii=False))
             self._headers(status, "application/json; charset=utf-8", len(data))
             self.wfile.write(data)
 
@@ -601,7 +607,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     if not new:
                         self.wfile.write(b": keep-alive\n\n")
                     for ev in new:
-                        self.wfile.write(f"id: {ev['id']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+                        self.wfile.write(utf8(f"id: {ev['id']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"))
                         last = ev["id"]
                     if hub.health and time.monotonic() >= next_health:  # how each source is doing, now and then
                         next_health = time.monotonic() + HEALTH_EVERY_S

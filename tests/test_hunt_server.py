@@ -16,7 +16,7 @@ from pathlib import Path
 from lunete.alerts import Acks, Alerter
 from lunete.auth import Owner
 from lunete.gate import Gate
-from lunete.server import AlertsContext, Hub, serve
+from lunete.server import AlertsContext, Hub, read_session, serve
 from lunete.settings import Settings
 from tests.test_lunete import free_port
 
@@ -120,6 +120,47 @@ class OddRequests(Served):
         replies.append(self.post("/api/nope", {}))
         for reply in replies:
             self.assertIn(b"Content-Security-Policy: default-src 'none'", reply.split(b"\r\n\r\n")[0], reply[:40])
+
+
+class SurrogatesStay(Served):
+    """A JSON body can carry half a character. Nothing it reaches may break a later page load."""
+
+    def state_loads(self):
+        reply = self.get("/api/state")
+        self.assertEqual(self.status(reply), 200)
+        json.loads(reply.split(b"\r\n\r\n", 1)[1])
+
+    def test_in_a_published_event(self):
+        self.hub.publish({"type": "note", "text": "a\ud800b"})
+        self.state_loads()
+
+    def test_in_the_session_file_and_on_the_stream(self):
+        hub = Hub("demo", [], self.home / SID, {})
+        self.addCleanup(hub.close)
+        hub.publish({"type": "note", "text": "a\ud800b"})
+        self.assertEqual(read_session(self.home, SID)[-1]["text"], "a\ud800b")
+        self.hub.publish({"type": "note", "text": "a\ud800b"})
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(f"GET /api/events?after=0 HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode())
+            data = b""
+            while b"ud800b" not in data:
+                chunk = s.recv(65536)
+                self.assertTrue(chunk, "the stream ended")
+                data += chunk
+
+    def test_in_settings(self):
+        token = self.owner.start_session()
+        for change in ({"nodes": {"ninshubur_url": "http://127.0.0.1:1/\ud800"}}, {"team": {"name": "\ud800"}},
+                       {"usage": {"week_anchor": "\ud800"}}, {"plans": {"dir": "/tmp/\ud800"}}, {"feed": {"key": "\ud800"}}):
+            self.post("/api/settings", {"change": change}, token)
+            self.assertEqual(self.status(self.get("/api/settings")), 200, str(change))
+        self.assertEqual(self.errors.getvalue(), "")
+
+    def test_in_acknowledged_alerts(self):
+        token = self.owner.start_session()
+        self.assertEqual(self.status(self.post("/api/alerts/ack", {"ids": ["a\ud800"]}, token)), 200)
+        self.assertEqual(self.status(self.get("/api/alerts")), 200)
+        self.assertEqual(self.errors.getvalue(), "")
 
 
 class Leaving(Served):
