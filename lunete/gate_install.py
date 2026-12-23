@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import env, gate, gate_hook
+from . import env, gate, gate_hook, me
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
 HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+check(\s|$)")
@@ -76,7 +76,7 @@ def other_gate(home: Path, *files: Path) -> str | None:
 def other_gate_line(plugin: str) -> str:
     return (f"Another tool also holds risky commands: the plugin {plugin} is on in your Claude Code settings. Both will ask "
             f"for the same command, one after the other. Pick one: turn it off with `claude plugin disable {plugin}` "
-            "(or the /plugin menu inside Claude Code), or take Lunete's hook out with `python3 -m lunete gate remove`.")
+            f"(or the /plugin menu inside Claude Code), or take Lunete's hook out with `{me()} gate remove`.")
 
 
 def user_settings_path() -> Path:
@@ -306,8 +306,8 @@ def _quote(arg: str) -> str:
 def _remove_command(path: Path) -> str:
     """The `gate remove` that acts on this settings file: a bare one acts on the default file only."""
     if path.resolve() == default_settings_path().resolve():
-        return "python3 -m lunete gate remove"
-    return f"python3 -m lunete gate remove --settings {_quote(str(path))}"
+        return f"{me()} gate remove"
+    return f"{me()} gate remove --settings {_quote(str(path))}"
 
 
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
@@ -501,8 +501,10 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         have = installed(data, path)
     except InstallError as e:
         out(f"Hook: unknown. {e}.")
-        have = None
+        have, fallback = None, ""
     else:
+        fallback = (" Risky commands will fall back to Claude Code's own prompt (or be refused in auto and bypass modes)." if have else
+                    " Nothing is held while the hook isn't installed.")
         out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
             + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
         wait = gate_hook.configured_wait(home)
@@ -522,6 +524,6 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         out("Note: " + other_gate_line(plugin))
     port = gate_hook.server_port(home)
     out("Lunete: " + (f"answering on port {port}" if port and gate_hook.answers(port) else
-                      "not answering. Risky commands will fall back to Claude Code's own prompt (or be refused in auto and bypass modes)"))
+                      f"not answering; `{me()} watch <folder>` starts it.{fallback}"))
     out("Key: " + ("present" if len(gate.read_token(home)) >= 40 else "missing (made by `gate install` or the next `watch`)"))
     return 0

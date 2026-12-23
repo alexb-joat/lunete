@@ -6,6 +6,8 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [The views](#the-views) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Dashboard](#dashboard) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
+The commands here start with `python3 -m lunete`. Installed with pipx, type `lunete` instead; on Windows, `py -3 -m lunete`; from a clone, run them in the clone's folder.
+
 ---
 
 ## The views
@@ -21,7 +23,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
 | **Dashboard** | Everything your work leans on, one row each in four lanes (programs on this computer, agents' tools, outside services, your team): whether it is ok, slow or down, up to three numbers and the last hour as a line (see [Dashboard](#dashboard)) |
 
-Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
+Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete (in a clone, open `lunete/static/index.html` in a browser) and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
 
 Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 
@@ -37,7 +39,7 @@ python3 -m lunete watch ~/projects/my-app --trioditis-log ~/trioditis/logs/decis
 
 Lunete reads Trioditis's files (`prices.json`, `budget.json`, `metrics.db`, `hardware.json`, `accounts.json`) from Trioditis's own folder, found the way Trioditis 0.9.1 finds it: `$TRIODITIS_HOME` if set, else `~/.trioditis` if it exists, else `~/.lunete` while it still holds them (an install that hasn't run `trioditis migrate` yet), else `~/.trioditis`. Lunete only reads them; it never moves them.
 
-For costs, copy `prices.example.json` to `prices.json` in that folder (`~/.trioditis/prices.json` on a new install) and fill in each cloud model's price per million tokens from the provider's pricing page, or let Trioditis 0.4+ write it from a sourced price list: `python -m trioditis prices import provider-facts.json`. A model whose price rises with the prompt size carries a `long_context` tier, and Lunete prices it the way Trioditis does: above the threshold, the tier's prices apply to the whole call.
+For costs, save [`prices.example.json`](https://github.com/alexb-joat/lunete/blob/main/prices.example.json) as `prices.json` in that folder (`~/.trioditis/prices.json` on a new install) and fill in each cloud model's price per million tokens from the provider's pricing page, or let Trioditis 0.4+ write it from a sourced price list: `python -m trioditis prices import provider-facts.json`. A model whose price rises with the prompt size carries a `long_context` tier, and Lunete prices it the way Trioditis does: above the threshold, the tier's prices apply to the whole call.
 
 If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Model and token counts only, never prompt or response text. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
 
@@ -151,10 +153,10 @@ The header counts the rows that need a look, and each lane does the same for its
 - **Outside services:** each model provider Trioditis sends calls to (calls and errors in the last hour, spent today and this month, and the credit left where Trioditis knows it), your Claude plan's 5-hour and weekly windows (turns counted from Claude Code's transcripts on this computer, as in Details, and when the 5-hour window resets), and GitHub Actions for the repo folders you list (below).
 - **Team:** only while the [team view](pairing-and-sync.md#team-view) is on. One row per teammate's computer heard from in the last half hour, with the worst state on their Dashboard and how many of their rows are down or slow, read from the team folder every 30 s.
 
-**GitHub Actions.** To see a repo's last CI runs, add its folder to `~/.lunete/settings.json` and restart Lunete:
+**GitHub Actions.** To see a repo's last CI runs, add its folder to `~/.lunete/settings.json` and restart Lunete. If the file isn't there yet, make it with just this in it; if it is, add the `"runs"` part inside its outer braces:
 
 ```json
-"runs": {"remote_repos": ["~/code/my-project"]}
+{"runs": {"remote_repos": ["~/code/my-project"]}}
 ```
 
 Up to 10 folders, each a full path (`~` is fine). The Settings page has no field for this yet. Lunete runs `gh run list` in each folder, in the background and at most once every two minutes per folder, and shows how many of the last 5 runs failed, how many are running and how long the last run on main took. It needs the [GitHub CLI](https://cli.github.com/) installed and logged in (`gh auth login`); the row says so when it isn't. This is the only network call the Dashboard makes, and it makes none while the list is empty.
@@ -188,7 +190,7 @@ if (!(Test-Path $PROFILE)) { New-Item -Force $PROFILE | Out-Null }
 py -3 -m lunete hook powershell | Add-Content $PROFILE
 ```
 
-Open a new terminal afterwards. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
+Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
 
 ## Terminal in the page
 
