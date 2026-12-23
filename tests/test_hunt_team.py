@@ -5,10 +5,14 @@ fails. Plan: the "Round plan" of the 16 Dec 2026 hunt. A bad file may only be sk
 teammates, stop this computer's own write, or put a value on the page that the page cannot read."""
 
 import base64
+import contextlib
 import json
 import os
 import random
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -335,7 +339,6 @@ class Folder(unittest.TestCase):
         self.assertTrue(c.team.configured)
 
     def test_a_tick_while_another_thread_leaves_never_raises(self):
-        import threading
         errors = []
 
         def ticker():
@@ -351,6 +354,61 @@ class Folder(unittest.TestCase):
         th.join(10)
         self.assertEqual(errors, [])
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name == f"lunete-team-{self.ama.team.cfg.get('member')}.json"], [])
+
+
+@unittest.skipUnless(os.name == "posix", "pipes and devices by name are POSIX")
+class NotAFile(unittest.TestCase):
+    """Something other than a regular file under a teammate's file name: opening or reading it may never end."""
+
+    setUp, assert_survives = Hostile.setUp, Hostile.assert_survives
+
+    def bad_file(self) -> Path:
+        return self.folder / f"lunete-team-{self.bad}.json"
+
+    def test_a_pipe_named_like_a_team_file_does_not_hang_the_reader(self):
+        os.mkfifo(self.bad_file())
+        done = threading.Event()
+
+        def look():
+            self.assert_survives("a pipe")
+            done.set()
+        th = threading.Thread(target=look, daemon=True)
+        th.start()
+        ended = done.wait(10)
+        while th.is_alive():  # let a hung reader go: a writer that opens and closes is the end of the file
+            with contextlib.suppress(OSError):
+                os.close(os.open(self.bad_file(), os.O_WRONLY | os.O_NONBLOCK))
+            th.join(0.05)
+        self.assertTrue(ended, "the team reader waits for a pipe that nobody writes to")
+
+    def test_joining_a_folder_with_a_pipe_in_it_does_not_hang(self):
+        os.mkfifo(self.bad_file())
+        joined = []
+        th = threading.Thread(target=lambda: joined.append(Computer(self.folder, "Efua")), daemon=True)
+        th.start()
+        th.join(10)
+        ended = not th.is_alive()
+        while th.is_alive():
+            with contextlib.suppress(OSError):
+                os.close(os.open(self.bad_file(), os.O_WRONLY | os.O_NONBLOCK))
+            th.join(0.05)
+        self.assertTrue(ended, "Join waits for a pipe that nobody writes to")
+        self.assertTrue(joined[0].team.configured)
+
+    @unittest.skipUnless(sys.platform == "linux", "the memory limit that keeps this test safe holds on Linux")
+    def test_a_link_to_a_device_that_never_ends_is_skipped(self):
+        self.bad_file().symlink_to("/dev/zero")
+        code = ("import resource, sys; from pathlib import Path; from lunete.team import Team; "  # a child: it may eat memory
+                "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20)); print(Team._read(Path(sys.argv[1])))")
+        r = subprocess.run([sys.executable, "-c", code, str(self.bad_file())], capture_output=True, text=True, timeout=30,
+                           cwd=Path(__file__).resolve().parent.parent)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "None"), r.stderr[-300:])
+
+    @unittest.skipUnless(os.access("/proc/kallsyms", os.R_OK), "needs a file that says it is empty and isn't")
+    def test_a_file_longer_than_its_size_says_is_read_no_further_than_the_limit(self):
+        self.assertEqual(os.stat("/proc/kallsyms").st_size, 0)
+        self.bad_file().symlink_to("/proc/kallsyms")
+        self.assertTrue(T.Team._read(self.bad_file()) is None, "read past the limit")  # its text is 19 MB: don't print it
 
 
 if __name__ == "__main__":
