@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- Codex CLI: its AI steps (model and tokens) and the commands it ran in the watched folder show in Activity, Replay and Details, read from its own session logs in `~/.codex/sessions`, and a risky command it ran raises an alert in Review. Before, someone working with Codex saw only their file changes. On by default; switch it off in Settings → Watching → Sources. Approvals, *Waiting on you* and the Dashboard still cover Claude Code only.
+
 ## 0.8.3 (2026-12-23)
 
 Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.
