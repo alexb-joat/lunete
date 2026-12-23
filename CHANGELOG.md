@@ -5,6 +5,7 @@
 **Security**
 
 - Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
+- Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
 ## 0.8.3 (2026-12-23)
 

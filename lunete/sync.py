@@ -19,11 +19,13 @@ Merge rule: settings follow the newest copy (last writer wins, and an alert says
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import os
 import re
 import socket
+import stat
 import struct
 import threading
 import time
@@ -176,6 +178,7 @@ MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("s
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
+MAX_COPY = 8 * 1024 * 1024  # far above any real copy: settings are small and bounded
 
 
 class SyncError(Exception):
@@ -233,6 +236,24 @@ def write_fresh(file: Path, text: str) -> None:
         f.write(text)
 
 
+def read_shared(file: Path, limit: int) -> bytes:
+    """What a file in a shared folder holds; OSError when it can't be read, isn't a regular file or is over `limit` bytes.
+    Whoever can write to the folder can leave a pipe or a link to a device under the name we read: opening the one, or
+    reading the other to its end, would never return. So it is looked at before it is opened and again once open, and
+    never read past the limit."""
+    odd = OSError(errno.EINVAL, "it isn't a regular file")
+    if not stat.S_ISREG(file.stat().st_mode):
+        raise odd
+    fd = os.open(file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped in between
+            raise odd
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise OSError(errno.EFBIG, "it is too large")
+    return data
+
+
 class FolderBackend:
     kind = "folder"
 
@@ -250,7 +271,7 @@ class FolderBackend:
     @staticmethod
     def _read(file: Path) -> str | None:
         try:
-            return file.read_text(encoding="utf-8", errors="replace")  # bytes that aren't text: not a copy, says peek
+            return read_shared(file, MAX_COPY).decode("utf-8", errors="replace")  # bytes that aren't text: not a copy, says peek
         except FileNotFoundError:
             return None
         except OSError as e:
