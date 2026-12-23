@@ -7,6 +7,7 @@
 - `lunete watch` on a port that is taken says so and gives the command with a free port. It ended in a traceback and left an empty session in Replay. A port that needs administrator rights, or a number that is no port, gets a message too.
 - `lunete watch` on a folder that doesn't exist says that. It said to pick a project folder and not your whole home folder; a file got the same words.
 - The commands Lunete prints in the terminal match how you started it: `lunete …` after a pipx install, `py -3 -m lunete …` on Windows. They always said `python3 -m lunete`, which finds nothing after a pipx install.
+- `lunete pair` prints a link only when Lunete itself answers. It gave one when any other program held the port, or when Lunete had never been started for you.
 - With no browser to open (a server, a container), `lunete watch` says how to pair one.
 - The tip about recording terminal commands gives the guide's address. It named a file that an installed Lunete doesn't have.
 - `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while the hook isn't installed: nothing is held then.

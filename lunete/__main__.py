@@ -216,7 +216,7 @@ def check_port(port: int, folder: Path) -> None:
         try:
             return _try_port(port)
         except PermissionError:
-            why, other = f"Port {port} needs administrator rights, or this system keeps it for itself.", 8788
+            why, other = f"Port {port} needs administrator rights, or this system keeps it for itself.", _free_port(8788)
             break
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
@@ -525,14 +525,13 @@ def sync_cmd(args) -> None:
 
 
 def _answers(port: int) -> bool:
-    """True if an HTTP server replies on 127.0.0.1:port; a bare TCP connect can lie, a reply can't."""
+    """True if a Lunete replies on 127.0.0.1:port; another program there, or a bare TCP connect, doesn't count."""
     import http.client
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         conn.request("GET", "/api/sso")
-        conn.getresponse().read()
-        return True
-    except (OSError, http.client.HTTPException):
+        return "providers" in json.loads(conn.getresponse().read(65536))
+    except (OSError, http.client.HTTPException, ValueError, TypeError, RecursionError):
         return False
     finally:
         conn.close()
@@ -545,10 +544,11 @@ def pair(args) -> None:
         print("New owner key: every browser is un-paired.")
     try:
         last = json.loads((home / "server.json").read_text(encoding="utf-8"))
+        started = True
         port, folder = int(last["port"]), _quote(str(last["folder"])) if last.get("folder") else "~/projects/my-app"
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        port, folder = default_port(), "~/projects/my-app"
-    if not _answers(port):  # server.json outlives a stopped server; a link to it opens an error page
+        port, folder, started = default_port(), "~/projects/my-app", False  # every `watch` leaves server.json: none ran here
+    if not started or not _answers(port):  # server.json outlives a stopped server; a link to it opens an error page
         sys.exit(f"Lunete isn't running on port {port}, so the link would open an error page.\n"
                  f"Start it with `{me()} watch {folder}`, then run `{me()} pair` again.")
     url = f"http://127.0.0.1:{port}/#pair={issue_pair_code(home)}"

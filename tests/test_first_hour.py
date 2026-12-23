@@ -5,13 +5,17 @@
 Each case runs the command as they would, in an empty home folder. An error names the cause and the next step, never
 a traceback, and leaves nothing behind."""
 import contextlib
+import errno
+import http.server
 import io
+import json
 import os
 import re
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -84,7 +88,12 @@ class TakenPort(FirstHour):
                 self.assertRaises(SystemExit) as e:
             cli.check_port(80, self.project)
         self.assertIn("Port 80", str(e.exception))
-        self.assertIn("--port 8788", str(e.exception))
+        self.assertNotIn("Start on another port", str(e.exception))  # none can be had here, so none is named
+        with mock.patch.object(cli, "_try_port", side_effect=lambda p: (_ for _ in ()).throw(
+                PermissionError(13, "") if p == 80 else OSError(errno.EADDRINUSE, "")) if p in (80, 8788) else None), \
+                self.assertRaises(SystemExit) as e:
+            cli.check_port(80, self.project)
+        self.assertIn("--port 8789", str(e.exception))  # 8788 is taken: the port it names is free
 
     def test_a_number_that_is_no_port(self):
         for bad in ("0", "99999", "-1", "abc"):
@@ -98,6 +107,32 @@ class TakenPort(FirstHour):
             self.assertNotEqual(r.returncode, 0, args)
             self.assertIn("LUNETE_PORT", r.stderr)
         self.assertEqual(self.lunete("sessions", LUNETE_PORT="abc").returncode, 0)  # it doesn't use the port
+
+
+class PairNeedsThisLunete(FirstHour):
+    """`lunete pair` prints a link only for the Lunete it belongs to: any other program on that port can't use it."""
+
+    def other_program(self) -> int:
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Other", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}))
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv.server_address[1]
+
+    def test_another_program_on_the_port_is_not_lunete(self):
+        port = self.other_program()
+        (self.home / ".lunete").mkdir()
+        (self.home / ".lunete" / "server.json").write_text(json.dumps({"port": port, "folder": str(self.project)}), encoding="utf-8")
+        r = self.lunete("pair")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("isn't running", r.stderr)
+        self.assertNotIn("#pair=", r.stdout)
+
+    def test_a_lunete_never_started_here_is_not_running(self):
+        with mock.patch.object(cli, "_answers", return_value=True), mock.patch.object(cli, "data_home", return_value=self.home), \
+                self.assertRaises(SystemExit) as e:  # another person's Lunete may answer on the default port
+            cli.main(["pair"])
+        self.assertIn("isn't running", str(e.exception))
 
 
 class NoBrowser(unittest.TestCase):
