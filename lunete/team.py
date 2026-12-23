@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 from .auth import write_private
-from .sync import derive_key, open_blob, peek, seal
+from .sync import derive_key, open_blob, peek, seal, write_fresh
 
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
@@ -325,7 +325,7 @@ class Team:
                 raise _gone(folder)
             tmp = folder / f".lunete-team-{self.cfg['member']}.json.tmp"
             try:
-                tmp.write_text(text, encoding="utf-8")
+                write_fresh(tmp, text)
                 os.replace(tmp, self._mine())  # replaced whole: a teammate never reads half a file
             except OSError as e:
                 with contextlib.suppress(OSError):

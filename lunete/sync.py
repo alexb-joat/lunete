@@ -225,6 +225,14 @@ def _merge_settings(local: dict, remote: dict) -> dict:
 
 # ---------------------------------------------------------------- carriers
 
+
+def write_fresh(file: Path, text: str) -> None:
+    """Write a new file. Whatever is under that name goes first, so a link left in a shared folder is never written through."""
+    file.unlink(missing_ok=True)
+    with file.open("x", encoding="utf-8") as f:
+        f.write(text)
+
+
 class FolderBackend:
     kind = "folder"
 
@@ -259,7 +267,7 @@ class FolderBackend:
         for file in (self.file, self.old_file):  # each file is replaced whole: a reader never sees half a copy
             try:
                 tmp = file.with_name(file.name + ".tmp")
-                tmp.write_text(text, encoding="utf-8")
+                write_fresh(tmp, text)
                 os.replace(tmp, file)
             except OSError as e:
                 raise SyncError(f"can't write {file}: {e.strerror or e}") from e

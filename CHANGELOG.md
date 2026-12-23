@@ -8,6 +8,7 @@ Patch: fixes sign-in, sync and the team view: a recovery code works once, two co
 
 - Signing in: a second-factor or recovery code sent several times at the same moment counts once. Each copy was accepted before, and two recovery codes used together could leave one of them unused.
 - Signing in: the lock after five wrong tries also holds for tries sent at the same moment. Thirty wrong passwords sent together were all checked before.
+- Sync and team view: a link left in the shared folder is no longer written through. Someone who can write to that folder could have had Lunete overwrite another of your files with its encrypted copy.
 
 **Fixed**
 

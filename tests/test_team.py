@@ -71,6 +71,17 @@ class TeamFolder(unittest.TestCase):
         self.assertEqual(kofi.team.status()["configured"], True)
         self.assertEqual(kofi.alerts[-1][:2], ("info", "sync"))
 
+    @unittest.skipUnless(os.name == "posix", "symlinks need a right of their own on Windows")
+    def test_a_link_left_where_the_file_is_first_written_is_not_followed(self):
+        kofi = Computer(self.folder, "Kofi")
+        mine = self.folder / self.files()[0]
+        other = Path(tempfile.mkdtemp()) / "notes.txt"
+        other.write_text("keep me")
+        (self.folder / f".{mine.name}.tmp").symlink_to(other)  # whoever shares the folder can leave one there
+        self.assertTrue(kofi.team.write(now=NOW + 60))
+        self.assertEqual(other.read_text(), "keep me")
+        self.assertFalse(mine.is_symlink())
+
     def test_a_folder_with_no_team_file_is_not_joined_until_a_new_team_is_confirmed(self):
         ana = T.Team(Path(tempfile.mkdtemp()))
         self.assertEqual(ana.setup(str(self.folder), PASS, "Ana"), {"configured": False, "needs": "new_team"})

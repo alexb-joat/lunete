@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Sync between computers, 22 Dec 2026 hunt: same names, a folder that is away, a setup that fails, damaged files."""
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,19 @@ class SyncHuntTest(unittest.TestCase):
     def tick(self, s, at):
         with mock.patch.object(S.time, "time", return_value=at):
             s.tick()
+
+    @unittest.skipUnless(os.name == "posix", "symlinks need a right of their own on Windows")
+    def test_a_link_left_where_a_copy_is_first_written_is_not_followed(self):
+        a = self.computer("a", "laptop")
+        other = self.root / "notes.txt"
+        other.write_text("keep me")
+        names = (S.BLOB_NAME, S.OLD_BLOB_NAME)
+        for name in names:
+            (self.folder / (name + ".tmp")).symlink_to(other)
+        self.brightness(a, 33)
+        a.push()
+        self.assertEqual(other.read_text(), "keep me")
+        self.assertEqual([(self.folder / n).is_symlink() for n in names], [False, False])
 
     def test_two_computers_with_one_name_still_exchange_settings(self):
         a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
