@@ -734,6 +734,104 @@ async function fetchState() {
   }
 }
 let BOOT = null;
+/* The live event stream. A browser allows 6 connections to one host, so the tabs of one browser share one: the tab
+   holding the lock reads it and passes it on over a BroadcastChannel. Closing that tab frees the lock for the next
+   one. A tab put to sleep keeps its lock, so the server sends a beat and a tab that hears nothing takes over.
+   Without locks or channels (an old browser, or a page not served from this computer) each tab opens its own.
+   Names carry the boot stamp: tabs share only with tabs of the same Lunete process.
+   `after` gives the last event id this tab has; `on` is told "hello", "health", "message" (with the server's text)
+   or "off". Returns a function that stops. */
+const STREAM_HELD = 3000;     // events the holding tab keeps for one that is behind
+const STREAM_SILENT = 6000;   // ms without a word before another tab takes the stream over
+function openStream(from, tell) {
+  const es = new EventSource("/api/events?after=" + from);
+  es.addEventListener("hello", e => tell("hello", e.data));
+  es.addEventListener("health", e => tell("health", e.data));
+  es.addEventListener("beat", e => tell("beat", e.data));
+  es.onmessage = m => tell("message", m.data);
+  es.onerror = () => tell("off");
+  return es;
+}
+function followStream(after, on) {
+  const name = "lunete-stream-" + BOOT;
+  const deliver = (kind, data) => { if (kind !== "beat") on(kind, data); };
+  let es = null, channel = null, release = null, waiting = null, watch = 0, shared = !!(navigator.locks && window.BroadcastChannel);
+  let term = 0, quiet = 0, ticks = 0;          // which holder we listen to, and how long it has said nothing
+  let held = [], floor = 0, seen = 0, hello = null, down = false;  // holder only: held is every event after floor, up to seen
+
+  const say = (kind, data) => channel.postMessage({ term, kind, data });
+  const pass = (kind, data) => {  // the holder's stream: to the other tabs, then this one
+    if (kind === "hello") { hello = data; down = false; }
+    if (kind === "off") down = true;
+    if (kind === "message") {
+      let ev; try { ev = JSON.parse(data); } catch { return; }
+      down = false;
+      if (ev.id <= seen) return;  // a reconnect asks from where the stream was opened, so the server says some again
+      if (ev.gap) { held = []; floor = ev.id - 1; }  // events fell off the server's ring: we hold nothing older
+      seen = ev.id; held.push([ev.id, data]);
+      if (held.length > STREAM_HELD) floor = held.shift()[0];
+    }
+    say(kind, data); deliver(kind, data);
+  };
+  const read = from => { if (es) es.close(); held = []; floor = seen = from; hello = null; down = false; es = openStream(from, pass); };
+  const answer = from => {  // another tab says how far it got
+    if (from < floor || es.readyState === EventSource.CLOSED) return read(Math.min(from, seen));
+    if (hello) say("hello", hello);
+    for (const [id, data] of held) if (id > from) say("message", data);
+    if (down) say("off");
+  };
+
+  const lead = () => new Promise(done => {  // the lock is ours for as long as this promise is open
+    release = done; clearInterval(watch);
+    term = Math.max(Date.now(), term + 1);
+    say("new"); read(after());
+  });
+  const want = options => navigator.locks.request(name, options, lead).catch(() => {
+    if (!shared || (options.signal && options.signal.aborted)) return;  // we gave up waiting ourselves
+    if (!release) { stop(); shared = false; start(); return; }  // refused: this tab reads for itself
+    release = null; es.close(); es = null;  // taken over while we slept
+    follow(); channel.postMessage({ join: after() });
+  });
+  const follow = () => {
+    const silent = STREAM_SILENT + Math.random() * 2000;  // so that two tabs rarely take over at once
+    quiet = Date.now(); ticks = 0;
+    waiting = new AbortController(); want({ signal: waiting.signal });
+    clearInterval(watch);
+    watch = setInterval(() => {
+      // two ticks as well as the time: a tab that just woke reads what was waiting for it first
+      if (++ticks < 2 || Date.now() - quiet < silent) return;
+      quiet = Date.now(); ticks = 0;
+      waiting.abort(); want({ steal: true });
+    }, 1000);
+  };
+
+  const start = () => {
+    if (!shared) { es = openStream(after(), deliver); return; }
+    channel = new BroadcastChannel(name);
+    channel.onmessage = ({ data: m }) => {
+      if (m.join !== undefined) { if (release) answer(m.join); return; }
+      if (release || m.term < term) return;  // a holder that was taken over is not listened to
+      term = m.term; quiet = Date.now(); ticks = 0;
+      if (m.kind === "new") channel.postMessage({ join: after() });
+      else deliver(m.kind, m.data);
+    };
+    follow(); channel.postMessage({ join: after() });
+  };
+  const halt = () => {
+    clearInterval(watch);
+    if (waiting) waiting.abort();
+    if (release) release();
+    if (channel) channel.close();
+    if (es) es.close();
+    es = channel = release = waiting = null;
+  };
+  const back = e => { if (e.persisted && shared) start(); };  // back from the back button's cache
+  const away = () => { if (shared) halt(); };
+  const stop = () => { removeEventListener("pagehide", away); removeEventListener("pageshow", back); halt(); };
+  addEventListener("pagehide", away); addEventListener("pageshow", back);
+  start();
+  return stop;
+}
 /* Trioditis's folder as the server found it (~/.trioditis since Trioditis 0.9.1, ~/.lunete before), for the tips that name its files. */
 let TRI = "~/.trioditis";
 const tri = name => TRI + "/" + name;
@@ -749,23 +847,24 @@ async function boot() {
     $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
-    const es = new EventSource("/api/events?after=" + last);
-    es.addEventListener("hello", e => {  // another process than the one this page loaded from: start over
-      let b = null; try { b = JSON.parse(e.data).boot; } catch {}
-      if (BOOT && b && b !== BOOT) { es.close(); location.reload(); return; }
-      setMode("live");  // the same Lunete after a lost connection: connected again, even if nothing has happened since
-    });
-    es.addEventListener("health", e => {  // a source that stopped answering gets a "stalled" pill
-      try { HEALTH = JSON.parse(e.data) || {}; } catch { return; }
-      if (world) sourceChips(state.snapshot);
-    });
-    es.onmessage = m => {
-      const ev = JSON.parse(m.data);
-      if (ev.gap) { es.close(); boot(); return; }  // we fell behind the server's ring of events: reload the state
-      if (ev.id > last) { last = ev.id; liveEvent(ev); }
+    const stop = followStream(() => last, (kind, data) => {
+      if (kind === "off") return setMode("off");
+      let got = null; try { got = JSON.parse(data); } catch {}
+      if (kind === "health") {  // a source that stopped answering gets a "stalled" pill
+        if (!got) return;
+        HEALTH = got;
+        if (world) sourceChips(state.snapshot);
+        return;
+      }
+      if (kind === "hello") {  // another process than the one this page loaded from: start over
+        if (BOOT && got && got.boot && got.boot !== BOOT) { stop(); location.reload(); return; }
+        return setMode("live");  // the same Lunete after a lost connection: connected again, even if nothing has happened since
+      }
+      if (!got) return;
+      if (got.gap && got.id > last + 1) { stop(); boot(); return; }  // we fell behind the server's ring of events: reload the state
+      if (got.id > last) { last = got.id; liveEvent(got); }
       setMode("live");
-    };
-    es.onerror = () => setMode("off");
+    });
   } catch {
     setMode("demo");
     $("#world-eyebrow").textContent = "Example session";
