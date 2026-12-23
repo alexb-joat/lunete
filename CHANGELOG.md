@@ -4,6 +4,7 @@
 
 **Fixed**
 
+- A seventh tab of the same Lunete loads. The tabs of one browser now share one live connection; before, each held its own, and a browser allows six. When the tab holding it is closed or put to sleep, another takes over within about eight seconds. A browser that can't share keeps one connection per tab.
 - `lunete graph check` names the damaged change, or the missing table, in a damaged store. It ended in a traceback on the damage it is there to find; `graph rebuild` now leaves the view as it was when the log can't be replayed.
 - Two Lunete programs starting at the same moment on a new computer both open the store. One of them could fail with *database is locked*, and one stopped halfway left a store that no longer opened.
 - Start at login, Linux: `autostart enable` with another folder or port takes effect at once. The running Lunete kept the old ones until the next login, while the command said *on*.

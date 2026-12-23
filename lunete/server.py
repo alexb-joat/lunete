@@ -43,6 +43,7 @@ from .terminal import Terminal, WebSocket, accept_key
 
 SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
+BEAT_EVERY_S = 2  # how often an idle stream says it is alive; app.js takes over after three missed
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
 HANDLER_TIMEOUT_S = 60  # a half-open connection can't hold a thread longer; a gate request held for a person is no such thing
@@ -610,10 +611,12 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 self.wfile.write(f"event: hello\ndata: {json.dumps({'boot': hub.boot})}\n\n".encode())  # which process this is
                 self.wfile.flush()
                 next_health = time.monotonic() + HEALTH_EVERY_S
+                next_beat = time.monotonic() + BEAT_EVERY_S
                 while True:
-                    new = hub.after(last, timeout=15)
-                    if not new:
-                        self.wfile.write(b": keep-alive\n\n")
+                    new = hub.after(last, timeout=BEAT_EVERY_S)
+                    if time.monotonic() >= next_beat:  # the tabs that share this stream listen for it (app.js)
+                        next_beat = time.monotonic() + BEAT_EVERY_S
+                        self.wfile.write(b"event: beat\ndata: 1\n\n")
                     for ev in new:
                         self.wfile.write(utf8(f"id: {ev['id']}\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"))
                         last = ev["id"]

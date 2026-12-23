@@ -73,17 +73,21 @@ class Stream:
         page = self.context.new_page()
         page.goto(self.url, timeout=10000)
         page.wait_for_function(MODE, arg="Live", timeout=10000)
+        for _ in range(100):  # Live comes from the state read; the stream is asked for a moment later
+            if self.streams:
+                break
+            page.wait_for_timeout(50)
         page.evaluate("PREFS.alerts.notify = true")
         return page
 
-    def alert_reaches(self, pages, title):
+    def alert_reaches(self, pages, title, within=5000):
         self.hub.publish({"type": "alert", "severity": "high", "source": "persistence", "title": title, "detail": "made up"})
         for page in pages:
-            self.hears(page, title)
+            self.hears(page, title, within)
 
-    def hears(self, page, title):
-        page.wait_for_function(TOASTED, arg=title, timeout=5000)
-        page.wait_for_function(NOTED, arg=title, timeout=5000)
+    def hears(self, page, title, within=5000):
+        page.wait_for_function(TOASTED, arg=title, timeout=within)
+        page.wait_for_function(NOTED, arg=title, timeout=within)
         self.assertEqual(page.evaluate("t => window.__notes.filter(n => n === t).length", title), 1, "said once")
         self.assertEqual(page.locator("#mode").text_content(), "Live")
 
@@ -105,22 +109,26 @@ class Stream:
         self.alert_reaches(pages, "seven tabs")
         self.assertEqual(len(self.streams), 1, "the tabs share one stream")
 
-    def test_closing_the_tab_that_opened_the_stream_leaves_the_others_live(self):
+    def test_closing_the_tab_that_holds_the_stream_leaves_the_others_live(self):
         first, second, third = (self.open() for _ in range(3))
         self.alert_reaches([first, second, third], "before closing")
         first.close()
         self.alert_reaches([second, third], "after closing")
         self.alert_reaches([second, third, self.open()], "with a new tab")
-        self.assertEqual(len(self.streams), 1)
+        self.assertEqual(len(self.streams), 2, "one tab took the stream over")
 
-    def test_a_tab_that_stops_running_holds_nobody_up_and_catches_up(self):
-        first, second = self.open(), self.open()
-        # asleep: the first tab's script thread is held for 6 s, so it can read nothing
-        first.evaluate("setTimeout(() => { const end = Date.now() + 6000; while (Date.now() < end) {} window.__woke = true; }, 0)")
-        self.alert_reaches([second, self.open()], "while the first tab slept")
-        first.wait_for_function("window.__woke === true", timeout=10000)
+    def test_another_tab_takes_the_stream_over_from_one_put_to_sleep(self):
+        first, second, third = (self.open() for _ in range(3))
+        self.alert_reaches([first, second, third], "before sleeping")
+        # asleep: the first tab's script thread is held for 16 s, so it can neither read nor pass anything on
+        first.evaluate("setTimeout(() => { const end = Date.now() + 16000; while (Date.now() < end) {} window.__woke = true; }, 0)")
+        second.wait_for_timeout(200)
+        self.alert_reaches([second, third], "while the first tab slept", within=12000)
+        self.assertEqual(len(self.streams), 2)
+        first.wait_for_function("() => window.__woke === true", timeout=20000)
         self.hears(first, "while the first tab slept")
-        self.assertEqual(len(self.streams), 1)
+        self.alert_reaches([first, second, third], "after waking")
+        self.assertEqual(len(self.streams), 2, "the woken tab follows and opens nothing")
 
     def test_a_tab_put_away_for_the_back_button_comes_back_with_what_it_missed(self):
         first, second = self.open(), self.open()
@@ -154,21 +162,32 @@ class Stream:
             page.wait_for_function(MODE, arg="Live", timeout=10000)
         self.alert_reaches(pages, "after the drop")
 
-    def without_the_shared_worker(self, script):
+    def test_every_tab_starts_over_after_lunete_restarts(self):
+        pages = [self.open(), self.open()]
+        for page in pages:
+            page.evaluate("window.__before = true")
+        self.hub.boot = self.hub.snapshot["boot"] = self.hub.boot + 1  # what another process would say
+        self.drop()
+        for page in pages:
+            page.wait_for_function("() => window.__before === undefined", timeout=15000)
+            page.wait_for_function(MODE, arg="Live", timeout=10000)
+            page.evaluate("PREFS.alerts.notify = true")
+        self.alert_reaches(pages, "after the restart")
+
+    def each_tab_on_its_own(self, script):
         self.context.add_init_script(script)
         pages = [self.open(), self.open()]
         self.alert_reaches(pages, "each on its own")
         self.assertEqual(len(self.streams), 2)
 
-    def test_a_browser_without_shared_workers_gives_each_tab_its_own_stream(self):
-        self.without_the_shared_worker("delete window.SharedWorker")
+    def test_a_browser_without_locks_gives_each_tab_its_own_stream(self):
+        self.each_tab_on_its_own("Object.defineProperty(Navigator.prototype, 'locks', {value: undefined})")
 
-    def test_a_shared_worker_that_is_refused_falls_back(self):
-        self.without_the_shared_worker("window.SharedWorker = class { constructor() { throw new Error('refused'); } }")
+    def test_a_browser_without_broadcast_channels_gives_each_tab_its_own_stream(self):
+        self.each_tab_on_its_own("delete window.BroadcastChannel")
 
-    def test_a_shared_worker_that_does_not_load_falls_back(self):
-        self.without_the_shared_worker(
-            "window.SharedWorker = class { constructor() { this.port = {postMessage() {}}; setTimeout(() => this.onerror?.(), 50); } }")
+    def test_a_refused_lock_falls_back_to_a_stream_per_tab(self):
+        self.each_tab_on_its_own("navigator.locks.request = () => Promise.reject(new DOMException('no', 'SecurityError'))")
 
 
 @unittest.skipUnless(ENABLED, "set LUNETE_E2E=1 (needs playwright with its browsers)")
