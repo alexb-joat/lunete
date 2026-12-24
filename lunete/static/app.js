@@ -2640,19 +2640,24 @@ function setupTwoFactor(render) {
     const qr = window.qrcode(0, "M"); qr.addData(d.uri); qr.make();
     const pic = h("div", { class: "qr" }); pic.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "Code the app shows", "aria-label": "Code", class: "otp" });
+    let busy = false;  // while a code is on its way: a second press would be refused, and the refusal closes the window with the codes
     const form = h("form", { class: "pwrow", onsubmit: async e => {
       e.preventDefault();
+      if (busy) return;
+      busy = true;
       try {
         const r = await OWNER.post("/api/2fa/confirm", { code: code.value.trim() });
         OWNER.totp = true; OWNER.fresh = true;
         const text = r.recovery.join("\n");
+        // The window is smaller with the codes in it, so a double click's second press lands beside it: that must not close it.
+        box.closest(".modal-back")?.addEventListener("mousedown", e => { if (e.target === e.currentTarget) e.stopImmediatePropagation(); }, true);
         fill(box, h("p", { text: "Two-factor authentication is on. These recovery codes each work once if the phone is lost. Save them now: they are not shown again." }),
           h("div", { class: "codes" }, ...r.recovery.map(c => h("span", { text: c }))),
           h("div", { class: "pwrow" },
             h("button", { type: "button", class: "btn", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy"),
             h("a", { class: "btn", href: URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" })), download: "lunete-recovery-codes.txt" }, "Download"),
             h("button", { type: "button", class: "btn primary", onclick: () => { closeFn(); render(); } }, "Done")));
-      } catch (err) { toast("Not confirmed: " + err.message); if (alreadyOn(err)) return; code.value = ""; code.focus(); }
+      } catch (err) { busy = false; toast("Not confirmed: " + err.message); if (alreadyOn(err)) return; code.value = ""; code.focus(); }
     } }, code, h("button", { type: "submit", class: "btn primary" }, "Confirm"));
     fill(box, h("p", { class: "muted", style: "margin:0", text: "1. Scan this with your authenticator app, or enter the key by hand." }), pic,
       h("div", { class: "cmd", text: d.secret }),

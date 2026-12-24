@@ -28,6 +28,7 @@ from lunete.settings import Settings
 from tests.test_lunete import free_port
 
 PASSWORD = "the right one"
+NODE = shutil.which("node")
 
 
 class Served(unittest.TestCase):
@@ -214,6 +215,42 @@ class DamagedFile(Served):
         with contextlib.redirect_stderr(io.StringIO()) as log:
             self.assertEqual(self.post("/api/pair", {"password": PASSWORD, "code": "000000"})[0], 403)
         self.assertEqual(log.getvalue(), "")
+
+
+# The page's own setupTwoFactor, with stand-ins for the page and the server. The first confirm is right; every later one
+# is told that two-factor is on. Argument 2: which of two answers arrives first.
+DOUBLE_PRESS = """
+const src = require("fs").readFileSync(process.argv[1], "utf8"), successFirst = process.argv[2] === "success";
+const from = src.indexOf("function setupTwoFactor("), to = src.indexOf("\\nfunction syncWhen(", from);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+let form, open = false, shown = "", asked = 0;
+const h = (tag, attrs, ...kids) => { const el = { tag, attrs, kids, value: "123456", focus() {}, closest: () => ({ addEventListener() {} }) };
+  if (tag === "form") form = el; return el; };
+const OWNER = { async post(path) {
+  if (path.endsWith("begin")) return { secret: "S", uri: "u" };
+  const first = ++asked === 1; await wait(first === successFirst ? 10 : 40);
+  if (first) return { recovery: ["aaaa-bbbb"] };
+  throw Object.assign(new Error("two-factor is already on"), { totp: true }); } };
+const page = { h, OWNER, fill: (box, ...kids) => { shown = JSON.stringify(kids); }, toast() {},
+  openModal: () => { open = true; return { close() { open = false; } }; },
+  window: { qrcode: () => ({ addData() {}, make() {}, createSvgTag: () => "" }) }, URL: { createObjectURL: () => "" }, Blob: class {} };
+new Function(...Object.keys(page), src.slice(from, to) + "; return setupTwoFactor;")(...Object.values(page))(() => {});
+(async () => { await wait(5); const press = { preventDefault() {} }; form.attrs.onsubmit(press); form.attrs.onsubmit(press); await wait(80);
+  console.log(JSON.stringify({ open, codes: shown.includes("aaaa-bbbb"), asked })); })();
+"""
+
+
+@unittest.skipIf(not NODE and not os.environ.get("CI"), "Node is not installed here, so app.js can't run (CI has it)")
+class RecoveryCodes(unittest.TestCase):
+    """Shown once. The same in Firefox and WebKit, clicks included: tests/e2e/test_two_factor_e2e.py."""
+
+    def test_confirm_pressed_twice_leaves_them_on_the_screen(self):
+        app = resources.files("lunete").joinpath("static/app.js")
+        for first in ("success", "refusal"):
+            with self.subTest(answer_that_comes_first=first):
+                r = subprocess.run([NODE, "-e", DOUBLE_PRESS, str(app), first], capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(json.loads(r.stdout), {"open": True, "codes": True, "asked": 1})
 
 
 class Notices(unittest.TestCase):

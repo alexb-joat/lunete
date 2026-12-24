@@ -30,6 +30,7 @@
 
 - Signing in with GitHub or Google: when five sign-ins were started and not finished, the page says how many minutes until the next one can start, and how to pair without waiting. It said "wait a minute" for up to 15 minutes.
 - Two-factor: setting it up while it is already on, from a tab opened earlier, says that it is on and how to turn it off. It said "that code didn't match" and raised an alert about a wrong code.
+- Two-factor: a double press on **Confirm** no longer closes the window with the recovery codes, which are shown only once. While they are shown, a click beside the window doesn't close it either; **Done**, the cross and Escape do.
 - Notices ("Not paired: …", "Couldn't start: …") show in front of an open dialog instead of behind it, and a long one stays long enough to read.
 - A damaged `totp.json`: `lunete 2fa status`, `lunete 2fa setup`, Lunete's start and its log now name the file and `lunete 2fa off`. The page's "wrong password or code" says to run `lunete 2fa status` on this computer, in the same words whether the file is damaged or not.
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
