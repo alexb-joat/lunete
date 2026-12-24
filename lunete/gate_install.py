@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import env, gate, gate_hook
+from . import env, gate, gate_hook, me
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
 HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+check(\s|$)")
@@ -76,7 +76,7 @@ def other_gate(home: Path, *files: Path) -> str | None:
 def other_gate_line(plugin: str) -> str:
     return (f"Another tool also holds risky commands: the plugin {plugin} is on in your Claude Code settings. Both will ask "
             f"for the same command, one after the other. Pick one: turn it off with `claude plugin disable {plugin}` "
-            "(or the /plugin menu inside Claude Code), or take Lunete's hook out with `python3 -m lunete gate remove`.")
+            f"(or the /plugin menu inside Claude Code), or take Lunete's hook out with `{me()} gate remove`.")
 
 
 def user_settings_path() -> Path:
@@ -306,8 +306,8 @@ def _quote(arg: str) -> str:
 def _remove_command(path: Path) -> str:
     """The `gate remove` that acts on this settings file: a bare one acts on the default file only."""
     if path.resolve() == default_settings_path().resolve():
-        return "python3 -m lunete gate remove"
-    return f"python3 -m lunete gate remove --settings {_quote(str(path))}"
+        return f"{me()} gate remove"
+    return f"{me()} gate remove --settings {_quote(str(path))}"
 
 
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
@@ -494,6 +494,60 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
             "custom_home": bool(env("HOME"))}
 
 
+def managed_settings_files() -> list[Path]:
+    """The organization's settings files Claude Code reads on this system, the drop-in folder's too (docs, 24 Dec 2026)."""
+    base = Path({"darwin": "/Library/Application Support/ClaudeCode",
+                 "win32": r"C:\Program Files\ClaudeCode"}.get(sys.platform, "/etc/claude-code"))
+    try:
+        parts = sorted((base / "managed-settings.d").glob("*.json"))
+    except OSError:
+        parts = []
+    return [base / "managed-settings.json", *parts]
+
+
+def _repository_root(folder: Path) -> Path | None:
+    """The main checkout's root (a worktree's `.git` file points back to it), where Claude Code keeps the local
+    settings file for a session started anywhere inside."""
+    for root in (folder, *folder.parents):
+        git = root / ".git"
+        try:
+            if git.is_dir():
+                return root
+            if git.is_file():
+                gitdir = (root / git.read_text(encoding="utf-8").partition("gitdir:")[2].strip()).resolve()
+                return gitdir.parents[2] if gitdir.parent.name == "worktrees" else root
+        except (OSError, UnicodeDecodeError, IndexError):
+            return root
+    return None
+
+
+def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[Path], list[str]]:
+    """Besides `path`: the settings files that hold the approvals hook, among those Claude Code reads for a session
+    started in the current folder and those `gate install` wrote to; then why any of them couldn't be checked."""
+    here = Path.cwd()
+    root = _repository_root(here)
+    files = [user_settings, here / ".claude" / "settings.json", here / ".claude" / "settings.local.json",
+             *([root / ".claude" / "settings.local.json"] if root else []), *managed_settings_files(),
+             *map(Path, _state(home)["installs"])]
+    seen, found, unknown = set(), [], []
+    try:
+        seen.add(path.resolve())
+    except (OSError, RuntimeError):  # a link that leads back to itself (Python before 3.13 raises); `status` has said so
+        pass
+    for file in files:
+        try:
+            if file.resolve() in seen:
+                continue
+            seen.add(file.resolve())
+            if installed(_read(file)[1], file):
+                found.append(file)
+        except InstallError as e:
+            unknown.append(str(e))
+        except (OSError, RuntimeError) as e:
+            unknown.append(f"{file} can't be read ({e})")
+    return found, unknown
+
+
 def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
@@ -501,8 +555,9 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         have = installed(data, path)
     except InstallError as e:
         out(f"Hook: unknown. {e}.")
-        have = None
+        have, fallback_unknown = None, True
     else:
+        fallback_unknown = False
         out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
             + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
         wait = gate_hook.configured_wait(home)
@@ -518,10 +573,26 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
                 f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "
                 "Run `gate remove`, then `gate install`.")
-    if plugin := other_gate(home, path, user_settings or user_settings_path()):
+    mine = user_settings or user_settings_path()
+    elsewhere, unknown = hooked_elsewhere(path, home, mine)
+    for file in elsewhere:
+        out(f"  Also installed in {file}: commands of the sessions that read it are still held.")
+    for why in unknown:
+        out(f"  Hook: unknown in another file. {why}.")
+    falls = " fall back to Claude Code's own prompt (or be refused in auto and bypass modes)."
+    if have:
+        fallback = " Risky commands will" + falls
+    elif elsewhere:
+        fallback = f" The hook is in {', '.join(map(str, elsewhere))}, so risky commands held there will" + falls
+    elif have is None and not fallback_unknown and not unknown:
+        fallback = (" No Lunete hook in the settings files checked (yours, this folder's, your organization's and those "
+                    "`gate install` wrote to). A hook in another project's file would still hold commands there.")
+    else:
+        fallback = ""
+    if plugin := other_gate(home, path, mine):
         out("Note: " + other_gate_line(plugin))
     port = gate_hook.server_port(home)
     out("Lunete: " + (f"answering on port {port}" if port and gate_hook.answers(port) else
-                      "not answering. Risky commands will fall back to Claude Code's own prompt (or be refused in auto and bypass modes)"))
+                      f"not answering; `{me()} watch <folder>` starts it.{fallback}"))
     out("Key: " + ("present" if len(gate.read_token(home)) >= 40 else "missing (made by `gate install` or the next `watch`)"))
     return 0

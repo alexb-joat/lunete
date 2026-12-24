@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Added**
+
+- Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
+
+## 0.8.4 (2026-12-24)
+
+Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
+
 **Security**
 
 - A new login item, git hook or cron file whose name isn't valid UTF-8 raises its alert. It raised none, and the changes found after it in the same look were lost with it.
@@ -10,7 +18,6 @@
 
 **Added**
 
-- Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
 - Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.
 - Codex CLI: its AI steps (model and tokens) and the commands it ran in the watched folder show in Activity, Replay and Details, read from its own session logs in `~/.codex/sessions`, and a risky command it ran raises an alert in Review. Before, someone working with Codex saw only their file changes. On by default; switch it off in Settings → Watching → Sources. Approvals, *Waiting on you* and the Dashboard still cover Claude Code only.
 
@@ -21,10 +28,25 @@
 
 **Fixed**
 
+- Sync: a computer still on 0.8.3 applies settings from a newer one. It refused all of them over the new Codex switch.
+- Approvals: with a disk or network mount that hung, a risky `rm` waiting for your answer could be held for as long as the mount stayed hung, and not show up in Review. It comes from a Python bug ([python/cpython#161712](https://github.com/python/cpython/issues/161712)) in Python 3.13 and some 3.14 releases, met rarely and most likely on Windows. Lunete now waits for the `rm` preview in a way the bug doesn't reach.
+- `lunete watch` on a port that is taken says so and gives the command with a free port. It ended in a traceback and left an empty session in Replay. A port that needs administrator rights, or a number that is no port, gets a message too.
+- `lunete watch` on a folder that doesn't exist says that. It said to pick a project folder and not your whole home folder; a file got the same words.
+- The commands Lunete prints in the terminal match how you started it: `lunete …` after a pipx install, `py -3 -m lunete …` on Windows. They always said `python3 -m lunete`, which finds nothing after a pipx install.
+- `lunete pair` prints a link only when Lunete itself answers. It gave one when any other program held the port, or when Lunete had never been started for you.
+- With no browser to open (a server, a container), `lunete watch` says how to pair one.
+- The tip about recording terminal commands gives the guide's address. It named a file that an installed Lunete doesn't have.
+- `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while its own file has no hook. It also names every other settings file that holds the hook (yours, this folder's, your organization's and those `gate install` wrote to), so a project's hook isn't missed.
+- `lunete autostart enable --dry-run <folder>`, the order the guide shows, works on Python 3.10 and 3.11 too. It ended in *unrecognized arguments*.
+- `lunete watch --help` says what the folder is and states every default, and `lunete` alone names the command to start with.
 - Sync: a change that another computer saved in the same instant as your last copy, by the two clocks, is no longer skipped. Windows' clock moves in steps of about 16 ms.
 - A force push is described as what it does: it replaces what is on GitHub with your copy. Before, it read "Uploads your save points to GitHub".
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
+
+**Docs**
+
+- README: what to type after a pipx install, on Windows and from a clone; what to do when the port is taken; and which steps show up only after a setup (your terminal commands, AI steps).
 
 ## 0.8.3 (2026-12-23)
 
