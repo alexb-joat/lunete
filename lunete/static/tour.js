@@ -54,7 +54,7 @@ function go(d) {
 
 function paintTour() {
   const s = tour.steps[tour.i], n = tour.steps.length;
-  if (s.view && currentTab !== s.view) showTab(s.view);
+  if (s.view && currentTab !== s.view) showTab(s.view, false);  // no move: the spotlight is measured now, and the view has to be where it stays
   tour.count.textContent = `${tour.i + 1} of ${n}`;
   tour.title.textContent = s.title;
   tour.text.textContent = typeof s.text === "function" ? s.text() : s.text;  // the Views step names the tabs on the bar now
@@ -155,6 +155,7 @@ function openHelp(btn, focusFirst) {
   const y = r.bottom + 6 + mh <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - mh);
   menu.style.top = y + "px";
   menu.style.left = Math.min(Math.max(8, r.right - mw), innerWidth - mw - 8) + "px";
+  springOpen(menu, btn);
   btn.setAttribute("aria-expanded", "true");
   helpMenu = { menu, btn };
   setTimeout(() => addEventListener("pointerdown", helpOutside, true), 0);

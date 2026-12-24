@@ -8,7 +8,7 @@
    preview first (/api/nodes/switch), then confirms with the token the preview returned. */
 (() => {
 const N = { data: null, error: null, open: new Set(store.get("nodes.open", [])), prev: {}, said: {}, sub: null, sig: "",
-  els: {}, stage: null, svg: null, labels: null, sentences: null, timer: null, raf: 0, loaded: false };
+  els: {}, stage: null, svg: null, labels: null, sentences: null, timer: null, raf: 0, loaded: false, over: null, at: null };
 const DESIGN_W = 1240, DESIGN_H = 800, LIST_BELOW = 1120;
 const CARD_W = { hub: 330, node: 300, out: 180 };  // an open card's width
 // Where each circle sits on the map (centre, in a 1240 x 780 drawing), and how big it is closed. Unknown nodes get a row below.
@@ -26,9 +26,9 @@ const SIDES = {
 };
 const WORD = { on: "on", stopped: "stopped", attention: "needs a look", unknown: "can't see" };
 const NUMWORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-const motionOff = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("no-anim");
 // Whatever changes a card's size (opening, a preview, a font arriving late) redraws the lines from where the cards really are.
-const watch = new ResizeObserver(() => { if (!N.drawQueued) { N.drawQueued = true; requestAnimationFrame(() => { N.drawQueued = false; draw(); }); } });
+// While cards spring (N.raf), every frame already draws them.
+const watch = new ResizeObserver(() => { if (!N.raf && !N.drawQueued) { N.drawQueued = true; requestAnimationFrame(() => { N.drawQueued = false; draw(); }); } });
 const svgEl = (tag, attrs) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; };
 const ticks = text => String(text).split(/`([^`]+)`/).map((t, i) => (i % 2 ? h("code", { text: t }) : t));  // `like this` is a unit name or a command: shown as code
 const hhmm = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -111,7 +111,20 @@ function buildStage(slot) {
     if (N.prev[id]) { dropPreview(id); e.stopPropagation(); return; }
     if (N.open.has(id)) { setOpen(id, false); N.els[id].toggle.focus(); e.stopPropagation(); }
   });
+  N.over = N.at = null;
+  const over = id => { N.over = id; pointAt(); }, nodeOf = t => { const root = t && t.closest && t.closest(".nd"); return root ? root.dataset.id : null; };
+  N.stage.addEventListener("pointerover", e => { if (e.pointerType !== "touch") over(nodeOf(e.target)); });
+  N.stage.addEventListener("pointerleave", () => over(null));
+  N.stage.addEventListener("focusin", pointAt);
+  N.stage.addEventListener("focusout", () => requestAnimationFrame(pointAt));
 }
+/* Pointing at a node, or reaching it with the keyboard, keeps the lines it has and fades the rest. The words on them stay. */
+function pointAt() {
+  const f = document.activeElement, root = f && f.matches(":focus-visible") && f.closest(".nd");
+  N.at = N.over || (root && N.stage && N.stage.contains(root) ? root.dataset.id : null);
+  if (N.svg) for (const p of N.svg.children) p.classList.toggle("dim", dimmed(p.dataset));
+}
+const dimmed = k => !!N.at && !!N.els[N.at] && k.from !== N.at && k.to !== N.at;
 function paintHead() {
   const d = N.data, nodes = d ? d.nodes.filter(n => !n.outside) : [];
   $("#nodes-count").textContent = d ? `${NUMWORDS[nodes.length] || nodes.length} node${nodes.length === 1 ? "" : "s"} on this machine` : "Nodes";
@@ -129,9 +142,9 @@ function paintStamp() {
 }
 $("#nodes-all").addEventListener("click", () => {
   if (!N.data) return;
-  const ids = N.data.nodes.map(n => n.id), allOpen = ids.every(i => N.open.has(i));
+  const ids = N.data.nodes.map(n => n.id), allOpen = ids.every(i => N.open.has(i)), fresh = ids.filter(i => !N.open.has(i));
   for (const id of ids) setOpen(id, !allOpen, true);
-  persist(); paintHead(); layout(true);
+  persist(); paintHead(); layout(true); fresh.forEach(comeIn);
 });
 
 /* ------------------------------------------------------------------ one node */
@@ -155,7 +168,7 @@ const AI_NODES = { "claude-code": "Claude Code" };
 function parts(id) {
   if (N.els[id]) return N.els[id];
   const root = h("div", { class: "nd", "data-id": id });
-  const toggle = h("button", { type: "button", class: "nd-toggle", "aria-expanded": "false", "aria-controls": "nd-body-" + id, onclick: () => { setOpen(id, !N.open.has(id)); persist(); paintHead(); layout(true); } });
+  const toggle = h("button", { type: "button", class: "nd-toggle", "aria-expanded": "false", "aria-controls": "nd-body-" + id, onclick: () => { setOpen(id, !N.open.has(id)); persist(); paintHead(); layout(true); if (N.open.has(id)) comeIn(id); } });
   const openA = h("a", { class: "nd-open", href: "#nodes/" + id }, "Open", icon("arrow"));
   const body = h("div", { class: "nd-body", id: "nd-body-" + id, role: "region" });
   const svc = h("ul", { class: "nd-svc" }), nums = h("p", { class: "nd-num" }), note = h("p", { class: "nd-note" });
@@ -200,6 +213,8 @@ function setOpen(id, open, batch) {
   setOpenClass(id, open);
   if (!batch) { /* the caller persists and lays out */ }
 }
+/* The words of a card that was just opened come down into it. */
+function comeIn(id) { spring(N.els[id].body, { opacity: 0, transform: `translateY(${-2 * msOf("--travel")}px)` }, { opacity: 1, transform: "none" }); }
 function persist() { store.set("nodes.open", [...N.open]); }
 
 const running = s => s.state === "on" || /^(running|starting|restarting|stopping|reloading)/.test(s.detail || "");
@@ -285,7 +300,7 @@ function layout(animate) {
   const k = Math.min(1, W / DESIGN_W), off = Math.max(0, (W - DESIGN_W) / 2);
   st.style.height = DESIGN_H + "px";
   const slots = N.data.nodes.filter(n => !SLOTS[n.id]); let spare = 0;
-  const go = animate && !motionOff();
+  const go = animate && !stillMotion(), last = msOf("--t-win") + 80;
   st.classList.toggle("anim", go);
   for (const n of N.data.nodes) {
     const e = N.els[n.id], open = N.open.has(n.id);
@@ -296,6 +311,7 @@ function layout(animate) {
       const was = [e.root.style.left, e.root.style.top, e.root.style.width, e.root.style.height];
       e.root.style.transition = "none"; w = n.outside ? CARD_W.out : n.id === "ninshubur" ? CARD_W.hub : CARD_W.node; e.root.style.width = w + "px"; e.root.style.height = "auto";
       hgt = e.root.offsetHeight;
+      e.root.style.setProperty("--inner", e.root.clientWidth + "px");  // the words are laid out for the open card from the start, so they don't wrap anew on every frame
       [e.root.style.left, e.root.style.top, e.root.style.width, e.root.style.height] = was; void e.root.offsetWidth; e.root.style.transition = "";
     }
     const left = Math.min(Math.max(cx - w / 2, 0), Math.max(0, W - w)), top = Math.min(Math.max(cy - hgt / 2, 0), Math.max(0, DESIGN_H - hgt));
@@ -304,7 +320,7 @@ function layout(animate) {
   if (slots.length) st.style.height = (DESIGN_H + 120) + "px";
   N.svg.setAttribute("width", W); N.svg.setAttribute("height", parseFloat(st.style.height));
   draw();
-  if (go) { cancelAnimationFrame(N.raf); const t0 = performance.now(); const tick = t => { draw(); if (t - t0 < 260) N.raf = requestAnimationFrame(tick); }; N.raf = requestAnimationFrame(tick); }
+  if (go) { cancelAnimationFrame(N.raf); const t0 = performance.now(); const tick = t => { draw(); N.raf = t - t0 < last ? requestAnimationFrame(tick) : 0; }; N.raf = requestAnimationFrame(tick); }
 }
 
 function rectOf(id) {
@@ -373,9 +389,11 @@ function draw() {
     const pts = route(P, a.side, Q, b.side, b.lane);
     const outside = N.data.nodes.find(n => n.id === k.from).outside || N.data.nodes.find(n => n.id === k.to).outside;
     const cls = (outside ? "l-out " : "") + (k.style === "auto" ? "l-auto" : k.style === "hand" ? "l-hand" : "l-both");
+    const mine = tips.length;
     paths.push(svgEl("path", { d: rounded(pts, 12), class: cls, fill: "none", "stroke-width": 3, ...(k.style === "hand" ? { "stroke-dasharray": "7 6" } : {}) }));
     if (k.style !== "both") tips.push(arrow(pts[pts.length - 1], pts[pts.length - 2], cls));
     else { tips.push(arrow(pts[pts.length - 1], pts[pts.length - 2], cls)); tips.push(arrow(pts[0], pts[1], cls)); }
+    for (const p of [paths[paths.length - 1], ...tips.slice(mine)]) { Object.assign(p.dataset, { link: k.id, from: k.from, to: k.to }); p.classList.toggle("dim", dimmed(k)); }
     lab.push([k, { ...labelAt(pts), below: b.o > 0 }]);  // of two lines ending on one side, the lower one keeps its label under it
   }
   N.svg.replaceChildren(...paths, ...tips);

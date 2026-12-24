@@ -8,6 +8,13 @@
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 - Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
 
+**Changed**
+
+- A tab comes in from the side it is on, and the light under the open tab glides over to it. Dialogs, Settings and the Help menu open out of the button you pressed. Clicks count from the first moment, and Settings > Appearance > Animations or your computer's reduced-motion setting switches all of it off.
+- Nodes: a circle springs open into its card, and the card's words are laid out from the start instead of wrapping anew on the way. Pointing at a node, or reaching it with the keyboard, keeps the lines it has and fades the others.
+- Dashboard: the last-hour lines draw themselves in when you open the tab, once. A row whose state changed springs its mark, and nothing else moves when a new reading comes. The row you point at has the strong line and the other lines fade.
+- Replay: **Recap** plays the whole session in ten seconds or less, however long it was. It takes the place of 8×. The slider glides between events and a changed file glides to its new place in the list. With motion off, Recap goes straight to how the session ended.
+
 **Fixed**
 
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.

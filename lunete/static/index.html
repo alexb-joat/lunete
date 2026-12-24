@@ -28,6 +28,7 @@ html.wait body { opacity: 0; }
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(24 32 58 / 0.06), 0 6px 16px rgb(24 32 58 / 0.06);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
+  --spring: linear(0, 0.18 6%, 0.62 15%, 0.94 24%, 1.06 32%, 1.07 38%, 1.02 50%, 0.995 62%, 1);
 }
 [data-theme="dusk"] {
   color-scheme: dark;
@@ -36,6 +37,7 @@ html.wait body { opacity: 0; }
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.3);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
+  --spring: linear(0, 0.18 6%, 0.62 15%, 0.94 24%, 1.06 32%, 1.07 38%, 1.02 50%, 0.995 62%, 1);
 }
 /* Reduced motion, as on the board: when Settings > Animations is off, and when the system asks for less motion. */
 html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; }
@@ -124,8 +126,8 @@ html.sky-on .sky-in { min-height: 86px; }
 html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
 /* ---------- navigation: icons, at the top, bottom, left or right */
-.nav { display: flex; gap: 4px; background: var(--surface); padding: 4px; border-radius: calc(var(--radius) + 2px); border: 1px solid var(--line); }
-.nav button { position: relative; border: 0; background: transparent; padding: 8px; border-radius: var(--radius); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 40px; min-height: 40px; font-weight: var(--w-strong); font-size: calc(var(--u) * 14); }
+.nav { isolation: isolate; display: flex; gap: 4px; background: var(--surface); padding: 4px; border-radius: calc(var(--radius) + 2px); border: 1px solid var(--line); }
+.nav button { position: relative; z-index: 1; border: 0; background: transparent; padding: 8px; border-radius: var(--radius); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 40px; min-height: 40px; font-weight: var(--w-strong); font-size: calc(var(--u) * 14); }
 /* Icons (icons.js): one 24 px grid, drawn at 16, 20 or 24 px; they take the colour of the text unless a rule says otherwise. */
 .ic { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 .btn:has(> .ic) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
@@ -133,7 +135,9 @@ html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names
 .nav button svg { width: 20px; height: 20px; flex: none; }
 .nav button { transition: background var(--t-micro) var(--ease), color var(--t-micro) var(--ease); }
 .nav button:hover { background: var(--well); color: var(--text); }
-.nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.nav button[aria-selected="true"] { z-index: 0; background: transparent; color: var(--accent); }
+/* The open tab's light: a layer of its own, under every icon, so it can glide over from the tab before (app.js tabMove). */
+.nav button[aria-selected="true"]::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--accent-soft); }
 .nav .lbl { display: none; white-space: nowrap; }
 html.nav-labels .nav .lbl { display: inline; }
 .nav .badge-n { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--danger); color: var(--surface); font: var(--w-strong) calc(var(--u) * 10)/17px var(--sans); text-align: center; }
@@ -633,6 +637,8 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 #view-nodes .l-auto { stroke: var(--accent); }
 #view-nodes .l-hand, #view-nodes .l-both { stroke: var(--muted); }
 #view-nodes .fillit { stroke: none; }
+#view-nodes .nodes-lines path { transition: opacity var(--t-micro) var(--ease); }
+#view-nodes .nodes-lines path.dim { opacity: .2; }
 #view-nodes .fillit.l-auto { fill: var(--accent); }
 #view-nodes .fillit.l-hand, #view-nodes .fillit.l-both { fill: var(--muted); }
 #view-nodes .dashbox { stroke: var(--muted); }
@@ -657,7 +663,8 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 #view-nodes .nd.out { background: transparent; border: 1.5px dashed var(--muted); }
 #view-nodes .nd:not(.open):hover { border-color: var(--muted); }
 #view-nodes .nd.hub:not(.open):hover { border-color: var(--accent); }
-#view-nodes .nodes-stage.anim .nd { transition: left var(--t-std) var(--ease), top var(--t-std) var(--ease), width var(--t-std) var(--ease), height var(--t-std) var(--ease), border-radius var(--t-std) var(--ease); overflow: hidden; }
+#view-nodes .nodes-stage.anim .nd { transition: left var(--t-win) var(--spring), top var(--t-win) var(--spring), width var(--t-win) var(--spring), height var(--t-win) var(--spring), border-radius var(--t-std) var(--ease); overflow: hidden; }
+#view-nodes .nodes-stage.anim .nd.open > .nd-toggle, #view-nodes .nodes-stage.anim .nd.open > .nd-body { width: var(--inner); }
 #view-nodes .nd-toggle { appearance: none; -webkit-appearance: none; background: none; border: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; width: 100%; border-radius: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 8px; height: 100%; }
 #view-nodes .nd-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
@@ -843,6 +850,15 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 .db-row .spark { grid-area: spark; display: block; width: 96px; height: 28px; overflow: visible; }
 .db-row .spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .db-row .spark circle { stroke: none; }
+/* The row you point at, or reach with the keyboard, has the one strong line; the words of the others stay. */
+.db-row .spark, .db-row .spark polyline { transition: opacity var(--t-micro) var(--ease), stroke-width var(--t-micro) var(--ease); }
+#dashboard-slot:has(.db-row:focus-visible) .db-row:not(:focus-visible) .spark { opacity: .3; }
+.db-row:focus-visible .spark polyline { stroke-width: 2.5; }
+@media (hover: hover) {
+  #dashboard-slot:has(.db-row:hover) .db-row:not(:hover) .spark { opacity: .3; }
+  #dashboard-slot:has(.db-row:hover) .db-row:hover .spark { opacity: 1; }
+  .db-row:hover .spark polyline { stroke-width: 2.5; }
+}
 .db-row .spark.ok { color: var(--accent); } .db-row .spark.slow { color: var(--warn); } .db-row .spark.down { color: var(--danger); } .db-row .spark.nodata { color: var(--muted); }
 .db-row .why { grid-area: why; font-size: calc(var(--u) * 12.5); color: var(--muted); overflow-wrap: anywhere; }
 .db-row .why b { color: var(--text); font-weight: var(--w-mid); }
@@ -906,7 +922,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
         <div class="seg" id="rp-speed" role="group" aria-label="Speed">
           <button type="button" data-s="1" aria-pressed="true">1×</button>
           <button type="button" data-s="3" aria-pressed="false">3×</button>
-          <button type="button" data-s="8" aria-pressed="false">8×</button>
+          <button type="button" data-s="recap" aria-pressed="false" title="The whole session in ten seconds or less">Recap</button>
         </div>
         <span class="clock" id="rp-clock">0 / 0</span>
       </div>

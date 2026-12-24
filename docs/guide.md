@@ -15,7 +15,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 | View | What it does |
 |---|---|
 | **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
-| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
+| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step, or press **Recap** for all of it in ten seconds or less |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |

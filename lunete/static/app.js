@@ -579,6 +579,8 @@ function makeWorldView(slot, src, extras) {
   function renderChanged(w) {
     // A file event rebuilds the list: the row a keyboard user is on gets its focus back, instead of it falling to the page.
     const on = document.activeElement, keep = on && changed.contains(on) ? [...rows].find(([, r]) => r.contains(on))?.[0] : null;
+    // While Replay plays, a file that moved up the list glides from where it was seen last.
+    const was = src === "replay" && rp.timer && !stillMotion() ? new Map([...rows].map(([k, r]) => [k, r.getBoundingClientRect().top])) : null;
     lastW = w; rows.clear();
     const files = [...w.files.values()].filter(f => f.edits || f.gone).sort((a, b) => (b.last || 0) - (a.last || 0) || a.path.localeCompare(b.path));
     ccount.textContent = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "";
@@ -591,6 +593,8 @@ function makeWorldView(slot, src, extras) {
     }
     changed.replaceChildren(...(showAll ? files : files.slice(0, ROWS)).map(fileRow));
     if (keep != null) rows.get(keep)?.focus({ preventScroll: true });
+    if (was) for (const [r, by] of [...rows].map(([k, r]) => [r, was.has(k) ? was.get(k) - r.getBoundingClientRect().top : 0]))
+      if (Math.abs(by) > 1) spring(r, { transform: `translateY(${by}px)` }, { transform: "none" });
   }
   function fileRow(f) {
     const info = fileInfo(f.path), d = dirOf(f.path);
@@ -1048,26 +1052,49 @@ function seek(n) {
   const lastAi = rp.events.slice(0, n).reverse().find(e => e.type === "ai_call");
   if (lastAi && lastAi !== rp.events[n - 1]) replayView.flash(lastAi);
   if (n) replayView.flash(rp.events[n - 1]);
-  $("#rp-range").value = n;
+  $("#rp-range").value = n; $("#rp-range").setAttribute("aria-valuetext", `${n} of ${rp.events.length}`);
   const t = n ? rp.events[n - 1].ts - rp.snapshot.ts : 0;
   $("#rp-clock").textContent = `${n} / ${rp.events.length} · +${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 }
 /* Replay's one button says what a press does: Play with the play mark, or Pause while it plays. */
 function playLabel(playing) { $("#rp-play").replaceChildren(icon(playing ? "pause" : "play"), playing ? "Pause" : "Play"); }
 playLabel(false);
-function stopReplay() { clearInterval(rp.timer); rp.timer = null; playLabel(false); }
-$("#rp-play").addEventListener("click", () => {
-  if (rp.timer) return stopReplay();
-  if (rp.idx >= rp.events.length) seek(0);
+function stopReplay() {
+  if (!rp.timer) return;
+  cancelAnimationFrame(rp.timer); rp.timer = null; playLabel(false);
+  $("#rp-range").step = 1; $("#rp-range").value = rp.idx;
+}
+/* The whole session, however long it was: as fast as eight events in 1.4 s, and never more than ten seconds. */
+const recapMs = n => Math.min(10000, n * 175);
+function playReplay() {
+  const all = rp.events.length, range = $("#rp-range"), glide = !stillMotion(), recap = rp.speed === "recap";
+  if (!all) return;
+  if (recap && !glide) return seek(all);  // no motion wanted: straight to how it ended
+  if (rp.idx >= all) seek(0);
+  const each = recap ? recapMs(all) / all : 1400 / rp.speed, t0 = performance.now() - rp.idx * each;
   playLabel(true);
-  rp.timer = setInterval(() => { if (rp.idx >= rp.events.length) return stopReplay(); seek(rp.idx + 1); }, 1400 / rp.speed);
-});
-$("#rp-range").addEventListener("input", e => { stopReplay(); seek(+e.target.value); });
+  if (glide) range.step = "any";  // the slider glides between events
+  const tick = now => {
+    const at = Math.min(all, Math.max(rp.idx, (now - t0) / each)), n = Math.floor(at);
+    if (n > rp.idx) seek(n);
+    if (n >= all) return stopReplay();
+    if (glide) range.value = at;
+    rp.timer = requestAnimationFrame(tick);
+  };
+  rp.timer = requestAnimationFrame(tick);
+}
+$("#rp-play").addEventListener("click", () => rp.timer ? stopReplay() : playReplay());
+$("#rp-range").addEventListener("input", e => { const n = Math.round(+e.target.value); stopReplay(); seek(n); });
 $("#rp-session").addEventListener("change", e => openSession(e.target.value));
+/* The two speeds set the pace. Recap is the whole session, so it starts at once and from the start; pressed again, it stops. */
 $("#rp-speed").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  rp.speed = +b.dataset.s; $("#rp-speed").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  if (rp.timer) { stopReplay(); $("#rp-play").click(); }
+  const playing = !!rp.timer, recap = b.dataset.s === "recap", again = recap && rp.speed === "recap";
+  stopReplay();
+  rp.speed = recap ? "recap" : +b.dataset.s; $("#rp-speed").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  if (playing && again) return;
+  if (recap) seek(0);
+  if (recap || playing) playReplay();
 });
 
 /* =========================================================== the command decoder (Help, Command decoder) */
@@ -1811,7 +1838,7 @@ function applyLayout(layout) {
       icon("settings"), h("span", { class: "lbl", text: "Settings" })),
     ...(typeof helpButton === "function" ? [helpButton()] : []));  // tour.js
   nav.onkeydown = navKeys;
-  if (!visibleViews().includes(currentTab)) showTab(visibleViews()[0]);
+  if (!visibleViews().includes(currentTab)) showTab(visibleViews()[0], false);
   if (typeof paintAlertBadge === "function") paintAlertBadge();
 }
 /* The view tabs are one stop in the Tab order (the selected one); arrows, Home and End move between them. */
@@ -1826,8 +1853,10 @@ function navKeys(e) {
   showTab(tabs[j].id.slice(4));
   tabs[j].focus();
 }
-function showTab(name) {
+/* `move` false: the page opens on this tab, or something else is already moving it in. */
+function showTab(name, move = true) {
   if (!VIEWS[name] || !visibleViews().includes(name)) name = visibleViews()[0];
+  const from = currentTab, was = $("#tab-" + from)?.getBoundingClientRect();
   for (const v of Object.keys(VIEWS)) {
     const b = $("#tab-" + v); if (b) { b.setAttribute("aria-selected", String(v === name)); b.tabIndex = v === name ? 0 : -1; }
     const sec = $("#view-" + v); if (sec) sec.hidden = v !== name;
@@ -1836,6 +1865,7 @@ function showTab(name) {
   if (name === "details") { renderDetails(); scrollTo({ top: 0 }); }
   if (name === "terminal") renderTerminal();
   if (VIEWS[name].onShow) VIEWS[name].onShow();
+  if (move && name !== from) tabMove(from, name, was);
 }
 
 /* =========================================================== settings: load, save, apply */
@@ -1910,6 +1940,7 @@ function openModal(title, body, { onClose, wide } = {}) {
   back.close = close;  // so the first-visit window, opened from Settings, closes Settings the same way
   document.addEventListener("keydown", onKey);
   document.body.append(back);
+  if (!stillMotion()) { const a = play(back, [{ backgroundColor: "transparent" }, { backgroundColor: getComputedStyle(back).backgroundColor }], msOf("--t-std")); a.finished.then(() => a.cancel(), () => {}); springOpen(box, prevFocus); }
   setTimeout(() => { const f = box.querySelector("button:not(.x), input, select"); if (f) f.focus(); }, 30);
   return { box, close };
 }
@@ -2193,8 +2224,36 @@ function buildSetup() {
 }
 const setupPart = id => SETUP.el.querySelector("#" + id);
 const setupSteps = () => [...SETUP.el.querySelectorAll(".step")];
-const play = (el, kf, d) => el.animate(kf, { duration: Math.max(1, d), easing: getComputedStyle(document.documentElement).getPropertyValue("--ease").trim() || "ease", fill: "both" });
+/* A curve from the motion tokens; a browser that can't read it (linear() is from 2023) gets the plain one. */
+const curveOf = v => { const c = getComputedStyle(document.documentElement).getPropertyValue(v).trim(); return c && CSS.supports("transition-timing-function", c) ? c : "ease"; };
+const play = (el, kf, d, { curve = "--ease", part, since = 0 } = {}) => el.animate(kf, { duration: Math.max(1, d), delay: -since, easing: curveOf(curve), fill: "both", ...(part ? { pseudoElement: part } : {}) });
 const unplay = el => { for (const a of el.getAnimations()) a.cancel(); };
+/* Something that is already in place springs into it from `from`. Only the picture moves: the element is there, and takes
+   clicks, from the first frame, and nothing waits for the end. With motion off it is simply there. */
+function spring(el, from, to, part) {
+  if (stillMotion()) return;
+  const a = play(el, [from, to], msOf("--t-win"), { curve: "--spring", part });
+  a.finished.then(() => a.cancel(), () => {});  // done, or replaced by the next move
+}
+/* A panel opens out of the control that opened it (its middle, when nothing did), a little small at first. */
+function springOpen(el, opener) {
+  if (stillMotion()) return;
+  const o = opener && opener !== document.body && opener.isConnected && opener.getBoundingClientRect(), r = el.getBoundingClientRect();
+  el.style.transformOrigin = o && o.width ? `${o.left + o.width / 2 - r.left}px ${o.top + o.height / 2 - r.top}px` : "";
+  spring(el, { transform: "scale(0.94)" }, { transform: "none" });
+}
+/* A tab change: the view comes in from the side its tab is on, 15 px (inside the page's 16 px gutter, so nothing scrolls
+   sideways), and the light under the open tab glides over from the tab before. */
+function tabMove(from, to, was) {
+  if (stillMotion()) return;
+  const order = visibleViews(), nav = document.documentElement.classList, b = $("#tab-" + to), view = $("#view-" + to);
+  const way = (order.indexOf(to) < order.indexOf(from) ? -1 : 1) * msOf("--travel") * 2.5;
+  unplay(view);
+  spring(view, { opacity: 0, transform: `translate${nav.contains("nav-left") || nav.contains("nav-right") ? "Y" : "X"}(${way}px)` }, { opacity: 1, transform: "none" });
+  const now = b && b.getBoundingClientRect();
+  if (!was || !was.width || !now || !now.width) return;
+  spring(b, { inset: `${was.top - now.top}px ${now.right - was.right}px ${now.bottom - was.bottom}px ${was.left - now.left}px` }, { inset: "0px" }, "::before");
+}
 function setupMark(kind, v) {
   const all = [...SETUP.el.querySelectorAll(`.opt[data-kind="${kind}"]`)], cur = all.find(o => o.dataset.v === v) || null;
   for (const o of all) { o.setAttribute("aria-pressed", String(o === cur)); o.tabIndex = o === (cur || all[0]) ? 0 : -1; }
@@ -2247,7 +2306,7 @@ function setupDept(id) {
   const dims = parts.map(p => p.animate([{ opacity: 1 }, { opacity: 0.4, offset: Math.min(0.9, out / Math.max(1, all)) }, { opacity: 1 }], { duration: Math.max(1, all), easing: "ease" }));
   setTimeout(() => {
     setupPreview({ profile: { department: id }, layout: startLayout(id) });
-    applyLayout(PREFS.layout); showTab(PREFS.layout.default_view); showStartNote(startNote(id));
+    applyLayout(PREFS.layout); showTab(PREFS.layout.default_view, false); showStartNote(startNote(id));
   }, stillMotion() ? 0 : out);
   return Promise.all(dims.map(a => a.finished.catch(() => null)));
 }
@@ -3399,7 +3458,7 @@ const startTab = startTabOf(location.hash);
 if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);
 boot().then(async () => {
   await loadPrefs(); await loadAlerts(); loadGate();
-  showTab(startTab || PREFS.layout.default_view);
+  showTab(startTab || PREFS.layout.default_view, false);
   if (!PREFS.setup_done) openSetup();
   else if (typeof startTourOnce === "function") startTourOnce();
 });

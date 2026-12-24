@@ -27,7 +27,7 @@
 | View | |
 |---|---|
 | **Activity** | An unseen risky step on top, one sentence on what happened, the files changed this session and the commands and save points; every AI step and edit is one click away |
-| **Replay** | Every session is saved on your computer; scrub through it step by step |
+| **Replay** | Every session is saved on your computer; scrub through it step by step, or press Recap for all of it in ten seconds or less |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
 | **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |

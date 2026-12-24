@@ -153,6 +153,19 @@ class ThemeFloors(unittest.TestCase):
                 problems.append(f"{i}: --ease {t['ease']} overshoots (y control points outside 0-1)")
         self.check(problems, "motion problems")
 
+    def test_the_spring_arrives_early_and_overshoots_only_a_little(self):
+        # --spring (tab changes and panels): the one curve that may pass its end. It is most of the way there in the first
+        # quarter, so a control is about where it will be when a hand reaches it, and it never swings far.
+        problems = []
+        for i, t in self.themes.items():
+            stops = [p.split() for p in t["spring"].removeprefix("linear(").removesuffix(")").split(",")]
+            y = [float(p[0]) for p in stops]
+            if (y[0], y[-1]) != (0, 1) or not 1 < max(y) <= 1.08 or min(y) < 0:
+                problems.append(f"{i}: --spring {t['spring']} doesn't go from 0 to 1 with at most 8% over")
+            if not any(float(p[1].rstrip("%")) <= 25 and float(p[0]) >= 0.9 for p in stops[1:-1]):
+                problems.append(f"{i}: --spring {t['spring']} is not 90% there in the first quarter")
+        self.check(problems, "spring problems")
+
     def test_a_popup_step_is_800_ms_with_no_empty_moment(self):
         problems = []
         for i, t in self.themes.items():
