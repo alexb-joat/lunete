@@ -10,6 +10,7 @@
 
 **Fixed**
 
+- A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
 
 **Docs**

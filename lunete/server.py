@@ -292,6 +292,33 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         def log_message(self, *args):  # keep the terminal quiet
             pass
 
+        def handle_one_request(self):
+            self.command, self.headers, self.body_read = None, None, False
+            super().handle_one_request()
+            if self.command in ("POST", "PUT", "PATCH", "DELETE") and self.headers is not None and not self.body_read:
+                self._discard_body()
+
+        def _discard_body(self):
+            """The request was answered without reading its body (a refusal). Closing a socket with unread data resets
+            the connection, and Windows then loses the answer on its way to the program refused. So end the answer, then
+            take the body in and drop it: no more than MAX_POST, and for no longer in all than the read timeout."""
+            length = number(self.headers.get("Content-Length", ""))
+            left = MAX_POST if length is None else min(length, MAX_POST)  # no usable length: until the program closes
+            if not left:
+                return
+            deadline = time.monotonic() + self.timeout
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)  # the answer is complete: nothing waits for the rest of this
+                while left > 0 and (wait := deadline - time.monotonic()) > 0:
+                    self.connection.settimeout(wait)
+                    got = len(self.rfile.read1(left))
+                    if not got:
+                        break
+                    left -= got
+            except OSError:  # it went away, or the time ran out
+                pass
+
         def _headers(self, status: int, ctype: str, length: int | None = None, extra: dict | None = None):
             self.send_response(status)
             for name, value in (extra or {}).items():
@@ -518,6 +545,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             length = number(self.headers.get("Content-Length", ""))
             if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            self.body_read = True
             raw = self.rfile.read(length)
             asked = self.headers.get(GATE_KEY_HEADER)  # the hook's signature of this very body, made with the key
             if not gate.authorise(asked, raw):
@@ -647,6 +675,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             length = number(self.headers.get("Content-Length", ""))
             if length is None or length > MAX_POST:
                 return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            self.body_read = True
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
