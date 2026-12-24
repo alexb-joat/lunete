@@ -6,6 +6,7 @@
 
 - A new login item, git hook or cron file whose name isn't valid UTF-8 raises its alert. It raised none, and the changes found after it in the same look were lost with it.
 - Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
+- Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
 **Fixed**
 
