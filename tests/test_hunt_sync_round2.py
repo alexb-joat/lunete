@@ -70,5 +70,35 @@ class Coverage(Base):
         self.assertEqual(self.in_the_copy(again), 17)
 
 
+class Restart(Base):
+    def test_a_restart_with_nothing_changed_leaves_the_other_computers_change(self):
+        a = self.computer("a", "A")
+        b = self.computer("b", "B")
+        a.pull()
+        self.brightness(b, 30)
+        b.push()
+        again = self.computer("a", "A", setup=False)  # restarted soon after its last pull
+        t = again.cfg["last_pull"]
+        for later in (5, 20, 35):
+            self.tick(again, t + later)
+        self.assertEqual(self.in_the_copy(b), 30)
+        self.tick(again, t + 301)
+        self.assertEqual(self.brightness(again), 30)
+
+    def test_the_first_start_after_an_update_takes_the_newer_copy_before_it_sends(self):
+        a = self.computer("a", "A")
+        b = self.computer("b", "B")
+        a.pull()
+        self.brightness(b, 30)
+        b.push()
+        a.cfg.pop("pushed_fp", None)  # sync.json as an older Lunete left it
+        a._save()
+        again = self.computer("a", "A", setup=False)
+        t = again.cfg["last_pull"]
+        for later in (5, 20, 35):
+            self.tick(again, t + later)
+        self.assertEqual((self.brightness(again), self.in_the_copy(b)), (30, 30))
+
+
 if __name__ == "__main__":
     unittest.main()

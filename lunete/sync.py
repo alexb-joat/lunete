@@ -374,6 +374,7 @@ class Syncer:
                 raise ValueError("not a sync configuration")
             self.backend = self._backend(cfg)
             self.cfg = cfg
+            self._pushed_fp = cfg.get("pushed_fp")  # so that a restart with nothing changed sends nothing
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError, SyncError):
@@ -557,7 +558,7 @@ class Syncer:
             self.cfg["seen_updated"] = peek(text)["updated"]
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
-            self._pushed_fp = self.fingerprint()
+            self._pushed_fp = self.cfg["pushed_fp"] = self.fingerprint()
             self._save()
 
     def sync_now(self) -> dict:
@@ -574,7 +575,8 @@ class Syncer:
             fp = self.fingerprint()
             if fp != self._pushed_fp and not self._changed_at:
                 self._changed_at = now
-            if now - float(self.cfg.get("last_pull") or 0) >= PULL_EVERY_S:
+            # Nothing known to be sent (an older Lunete's sync.json): look at the copy before sending over it.
+            if self._pushed_fp is None or now - float(self.cfg.get("last_pull") or 0) >= PULL_EVERY_S:
                 self.pull()
                 if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
                     self.cfg["last_error"] = None
