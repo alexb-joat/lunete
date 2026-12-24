@@ -124,5 +124,42 @@ class DamagedSessions(Round2):
         self.assertTrue(A.Owner(self.home).start_session())
 
 
+class ClockSetBack(Round2):
+    """The clock goes back an hour: every limit counts from then on, not from a time in the future."""
+
+    def test_an_idle_session_still_ends(self):
+        token = self.owner.start_session()
+        back = time.time() - 3600
+        with self.at(back):
+            self.assertTrue(self.owner.check(token))
+        self.owner.ttl_provider = lambda: 600
+        with self.at(back + 601):
+            self.assertFalse(self.owner.check(token))
+
+    def test_an_idle_session_ends_even_when_nothing_asked_in_between(self):
+        token = self.owner.start_session()
+        back = time.time() - 3600
+        self.owner.ttl_provider = lambda: 600
+        with self.at(back):
+            self.owner.check("x" * 40)  # any request prunes
+        with self.at(back + 601):
+            self.assertFalse(self.owner.check(token))
+
+    def test_a_fresh_second_factor_does_not_stay_fresh(self):
+        self.two_factor()
+        token = self.owner.start_session(second_factor=True)
+        back = time.time() - 3600
+        with self.at(back):
+            self.owner.check(token)
+        with self.at(back + A.STEP_UP_S + 1):
+            self.assertFalse(self.owner.fresh_factor(token))
+
+    def test_pairing_codes_do_not_outlive_their_time(self):
+        launch, pair = self.owner.launch_code(), A.issue_pair_code(self.home)
+        with self.at(time.time() - 3600):
+            self.assertIsNone(self.owner.redeem(launch))
+            self.assertIsNone(self.owner.redeem(pair))
+
+
 if __name__ == "__main__":
     unittest.main()

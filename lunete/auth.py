@@ -126,6 +126,11 @@ def _is_time(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e12  # not NaN, endless or too big to count with
 
 
+def _code_alive(issued: float) -> bool:
+    """Within PAIR_TTL_S of when it was issued. A time well ahead of now means the clock was set back since."""
+    return -60 < time.time() - issued < PAIR_TTL_S
+
+
 class Owner:
     def __init__(self, home: Path):
         self.home = home
@@ -195,6 +200,9 @@ class Owner:
         if current != self._sessions_key:
             self._sessions, self._sessions_key = {}, current
         ttl = self.ttl_s
+        for s in self._sessions.values():
+            # A time from the future was noted before the clock was set back: it counts from now, so limits still end.
+            s["seen"], s["mfa"] = min(s["seen"], now), min(s.get("mfa", 0), now)
         for k in [k for k, s in self._sessions.items() if now - float(s.get("seen", 0)) > ttl]:
             del self._sessions[k]
 
@@ -276,7 +284,7 @@ class Owner:
             return None
         with self._lock:
             if self._launch and _same(code, self._launch[0]):
-                fresh = time.time() - self._launch[1] < PAIR_TTL_S and self._launch[2] == self.key
+                fresh = _code_alive(self._launch[1]) and self._launch[2] == self.key
                 self._launch = None
                 return self.start_session() if fresh else None
             try:
@@ -290,7 +298,7 @@ class Owner:
                 self.pair_file.unlink()
             except OSError:
                 pass
-            return self.start_session() if time.time() - st.st_mtime < PAIR_TTL_S else None
+            return self.start_session() if _code_alive(st.st_mtime) else None
 
     # ------------------------------------------------------------- password
     def has_password(self) -> bool:
