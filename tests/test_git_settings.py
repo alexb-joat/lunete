@@ -113,6 +113,21 @@ class GitSettingsTest(unittest.TestCase):
                     self.poll(w)
                     self.assertFalse(self.ran.exists(), "the repository's upload-pack program was started")
 
+    @NEEDS_SH
+    def test_a_bundle_address_starts_no_program_on_older_git(self):
+        self.commit("one\n")
+        w = self.watcher()
+        self.commit("two\n")
+        self.commit("three\n")
+        self.remove_object("HEAD~1:d/f.txt")
+        # Asking a proxy for a password is what would start the repository's credential helper.
+        self.promise(str(self.root.parent), **{"fetch.bundleURI": "http://127.0.0.1:9/bundle",
+                                               "http.proxy": "http://me@127.0.0.1:9", "credential.helper": f"!'{self.marker.as_posix()}'"})
+        older = {k: v for k, v in GitWatcher.SAFE_ENV.items() if k != "GIT_NO_LAZY_FETCH"}
+        with mock.patch.object(GitWatcher, "SAFE_ENV", older):
+            self.poll(w)
+        self.assertFalse(self.ran.exists(), "the repository's credential helper was started")
+
     def test_a_missing_object_makes_no_connection(self):
         server = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(server.close)
@@ -135,6 +150,8 @@ class GitSettingsTest(unittest.TestCase):
         self.remove_object("HEAD~1:d/f.txt")
         self.promise(f"http://127.0.0.1:{server.getsockname()[1]}/r", **{"protocol.http.allow": "always"})
         self.poll(w)
+        # A bundle address is downloaded before git looks at which transports the remote may use.
+        self.git("config", "fetch.bundleURI", f"http://127.0.0.1:{server.getsockname()[1]}/bundle")
         # Older git doesn't know GIT_NO_LAZY_FETCH: the list of allowed protocols has to be enough there.
         older = {k: v for k, v in getattr(GitWatcher, "SAFE_ENV", {}).items() if k != "GIT_NO_LAZY_FETCH"}
         with mock.patch.object(GitWatcher, "SAFE_ENV", older, create=True):
@@ -152,6 +169,25 @@ class GitSettingsTest(unittest.TestCase):
         events = self.poll(w)
         self.assertEqual([(e["message"], e["files_changed"]) for e in events],
                          [("two", 1), ("three", 1)])
+
+    def test_a_merge_in_a_clone_without_old_file_contents_keeps_its_file_count(self):
+        def save(msg, *files):
+            for name in files:
+                (self.root / name).write_text(f"{name} {msg}\n")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", msg)
+
+        save("base", "a", "b", "c", "e")
+        self.git("checkout", "-q", "-b", "side")
+        save("side", "a", "b", "c", "e")
+        self.git("checkout", "-q", "main")
+        save("main", "other")
+        w = self.watcher()
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        self.remove_object("HEAD^1:a")
+        self.promise(str(self.root.parent))
+        counts = {e["message"]: e["files_changed"] for e in self.poll(w)}
+        self.assertEqual(counts["merge"], 4)  # what the side branch brought
 
     def test_commits_in_a_clone_without_old_folders_keep_their_message(self):
         self.commit("one\n")

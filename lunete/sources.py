@@ -217,7 +217,8 @@ class GitWatcher:
     # A repository's own settings can name programs for git to run (fsmonitor, hooks, the program that checks a
     # signature) and places to fetch missing objects from. Switch those off so a cloned repo can't execute anything
     # or connect anywhere through us. Every git command goes through _run, which applies both.
-    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "log.showSignature=false"]
+    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "log.showSignature=false",
+            "-c", "fetch.bundleURI="]  # a bundle address is downloaded before git looks at the allowed transports
     # Environment variables, because no setting in the repository can override them. GIT_ALLOW_PROTOCOL lists the
     # only transports git may use and "none" isn't one: that covers gits that don't know GIT_NO_LAZY_FETCH.
     SAFE_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
@@ -323,7 +324,8 @@ class GitWatcher:
         stat = self._run("show", "--no-ext-diff", "--no-textconv", "--shortstat", "--format=", sha)
         nums = {k: int(v) for v, k in re.findall(r"(\d+) (file|insertion|deletion)", stat or "")}
         if stat is None:  # a partial clone without the old contents: the files can still be counted, the lines can't
-            names = self._run("show", "--no-ext-diff", "--no-textconv", "--find-renames=100%", "--name-only", "--format=", sha)
+            names = self._run("show", "--no-ext-diff", "--no-textconv", "--find-renames=100%", "-m", "--first-parent",
+                              "--name-only", "--format=", sha)  # -m: a merge counts against its first parent, like --shortstat
             nums = {"file": len((names or "").splitlines())}
         ev = {"type": "commit", "sha": sha[:7], "message": redact(info[0], 140),
               "files_changed": nums.get("file", 0), "insertions": nums.get("insertion", 0),

@@ -34,8 +34,9 @@ server of its own and no accounts. The design assumes:
   keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
   credentials before they are shown or saved. Git runs with hooks, fsmonitor and signature checks switched off, so the
   repository's own settings can't name a program for it to start, and it never fetches what a partial clone lacks. In such
-  a clone a commit can show its file count with no line counts, and in one made without old folders (`--filter=tree:0`)
-  some counts, or a commit in a subfolder's own list, can be missing.
+  a clone a commit whose old contents aren't here reads `+0 −0` for its lines, though lines did change, and a file
+  renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too,
+  and a commit can be missing from a subfolder's own list.
 - **Outbound connections are opt-in** and listed under [Outbound connections](#outbound-connections). A default install makes none.
 - **Dependencies.** The Python side uses the standard library only. The browser side vendors four files
   from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum
