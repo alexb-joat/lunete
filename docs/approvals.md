@@ -124,6 +124,7 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 
 - **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
 - **Claude Code only.** Another AI helper isn't asked.
+- **No teammate can answer for you.** The [team view](pairing-and-sync.md#team-view) doesn't show held commands, and only a browser paired with your own Lunete can allow or deny them.
 - **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone, and a waiting command raises no pop-up or sound.
 - **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
