@@ -12,7 +12,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 | View | What it does |
 |---|---|
-| **Activity** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
+| **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
@@ -40,6 +40,8 @@ Lunete reads Trioditis's files (`prices.json`, `budget.json`, `metrics.db`, `har
 For costs, copy `prices.example.json` to `prices.json` in that folder (`~/.trioditis/prices.json` on a new install) and fill in each cloud model's price per million tokens from the provider's pricing page, or let Trioditis 0.4+ write it from a sourced price list: `python -m trioditis prices import provider-facts.json`. A model whose price rises with the prompt size carries a `long_context` tier, and Lunete prices it the way Trioditis does: above the threshold, the tier's prices apply to the whole call.
 
 If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Model and token counts only, never prompt or response text. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
+
+If you use [Codex CLI](https://github.com/openai/codex) in the folder, its AI steps and the commands it ran show up as well, read-only, from its own session logs (`~/.codex/sessions`, or under `CODEX_HOME`): the model, the token counts and the command, masked like a typed one; never a prompt, an answer or a command's output. A risky command Codex ran raises the same alert in [Review](#review) as one Claude Code ran. The log gives no price, so the cost stays unknown. Not covered for Codex: *Waiting on you*, *Stalled agents*, approvals, the Dashboard and the usage table, which read Claude Code only. Codex doesn't document this format; Lunete's reader was checked against files from Codex 0.180.0. Switch it off in Settings → Watching → Sources.
 
 Claude Code sessions working in one of the folder's git worktrees under `.claude/worktrees/` (background agents and `claude --worktree` sessions keep them there) show up too, each step labeled with its worktree's name, for example **worktree kit-picker**. So you can follow a run that works on its own while you do something else.
 
@@ -72,13 +74,15 @@ prints the Claude plan windows, Trioditis spend against its caps (and per provid
 
 ## Review
 
-<img alt="The Review view: a changed .bashrc and a request Trioditis refused, grouped by severity." src="img/alerts-dark.png" width="640">
+<img alt="The Review view: nothing is waiting, and two things to look at, a changed .bashrc and a request Trioditis refused, each with a Mark seen button." src="img/alerts-dark.png" width="640">
+
+The top of Review lists the sessions that wait for you, then the unseen things to look at, each with **Mark seen**. The filters, the sources and everything already seen are under **All alerts and filters**.
 
 The **Review** view (flag icon, formerly Alerts) collects things you didn't do yourself, most severe first, with an unread count on the icon:
 
 | Source | What raises an alert |
 |---|---|
-| **Commands the AI ran** | A risky shell command an AI agent ran in this project on its own (from Claude Code's transcripts): `rm -rf`, `curl … \| sh`, `sudo`, `git push --force`, printing `.env`… The command shows up in the activity log either way, with the AI mark (see [Who did it](#who-did-it)). Lunete itself raises the alert (one per command), so it's kept with the others and `lunete status` counts it. |
+| **Commands the AI ran** | A risky shell command an AI agent ran in this project on its own (from Claude Code's transcripts and Codex's session logs): `rm -rf`, `curl … \| sh`, `sudo`, `git push --force`, printing `.env`… The command shows up in the activity log either way, with the AI mark (see [Who did it](#who-did-it)). Lunete itself raises the alert (one per command), so it's kept with the others and `lunete status` counts it. |
 | **Stalled agents** | A Claude Code session (or one of its subagents) in this project stopped on its own and waits for you: a usage limit (with the reset time Claude Code gives), the API out of reach, its context refilling faster than it could compact, or another API error it gave up on. From Claude Code's transcripts, one alert per stop. Also a permission prompt nobody answered for about six seconds, once [`gate install`](approvals.md#switch-it-on-and-off) has added its hook, one alert per prompt. |
 | **Security** | Changes to what can run as root or how a browser pairs: root allowed or forbidden in the terminal, two-factor switched on or off, a root-capable shell opened. Always on. |
 | **Sync** | Settings that arrived from another computer, sync set up or switched off, a sync that stopped working; the team view switched on, left, or not working. Always on. |

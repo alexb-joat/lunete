@@ -533,6 +533,7 @@ class Dashboard:
                                            " return b.scrollWidth <= b.clientWidth + 1; }", name), "the whole name shows, nothing cut")
 
     def test_an_ai_step_shows_its_tool_and_long_context_price(self):
+        self.page.evaluate("document.querySelector('#world-slot .every').click()")  # this test reads the full log: Show every step
         self.trioditis(model="claude-haiku", local=False, status=200, client=f"tool-{self.engine}",
                        usage={"prompt_tokens": 150000, "completion_tokens": 1000})
         self.shows(f"tool-{self.engine}")
@@ -573,6 +574,7 @@ class Dashboard:
             f.write(json.dumps(rec) + "\n")
 
     def test_a_worktree_step_is_labelled_in_the_log_and_in_details(self):
+        self.page.evaluate("document.querySelector('#world-slot .every').click()")  # this test reads the full log: Show every step
         name = f"wt-<b>&{self.engine}"  # markup in a folder name must show as text
         wt = self.project / ".claude" / "worktrees" / name
         wt.mkdir(parents=True)
@@ -592,6 +594,7 @@ class Dashboard:
         self.assertTrue(row.inner_text().startswith(name), row.inner_text())
 
     def test_a_step_in_the_folder_itself_has_no_worktree_label(self):
+        self.page.evaluate("document.querySelector('#world-slot .every').click()")  # this test reads the full log: Show every step
         model = f"claude-root-{self.engine}"
         self.claude_turn(self.project, "own-session", f"m-root-{self.engine}", model)
         step = self.page.locator("article.entry", has_text=model)
@@ -604,6 +607,7 @@ class Dashboard:
         self.assertEqual(panel.locator("dt", has_text="Worktree").count(), 0)
 
     def test_a_reset_shows_as_a_move_not_a_save_point(self):
+        self.page.evaluate("document.querySelector('#world-slot .every').click()")  # this test reads the full log: Show every step
         def git(*args):
             subprocess.run(["git", "-C", str(self.project), "-c", "user.email=e2e@example.com", "-c", "user.name=E2E",
                             "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
