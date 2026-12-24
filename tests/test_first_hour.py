@@ -35,10 +35,11 @@ class FirstHour(unittest.TestCase):
         self.project = self.home / "my-app"
         self.project.mkdir()
 
-    def lunete(self, *args, **env):
+    def lunete(self, *args, cwd=None, **env):
         base = {k: v for k, v in os.environ.items() if not k.startswith(("LUNETE_", "HLIDSKJALV_", "ARCADE_"))}
-        base.update(HOME=str(self.home), USERPROFILE=str(self.home), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", **env)
-        r = subprocess.run([sys.executable, "-m", "lunete", *map(str, args)], cwd=self.home, env=base, text=True,
+        base.update(HOME=str(self.home), USERPROFILE=str(self.home), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8",
+                    CLAUDE_CONFIG_DIR=str(self.home / ".claude"), **env)
+        r = subprocess.run([sys.executable, "-m", "lunete", *map(str, args)], cwd=cwd or self.home, env=base, text=True,
                            encoding="utf-8", capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
         self.assertNotIn("Traceback", r.stderr)
         return r
@@ -189,7 +190,53 @@ class GateStatus(FirstHour):
         r = self.lunete("gate", "status")
         self.assertIn("Lunete: not answering", r.stdout)
         self.assertNotIn("fall back", r.stdout)
-        self.assertIn("Nothing is held", r.stdout)
+        self.assertIn("No Lunete hook in the settings files checked", r.stdout)
+
+    def hook_in(self, file: Path) -> Path:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        hook = {"type": "command", "command": "python3 -m lunete gate check", "timeout": 600}
+        file.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}), encoding="utf-8")
+        return file
+
+    def held_by(self, file: Path, r) -> None:
+        self.assertIn(f"Also installed in {file}", r.stdout)
+        self.assertIn("still held", r.stdout)
+        self.assertNotIn("Nothing is held", r.stdout)
+        self.assertNotIn("No Lunete hook", r.stdout)
+
+    def test_a_hook_in_this_folders_project_file_is_named(self):
+        for name in ("settings.json", "settings.local.json"):
+            with self.subTest(name):
+                file = self.hook_in(self.project / ".claude" / name)
+                self.held_by(file, self.lunete("gate", "status", cwd=self.project))
+                file.unlink()
+
+    def test_the_local_file_at_the_repository_root_counts_from_a_subfolder(self):
+        (self.project / ".git").mkdir()
+        sub = self.project / "src"
+        sub.mkdir()
+        file = self.hook_in(self.project / ".claude" / "settings.local.json")
+        self.held_by(file, self.lunete("gate", "status", cwd=sub))
+
+    def test_the_users_file_counts_when_another_file_is_asked_about(self):
+        file = self.hook_in(self.home / ".claude" / "settings.json")
+        self.held_by(file, self.lunete("gate", "status", "--settings", self.home / "other.json"))
+
+    def test_a_project_gate_install_wrote_to_counts_from_any_folder(self):
+        file = self.hook_in(self.project / ".claude" / "settings.json")
+        data = self.home / ".lunete"
+        data.mkdir()
+        (data / "gate-install.json").write_text(json.dumps({"installs": {str(file): {}}}), encoding="utf-8")
+        self.held_by(file, self.lunete("gate", "status"))
+
+    def test_a_file_that_cannot_be_read_is_not_counted_as_without_the_hook(self):
+        file = self.project / ".claude" / "settings.json"
+        file.parent.mkdir()
+        file.write_text("{", encoding="utf-8")
+        r = self.lunete("gate", "status", cwd=self.project)
+        self.assertIn("Hook: unknown in another file.", r.stdout)
+        self.assertIn(str(file), r.stdout)
+        self.assertNotIn("No Lunete hook", r.stdout)
 
 
 class Docs(unittest.TestCase):

@@ -10,7 +10,7 @@
 - `lunete pair` prints a link only when Lunete itself answers. It gave one when any other program held the port, or when Lunete had never been started for you.
 - With no browser to open (a server, a container), `lunete watch` says how to pair one.
 - The tip about recording terminal commands gives the guide's address. It named a file that an installed Lunete doesn't have.
-- `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while the hook isn't installed: nothing is held then.
+- `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while its own file has no hook. It also names every other settings file that holds the hook (yours, this folder's, your organization's and those `gate install` wrote to), so a project's hook isn't missed.
 - `lunete watch --help` says what the folder is and states every default, and `lunete` alone names the command to start with.
 
 **Docs**
