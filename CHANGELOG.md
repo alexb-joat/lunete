@@ -16,6 +16,20 @@
 
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+- Sync: a restart with nothing changed sends nothing, so it can't replace a newer change from another computer, and the first start of a new version looks at the copy before it sends.
+- Sync goes on after the computer's clock is set back. A refused or unreachable Gist is asked again after a minute, not every few seconds. A full disk no longer stops syncing for good, and a damaged sync key switches sync off with an alert.
+- Sync setup, sign-in setup and pairing answer in words when given odd input, or when GitHub's or Google's answer is cut off, instead of failing.
+- Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
+- A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.
+
+**Security**
+
+- A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
+- A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
+- `lunete sso unlink` now applies to the running Lunete at once, and a sign-in confirmed before the unlink doesn't pair.
+- `lunete pair --rotate` also cancels pairing links that haven't been used yet.
+- Sessions, fresh second-factor codes and pairing codes end on time after the clock is set back.
+- A GitHub token with a line break in it is refused without being repeated in the error.
 
 **Docs**
 
