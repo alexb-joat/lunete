@@ -182,5 +182,21 @@ class GistToken(Base):
         self.assertNotIn("second", str(e.exception))
 
 
+class OddSetup(Base):
+    def test_setup_words_that_are_not_text_are_refused_not_an_error(self):
+        s = self.computer("a", "A", setup=False)
+        folder = str(self.folder)
+        for kw in (dict(kind="folder", path=5), dict(kind="folder", path=folder, device=5), dict(kind="gist", token=["t"]),
+                   dict(kind="gist", token="t", gist_id=5)):
+            with self.subTest(kw), self.assertRaises(S.SyncError):
+                s.setup(passphrase=PASS, **kw)
+        self.assertFalse(s.configured)
+
+    def test_a_name_holding_half_a_character_is_kept_without_it(self):
+        s = self.computer("a", "A", setup=False)
+        st = s.setup("folder", PASS, device="lap\ud800top", path=str(self.folder))
+        self.assertEqual(st["device"], "lap?top")
+
+
 if __name__ == "__main__":
     unittest.main()

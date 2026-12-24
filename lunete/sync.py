@@ -445,7 +445,11 @@ class Syncer:
         """Connect: join an existing copy (its passphrase must match) or start one."""
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise SyncError("the passphrase needs at least 8 characters")
-        device = (device or self.default_device).strip()[:60] or self.default_device
+        for what, value in (("name of this computer", device), ("token", token), ("gist id", gist_id)):
+            if value is not None and not isinstance(value, str):
+                raise SyncError(f"the {what} must be text")
+        device = (device or self.default_device).encode("utf-8", "replace").decode()  # half a character can't be written out
+        device = device.strip()[:60] or self.default_device
         if kind == "folder":
             if not path:
                 raise SyncError("which folder?")
