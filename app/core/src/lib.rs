@@ -8,7 +8,7 @@ mod own;
 pub use instance::Instance;
 pub use own::Own;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -118,6 +118,18 @@ impl Setup {
         c.args(&self.python[1..]).envs(self.env.iter().map(|(k, v)| (k, v))).current_dir(&self.home);
         c
     }
+}
+
+/// Lunete's data folder in the home folder: `new`, unless only one from before the name Lunete is there. Lunete moves that
+/// one at its first run, but only while there is no `new`, so ask it before the app makes that folder for its own files.
+pub fn data_folder(new: PathBuf, python: &OsStr) -> PathBuf {
+    if new.exists() || ![".hlidskjalv", ".arcade"].iter().any(|old| new.with_file_name(old).is_dir()) {
+        return new;
+    }
+    let ask = "from lunete.__main__ import data_home; print(data_home())";
+    let said = Command::new(python).args(["-c", ask]).current_dir("/").stdin(Stdio::null()).output();
+    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    if said.is_empty() { new } else { said.into() }
 }
 
 /// Port and folder of the last Lunete that started. The record outlives a stopped one: ask `answers` too.

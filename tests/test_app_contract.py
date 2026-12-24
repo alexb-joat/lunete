@@ -78,6 +78,16 @@ class AppContractTest(unittest.TestCase):
             self.assertEqual(p.returncode, 1, folder)
             self.assertIn("Pick a project folder", p.stderr)
 
+    def test_it_says_where_the_data_is_and_moves_a_folder_from_before_the_name_lunete(self):
+        old = self.home / ".hlidskjalv"
+        old.mkdir()
+        (old / "settings.json").write_text("{}", encoding="utf-8")
+        env = {k: v for k, v in self.env.items() if k not in ("LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME")}
+        ask = "from lunete.__main__ import data_home; print(data_home())"  # data_folder() in app/core/src/lib.rs
+        self.assertIn(ask, (ROOT / "app/core/src/lib.rs").read_text(encoding="utf-8"))
+        r = subprocess.run([sys.executable, "-c", ask], env=env, cwd=self.home, capture_output=True, text=True, timeout=30)
+        self.assertTrue((Path(r.stdout.strip()) / "settings.json").is_file(), r.stdout + r.stderr)
+
 
 class StandInTest(unittest.TestCase):
     def test_the_app_and_lunete_have_one_version(self):

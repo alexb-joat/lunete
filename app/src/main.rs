@@ -4,7 +4,7 @@
 //! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, Stops, PORT};
+use lunete_app_core::{data_folder, pair, Failure, Instance, Lunete, Setup, Stops, PORT};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -213,19 +213,22 @@ fn give_up(app: &AppHandle, f: &Failure) {
 fn data_home() -> PathBuf {
     first_env(&["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"])
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".lunete"))
+        .unwrap_or_else(|| data_folder(std::env::home_dir().unwrap_or_default().join(".lunete"), &python()))
 }
 
 fn first_env(names: &[&str]) -> Option<std::ffi::OsString> {
     names.iter().filter_map(std::env::var_os).find(|v| !v.is_empty())
 }
 
-fn setup(home: PathBuf) -> Setup {
-    // LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
-    let python = std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
+/// LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
+fn python() -> std::ffi::OsString {
+    std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
         let program = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default(); // not the link in /usr/bin
         program.with_file_name("python").join("bin/python3").into()
-    });
+    })
+}
+
+fn setup(home: PathBuf) -> Setup {
     let port = first_env(&["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
-    Setup { home, python: vec![python, "-m".into(), "lunete".into()], env: vec![], port, patience: Duration::from_secs(60) }
+    Setup { home, python: vec![python(), "-m".into(), "lunete".into()], env: vec![], port, patience: Duration::from_secs(60) }
 }

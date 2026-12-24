@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 //! The app's decisions against a stand-in Lunete (tests/stand_in.py): attach, start, a taken port, a server that dies,
 //! quitting, a second launch. Every test has its own data folder, so a real Lunete on this computer is never touched.
-use lunete_app_core::{answers, pair, Failure, Instance, Lunete, Setup, Stops};
+use lunete_app_core::{answers, data_folder, pair, Failure, Instance, Lunete, Setup, Stops};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -301,4 +301,25 @@ fn a_crash_does_not_block_the_next_launch() {
     drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
     assert!(sock.exists(), "nothing was left over, so this tests nothing");
     assert!(Instance::first(&s.home(), None, |_| {}).unwrap().is_some());
+}
+
+#[test]
+fn a_folder_from_before_the_name_lunete_is_moved_by_lunete_itself() {
+    let s = Scratch::new();
+    let (new, old) = (s.0.join(".lunete"), s.0.join(".hlidskjalv"));
+    let python = s.0.join("python");
+    let answer = |text: &str| {
+        std::fs::write(&python, text).unwrap();
+        std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    };
+    answer("#!/bin/sh\nexit 9\n");
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new); // nothing old: Lunete isn't asked
+    std::fs::create_dir(&old).unwrap();
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new); // it couldn't say
+    assert!(!new.exists());
+    answer(&format!("#!/bin/sh\necho {}\n", old.display())); // it couldn't move it, so it uses the old one
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), old);
+    answer(&format!("#!/bin/sh\nmv {} {} && echo {}\n", old.display(), new.display(), new.display()));
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new);
+    assert!(new.is_dir());
 }
