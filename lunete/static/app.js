@@ -1037,6 +1037,7 @@ async function openSession(id) {
   if (id === "demo") evs = demoSession();
   else { try { evs = await (await fetch("/api/session?id=" + encodeURIComponent(id))).json(); } catch { return; } }
   if (!Array.isArray(evs) || !evs.length || evs[0].type !== "snapshot") return;
+  stopReplay();  // Play or Recap pressed while this session was loading ran on the one before
   rp.snapshot = evs[0]; rp.events = evs.slice(1).filter(e => !isGate(e)); rp.world = null; rp.applied = 0;
   const range = $("#rp-range"); range.max = rp.events.length; range.value = 0;
   const marks = $("#rp-marks"); marks.replaceChildren();

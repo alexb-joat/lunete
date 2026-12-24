@@ -482,6 +482,20 @@ class RecapMoves(Moves):
         self.page.evaluate("seek(17); seek(18); seek(3)")
         self.assertEqual(self.moves(), [])
 
+    def test_a_recap_started_while_another_session_loads_does_not_run_on_into_it(self):
+        pg = self.page
+        self.open_replay(1000)
+        pg.evaluate("""() => { const own = window.fetch;
+            window.fetch = (u, o) => String(u).startsWith('/api/session?')
+              ? new Promise(done => { window.__answer = () => done(new Response(JSON.stringify(demoSession()))); }) : own(u, o);
+            window.__opened = openSession('another'); }""")
+        pg.click("#rp-speed >> text=Recap")
+        pg.wait_for_function("() => rp.idx > 100")  # further than the other session is long
+        pg.evaluate("async () => { window.__answer(); await window.__opened; }")
+        pg.wait_for_timeout(200)
+        self.assertEqual(pg.evaluate("[!!rp.timer, rp.idx]"), [False, 0], "the other session waits at its start")
+        self.assertEqual(pg.locator("#rp-play").inner_text().strip(), "Play")
+
     def test_with_motion_off_a_recap_is_its_last_moment(self):
         for how in ("settings", "system"):
             with self.subTest(how):
