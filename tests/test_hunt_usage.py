@@ -16,6 +16,7 @@ from unittest import mock
 
 from lunete import __main__ as lunete_main
 from lunete import usage
+from lunete.alerts import Alerter
 from lunete.cost_alerts import CostWatcher
 from lunete.usage import ClaudeUsage, budget
 
@@ -102,6 +103,28 @@ class CapMeter(unittest.TestCase):
 
     def test_no_cap_says_so(self):
         self.assertIn("No cap", self.said(0.2, None))
+
+
+class OncePerPeriod(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.sent = []
+        self.watcher = CostWatcher(self.home, Alerter(self.sent.append), every_s=0)
+        self.now = time.time()
+
+    def poll(self, later: float = 0.0) -> None:
+        with mock.patch.object(usage, "trioditis_home", lambda _: self.home), mock.patch.object(time, "time", lambda: self.now + later):
+            self.watcher.poll()
+
+    def test_a_reached_cap_alerts_once_and_again_after_the_cap_is_changed(self):
+        metrics(self.home, 1.2)
+        for later in (0, 301, 902):  # past the Alerter's five minutes of folding repeats
+            self.poll(later)
+        self.assertEqual([e["title"] for e in self.sent], ["Daily cap reached ($1.20 of $1.00)"])
+        (self.home / "budget.json").write_text('{"daily_usd": 1.1}', encoding="utf-8")
+        self.poll(903)
+        self.assertEqual(self.sent[-1]["title"], "Daily cap reached ($1.20 of $1.10)")
+        self.assertEqual(len(self.sent), 2)
 
 
 class DamagedTranscripts(unittest.TestCase):

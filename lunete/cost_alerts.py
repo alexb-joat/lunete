@@ -3,9 +3,10 @@
 """Alerts from the cost layer: caps nearly or fully reached, rate limits exhausted.
 
 Polled every CHECK_EVERY_S from the same read-only sources the Details view
-uses (usage.budget). Each condition alerts once per crossing: the Alerter
-folds repeats, and the fingerprint includes the day or month so a cap that
-resets alerts again next period.
+uses (usage.budget). Each condition alerts once: the fingerprint includes the
+day or month, so a cap that resets alerts again next period, and the cap, so a
+changed cap alerts when it is reached too. What was raised is kept in memory:
+after a restart it is raised once more.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ class CostWatcher:
     def __init__(self, home: Path, alerter, every_s: float = CHECK_EVERY_S):
         self.home, self.alerter, self.every = home, alerter, every_s
         self._next = 0.0
+        self._raised: set[str] = set()
         self._where = "~/.trioditis"
 
     def poll(self) -> list[dict]:
@@ -53,27 +55,34 @@ class CostWatcher:
                                 fingerprint=f"unpriced-{day}", expected=True)
         for lim in b.get("limits") or []:
             if lim.get("remaining") == 0 and lim.get("reset_at") and lim["reset_at"] > time.time():
-                self.alerter.raise_("medium", "cost", f"{lim['provider']}: {str(lim['name']).replace('_', ' ')} limit used up",
+                self._once("medium", f"{lim['provider']}: {str(lim['name']).replace('_', ' ')} limit used up",
                                     f"The provider reported 0 left; it refills at {time.strftime('%H:%M:%S', time.localtime(lim['reset_at']))}. "
                                     "Requests until then get 429s and fall through to the next model.",
                                     fingerprint=f"ratelimit-{lim['provider']}-{lim['name']}-{int(lim['reset_at'])}")
         return []
+
+    def _once(self, severity: str, title: str, detail: str, fingerprint: str, data: dict | None = None) -> None:
+        """Raise each fingerprint once while Lunete runs. The Alerter alone folds only five minutes of repeats, and a
+        reached cap is still reached at every poll after that."""
+        if fingerprint not in self._raised:
+            self._raised.add(fingerprint)
+            self.alerter.raise_(severity, "cost", title, detail, fingerprint=fingerprint, data=data)
 
     def _cap(self, label: str, spent: float, cap, period: str, stamp: str, provider: str | None = None) -> None:
         if not cap or cap <= 0:
             return
         share = spent / cap
         if share >= 1:
-            self.alerter.raise_("high", "cost", f"{label} reached ({u_money(spent)} of {u_money(cap)})",
+            self._once("high", f"{label} reached ({u_money(spent)} of {u_money(cap)})",
                                 (f"Cloud calls through {provider} are skipped until the {period} ends; " if provider
                                  else f"Cloud calls are skipped until the {period} ends; ")
                                 + f"local models answer instead. Raise the cap in {Path(self._where, 'budget.json')} if that's not what you want.",
-                                fingerprint=f"cap-{label}-{stamp}-full", data={"spent": spent, "cap": cap, "provider": provider})
+                                fingerprint=f"cap-{label}-{stamp}-full-{cap}", data={"spent": spent, "cap": cap, "provider": provider})
         elif share >= WARN_AT:
-            self.alerter.raise_("medium", "cost", f"{label}: {int(share * 100)}% used ({u_money(spent)} of {u_money(cap)})",
+            self._once("medium", f"{label}: {int(share * 100)}% used ({u_money(spent)} of {u_money(cap)})",
                                 f"At 100% cloud calls{' through ' + provider if provider else ''} stop for the rest of the {period} "
                                 "and local models take over.",
-                                fingerprint=f"cap-{label}-{stamp}-warn", data={"spent": spent, "cap": cap, "provider": provider})
+                                fingerprint=f"cap-{label}-{stamp}-warn-{cap}", data={"spent": spent, "cap": cap, "provider": provider})
 
 
 def u_money(v: float) -> str:
