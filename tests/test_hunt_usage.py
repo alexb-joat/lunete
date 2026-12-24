@@ -172,6 +172,19 @@ class OncePerPeriod(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
 
 
+class CopiedLines(unittest.TestCase):
+    def test_a_line_copied_into_another_transcript_counts_once_in_the_plan_windows(self):
+        d = Path(tempfile.mkdtemp())
+        line = {"type": "assistant", "timestamp": "2026-12-22T05:00:00Z",
+                "message": {"id": "m1", "model": "claude-opus-5-6", "content": [], "usage": {"input_tokens": 100, "output_tokens": 50}}}
+        own = {**line, "timestamp": "2026-12-22T05:10:00Z", "message": {**line["message"], "id": "m2"}}
+        for name, lines in (("s1", [line]), ("resumed", [line, own])):
+            (d / f"{name}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        w = ClaudeUsage(d).windows(now=usage._epoch("2026-12-22T06:00:00Z"))
+        for key in ("session", "week"):
+            self.assertEqual((w[key]["turns"], w[key]["in"], w[key]["out"], w[key]["by_family"]), (2, 200, 100, {"opus": 300}), key)
+
+
 class DamagedTranscripts(unittest.TestCase):
     def test_a_damaged_line_costs_only_itself(self):
         good = {"type": "assistant", "timestamp": "2026-12-22T05:00:00Z",

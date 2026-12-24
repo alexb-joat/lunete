@@ -308,7 +308,7 @@ class ClaudeUsage:
                     s["last"] = ts
                     epoch = _epoch(ts)
                     if epoch:
-                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout))
+                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout, mid))
         return s
 
     def _folders(self) -> list[tuple[Path, str | None]]:
@@ -349,7 +349,11 @@ class ClaudeUsage:
         `week_anchor`: a known reset time for the weekly window (from the official panel); the
         window is then anchored to it instead of derived from the transcripts."""
         now = now if now is not None else time.time()
-        turns = sorted(t for _, part in self._parts() for t in part["turn_list"])
+        # A resumed or forked session's transcript holds copies of earlier lines: one answer, one message id, counted once.
+        by_id: dict[str, tuple] = {}
+        for t in sorted(t for _, part in self._parts() for t in part["turn_list"]):
+            by_id.setdefault(t[5], t)
+        turns = list(by_id.values())
         out = {"available": self.scope.is_dir(), "now": now, "scope": "all projects" if self.scope != self.dir else "this project",
                "week_anchored": week_anchor is not None}
         for key, length in (("session", session_h * 3600), ("week", week_d * 86400)):
@@ -366,7 +370,7 @@ class ClaudeUsage:
             active = start is not None and now < start + length
             inside = [t for t in turns if start is not None and start <= t[0] < start + length] if active else []
             fam: Counter = Counter()
-            for _, model, tin, _cached, tout in inside:
+            for _, model, tin, _cached, tout, _id in inside:
                 fam[_family(model)] += tin + tout
             out[key] = {"active": active, "started_at": start if active else None,
                         "resets_at": start + length if active else None, "length_s": length,
