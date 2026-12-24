@@ -329,13 +329,16 @@ def preview(command: str, cwd: str, *, seconds: float = MAX_SECONDS, entries: in
     """The measurement for a command whose rules include the destructive `rm`; None when it can't be told, or when the
     disk didn't answer in time (the work is left to finish on its own thread, and its result is dropped)."""
     box: list[dict | None] = []
+    done = threading.Event()  # not Thread.join(timeout): CPython can turn that wait into an endless one (python/cpython#161712)
 
     def work():
         try:
             box.append(_preview(command, cwd, seconds, entries))
         except Exception:
             box.append(None)
+        finally:
+            done.set()
     worker = threading.Thread(target=work, daemon=True, name="gate-preview")
     worker.start()
-    worker.join(JOIN_SECONDS if join is None else join)
-    return box[0] if box and not worker.is_alive() else None
+    done.wait(JOIN_SECONDS if join is None else join)
+    return box[0] if box else None
