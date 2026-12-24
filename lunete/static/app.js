@@ -526,6 +526,8 @@ function makeWorldView(slot, src) {
   function renderChanged(w) {
     // A file event rebuilds the list: the row a keyboard user is on gets its focus back, instead of it falling to the page.
     const on = document.activeElement, keep = on && changed.contains(on) ? [...rows].find(([, r]) => r.contains(on))?.[0] : null;
+    // While Replay plays, a file that moved up the list glides from where it was seen last.
+    const was = src === "replay" && rp.timer && !stillMotion() ? new Map([...rows].map(([k, r]) => [k, r.getBoundingClientRect().top])) : null;
     lastW = w; rows.clear();
     const files = [...w.files.values()].filter(f => f.edits || f.gone).sort((a, b) => (b.last || 0) - (a.last || 0) || a.path.localeCompare(b.path));
     ccount.textContent = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : "";
@@ -538,6 +540,8 @@ function makeWorldView(slot, src) {
     }
     changed.replaceChildren(...(showAll ? files : files.slice(0, ROWS)).map(fileRow));
     if (keep != null) rows.get(keep)?.focus({ preventScroll: true });
+    if (was) for (const [r, by] of [...rows].map(([k, r]) => [r, was.has(k) ? was.get(k) - r.getBoundingClientRect().top : 0]))
+      if (Math.abs(by) > 1) spring(r, { transform: `translateY(${by}px)` }, { transform: "none" });
   }
   function fileRow(f) {
     const info = fileInfo(f.path), d = dirOf(f.path);
@@ -925,26 +929,49 @@ function seek(n) {
   const lastAi = rp.events.slice(0, n).reverse().find(e => e.type === "ai_call");
   if (lastAi && lastAi !== rp.events[n - 1]) replayView.flash(lastAi);
   if (n) replayView.flash(rp.events[n - 1]);
-  $("#rp-range").value = n;
+  $("#rp-range").value = n; $("#rp-range").setAttribute("aria-valuetext", `${n} of ${rp.events.length}`);
   const t = n ? rp.events[n - 1].ts - rp.snapshot.ts : 0;
   $("#rp-clock").textContent = `${n} / ${rp.events.length} · +${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 }
 /* Replay's one button says what a press does: Play with the play mark, or Pause while it plays. */
 function playLabel(playing) { $("#rp-play").replaceChildren(icon(playing ? "pause" : "play"), playing ? "Pause" : "Play"); }
 playLabel(false);
-function stopReplay() { clearInterval(rp.timer); rp.timer = null; playLabel(false); }
-$("#rp-play").addEventListener("click", () => {
-  if (rp.timer) return stopReplay();
-  if (rp.idx >= rp.events.length) seek(0);
+function stopReplay() {
+  if (!rp.timer) return;
+  cancelAnimationFrame(rp.timer); rp.timer = null; playLabel(false);
+  $("#rp-range").step = 1; $("#rp-range").value = rp.idx;
+}
+/* The whole session, however long it was: as fast as eight events in 1.4 s, and never more than ten seconds. */
+const recapMs = n => Math.min(10000, n * 175);
+function playReplay() {
+  const all = rp.events.length, range = $("#rp-range"), glide = !stillMotion(), recap = rp.speed === "recap";
+  if (!all) return;
+  if (recap && !glide) return seek(all);  // no motion wanted: straight to how it ended
+  if (rp.idx >= all) seek(0);
+  const each = recap ? recapMs(all) / all : 1400 / rp.speed, t0 = performance.now() - rp.idx * each;
   playLabel(true);
-  rp.timer = setInterval(() => { if (rp.idx >= rp.events.length) return stopReplay(); seek(rp.idx + 1); }, 1400 / rp.speed);
-});
-$("#rp-range").addEventListener("input", e => { stopReplay(); seek(+e.target.value); });
+  if (glide) range.step = "any";  // the slider glides between events
+  const tick = now => {
+    const at = Math.min(all, Math.max(rp.idx, (now - t0) / each)), n = Math.floor(at);
+    if (n > rp.idx) seek(n);
+    if (n >= all) return stopReplay();
+    if (glide) range.value = at;
+    rp.timer = requestAnimationFrame(tick);
+  };
+  rp.timer = requestAnimationFrame(tick);
+}
+$("#rp-play").addEventListener("click", () => rp.timer ? stopReplay() : playReplay());
+$("#rp-range").addEventListener("input", e => { const n = Math.round(+e.target.value); stopReplay(); seek(n); });
 $("#rp-session").addEventListener("change", e => openSession(e.target.value));
+/* The two speeds set the pace. Recap is the whole session, so it starts at once and from the start; pressed again, it stops. */
 $("#rp-speed").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  rp.speed = +b.dataset.s; $("#rp-speed").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-  if (rp.timer) { stopReplay(); $("#rp-play").click(); }
+  const playing = !!rp.timer, recap = b.dataset.s === "recap", again = recap && rp.speed === "recap";
+  stopReplay();
+  rp.speed = recap ? "recap" : +b.dataset.s; $("#rp-speed").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  if (playing && again) return;
+  if (recap) seek(0);
+  if (recap || playing) playReplay();
 });
 
 /* =========================================================== the command decoder (Help, Command decoder) */

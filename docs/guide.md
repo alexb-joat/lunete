@@ -13,7 +13,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 | View | What it does |
 |---|---|
 | **Activity** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
-| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
+| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step, or press **Recap** for all of it in ten seconds or less |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |

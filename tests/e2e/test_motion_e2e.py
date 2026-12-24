@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """End-to-end: the page's moves in real Firefox and WebKit: tab changes and panels, the
-Nodes map and the Dashboard.
+Nodes map, the Dashboard and the recap in Replay.
 
 Off by default, like the other browser tests:
 
@@ -391,6 +391,111 @@ class DashboardMovesFirefoxTest(DashboardMoves, DashboardTab, unittest.TestCase)
 
 @only_own_tests(DashboardTab)
 class DashboardMovesWebKitTest(DashboardMoves, DashboardTab, unittest.TestCase):
+    engine = "webkit"
+
+
+class RecapMoves(Moves):
+
+    def open_replay(self, events: int = 0) -> int:
+        """Replay on the example session, or on a made-up one of `events` edits over eight files; the number of events."""
+        pg = self.page
+        pg.evaluate("showTab('replay', false)")
+        pg.evaluate("openSession('demo')")
+        pg.wait_for_function("() => rp.events.length > 20")
+        if events:
+            pg.evaluate("""n => { const t = rp.snapshot.ts;
+                rp.events = Array.from({ length: n }, (_, i) => (
+                    { type: 'file_changed', id: 9000 + i, ts: t + i, path: `src/part${i % 8}.py`, added: 1, removed: 0 }));
+                document.querySelector('#rp-range').max = n; seek(0); }""", events)
+        return pg.evaluate("rp.events.length")
+
+    def test_recap_plays_the_whole_session_in_at_most_ten_seconds(self):
+        pg = self.page
+        self.assertEqual(pg.locator("#rp-speed button").all_inner_texts(), ["1×", "3×", "Recap"])
+        n = self.open_replay(1000)
+        pg.evaluate("seek(400)")
+        began = pg.evaluate("performance.now()")
+        pg.click("#rp-speed >> text=Recap")
+        self.assertEqual(pg.locator("#rp-play").inner_text().strip(), "Pause")
+        self.assertLess(pg.evaluate("rp.idx"), 400, "a recap is the whole session, from its start")
+        pg.wait_for_function("() => !rp.timer", timeout=15000)
+        took = pg.evaluate("performance.now()") - began
+        self.assertEqual(pg.evaluate("rp.idx"), n)
+        self.assertTrue(9000 < took < 11500, took)
+        self.assertEqual(pg.locator("#rp-play").inner_text().strip(), "Play")
+        self.assertIn(f"{n} / {n}", pg.locator("#rp-clock").inner_text())
+
+    def test_pause_and_the_slider_take_over_from_a_recap(self):
+        pg = self.page
+        self.open_replay(1000)
+        pg.click("#rp-speed >> text=Recap")
+        pg.wait_for_function("() => rp.idx > 20")
+        pg.click("#rp-play")
+        at = pg.evaluate("rp.idx")
+        pg.wait_for_timeout(200)
+        self.assertEqual(pg.evaluate("[rp.idx, +document.querySelector('#rp-range').value]"), [at, at])
+        pg.click("#rp-play")  # and on from there
+        pg.wait_for_function("at => rp.idx > at + 20", arg=at)
+        self.assertGreater(pg.evaluate("rp.idx"), at)
+        pg.click("#rp-speed >> text=Recap")  # a second press on Recap stops it too
+        self.assertFalse(pg.evaluate("!!rp.timer"))
+        pg.click("#rp-speed >> text=Recap")
+        pg.wait_for_function("() => rp.idx > 5")
+        pg.focus("#rp-range")
+        pg.keyboard.press("End")
+        self.assertEqual(pg.evaluate("[!!rp.timer, rp.idx]"), [False, 1000])
+        pg.keyboard.press("ArrowLeft")
+        self.assertEqual(pg.evaluate("rp.idx"), 999, "one step is one event again")
+
+    def test_a_changed_file_glides_to_its_new_place_and_takes_a_click_on_the_way(self):
+        pg = self.page
+        self.open_replay(1000)
+        pg.evaluate("seek(16)")
+        self.record(hold=40)
+        pg.click('#rp-speed [data-s="3"]')
+        pg.click("#rp-play")
+        pg.wait_for_function("() => rp.idx > 16")
+        rows = [m for m in self.moves() if "cfile" in m["on"]]
+        self.assertEqual(len(rows), 8, rows)
+        self.assertTrue(all("translateY" in m["frames"] and m["easing"].startswith("linear(") for m in rows), rows)
+        self.assertFalse(float(pg.evaluate("document.querySelector('#rp-range').value")).is_integer(), "the slider glides between events")
+        pg.click("#rp-play")
+        self.click_now("#view-replay .cfile >> nth=0")
+        pg.wait_for_selector("#view-details:not([hidden])")
+
+    def test_moving_the_slider_by_hand_glides_nothing(self):
+        self.open_replay(1000)
+        self.record()
+        self.page.evaluate("seek(17); seek(18); seek(3)")
+        self.assertEqual(self.moves(), [])
+
+    def test_with_motion_off_a_recap_is_its_last_moment(self):
+        for how in ("settings", "system"):
+            with self.subTest(how):
+                n = self.open_replay()
+                self.motion_off(how)
+                self.record()
+                self.page.click("#rp-speed >> text=Recap")
+                self.assertEqual(self.page.evaluate("[!!rp.timer, rp.idx]"), [False, n])
+                self.page.evaluate("seek(0)")
+                self.page.click("#rp-play")  # Play with Recap picked is a recap too
+                self.assertEqual(self.page.evaluate("[!!rp.timer, rp.idx]"), [False, n])
+                self.page.evaluate("seek(3)")
+                self.page.click('#rp-speed [data-s="3"]')
+                self.page.click("#rp-play")
+                self.page.wait_for_function("() => rp.idx > 4")
+                self.assertTrue(float(self.page.evaluate("document.querySelector('#rp-range').value")).is_integer())
+                self.page.click("#rp-play")
+                self.assertEqual(self.moves(), [])
+
+
+@harness
+class RecapMovesFirefoxTest(RecapMoves, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class RecapMovesWebKitTest(RecapMoves, Dashboard, unittest.TestCase):
     engine = "webkit"
 
 

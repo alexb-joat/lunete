@@ -37,7 +37,6 @@ TEXT_MARKS = (
     ("app.js", 'risks.map(r => "• " + r.text).join("\\n")', "•"),  # bullets in an alert's plain-text detail
     ("index.html", 'data-s="1" aria-pressed="true">1×<', "×"),     # Replay's speeds
     ("index.html", 'data-s="3" aria-pressed="false">3×<', "×"),
-    ("index.html", 'data-s="8" aria-pressed="false">8×<', "×"),
 )
 # Maps an icon() call may take its name from: (the call's form, the file, where the map is written, its values).
 MAPS = (

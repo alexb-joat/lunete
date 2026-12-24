@@ -12,6 +12,7 @@
 - A tab comes in from the side it is on, and the light under the open tab glides over to it. Dialogs, Settings and the Help menu open out of the button you pressed. Clicks count from the first moment, and Settings > Appearance > Animations or your computer's reduced-motion setting switches all of it off.
 - Nodes: a circle springs open into its card, and the card's words are laid out from the start instead of wrapping anew on the way. Pointing at a node, or reaching it with the keyboard, keeps the lines it has and fades the others.
 - Dashboard: the last-hour lines draw themselves in when you open the tab, once. A row whose state changed springs its mark, and nothing else moves when a new reading comes. The row you point at has the strong line and the other lines fade.
+- Replay: **Recap** plays the whole session in ten seconds or less, however long it was. It takes the place of 8×. The slider glides between events and a changed file glides to its new place in the list. With motion off, Recap goes straight to how the session ended.
 
 ## 0.8.3 (2026-12-23)
 
