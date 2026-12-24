@@ -168,5 +168,33 @@ class OddSettings(Base):
                 sso.configure("google", cid, secret)
 
 
+class CutConnection(Base):
+    def answer(self, body=b"", fails=None):
+        class Reply:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                if isinstance(fails, http.client.IncompleteRead):
+                    raise fails
+                return body
+
+        def urlopen(*a, **kw):
+            if isinstance(fails, http.client.BadStatusLine):
+                raise fails
+            return Reply()
+        return mock.patch.object(S.request, "urlopen", urlopen)
+
+    def test_an_answer_cut_off_or_of_the_wrong_shape_is_an_error_with_words(self):
+        cases = [dict(fails=http.client.IncompleteRead(b"{")), dict(fails=http.client.BadStatusLine("x")),
+                 dict(body=b"[]"), dict(body=b'"x"'), dict(body=b"[" * 100_000)]
+        for case in cases:
+            with self.subTest(str(case)[:60]), self.answer(**case), self.assertRaises(S.SsoError):
+                S._call("https://example.test/token", {"a": "b"})
+
+
 if __name__ == "__main__":
     unittest.main()

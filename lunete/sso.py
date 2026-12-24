@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from http import client
 from urllib import error, parse, request
 
 from . import env
@@ -63,14 +64,17 @@ def _call(url: str, form: dict | None = None, token: str | None = None) -> dict:
     try:
         req = request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")  # noqa: S310 -- https only
         with request.urlopen(req, timeout=20) as r:  # noqa: S310 -- https only, checked above
-            return json.loads(r.read().decode("utf-8") or "{}")
+            d = json.loads(r.read().decode("utf-8") or "{}")
     except error.HTTPError as e:
         try:
-            return json.loads(e.read().decode("utf-8"))  # OAuth errors come as JSON with a 4xx status
-        except ValueError:
+            d = json.loads(e.read().decode("utf-8"))  # OAuth errors come as JSON with a 4xx status
+        except (OSError, ValueError, RecursionError, client.HTTPException):
             raise SsoError(f"the provider answered {e.code}") from e
-    except (error.URLError, OSError, ValueError) as e:
+    except (error.URLError, OSError, ValueError, RecursionError, client.HTTPException) as e:  # HTTPException: cut off
         raise SsoError(f"couldn't reach the provider: {getattr(e, 'reason', e)}") from e
+    if not isinstance(d, dict):
+        raise SsoError("the provider's answer made no sense")
+    return d
 
 
 def _shape(data) -> dict:
