@@ -18,6 +18,7 @@ from lunete import __main__ as lunete_main
 from lunete import usage
 from lunete.alerts import Alerter
 from lunete.cost_alerts import CostWatcher
+from lunete.sources import load_prices
 from lunete.usage import ClaudeUsage, budget
 
 NODE = shutil.which("node")
@@ -49,30 +50,59 @@ class BudgetFile(unittest.TestCase):
     def write(self, text: str) -> None:
         (self.home / "budget.json").write_text(text, encoding="utf-8")
 
-    def test_a_providers_part_of_the_wrong_shape_keeps_the_caps(self):
+    def held(self) -> list:
+        """The alerts from one poll of a fresh watcher."""
+        alerts = Alerts()
+        with mock.patch.object(usage, "trioditis_home", lambda _: self.home):
+            CostWatcher(self.home, alerts).poll()
+        return [title for _, title in alerts.raised]
+
+    def test_a_byte_order_mark_is_read_as_trioditis_reads_it(self):
+        metrics(self.home, 1.2)
+        (self.home / "budget.json").write_text('{"daily_usd": 20, "monthly_usd": 200}', encoding="utf-8-sig")
+        self.assertEqual(budget(self.home)["caps"], {"daily_usd": 20.0, "monthly_usd": 200.0})
+        self.assertEqual(self.held(), [])
+        (self.home / "prices.json").write_text('{"m": {"input": 1, "output": 2}}', encoding="utf-8-sig")
+        self.assertEqual(load_prices(self.home / "prices.json"), {"m": {"input": 1, "output": 2}})
+        self.assertNotIn("problem", budget(self.home))
+
+    def test_a_file_trioditis_refuses_says_cloud_calls_are_held(self):
         metrics(self.home, 0.5)
-        for providers in ('["openrouter"]', '"openrouter"', "5", "true"):
-            with self.subTest(providers=providers):
-                self.write('{"daily_usd": 2, "providers": ' + providers + "}")
-                self.assertEqual(budget(self.home)["caps"]["daily_usd"], 2.0)
+        for text in ('{"daily_usd": "5", "monthly_usd": 50}', '{"daily_usd": 5,}', "", "[1]", '{"daily_usd": NaN}',
+                     '{"monthly_usd": true}', '{"providers": ["openrouter"]}', '{"providers": {"openrouter": 5}}',
+                     '{"providers": {"openrouter": {"daily_usd": "1"}}}', '{"assume_unpriced_usd": -1}',
+                     '{"assume_output_tokens": Infinity}'):
+            with self.subTest(text=text):
+                self.write(text)
+                b = budget(self.home)
+                self.assertIn("budget.json can't be used", b.get("problem", ""))
+                self.assertEqual(b["caps"], {"daily_usd": 0.0, "monthly_usd": 0.0})  # no call passes, as in Trioditis
+                self.assertEqual(self.held(), ["Cloud calls are held: budget.json can't be used"])
+
+    def test_a_price_file_trioditis_refuses_says_so_and_keeps_the_caps(self):
+        metrics(self.home, 0.5)
+        (self.home / "prices.json").write_text('{"m": {"input": 1},}', encoding="utf-8")
+        b = budget(self.home)
+        self.assertIn("prices.json can't be used (line 1", b.get("problem", ""))
+        self.assertEqual(b["caps"]["daily_usd"], 1.0)
+        self.assertEqual(self.held(), ["Cloud calls are held: prices.json can't be used"])
+
+    def test_status_says_why_cloud_calls_are_held(self):
+        metrics(self.home, 0.5)
+        self.write('{"daily_usd": "5"}')
+        with mock.patch.dict(os.environ, {"TRIODITIS_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.home / "claude")}):
+            text = lunete_main.status_text(self.home)
+        self.assertIn('daily_usd is "5", not a number', text)
 
     def test_a_cap_that_is_no_ordinary_number_means_no_cap_as_it_does_to_trioditis(self):
         metrics(self.home, 0.5)
-        for bad in ("NaN", "Infinity", "9" * 400):
+        for bad in ("Infinity", "9" * 400):
             with self.subTest(bad=bad[:10]):
                 self.write('{"daily_usd": BAD, "monthly_usd": 7, "providers": {"openrouter": {"daily_usd": BAD, "monthly_usd": 3}}}'.replace("BAD", bad))
                 b = budget(self.home)
                 self.assertEqual(b["caps"], {"daily_usd": None, "monthly_usd": 7.0})
                 self.assertEqual(b["providers"]["openrouter"]["caps"], {"monthly_usd": 3.0})
                 json.dumps(b, allow_nan=False)  # what the page can parse
-
-    def test_a_cap_alert_still_comes_with_a_damaged_providers_part(self):
-        metrics(self.home, 1.5)
-        self.write('{"daily_usd": 1, "providers": ["openrouter"]}')
-        alerts = Alerts()
-        with mock.patch.object(usage, "trioditis_home", lambda _: self.home):
-            CostWatcher(self.home, alerts).poll()
-        self.assertIn("high", [s for s, _ in alerts.raised], alerts.raised)
 
     def test_status_prints_without_a_cap(self):
         metrics(self.home, 0.5)

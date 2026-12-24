@@ -27,6 +27,7 @@
 
 **Fixed**
 
+- A `budget.json` or `prices.json` saved with a byte order mark is read as Trioditis reads it, not as missing. When Trioditis would refuse either file, Lunete says that cloud calls are held and why, in an alert and in `lunete status`, instead of showing the default caps.
 - A spending cap that stays reached or close, and a rate limit that stays used up, raises one alert instead of one every five minutes. A changed cap alerts again when it is reached.
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.

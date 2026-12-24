@@ -36,6 +36,14 @@ class CostWatcher:
         folder = u.trioditis_home(self.home)
         self._where = u.shown_path(folder)  # what the messages name: where the files really are
         b = u.budget(folder)
+        problem = b.get("problem")
+        if not problem:
+            self._raised = {f for f in self._raised if not f.startswith("held-")}  # broken again later: say so again
+        else:
+            name = problem.split(" ", 1)[0]
+            self._once("high", f"Cloud calls are held: {name} can't be used",
+                       f"{Path(self._where, name)}{problem[len(name):]}. Trioditis skips cloud calls until the file is corrected.",
+                       fingerprint=f"held-{problem}")
         if not b.get("available"):
             return []
         day = time.strftime("%Y-%m-%d")

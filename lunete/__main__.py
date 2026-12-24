@@ -425,6 +425,8 @@ def status_text(home: Path) -> str:
         def _of_cap(cap):
             return "(no cap)" if cap is None else f"of {u_money(cap)}"
         lines.append("Trioditis spend")
+        if b.get("problem"):
+            lines.append(f"  cloud calls are held: {b['problem']}")
         lines.append(f"  today      {u_money(b['today']):>8} {_of_cap(b['caps']['daily_usd'])}")
         lines.append(f"  this month {u_money(b['month']):>8} {_of_cap(b['caps']['monthly_usd'])}")
         for name, p in sorted((b.get("providers") or {}).items()):
