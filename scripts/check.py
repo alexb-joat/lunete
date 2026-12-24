@@ -3,7 +3,7 @@
 """Run CI's test and lint steps on this machine, in one command, before a push.
 
     python scripts/check.py            # unit tests and lint
-    python scripts/check.py --full     # also the browser tests in Firefox and WebKit (needs Playwright)
+    python scripts/check.py --full     # also the app's tests (needs Rust) and the browser tests in Firefox and WebKit (needs Playwright)
     python scripts/check.py --dry-run  # list the steps and their commands, run nothing
 
 One line per step: ok or FAIL with its duration. A failed step prints the end of
@@ -50,6 +50,8 @@ STEPS = [
     Step("tests", ["python", "-m", "unittest", "discover", "-s", "tests", "-t", "."], ci="python -m unittest discover -s tests -t . -v"),
     Step("lint", ["ruff", "check", "."], ci="ruff check --output-format=github .",
          hint="pip install --require-hashes --no-deps -r requirements-dev.txt"),
+    Step("app", ["cargo", "test", "--manifest-path", "app/Cargo.toml", "--locked", "-p", "lunete-app-core"],
+         ci="cargo test --manifest-path app/Cargo.toml --locked -p lunete-app-core", when="full", hint="install Rust (app/README.md)"),
     Step("e2e", ["python", "-m", "unittest", "discover", "-s", "tests/e2e", "-t", "."],
          ci="python -m unittest discover -s tests/e2e -t . -v -k ${{ matrix.classes }}", when="full",
          env={"LUNETE_E2E": "1"}, modules=["playwright"],
@@ -60,6 +62,8 @@ STEPS = [
 CI_ONLY = {
     "pip install": "environment setup: done once (CONTRIBUTING.md)",
     "python -m playwright install": "browser setup: done once per machine (CONTRIBUTING.md)",
+    "apt-get": "the app's system libraries: installed once per machine (app/README.md)",
+    "python app/package.py": "the app's package: minutes of compiling, so by hand when app/ changes (app/README.md)",
 }
 
 
@@ -114,7 +118,7 @@ def selected(steps: list[Step], full: bool, online: bool) -> list[Step]:
 
 def main(argv: list[str] | None = None, steps: list[Step] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Run CI's test and lint steps locally.")
-    ap.add_argument("--full", action="store_true", help="also run the slow steps (browser tests)")
+    ap.add_argument("--full", action="store_true", help="also run the slow steps (the app's tests, the browser tests)")
     ap.add_argument("--online", action="store_true", help="also run steps that need the network (none in this repo yet)")
     ap.add_argument("--dry-run", action="store_true", help="list the steps and commands; run nothing")
     args = ap.parse_args(argv)

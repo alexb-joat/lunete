@@ -144,12 +144,14 @@ class NodesPage:
             self.settle()
 
     def settle(self) -> None:
-        """Wait until nothing on the map is moving (three frames with every card and circle where it was)."""
+        """Wait until nothing on the map is moving (three frames with every card and circle where it was, and no move left to run)."""
         self.page.evaluate("""() => new Promise(done => {
             const snap = () => [...document.querySelectorAll('.nd')].map(n => {
                 const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }).join('|');
+            const going = () => document.getAnimations().some(a => a.playState === 'running' && a.effect.target.closest('.nodes-stage'));
             let last = snap(), still = 0;
-            const tick = () => { const now = snap(); still = now === last ? still + 1 : 0; last = now; still >= 3 ? done() : requestAnimationFrame(tick); };
+            const tick = () => { const now = snap(); still = now === last && !going() ? still + 1 : 0; last = now;
+                still >= 3 ? done() : requestAnimationFrame(tick); };
             requestAnimationFrame(tick);
         })""")
 
@@ -279,6 +281,29 @@ class NodesPage:
         self.settle()
         self.assertFalse(self.is_open("ollama"))
         self.assertEqual(pg.evaluate("document.activeElement.closest('.nd')?.dataset.id"), "ollama")
+
+    def test_a_new_reading_leaves_the_focus_where_it_is(self):
+        self.open_nodes()
+        pg, reads = self.page, []
+
+        def later(route) -> None:
+            answer = route.fetch().json()
+            reads.append(1)
+            for s in (s for n in answer["nodes"] for s in n["services"]):
+                s["detail"] = f"running {len(reads)} min"
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(answer))
+
+        pg.route("**/api/nodes", later)
+        self.toggle("trioditis").click()
+        self.settle()
+        for part in (".nd-toggle", ".sw >> nth=0"):
+            with self.subTest(part):
+                self.node("trioditis").locator(part).focus()
+                pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                pg.wait_for_function("n => document.querySelector('.nd[data-id=trioditis] .nd-svc').textContent.includes(`running ${n} min`)",
+                                     arg=len(reads) + 1)
+                self.assertTrue(self.node("trioditis").locator(part).evaluate("e => e === document.activeElement"))
+        pg.unroute("**/api/nodes")
 
     def test_several_cards_can_be_open_and_open_all_and_fold_all_work(self):
         self.open_nodes()

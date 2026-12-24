@@ -14,7 +14,7 @@ Thanks for helping. Lunete watches a person's computer and can open a shell, so 
    ```bash
    python3 -m venv .venv && . .venv/bin/activate   # once: many Linux distributions refuse pip outside a venv
    pip install --require-hashes --no-deps -r requirements-dev.txt   # once: the ruff version CI runs
-   python3 scripts/check.py    # CI's steps on your machine: unit tests and ruff (--full adds the browser tests)
+   python3 scripts/check.py    # CI's steps on your machine: unit tests and ruff (--full adds the app's and the browser tests)
    git config core.hooksPath .githooks   # once per clone: runs the check before every push
    ```
    If the page changed, run the browser tests too (Firefox and WebKit, as CI does):

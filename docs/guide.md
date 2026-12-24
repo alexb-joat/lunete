@@ -6,7 +6,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 [The views](#the-views) · [AI steps and cost](#ai-steps-and-cost) · [Review](#review) · [Nodes](#nodes) · [Dashboard](#dashboard) · [Your terminal commands](#your-terminal-commands) · [Terminal in the page](#terminal-in-the-page) · [Make it yours](#make-it-yours) · [Start at login](#start-at-login)
 
-The commands here start with `python3 -m lunete`. Installed with pipx, type `lunete` instead; on Windows, `py -3 -m lunete`; from a clone, run them in the clone's folder.
+The commands here start with `python3 -m lunete`. Installed with pipx, type `lunete` instead; on Windows, `py -3 -m lunete`; from a clone, run them in the clone's folder; with only the [Linux app](../app/README.md), `/usr/lib/lunete/python/bin/python3 -m lunete`.
 
 ---
 
@@ -15,7 +15,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 | View | What it does |
 |---|---|
 | **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
-| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
+| **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step, or press **Recap** for all of it in ten seconds or less |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
 | **Terminal** | Optional: a real shell in the project folder (see [Terminal in the page](#terminal-in-the-page)) |
@@ -240,7 +240,7 @@ python3 -m lunete password                             # then pair any browser b
 
 - Nothing starts at login unless you ran `autostart enable` yourself. Only that command line installs or removes the login item; the page can show it (Settings → This computer: the command, its safety settings, since when it runs, its recent log) but never changes it.
 - Linux: a systemd *user* unit, `~/.config/systemd/user/lunete.service`. No root. It runs as you with: files only you can read (`UMask=0077`), no privilege gain for it or anything it starts (`NoNewPrivileges`, so `sudo` doesn't work in the in-page terminal), a 2 GB memory cap, and a restart after crashes but not after you stop it. macOS: a launchd agent, `~/Library/LaunchAgents/io.github.lunete.watch.plist`. Windows: a hidden Scheduled Task named `Lunete` for your user, no admin rights.
-- It uses your system Python (Lunete needs nothing else), listens on `127.0.0.1` only, and starts with `--no-open`: no browser pops up at login.
+- It uses your system Python (Lunete needs nothing else), or the Linux app's own when you enabled it with that one, listens on `127.0.0.1` only, and starts with `--no-open`: no browser pops up at login.
 - The in-page terminal stays off at login unless you switched it on in Settings.
 - Logs: `journalctl --user -u lunete -f` (Linux), `~/.lunete/lunete.log` (macOS).
 - **A login item from Lunete 0.5** (`hlidskjalv.service`, `io.github.hlidskjalv.watch`, the `Hlidskjalv` scheduled task) keeps working. Settings → This computer and `autostart status` show it as it is, with the one command that moves it to the new name, keeping its folder and port: `python3 -m lunete autostart enable` (no folder needed; add `--dry-run` to see each step first). It writes the new item, stops the old one, which holds the port, but keeps it installed, starts the new one and waits until Lunete answers; only then does it remove the old one. If the new one doesn't come up, it is taken out again, the old one is started again, and the command says so. Run it in a terminal outside Lunete's page: the move restarts Lunete, which would end the in-page terminal, so it refuses there. Alerts file the change as Lunete's own. `autostart disable` removes both names.

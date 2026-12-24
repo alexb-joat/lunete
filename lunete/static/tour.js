@@ -54,7 +54,7 @@ function go(d) {
 
 function paintTour() {
   const s = tour.steps[tour.i], n = tour.steps.length;
-  if (s.view && currentTab !== s.view) showTab(s.view);
+  if (s.view && currentTab !== s.view) showTab(s.view, false);  // no move: the spotlight is measured now, and the view has to be where it stays
   tour.count.textContent = `${tour.i + 1} of ${n}`;
   tour.title.textContent = s.title;
   tour.text.textContent = typeof s.text === "function" ? s.text() : s.text;  // the Views step names the tabs on the bar now
@@ -141,7 +141,7 @@ function openHelp(btn, focusFirst) {
   closeHelp();
   hideTip();
   const item = (label, note, act, href) => h(href ? "a" : "button", href ? { role: "menuitem", href, target: "_blank", rel: "noopener noreferrer", tabindex: "-1", onclick: () => closeHelp() }
-    : { role: "menuitem", type: "button", tabindex: "-1", onclick: () => { closeHelp(); act(); } }, h("span", { text: label }), note ? h("small", { text: note }) : null);
+    : { role: "menuitem", type: "button", tabindex: "-1", onclick: () => { const b = helpMenu && helpMenu.btn; closeHelp(); if (b) b.focus(); act(); } }, h("span", { text: label }), note ? h("small", { text: note }) : null);
   const menu = h("div", { class: "help-menu", role: "menu", "aria-label": "Help", onkeydown: helpKeys },
     item("Take the tour", "A spotlight on each part of the page", () => startTour()),
     item("Keyboard shortcuts", "Or press ?", () => showShortcuts()),
@@ -155,6 +155,7 @@ function openHelp(btn, focusFirst) {
   const y = r.bottom + 6 + mh <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - mh);
   menu.style.top = y + "px";
   menu.style.left = Math.min(Math.max(8, r.right - mw), innerWidth - mw - 8) + "px";
+  springOpen(menu, btn);
   btn.setAttribute("aria-expanded", "true");
   helpMenu = { menu, btn };
   setTimeout(() => addEventListener("pointerdown", helpOutside, true), 0);

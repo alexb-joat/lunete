@@ -27,7 +27,7 @@
 | View | |
 |---|---|
 | **Activity** | An unseen risky step on top, one sentence on what happened, the files changed this session and the commands and save points; every AI step and edit is one click away |
-| **Replay** | Every session is saved on your computer; scrub through it step by step |
+| **Replay** | Every session is saved on your computer; scrub through it step by step, or press Recap for all of it in ten seconds or less |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
 | **Nodes** | The programs working with Lunete on this computer (Trioditis, Ninshubur, Euboulia, Ollama), each a circle that opens into its services, with the lines showing what travels between them and a switch to start or stop a service after a preview |
@@ -50,6 +50,7 @@ Give it the path of one project folder of yours, not your whole home folder. You
 
 - **pip stops with `externally-managed-environment`** (many Linux distributions): install with `pipx install lunete`, start with `lunete watch ~/projects/my-app`, and type `lunete` wherever these pages or Lunete's own page say `python3 -m lunete`.
 - **Windows:** `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\you\projects\my-app`. Type `py -3` wherever these pages or Lunete's own page say `python3`.
+- **On Linux, in a window of its own:** you can build a package that opens Lunete without a browser and brings its own Python. How to build, start, update and remove it: [the Linux app](https://github.com/alexb-joat/lunete/blob/main/app/README.md).
 - **From a clone, without installing:** `git clone https://github.com/alexb-joat/lunete.git && cd lunete && python3 -m lunete watch ~/projects/my-app`. Run every later `python3 -m lunete` command from that folder too.
 - **Port 8788 is taken:** Lunete says so and names a free port. Add it to the command, for example `--port 8789`.
 

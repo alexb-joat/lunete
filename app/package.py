@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Build Lunete's .deb: the window, a Python of its own, and Lunete.
 
-    python app/package.py            # app/bundle/lunete_<version>_amd64.deb
-    python app/package.py --dry-run  # say what it would download and write, and stop
+    python3 app/package.py            # app/bundle/lunete_<version>_amd64.deb
+    python3 app/package.py --dry-run  # say what it would download and write, and stop
 
 Needs Rust, dpkg-dev and the WebKitGTK headers (app/README.md). One download, 30 MB, checked against the hash below and
 kept in app/bundle. Installs nothing: `sudo apt install ./app/bundle/lunete_<version>_amd64.deb` does that.
@@ -13,6 +13,7 @@ writes the interpreter's path into the login item and the approvals hook.
 """
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -52,6 +53,24 @@ def version() -> str:
     return re.search(r'__version__ = "([^"]+)"', (ROOT / "lunete/__init__.py").read_text(encoding="utf-8"))[1]
 
 
+def build_env(env: dict[str, str], home: Path) -> dict[str, str]:
+    """The environment for the compiler. It writes the paths of its sources into the program, for crash messages, and those
+    are in the builder's home folder: everyone who installs the package would get that name."""
+    env = dict(env)
+    flags = env.pop("RUSTFLAGS", "").split()
+    if "CARGO_ENCODED_RUSTFLAGS" in env:  # Cargo reads this one first, and then not RUSTFLAGS
+        flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([*filter(None, flags), f"--remap-path-prefix={home}=/build"])
+    return env
+
+
+def check_no_home(tree: Path, home: Path) -> None:
+    named = [p for p in sorted(tree.rglob("*")) if p.is_file() and not p.is_symlink() and f"{home}/".encode() in p.read_bytes()]
+    if named:
+        sys.exit(f"{named[0].relative_to(tree)} names {home}, the home folder it was built in, so nothing is packaged."
+                 f" Files that do: {len(named)}.")
+
+
 def python_archive() -> Path:
     file = OUT / NAME
     if not file.exists():
@@ -77,6 +96,14 @@ def seal(py: Path) -> None:
                                             encoding="utf-8")
 
 
+def compile_library(python: Path, lib: Path, where: Path) -> None:
+    """Compiled now: the installed folder belongs to root, so Python couldn't keep its compiled files there later. Each one
+    holds the path of its source: the installed one, not the one here. -B and -f, because Python also keeps compiled files
+    of what it imports to do this, with the path here, and compileall would leave those as they are."""
+    subprocess.run([python, "-B", "-m", "compileall", "-f", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash",
+                    "-s", where, "-p", f"/{PLACE}", lib], check=True, cwd=where)
+
+
 def put_python(where: Path) -> None:
     with tarfile.open(python_archive()) as t:
         t.extractall(where, filter="data")  # makes python/
@@ -87,9 +114,7 @@ def put_python(where: Path) -> None:
     site = next(py.glob("lib/python3.*/site-packages"))
     shutil.copytree(ROOT / "lunete", site / "lunete", ignore=shutil.ignore_patterns("__pycache__"))
     seal(py)
-    # Compiled now: the installed folder belongs to root, so Python couldn't keep its compiled files there later.
-    subprocess.run([py / "bin/python3", "-m", "compileall", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash", py / "lib"],
-                   check=True, cwd=where)
+    compile_library(py / "bin/python3", py / "lib", where)
 
 
 def depends(binary: Path, tmp: Path) -> str:
@@ -110,7 +135,8 @@ def main() -> None:
         python = f"use      {OUT / NAME}" if (OUT / NAME).exists() else f"download {URL}"
         print(f"Dry run: nothing is changed.\n1. build    {APP}/target/release/lunete-app\n2. {python}\n3. write    {deb}")
         return
-    subprocess.run(["cargo", "build", "--release", "--locked", "-j", args.jobs], cwd=APP, check=True)  # noqa: S607
+    subprocess.run(["cargo", "build", "--release", "--locked", "-j", args.jobs], cwd=APP, check=True,  # noqa: S607
+                   env=build_env(dict(os.environ), Path.home()))
     OUT.mkdir(exist_ok=True)
     tree = OUT / "tree"
     shutil.rmtree(tree, ignore_errors=True)
@@ -124,6 +150,7 @@ def main() -> None:
     (tree / "usr/share/applications/lunete-app.desktop").write_text(DESKTOP, encoding="utf-8")
     shutil.copy(ROOT / "lunete/static/brand/icon.svg", tree / "usr/share/icons/hicolor/scalable/apps/lunete.svg")
     shutil.copy(ROOT / "LICENSE", tree / "usr/share/doc/lunete/copyright")
+    check_no_home(tree, Path.home())
     size = sum(p.lstat().st_size for p in tree.rglob("*") if not p.is_dir()) // 1024
     scratch = OUT / "deps"
     shutil.rmtree(scratch, ignore_errors=True)

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 //! The app's decisions against a stand-in Lunete (tests/stand_in.py): attach, start, a taken port, a server that dies,
 //! quitting, a second launch. Every test has its own data folder, so a real Lunete on this computer is never touched.
-use lunete_app_core::{answers, pair, Failure, Instance, Lunete, Setup, Stops};
+use lunete_app_core::{answers, data_folder, data_home, pair, Failure, Instance, Lunete, Setup, Stops};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,10 @@ impl Scratch {
         }
     }
     fn record(&self, port: u16, folder: &Path) {
-        let text = format!("{{\"port\": {port}, \"pid\": 1, \"folder\": {:?}, \"version\": \"0.8.2\"}}", folder);
+        self.record_by(1, port, folder);
+    }
+    fn record_by(&self, pid: u32, port: u16, folder: &Path) {
+        let text = format!("{{\"port\": {port}, \"pid\": {pid}, \"folder\": {:?}, \"version\": \"0.8.2\"}}", folder);
         std::fs::write(self.home().join("server.json"), text).unwrap();
     }
 }
@@ -160,6 +163,29 @@ fn a_second_launch_without_a_token_and_one_that_makes_no_sense() {
         assert!(Instance::first(&s.home(), bad, |_| {}).unwrap().is_none());
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("not asked to come forward"), None, "{bad:?}");
     }
+}
+
+/// Two people on one computer, or two data folders: both want port 8788, and the record of a stopped Lunete stays.
+#[test]
+fn a_lunete_from_another_data_folder_on_the_last_port_is_not_shown() {
+    let (mine, other) = (Scratch::new(), Scratch::new());
+    let port = free_port();
+    let mut gone = Command::new("true").spawn().unwrap(); // the Lunete that wrote the record
+    gone.wait().unwrap();
+    mine.record_by(gone.id(), port, &mine.project());
+    let _theirs = Theirs::start(&other, port);
+    let l = mine.setup(free_port()).open(never).unwrap().unwrap();
+    assert!(matches!(l, Lunete::Ours(_)), "shows the Lunete of another data folder");
+    assert_ne!(l.port(), port);
+    l.quit();
+    assert!(answers(port), "stopped someone else's Lunete");
+}
+
+/// Lunete is started inside its data folder, so a relative one would name a second folder in there.
+#[test]
+fn a_relative_data_folder_is_one_folder() {
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(data_home(Some("try".into()), Path::new("/nowhere"), "no-python".as_ref()), here.join("try"));
 }
 
 #[test]
@@ -301,4 +327,25 @@ fn a_crash_does_not_block_the_next_launch() {
     drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
     assert!(sock.exists(), "nothing was left over, so this tests nothing");
     assert!(Instance::first(&s.home(), None, |_| {}).unwrap().is_some());
+}
+
+#[test]
+fn a_folder_from_before_the_name_lunete_is_moved_by_lunete_itself() {
+    let s = Scratch::new();
+    let (new, old) = (s.0.join(".lunete"), s.0.join(".hlidskjalv"));
+    let python = s.0.join("python");
+    let answer = |text: &str| {
+        std::fs::write(&python, text).unwrap();
+        std::fs::set_permissions(&python, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    };
+    answer("#!/bin/sh\nexit 9\n");
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new); // nothing old: Lunete isn't asked
+    std::fs::create_dir(&old).unwrap();
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new); // it couldn't say
+    assert!(!new.exists());
+    answer(&format!("#!/bin/sh\necho {}\n", old.display())); // it couldn't move it, so it uses the old one
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), old);
+    answer(&format!("#!/bin/sh\nmv {} {} && echo {}\n", old.display(), new.display(), new.display()));
+    assert_eq!(data_folder(new.clone(), python.as_os_str()), new);
+    assert!(new.is_dir());
 }
