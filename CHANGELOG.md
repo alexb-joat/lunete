@@ -40,6 +40,7 @@
 - Dashboard: *calls, last hour* counts the last hour only. With two sessions in use when Lunete started, one of them days old, its old calls counted too, and an MCP server that failed days ago could show as down.
 - Dashboard: two repos whose folders have the same name each get their own GitHub Actions row, named with the folder above (`client/app CI`, `work/app CI`), and their own trend line. They shared one row, so a failing repo could be hidden behind a passing one. A folder listed twice shows once.
 - Nodes: switching off a service that takes more than 10 seconds says it *is stopping*, and one that ended with an error says it stopped and how it ended. Both read *systemctl couldn't stop* it, on the page and in the Log.
+- Dashboard: a program's own figure called `memory`, `CPU` or `restarts` has a trend line of its own. It shared one with Lunete's figure of that name, and the line jumped between the two.
 
 **Docs**
 

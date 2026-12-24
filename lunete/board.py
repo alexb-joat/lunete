@@ -41,7 +41,7 @@ import statistics
 import subprocess
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -616,7 +616,7 @@ class Board:
         self._cores = cores or os.cpu_count() or 1  # CPU is shown as a share of the whole machine, never over 100 %
         self._lock = threading.Lock()
         self._sampling = threading.RLock()  # one sample at a time: readers that arrive together share it
-        self._rings: dict[tuple[str, str], Ring] = {}
+        self._rings: dict[tuple, Ring] = {}  # (row, whose figure, label, unit, which of that name) -> its hour
         self._last_ok: dict[str, float] = {}
         self._cpu: dict[str, tuple[float, int]] = {}  # row -> (when, CPU ns) at the previous sample
         self._last: dict | None = None
@@ -742,10 +742,16 @@ class Board:
             last = _num(row["last_ok"])
             row["last_ok"] = None if last is None else min(last, now)
         numbers = row["numbers"] + row["more"]
+        rings: list[Ring] = []
+        seen: Counter[tuple] = Counter()
         for x in numbers:
-            self._rings.setdefault((key, x["label"]), Ring()).add(now, x["value"])
+            # a tool may name a figure "memory" as Lunete does, or two of its own alike: each has a line of its own
+            series = (key, x.pop("own", False), x["label"], x["unit"])
+            rings.append(self._rings.setdefault((*series, seen[series]), Ring()))
+            rings[-1].add(now, x["value"])
+            seen[series] += 1
         first = numbers[0] if numbers else None
-        row["trend"] = first and {"label": first["label"], "unit": first["unit"], "points": self._rings[(key, first["label"])].points()}
+        row["trend"] = first and {"label": first["label"], "unit": first["unit"], "points": rings[0].points()}
         return row
 
     def _numbers(self, node: dict, now: float, took_ms: float, calls: tuple[int, int] | None) -> list[dict]:
@@ -754,7 +760,7 @@ class Board:
             out.append(_number("read time", round(took_ms), "ms"))
         if node["id"] == "trioditis" and calls is not None:
             out += [_number("requests, last hour", calls[0]), _number("errors, last hour", calls[1])]
-        out += [_number(x["label"], x["n"], x.get("unit", "")) for x in node["numbers"] if "n" in x]
+        out += [{**_number(x["label"], x["n"], x.get("unit", "")), "own": True} for x in node["numbers"] if "n" in x]
         units = [s for s in node["services"] if s["kind"] == "unit"]
         mem = [s["memory"] for s in units if s.get("memory") is not None]
         if mem:
