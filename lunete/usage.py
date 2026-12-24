@@ -195,8 +195,8 @@ def budget(home: Path, now: float | None = None) -> dict:
             unpriced = "unpriced=1" if "unpriced" in cols else "cost IS NULL AND status<400"
             spent = f"(COALESCE(cost,0) + CASE WHEN {unpriced} THEN {assume!r} ELSE 0 END)" if assume else "cost"
             out.update(
-                today=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", day)[0]),
-                month=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", month)[0]),
+                today=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", day)[0]),  # noqa: S608 (constants and a float)
+                month=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", month)[0]),  # noqa: S608 (constants and a float)
                 calls_today=q("SELECT COUNT(*), COALESCE(SUM(local),0) FROM calls WHERE ts>=?", day),
                 unpriced_today=int(q("SELECT COUNT(*) FROM calls WHERE ts>=? AND local=0 AND cost IS NULL AND status<400", day)[0]),
                 unpriced_models=[r[0] for r in con.execute(
@@ -207,7 +207,7 @@ def budget(home: Path, now: float | None = None) -> dict:
             providers: dict = {}
             if "provider" in cols:  # Trioditis 0.3+
                 for name, t, m_, n in con.execute(
-                        f"SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN {spent} END),0), COALESCE(SUM({spent}),0), COUNT(*) "
+                        f"SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN {spent} END),0), COALESCE(SUM({spent}),0), COUNT(*) "  # noqa: S608 (constants and a float)
                         "FROM calls WHERE ts>=? AND local=0 AND provider IS NOT NULL GROUP BY provider", (day, month)):
                     providers[name] = {"today": float(t), "month": float(m_), "calls_month": int(n), "caps": caps_per.get(name, {})}
             for name, c in caps_per.items():
