@@ -32,6 +32,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
+from . import me
 from .auth import Owner
 from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
@@ -794,12 +795,24 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 except SyncError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return self._json(st)
+            def already_on():  # another tab may have switched it on since this one was drawn
+                refused("medium", "Setting up two-factor was refused: it is already on",
+                        "A paired browser tried to set up an authenticator app. Nothing changed: replacing the one in use takes turning it off first.",
+                        "totp-already-on")
+                self._json({"error": "two-factor is already on, and nothing changed. To use another app, turn it off first: in Settings > Pairing with "
+                                     f"a code from the app or a recovery code, or with `{me()} 2fa off` in a terminal on this computer",
+                            "totp": True}, HTTPStatus.CONFLICT)
+
             if path == "/api/2fa/begin":
+                if owner.totp_enabled():
+                    return already_on()
                 import getpass
                 import socket as _socket
                 return self._json(owner.totp_begin(f"{getpass.getuser()}@{_socket.gethostname()}"))
             if path == "/api/2fa/confirm":
                 codes = owner.totp_confirm(body.get("code"))
+                if codes is None and owner.totp_enabled():
+                    return already_on()
                 if codes is None:
                     refused("medium", "A wrong second-factor code was entered", "While setting up the authenticator app.", "totp")
                     return self._json({"error": "that code didn't match; try the next one the app shows", "wait": owner.password_lock_s()},

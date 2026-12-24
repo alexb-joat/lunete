@@ -114,5 +114,36 @@ class AbandonedSignIns(Served):
         self.assertTrue(self.owner.check(d["token"]))
 
 
+class AlreadyOn(Served):
+    def test_setting_up_while_it_is_on_says_so_and_how_to_turn_it_off(self):
+        secret, key = self.two_factor(), self.owner.start_session()
+        new = self.owner.totp_begin("another app")["secret"]  # begun in another tab
+        for path, body in (("/api/2fa/begin", {}), ("/api/2fa/confirm", {"code": self.code(new)})):
+            with self.subTest(path):
+                status, d = self.post(path, body, key)
+                self.assertRegex(d.get("error", "no error"), "already on")
+                self.assertEqual((status, d["totp"]), (409, True))
+                self.assertRegex(d["error"], "[Tt]urn it off")
+                self.assertIn(f"{me()} 2fa off", d["error"])
+                self.assertNotIn("match", d["error"])
+                self.assertNotIn("secret", d)
+        self.assertEqual({a["title"] for a in self.alerts()}, {"Setting up two-factor was refused: it is already on"})
+        self.assertTrue(self.owner.totp_verify(self.code(secret)))  # the old app still counts
+
+    def test_a_browser_that_is_not_paired_learns_nothing_new(self):
+        before = [self.post(p, {"code": "123456"}) for p in ("/api/2fa/begin", "/api/2fa/confirm")]
+        self.two_factor()
+        after = [self.post(p, {"code": "123456"}) for p in ("/api/2fa/begin", "/api/2fa/confirm")]
+        self.assertEqual(before, after)
+        self.assertEqual(before, [(401, {"error": "this browser isn't paired, or its session ended"})] * 2)
+
+    def test_a_wrong_code_while_setting_up_still_says_it_did_not_match(self):
+        key = self.owner.start_session()
+        self.assertEqual(self.post("/api/2fa/begin", {}, key)[0], 200)
+        status, d = self.post("/api/2fa/confirm", {"code": "000"}, key)
+        self.assertEqual(status, 403)
+        self.assertIn("didn't match", d["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

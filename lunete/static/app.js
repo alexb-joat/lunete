@@ -726,7 +726,7 @@ function makeWorldView(slot, src, extras) {
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
 
-function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
+function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); }  // a longer one stays long enough to read
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It watches and never changes your project's files. Only when you switch them on, it can also start or stop a service on the Nodes tab and hold a risky Claude Code command for your Allow or Deny.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
@@ -1527,7 +1527,7 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
     if (r.status === 401) this.forget();
-    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.status = r.status; throw err; }
+    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.totp = !!data.totp; err.status = r.status; throw err; }
     return data;
   },
   async init() {
@@ -2633,6 +2633,7 @@ function setupTwoFactor(render) {
   const m = openModal("Set up two-factor authentication", box);
   const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
   const add = (tag, attrs) => new Promise((ok, fail) => { const el = h(tag, attrs); el.onload = ok; el.onerror = fail; document.head.append(el); });
+  const alreadyOn = err => { if (err.totp) { OWNER.totp = true; closeFn(); render(); } return err.totp; };  // draws "Turn off", which the message names
   (async () => {
     const d = await OWNER.post("/api/2fa/begin");
     if (!window.qrcode) await add("script", { src: "/static/vendor/qrcode.js" });
@@ -2651,13 +2652,13 @@ function setupTwoFactor(render) {
             h("button", { type: "button", class: "btn", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy"),
             h("a", { class: "btn", href: URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" })), download: "lunete-recovery-codes.txt" }, "Download"),
             h("button", { type: "button", class: "btn primary", onclick: () => { closeFn(); render(); } }, "Done")));
-      } catch (err) { toast("Not confirmed: " + err.message); code.value = ""; code.focus(); }
+      } catch (err) { toast("Not confirmed: " + err.message); if (alreadyOn(err)) return; code.value = ""; code.focus(); }
     } }, code, h("button", { type: "submit", class: "btn primary" }, "Confirm"));
     fill(box, h("p", { class: "muted", style: "margin:0", text: "1. Scan this with your authenticator app, or enter the key by hand." }), pic,
       h("div", { class: "cmd", text: d.secret }),
       h("p", { class: "muted", style: "margin:0", text: "2. Enter the six-digit code the app shows." }), form);
     code.focus();
-  })().catch(err => { toast("Couldn't start: " + err.message); closeFn(); });
+  })().catch(err => { toast("Couldn't start: " + err.message); if (!alreadyOn(err)) closeFn(); });
 }
 function syncWhen(t) { return t ? new Date(t * 1000).toLocaleString() : "never"; }
 function syncPane(render) {
