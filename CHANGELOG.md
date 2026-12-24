@@ -7,6 +7,7 @@
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
+- With a damaged `totp.json`, only wrong passwords led to the one-minute lock, so the page told a right password from a wrong one. Now both lock after five tries.
 - `lunete sso unlink` now applies to the running Lunete at once, and a sign-in confirmed before the unlink doesn't pair.
 - `lunete pair --rotate` also cancels pairing links that haven't been used yet.
 - Sessions, fresh second-factor codes and pairing codes end on time after the clock is set back.
@@ -30,6 +31,7 @@
 - Signing in with GitHub or Google: when five sign-ins were started and not finished, the page says how many minutes until the next one can start, and how to pair without waiting. It said "wait a minute" for up to 15 minutes.
 - Two-factor: setting it up while it is already on, from a tab opened earlier, says that it is on and how to turn it off. It said "that code didn't match" and raised an alert about a wrong code.
 - Notices ("Not paired: …", "Couldn't start: …") show in front of an open dialog instead of behind it, and a long one stays long enough to read.
+- A damaged `totp.json`: `lunete 2fa status`, `lunete 2fa setup`, Lunete's start and its log now name the file and `lunete 2fa off`. The page's "wrong password or code" says to run `lunete 2fa status` on this computer, in the same words whether the file is damaged or not.
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
 - Lunete starts without asking the network for this computer's name. Python's web server does that by itself, and on GitHub's Macs it took more than 30 seconds before the page answered.

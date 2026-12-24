@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What sign-in says when it refuses: the real state and the next step, and nothing more than a stranger may know."""
+import contextlib
 import http.client
+import io
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -13,6 +18,7 @@ from importlib import resources
 from pathlib import Path
 from unittest import mock
 
+from lunete import __main__ as cli
 from lunete import auth as A
 from lunete import me
 from lunete import sso as S
@@ -147,12 +153,119 @@ class AlreadyOn(Served):
         self.assertIn("didn't match", d["error"])
 
 
+class DamagedFile(Served):
+    def setUp(self):
+        super().setUp()
+        self.owner.set_password(PASSWORD)
+        self.secret = self.two_factor()
+        self.file = self.home / "totp.json"
+        self.whole = self.file.read_text()
+
+    def tries(self, password, n=7):
+        """Status and answer of n tries in a row, the seconds left on the lock taken out."""
+        self.owner._fails.clear()
+        with contextlib.redirect_stderr(io.StringIO()):
+            said = [self.post("/api/pair", {"password": password, "code": self.code(self.secret)}) for _ in range(n)]
+        return json.loads(re.sub(r"\b\d\d\b", "N", json.dumps(said)).replace(": N", ': "N"'))
+
+    def test_the_page_does_not_tell_whether_the_password_was_right(self):
+        self.file.write_text(self.whole[:20])
+        right, wrong = self.tries(PASSWORD), self.tries("a wrong one")
+        self.assertEqual(right, wrong)
+        self.assertEqual(right[0][0], 403)
+
+    def test_the_page_does_not_tell_a_stranger_that_the_file_is_damaged(self):
+        whole = self.tries("a wrong one", 1)
+        self.file.write_text("{")
+        self.assertEqual(self.tries("a wrong one", 1), whole)
+        self.assertNotIn("totp.json", json.dumps([whole, self.alerts()]))
+
+    def test_the_page_says_where_the_reason_is(self):
+        self.file.write_text("{")
+        self.assertIn(f"{me()} 2fa status", self.tries(PASSWORD, 1)[0][1]["error"])
+
+    def test_the_terminal_lunete_runs_in_names_the_file_and_the_way_out(self):
+        self.file.write_text("{")
+        for password in (PASSWORD, "a wrong one"):
+            with self.subTest(password), contextlib.redirect_stderr(io.StringIO()) as log:
+                self.assertEqual(self.post("/api/pair", {"password": password, "code": "123456"})[0], 403)
+                self.assertIn(str(self.file), log.getvalue())
+                self.assertIn(f"{me()} 2fa off", log.getvalue())
+                self.assertNotIn(password, log.getvalue())
+
+    def test_the_alert_does_not_say_which_of_the_two_was_wrong(self):
+        self.file.write_text("{")
+        self.tries(PASSWORD, 1)
+        self.tries("a wrong one", 1)
+        self.assertEqual({a["title"] for a in self.alerts()}, {"A wrong password or code was entered"})
+
+    def test_a_paired_page_that_needs_a_code_is_told_where_to_look_too(self):
+        self.file.write_text("{")
+        key = self.owner.start_session()  # paired with the link, which asks for no code
+        for path in ("/api/2fa/disable", "/api/2fa/verify"):
+            with self.subTest(path), contextlib.redirect_stderr(io.StringIO()) as log:
+                status, d = self.post(path, {"code": self.code(self.secret)}, key)
+                self.assertEqual(status, 403)
+                self.assertIn(f"{me()} 2fa status", d["error"])
+                self.assertNotIn("totp.json", d["error"])
+                self.assertIn(str(self.file), log.getvalue())
+
+    def test_a_wrong_code_with_a_whole_file_logs_nothing(self):
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(self.post("/api/pair", {"password": PASSWORD, "code": "000000"})[0], 403)
+        self.assertEqual(log.getvalue(), "")
+
+
 class Notices(unittest.TestCase):
     def test_a_notice_is_in_front_of_the_dialog_it_speaks_of(self):
         css = resources.files("lunete").joinpath("static/index.html").read_text(encoding="utf-8")
         layer = {name: int(re.search(rf"^\.{name} {{[^}}]*z-index: (\d+)", css, re.M)[1]) for name in ("modal-back", "toasts", "tour-layer")}
         self.assertLess(layer["modal-back"], layer["toasts"])
         self.assertLess(layer["toasts"], layer["tour-layer"])
+
+
+class InTheTerminal(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        env = mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.owner, self.file = A.Owner(self.home), self.home / "totp.json"
+
+    def two_factor(self, action):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                cli.two_factor(mock.Mock(action=action))
+            except SystemExit as e:
+                return f"{out.getvalue()}{e}"
+        return out.getvalue()
+
+    def test_status_and_setup_name_a_damaged_file_and_the_way_out(self):
+        for damaged in ("", "{", "[]", '{"secret": 5}', '{"secret": "not base32!"}'):
+            self.file.write_text(damaged)
+            for action in ("status", "setup"):
+                with self.subTest((damaged, action)):
+                    said = self.two_factor(action)
+                    self.assertIn(str(self.file), said)
+                    self.assertIn(f"{me()} 2fa off", said)
+        self.two_factor("off")
+        self.assertEqual(self.two_factor("status"), "two-factor: off\n")
+
+    def test_lunete_says_so_when_it_starts(self):
+        project = self.home / "project"
+        project.mkdir()
+        self.file.write_text("{")
+        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home), "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
+        r = subprocess.run([sys.executable, "-m", "lunete", "watch", str(project), "--no-open", "--port", str(free_port()), "--until-stdin-closes"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, env=env, cwd=self.home)
+        self.assertRegex(r.stdout, r"note: two-factor is on, but .*totp\.json is damaged.*2fa off")
+
+    def test_status_of_a_whole_file_is_as_before(self):
+        self.assertEqual(self.two_factor("status"), "two-factor: off\n")
+        secret = self.owner.totp_begin("me")["secret"]
+        self.assertTrue(self.owner.totp_confirm(A.totp_code(secret, int(time.time() // A.TOTP_STEP_S))))
+        self.assertEqual(self.two_factor("status"), "two-factor: ON (authenticator app)\n")
 
 
 if __name__ == "__main__":

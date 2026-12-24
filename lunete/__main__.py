@@ -355,6 +355,8 @@ def watch(args, argv: list[str]) -> None:
     else:
         print("  to pair a browser (needed for settings and the terminal): your password in Settings > Pairing,"
               f" or: {me()} pair")
+    if damage := owner.totp_damage():
+        print(f"  note: two-factor is on, but {damage}")
     if shell:
         print("  terminal: ON (a real shell in this folder, in the Terminal tab)"
               + (" · root allowed" if prefs["features"]["terminal_root"] else " · no root") * (platform.system() == "Linux"))
@@ -473,13 +475,16 @@ def two_factor(args) -> None:
     """Authenticator-app codes for pairing: setup, status, or the emergency off switch."""
     owner = Owner(data_home())
     if args.action == "status":
-        print("two-factor: " + ("ON (authenticator app)" if owner.totp_enabled() else "off"))
+        damage = owner.totp_damage()
+        print("two-factor: " + (f"ON, but {damage}." if damage else "ON (authenticator app)" if owner.totp_enabled() else "off"))
     elif args.action == "off":
         owner.totp_disable()
         print("Two-factor authentication is off. Pairing with the password alone works again.")
     else:
         import getpass
         import socket
+        if damage := owner.totp_damage():
+            sys.exit(f"Two-factor is on, but {damage}.")
         if owner.totp_enabled():
             sys.exit(f"Already set up. Run `{me()} 2fa off` first to start over.")
         d = owner.totp_begin(f"{getpass.getuser()}@{socket.gethostname()}")
