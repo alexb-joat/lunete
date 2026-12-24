@@ -53,6 +53,33 @@ class SecondFactor(Round2):
         self.assertTrue(self.owner.totp_verify(self.code(old)))
 
 
+class DamagedSecondFactor(Round2):
+    def test_a_cut_file_keeps_the_second_factor_on_until_it_is_switched_off(self):
+        self.owner.set_password("the right one")
+        self.two_factor()
+        f = self.home / "totp.json"
+        for damaged in (f.read_text()[:20], "", "[]", '{"secret": 5}', "[" * 100_000, "\udcff"):
+            with self.subTest(damaged[:20]):
+                f.write_bytes(damaged.encode("utf-8", "surrogateescape"))
+                self.assertTrue(self.owner.totp_enabled())
+                self.assertIsNone(self.owner.login("the right one"))
+                self.assertFalse(self.owner.totp_verify("123456"))
+                self.owner._fails.clear()
+        self.owner.totp_disable()  # `2fa off`, the way out
+        self.assertTrue(self.owner.login("the right one"))
+
+    def test_a_file_that_cannot_be_read_keeps_the_second_factor_on(self):
+        self.two_factor()
+        real = Path.read_text
+
+        def read(path, *a, **kw):
+            if path.name == "totp.json":
+                raise PermissionError(13, "Permission denied")
+            return real(path, *a, **kw)
+        with mock.patch.object(Path, "read_text", read):
+            self.assertTrue(self.owner.totp_enabled())
+
+
 class Rotation(Round2):
     def test_a_launch_link_issued_before_a_rotation_no_longer_pairs(self):
         code = self.owner.launch_code()

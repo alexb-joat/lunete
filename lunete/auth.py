@@ -343,11 +343,15 @@ class Owner:
         return self._totp_load() is not None
 
     def _totp_load(self) -> dict | None:
+        """None when two-factor is off. A file that is there but can't be read or understood is {}:
+        still on, and no code matches, until `2fa off` removes it."""
         try:
             d = json.loads(self.totp_file.read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else None
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return None
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else {}
 
     def _totp_save(self, d: dict) -> None:
         write_private(self.totp_file, json.dumps(d))
@@ -398,7 +402,7 @@ class Owner:
         """A code from the app (each step counts once) or an unused recovery code (used up by this)."""
         with self._lock:  # read, compare and use up in one go: a code sent twice at the same moment counts once
             d = self._totp_load()
-            if d is None or self.password_lock_s():
+            if not d or self.password_lock_s():
                 return False
             last = d.get("last_counter")
             counter = self._code_matches(d["secret"], code, last if isinstance(last, int) else -1)
