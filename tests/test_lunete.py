@@ -451,6 +451,12 @@ class TerminalTest(unittest.TestCase):
         self.httpd.shutdown()
         self.httpd.server_close()
 
+    def test_the_tests_shells_record_nothing_in_the_home_folder_of_whoever_runs_them(self):
+        """A person who installed Lunete's shell hook found 4,827 test commands among the 5,639 lines of their own log."""
+        from tests import RUN_FOLDER
+        for name in ("LUNETE_HOME", "HISTFILE"):  # the terminal passes its own environment on to the shell
+            self.assertTrue(os.environ.get(name, "").startswith(RUN_FOLDER), f"{name} is {os.environ.get(name)!r}, not in the run folder")
+
     def test_foreign_origin_and_host_are_refused(self):
         self.assertEqual(WsClient(self.port, origin="https://evil.example").status, 403)
         self.assertEqual(WsClient(self.port, origin="null").status, 403)
