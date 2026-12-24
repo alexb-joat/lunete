@@ -65,7 +65,8 @@ class ResultTest(unittest.TestCase):
         r = self.result()
         self.assertEqual((r["id"], r["session"], r["state"], r["code"], r["line"]), (req.id, SESSION, "worked", None, ""))
         self.assertEqual(r["command"], "rm -rf build")
-        row = self.gate.log_rows()["rows"][0]
+        # the Log row is written just after the list has the result
+        row = self.until(lambda: next((x for x in self.gate.log_rows()["rows"][:1] if x["result"]), None))
         self.assertEqual((row["outcome"], row["result"]), ("allowed", {"state": "worked", "code": None, "line": ""}))
         event = self.until(lambda: [e for e in self.events if e["action"] == "result"])[0]
         self.assertEqual(event["item"], {"id": req.id, "session": SESSION})  # readable unpaired: which request, never what
