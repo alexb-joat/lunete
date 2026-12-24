@@ -24,6 +24,7 @@ from lunete import (
     gate,
     gate_hook,
     gate_install,
+    me,
     personal,
     poller,
     risks,
@@ -800,7 +801,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         said = "\n".join(out)
         self.assertIn("Both will ask for the same command", said)
         self.assertIn(f"claude plugin disable {plugin}", said)
-        self.assertIn("python3 -m lunete gate remove", said)
+        self.assertIn(f"{me()} gate remove", said)
         self.assertIn("claude plugin disable <name>", text)
         status = []
         gate_install.status(path, self.tmp / "home", out=status.append, user_settings=other)
