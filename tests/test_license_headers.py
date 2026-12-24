@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LICENSE_ID = "FSL-1.1-ALv2"
 SPDX = f"SPDX-License-Identifier: {LICENSE_ID}"
 COPYRIGHT = "SPDX-FileCopyrightText: 2026 Alex Bubnov"
-SUFFIXES = (".py", ".sh", ".ps1", ".js", ".css", ".html")
+SUFFIXES = (".py", ".rs", ".sh", ".ps1", ".js", ".css", ".html")
 
 
 def _tracked() -> list[str] | None:

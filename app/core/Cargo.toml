@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+# What the app decides, without the window: which Lunete to use, how to start and stop it, a second launch.
+# Apart from the window, so its tests build in seconds.
+[package]
+name = "lunete-app-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
