@@ -32,26 +32,30 @@ class RefusalBodyTest(unittest.TestCase):
         # How much the server takes in along with the headers: 8 KiB up to Python 3.13, 128 KiB since. Small, so that
         # part of the body is still in the socket on every version.
         self.httpd.RequestHandlerClass.rbufsize = 1024
-        self.left = []  # per closed connection, the bytes that were still unread
+        self.left = {}  # by the program's port: the bytes still unread when its connection closed
         real = self.httpd.shutdown_request
 
         def shutdown_request(request):
-            request.setblocking(False)
             try:
-                self.left.append(len(request.recv(1 << 20, socket.MSG_PEEK)))
-            except OSError:  # nothing waiting
-                self.left.append(0)
-            real(request)
+                port = request.getpeername()[1]
+                request.setblocking(False)
+                try:
+                    self.left[port] = len(request.recv(1 << 20, socket.MSG_PEEK))
+                except BlockingIOError:  # nothing waiting
+                    self.left[port] = 0
+            finally:
+                real(request)
 
         self.httpd.shutdown_request = shutdown_request
 
-    def closed(self, within: float = 3.0) -> int:
+    def closed(self, s: socket.socket, within: float = 3.0) -> int:
         """Wait for the server to close the connection; the bytes it left unread."""
         deadline = time.monotonic() + within
-        while not self.left and time.monotonic() < deadline:
+        port = s.getsockname()[1]
+        while port not in self.left and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.assertTrue(self.left, "the server did not close")
-        return self.left.pop()
+        self.assertIn(port, self.left, "the server did not close")
+        return self.left[port]
 
     def head(self, method: str, path: str, headers: dict) -> bytes:
         h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json", **headers}
@@ -92,7 +96,7 @@ class RefusalBodyTest(unittest.TestCase):
                 s = self.connect()
                 s.sendall(self.head(method, path, headers) + BODY)
                 self.assert_status(self.read_to_end(s), status)
-                self.assertEqual(self.closed(), 0, "closed with the body unread")
+                self.assertEqual(self.closed(s), 0, "closed with the body unread")
 
     def test_a_body_sent_after_the_headers_is_taken_in(self):
         """http.client sends the two apart, so the answer can be on its way while the body is still coming."""
@@ -100,9 +104,9 @@ class RefusalBodyTest(unittest.TestCase):
         s.sendall(self.head("POST", "/api/progress", {"Origin": f"http://127.0.0.1:{self.port}", "Content-Length": str(len(BODY))}))
         self.assert_status(self.read_to_end(s), 405)  # the answer, and its end, without waiting for the body
         time.sleep(0.2)
-        self.assertEqual(self.left, [], "closed before the body arrived")
+        self.assertNotIn(s.getsockname()[1], self.left, "closed before the body arrived")
         s.sendall(BODY)
-        self.assertEqual(self.closed(), 0)
+        self.assertEqual(self.closed(s), 0)
 
     def test_a_huge_missing_negative_or_false_length_is_answered_and_does_not_hold_the_thread(self):
         cases = [("huge", 413, str(10 ** 12)), ("too many digits", 413, "9" * 40), ("missing", 413, None),
@@ -127,22 +131,23 @@ class RefusalBodyTest(unittest.TestCase):
 
     def assert_let_go(self, s: socket.socket, started: float):
         """Trickle a byte every 0.1 s until the server closes: that must be within its 1 s read timeout."""
-        while not self.left and time.monotonic() - started < 4:
+        while s.getsockname()[1] not in self.left and time.monotonic() - started < 4:
             try:
                 s.sendall(b"x")
             except OSError:
                 break
             time.sleep(0.1)
-        self.closed()
+        self.closed(s)
         self.assertLess(time.monotonic() - started, 2.5, "a thread was held past the read timeout")
 
     def test_headers_the_server_cannot_parse_are_refused_without_an_error(self):
+        self.httpd.RequestHandlerClass.rbufsize = 65536  # all the headers taken in: none left to reset the connection
         errors = []
         self.httpd.handle_error = lambda *a: errors.append(sys.exc_info()[1])
         s = self.connect()
         s.sendall(self.head("POST", "/api/ping", {f"X-{i}": "1" for i in range(150)}))
         self.assertIn(b" 431 ", self.read_to_end(s).split(b"\r\n")[0])
-        self.closed()
+        self.closed(s)
         self.assertEqual(errors, [])
 
     def test_no_more_than_max_post_is_taken_in(self):
