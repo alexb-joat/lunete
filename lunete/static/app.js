@@ -2994,7 +2994,7 @@ const gateFallbackLine = mode => GATE_ASK_MODES.includes(mode)
 function gateResultText(r) {
   const code = r.code == null ? "" : ` with exit code ${r.code}`, said = r.line ? ` It said: “${r.line}”` : "";
   return { worked: "It ran, and Claude Code reported no error.", failed: `It ran and failed${code}.${said}`,
-    refused: "It didn't run: it was refused in Claude Code after your Allow.", stopped: "It was stopped before it finished.",
+    refused: "It didn't run: Claude Code refused or skipped it after your Allow.", stopped: "It was stopped before it finished.",
     background: "It went on in the background, so Lunete doesn't see how it ends." }[r.state] || "How it ended isn't known.";
 }
 function gateEarlier(e) {

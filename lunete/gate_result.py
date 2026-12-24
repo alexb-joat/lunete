@@ -20,8 +20,13 @@ STEP = 8 * 1024 * 1024  # bytes read from one transcript at a time
 MAX_LINE = 200  # characters of the error line kept
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")  # it becomes part of a file pattern
 _EXIT = re.compile(r"Exit code (\d{1,5})\b")
-# An error without an exit code: these say the command never started; anything else (a timeout, say) is a failure.
-_REFUSED = re.compile(r"doesn't want to proceed|has been denied|was denied|requires approval|\A<tool_use_error>", re.I)
+# An error without an exit code. Claude Code words a call stopped halfway much like one refused before it began, so what says
+# it was running is looked for first; text that says neither (another hook's reason, say) is `unknown`, never "it ran".
+_STOPPED = re.compile(r"this call was stopped while running|\AInterrupted: the response that made this tool call was stopped")
+_INTERRUPTED = "[Request interrupted by user"  # what follows the exit code of a command somebody stopped
+_RAN = re.compile(r"^Command (?:timed out after|killed:)", re.M)
+_REFUSED = re.compile(r"doesn't want to proceed|has been denied|was denied|requires approval|Claude requested permissions|"
+                      r"The action did not run|\A<tool_use_error>|\APreToolUse:\S+ hook error|\A\[Tool call skipped|\ANot started:", re.I)
 
 
 def transcripts_of(projects: Path, session: str) -> list[Path]:
@@ -49,7 +54,7 @@ def _last_line(text: str) -> str:
 
 
 def outcome_of(record, tool_id: str) -> dict | None:
-    """{"state": worked | failed | refused | stopped | background, "code": int or None, "line": text} when this transcript
+    """{"state": worked | failed | refused | stopped | background | unknown, "code": int or None, "line": text} when this transcript
     record holds that call's result, else None."""
     msg = record.get("message") if isinstance(record, dict) else None
     content = msg.get("content") if isinstance(msg, dict) else None
@@ -66,9 +71,13 @@ def outcome_of(record, tool_id: str) -> dict | None:
     if isinstance(text, list):
         text = "\n".join(str(b.get("text") or "") for b in text if isinstance(b, dict))
     text = text if isinstance(text, str) else ""
-    if code := _EXIT.match(text):
+    code = _EXIT.match(text)
+    if _STOPPED.search(text) if code is None else text[code.end():].lstrip().startswith(_INTERRUPTED):
+        return {"state": "stopped", "code": None, "line": ""}
+    if code:
         return {"state": "failed", "code": int(code.group(1)), "line": _last_line(text[code.end():])}
-    return {"state": "refused" if _REFUSED.search(text[:2000]) else "failed", "code": None, "line": _last_line(text)}
+    state = "failed" if _RAN.search(text) else "refused" if _REFUSED.search(text) else "unknown"
+    return {"state": state, "code": None, "line": _last_line(text)}
 
 
 def find(projects: Path, session: str, tool_id: str, offsets: dict[Path, int]) -> dict | None:

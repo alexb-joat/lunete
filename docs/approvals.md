@@ -78,9 +78,10 @@ Three kinds of row:
 |---|---|
 | It ran, and Claude Code reported no error | It finished. A command that hides its own failure (`… \| tail`, `… ; true`) looks the same. |
 | It ran and failed, with the exit code and the last line it printed | It started and ended with an error. |
-| It didn't run | Claude Code's own checks, or you in its terminal prompt, refused it after your Allow. |
+| It didn't run | Claude Code's own checks, or you in its terminal prompt, refused it after your Allow, or Claude Code skipped the call. |
 | It was stopped | Somebody interrupted it. |
 | It went on in the background | Lunete doesn't see how it ends. |
+| How it ended isn't known | Claude Code gave an error that doesn't say whether the command ran (another hook's refusal, for example). |
 
 If the session then asks for **the same command again** after it failed, the new card says that you allowed it before and how it failed, so you can tell a retry from a first try.
 

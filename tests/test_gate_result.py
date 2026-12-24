@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from lunete import gate
+from lunete import gate, gate_result
 from tests.test_gate import ask_body, temp_home
 
 SESSION = "0b7e1f7c-made-up"
@@ -96,6 +96,45 @@ class ResultTest(unittest.TestCase):
                 self.allow(f"t{i}")
                 self.write(line)
                 self.assertEqual(self.result(i + 1)["state"], state)
+
+    def state_of(self, text, **more):
+        """The outcome of one error result with this text, and none of the gate around it."""
+        rec = json.loads(result_line("t", text, error=True))
+        return gate_result.outcome_of({**rec, **more}, "t")
+
+    def test_a_command_stopped_while_running_never_says_it_did_not_run(self):
+        # wording of Claude Code 2.1.358
+        rejected = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the " \
+                   "new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+        for text in (rejected + " Correction to the text above: this call was stopped while running, not refused before it ran. It may have "
+                     "run in part or in full, and its changes may have been written.",
+                     "Interrupted: the response that made this tool call was stopped by a safety classifier while the call was running; "
+                     "it may have partially or fully completed.",
+                     "Exit code 137\n[Request interrupted by user for tool use]\npartial output"):
+            with self.subTest(text[:40]):
+                self.assertEqual(self.state_of(text), {"state": "stopped", "code": None, "line": ""})
+        self.assertEqual(self.state_of(rejected)["state"], "refused")
+
+    def test_a_call_that_never_started_never_says_it_ran(self):
+        for text in ("PreToolUse:Bash hook error: [guard.sh]: use the bin instead",
+                     "Claude requested permissions to use Bash, but you haven't granted it yet.",
+                     "Permission for this action was not settled: auto mode flagged it, and a new message ended the turn. The action did not "
+                     "run, and the user did not decline it.",
+                     "[Tool call skipped: the turn ended to deliver the message that follows before this call ran. Nothing refused it; "
+                     "re-run it if still needed.]",
+                     "Not started: this same command, in this directory, was moved to the background",
+                     "Permission to use Bash with command " + "x" * 3000 + " has been denied."):
+            with self.subTest(text[:40]):
+                self.assertEqual(self.state_of(text)["state"], "refused")
+
+    def test_an_error_lunete_cannot_read_is_not_called_a_failed_run(self):
+        for text in ("Use the bin instead of rm.", "[Tool result missing due to internal error]", ""):
+            with self.subTest(text):
+                self.assertEqual(self.state_of(text)["state"], "unknown")
+
+    def test_words_a_timed_out_command_printed_do_not_make_it_refused(self):
+        self.assertEqual(self.state_of("Command timed out after 2m 0s\nftp: access was denied, retrying")["state"], "failed")
+        self.assertEqual(self.state_of("ftp: access was denied, retrying\nCommand timed out after 2m 0s")["state"], "failed")
 
     def test_a_subagents_command_is_found_in_its_own_transcript(self):
         self.allow()
