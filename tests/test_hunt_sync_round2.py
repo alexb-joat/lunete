@@ -97,6 +97,27 @@ class SlowClockAndRestart(Base):
         self.assertEqual(self.brightness(a), 33)
 
 
+class RestartAfterAnUpgrade(Base):
+    def test_a_newer_version_here_looks_at_the_copy_before_it_sends_over_it(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        self.brightness(a, 5)
+        a.push()
+        b.pull()
+        self.brightness(b, 6)
+        b.push()
+        a.pull()
+        self.brightness(a, 22)
+        a.push()  # B hasn't looked since
+        now, real = time.time(), S.Syncer.fingerprint
+        # the next version has a setting this one didn't, so what it holds differs from what was sent though nobody touched it
+        with mock.patch.object(S, "__version__", "99.0"), mock.patch.object(S.Syncer, "fingerprint", lambda y: real(y) + "+new"):
+            again = self.computer("b", "B", setup=False)
+            self.tick(again, now + 1)
+            self.tick(again, now + 1 + S.PUSH_AFTER_S)
+        a.pull()
+        self.assertEqual((self.brightness(a), self.brightness(again)), (22, 22))
+
+
 class Coverage(Base):
     def test_a_change_made_just_before_a_restart_is_still_sent(self):
         a = self.computer("a", "A")

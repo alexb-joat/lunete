@@ -262,8 +262,14 @@ class Sso:
         flow = self.flows.get(flow_id) if isinstance(flow_id, str) else None
         if not flow:
             return None
+        if flow["status"] == "ok" and flow["purpose"] == "pair" and not self._still_linked(flow):
+            # Unlinked or changed since it was confirmed: the page must not be told it paired.
+            flow["status"], flow["why"] = "refused", "that account was unlinked here before the sign-in finished"
         return {"status": flow["status"], "why": flow["why"], "identity": flow["identity"], "purpose": flow["purpose"],
                 "provider": PROVIDERS[flow["provider"]]["name"]}
+
+    def _still_linked(self, flow: dict) -> bool:
+        return (self.linked(flow["provider"]) or {}).get("id") == flow.get("who")
 
     def consume(self, flow_id) -> dict | None:
         """A finished pairing flow, once: the caller issues the session."""
@@ -271,7 +277,7 @@ class Sso:
             flow = self.flows.get(flow_id) if isinstance(flow_id, str) else None
             if not flow or flow["status"] != "ok" or flow["purpose"] != "pair" or flow["consumed"]:
                 return None
-            if (self.linked(flow["provider"]) or {}).get("id") != flow.get("who"):  # unlinked or changed since it was confirmed
+            if not self._still_linked(flow):  # unlinked or changed since it was confirmed
                 return None
             flow["consumed"] = True
             return {"identity": flow["identity"], "provider": flow["provider"]}

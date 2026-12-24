@@ -146,6 +146,19 @@ class AtOnce(Base):
                 sso.start("github", "pair")
 
 
+class UnlinkedBeforeCollected(Base):
+    def test_the_page_is_told_it_was_refused_not_that_it_paired(self):
+        self.provider()
+        sso = self.linked()
+        flow = sso.start("github", "pair")["id"]
+        self.assertEqual(self.done(sso, flow)["status"], "ok")
+        S.Sso(self.home).unlink("github")  # from the command line, before the page collects
+        said = sso.poll(flow)
+        self.assertEqual(said["status"], "refused")
+        self.assertIn("unlinked", said["why"])
+        self.assertIsNone(sso.consume(flow))
+
+
 class OddSettings(Base):
     def test_a_client_id_or_secret_that_is_not_text_is_refused_not_an_error(self):
         sso = S.Sso(self.home)

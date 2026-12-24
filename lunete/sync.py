@@ -400,6 +400,7 @@ class Syncer:
         self._pushed_fp = None
         self._changed_at = 0.0
         self._retry_at = 0.0
+        self._looked = False  # whether the copy was looked at since this start
         try:
             cfg =json.loads(self.file.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
@@ -686,9 +687,13 @@ class Syncer:
             fp = self.fingerprint()
             if fp != self._pushed_fp:
                 self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
-            # Nothing known to be sent (an older Lunete's sync.json): look at the copy before sending over it.
-            if self._pushed_fp is None or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
+            # Nothing known to be sent (an older Lunete's sync.json), or another version ran here before, whose settings
+            # differ from these though nobody changed them: look at the copy before sending over it.
+            sent = self.cfg.get("sent")
+            other_version = not self._looked and not (isinstance(sent, list) and sent[:1] == [__version__])
+            if self._pushed_fp is None or other_version or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
                 self.pull()
+                self._looked = True
                 if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
                     self.cfg["last_error"] = None
                     self._save()
