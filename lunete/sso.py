@@ -41,6 +41,7 @@ GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 FLOW_MAX_S = 900
 POLL_MIN_S = 1.0
 MAX_PENDING = 5
+KEEP_S = 60  # a sign-in is forgotten, and its place is free, this long after its code ran out, whatever its last question to the provider does
 
 
 class SsoError(Exception):
@@ -176,9 +177,10 @@ class Sso:
             raise SsoError(f"no {PROVIDERS[provider]['name']} account is linked yet")
         with self.lock:
             now = time.time()
-            self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
-            # Each keeps its place until it is answered or its code runs out, which its own thread sees at its next question.
-            ends = [f["expires_at"] + f.get("interval", 0) for f in self.flows.values() if f["status"] == "pending"]
+            self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + KEEP_S}
+            # Each keeps its place until it is answered or its own thread sees that its code ran out. That thread may be waiting for
+            # a provider that hangs, so the time named here is the one when the line above frees the place without it.
+            ends = [f["expires_at"] + KEEP_S for f in self.flows.values() if f["status"] == "pending"]
             if len(ends) >= MAX_PENDING:
                 left = max(1, math.ceil((min(ends) - now) / 60))
                 raise SsoError(f"{len(ends)} sign-ins were started here and not finished; the next one can start in {left} minute{'s' * (left > 1)}"
@@ -194,7 +196,8 @@ class Sso:
                 raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
             flow.update({"device_code": d["device_code"], "user_code": str(d.get("user_code", "")),
                          "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
-                         "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
+                         # never later than it was while the provider was asked: a sign-in refused meanwhile was told so
+                         "expires_at": min(time.time() + int(d.get("expires_in", 600)), flow["expires_at"]),
                          "interval": max(POLL_MIN_S, float(d.get("interval", 5)))})
         except BaseException:
             with self.lock:

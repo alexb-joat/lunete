@@ -97,7 +97,7 @@ class AbandonedSignIns(Served):
     def test_the_page_is_told_the_real_waiting_time(self):
         started = [self.start() for _ in range(S.MAX_PENDING)]
         self.assertEqual({status for status, _ in started}, {200})
-        for left, said in ((900, "15 minutes"), (601, "11 minutes"), (45, "1 minute")):
+        for left, said in ((900, "16 minutes"), (600, "11 minutes"), (45, "2 minutes")):  # a minute on top, see KEEP_S
             with self.subTest(left):
                 for f in self.sso.flows.values():
                     f["expires_at"] = time.time() + 900
@@ -107,6 +107,40 @@ class AbandonedSignIns(Served):
                 self.assertRegex(d["error"], rf"\b{said}\b")
                 self.assertNotIn("wait a minute", d["error"])
                 self.assertIn(f"{me()} pair --open", d["error"])  # the way in that doesn't wait
+
+    def test_the_time_it_names_is_true_when_the_last_question_hangs(self):
+        """The provider stops answering, so no sign-in ends by itself: the place must be free by the minute the page named."""
+        clock = mock.Mock(wraps=time)
+        with mock.patch.object(S, "time", clock), mock.patch.object(S.threading, "Thread"):  # no answer ever comes
+            for left in (-10, 1, 20, 45, 58, 100, 601, 899):
+                with self.subTest(seconds_left=left):
+                    now = time.time()
+                    clock.time.return_value = now
+                    self.sso.flows.clear()
+                    for _ in range(S.MAX_PENDING):
+                        self.sso.start("github", "pair")
+                    for f in self.sso.flows.values():
+                        f["expires_at"] = now + left
+                    with self.assertRaises(S.SsoError) as refused:
+                        self.sso.start("github", "pair")
+                    minutes = int(re.search(r"start in (1 minute|\d+ minutes) at the latest", str(refused.exception))[1].split()[0])
+                    self.assertLess(minutes * 60, left + 120)  # and not much too late either
+                    clock.time.return_value = now + minutes * 60
+                    self.assertTrue(self.sso.start("github", "pair")["id"])
+
+    def test_the_time_it_names_is_true_when_the_first_question_hangs(self):
+        now = time.time()
+        clock = mock.Mock(wraps=time)
+        clock.time.return_value = now
+
+        def slow(url, form=None, token=None):  # the code comes after 19 s, and is good for 15 minutes more
+            if url.endswith("/device/code"):  # not for the last question of a thread the test before this one left behind
+                clock.time.return_value = now + 19
+            return self.provider(url, form, token)
+        with mock.patch.object(S, "time", clock), mock.patch.object(S.threading, "Thread"), mock.patch.object(S, "_call", slow):
+            self.sso.start("github", "pair")
+        flow, = self.sso.flows.values()
+        self.assertLessEqual(flow["expires_at"], now + S.FLOW_MAX_S)  # what a sign-in refused in those 19 s was told
 
     def test_a_second_browser_does_not_push_out_the_first(self):
         first = [self.start()[1]["id"] for _ in range(S.MAX_PENDING)]
