@@ -5,7 +5,7 @@
 A source that is slow (a big folder scan, a journal that takes a second to answer)
 must not hold the others back, and a source that keeps failing must say so once,
 not fill the log. Every poller keeps when it last finished a poll and the last error,
-and the page shows a "stalled" pill for a source that has been silent for STALL_S.
+and the page shows a "stalled" pill for a source that has been silent for STALL_S, or for three polls where --interval makes that longer.
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ class Poller(threading.Thread):
         silent = time.monotonic() - self._ok_mono if now is None else now - self.last_ok
         return {
             "ok": round(self.last_ok, 3), "silent_s": round(max(silent, 0.0), 1),
-            "stalled": silent > STALL_S,
+            "stalled": silent > max(STALL_S, 3 * self.interval),  # between two polls it is waiting, not stalled
             "error": self.last_error, "error_at": round(self.error_at, 3) if self.last_error else None,
             "busy": self.busy_since is not None, "polls": self.polls, "errors": self.errors,
         }
