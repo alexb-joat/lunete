@@ -382,6 +382,8 @@ class Syncer:
             cfg =json.loads(self.file.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
                 raise ValueError("not a sync configuration")
+            if len(base64.b64decode(cfg["key"], validate=True)) != 32 or not base64.b64decode(cfg["salt"], validate=True):
+                raise ValueError("a damaged key")
             self.backend = self._backend(cfg)
             self.cfg = cfg
             self._pushed_fp = cfg.get("pushed_fp")  # so that a restart with nothing changed sends nothing

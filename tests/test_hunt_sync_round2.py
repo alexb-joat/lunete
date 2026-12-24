@@ -132,16 +132,29 @@ class ClockSetBack(Base):
         self.assertEqual(self.in_the_copy(a), 44)
 
 
-class GistFailing(Base):
-    def test_a_gist_that_keeps_failing_is_not_asked_every_few_seconds(self):
-        s = self.computer("a", "A")
-        s.backend = S.GistBackend("t", "abcdef0123456789")
-        t = s.cfg["last_push"] + 301
-        with mock.patch.object(S.GistBackend, "read", side_effect=S.SyncError("GitHub refused")) as read:
-            for later in range(0, 300, S.TICK_S):
-                self.tick(s, t + later)
-        self.assertLessEqual(read.call_count, 5)
-        self.assertEqual(s.cfg["last_error"], "GitHub refused")
+class OddSetup(Base):
+    def test_setup_words_that_are_not_text_are_refused_not_an_error(self):
+        s = self.computer("a", "A", setup=False)
+        folder = str(self.folder)
+        for kw in (dict(kind="folder", path=5), dict(kind="folder", path=folder, device=5), dict(kind="gist", token=["t"]),
+                   dict(kind="gist", token="t", gist_id=5)):
+            with self.subTest(kw), self.assertRaises(S.SyncError):
+                s.setup(passphrase=PASS, **kw)
+        self.assertFalse(s.configured)
+
+    def test_a_name_holding_half_a_character_is_kept_without_it(self):
+        s = self.computer("a", "A", setup=False)
+        st = s.setup("folder", PASS, device="lap\ud800top", path=str(self.folder))
+        self.assertEqual(st["device"], "lap?top")
+
+
+class GistToken(Base):
+    def test_a_token_that_is_no_token_is_refused_without_being_repeated(self):
+        s = self.computer("a", "A", setup=False)
+        with self.assertRaises(S.SyncError) as e:
+            s.setup("gist", PASS, token="ghp_first\r\nsecond", gist_id="abcdef0123456789")
+        self.assertNotIn("ghp_first", str(e.exception))
+        self.assertNotIn("second", str(e.exception))
 
 
 class GistCut(Base):
@@ -173,29 +186,16 @@ class GistCut(Base):
                 backend._content(truncated)
 
 
-class GistToken(Base):
-    def test_a_token_that_is_no_token_is_refused_without_being_repeated(self):
-        s = self.computer("a", "A", setup=False)
-        with self.assertRaises(S.SyncError) as e:
-            s.setup("gist", PASS, token="ghp_first\r\nsecond", gist_id="abcdef0123456789")
-        self.assertNotIn("ghp_first", str(e.exception))
-        self.assertNotIn("second", str(e.exception))
-
-
-class OddSetup(Base):
-    def test_setup_words_that_are_not_text_are_refused_not_an_error(self):
-        s = self.computer("a", "A", setup=False)
-        folder = str(self.folder)
-        for kw in (dict(kind="folder", path=5), dict(kind="folder", path=folder, device=5), dict(kind="gist", token=["t"]),
-                   dict(kind="gist", token="t", gist_id=5)):
-            with self.subTest(kw), self.assertRaises(S.SyncError):
-                s.setup(passphrase=PASS, **kw)
-        self.assertFalse(s.configured)
-
-    def test_a_name_holding_half_a_character_is_kept_without_it(self):
-        s = self.computer("a", "A", setup=False)
-        st = s.setup("folder", PASS, device="lap\ud800top", path=str(self.folder))
-        self.assertEqual(st["device"], "lap?top")
+class GistFailing(Base):
+    def test_a_gist_that_keeps_failing_is_not_asked_every_few_seconds(self):
+        s = self.computer("a", "A")
+        s.backend = S.GistBackend("t", "abcdef0123456789")
+        t = s.cfg["last_push"] + 301
+        with mock.patch.object(S.GistBackend, "read", side_effect=S.SyncError("GitHub refused")) as read:
+            for later in range(0, 300, S.TICK_S):
+                self.tick(s, t + later)
+        self.assertLessEqual(read.call_count, 5)
+        self.assertEqual(s.cfg["last_error"], "GitHub refused")
 
 
 class Worker(Base):
@@ -206,6 +206,18 @@ class Worker(Base):
                 mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")):
             self.tick(s, t)
         self.assertEqual(s.cfg["last_error"], "away")
+
+
+class DamagedKey(Base):
+    def test_a_damaged_key_in_the_configuration_is_said_at_the_start(self):
+        a = self.computer("a", "A")
+        cfg = json.loads(a.file.read_text())
+        for field, value in (("key", "not base64!"), ("key", "c2hvcnQ="), ("salt", "x")):
+            with self.subTest(value):
+                a.file.write_text(json.dumps({**cfg, field: value}))
+                again = self.computer("a", "A", setup=False)
+                self.assertFalse(again.configured)
+                self.assertEqual(again.alerter.titles, ["Sync is off: its configuration can't be read"])
 
 
 if __name__ == "__main__":
