@@ -89,7 +89,8 @@ function render() {
   const nodes = d.nodes.slice().sort((a, b) => (ORDER.indexOf(a.id) + 1 || 99) - (ORDER.indexOf(b.id) + 1 || 99));
   for (const id of Object.keys(N.els)) if (!nodes.some(n => n.id === id)) { N.els[id].root.remove(); delete N.els[id]; }
   for (const n of nodes) paintNode(n);
-  for (const n of nodes) N.stage.append(N.els[n.id].root);  // keeps the Tab order the same as the reading order
+  const roots = nodes.map(n => N.els[n.id].root), now = N.stage.querySelectorAll(":scope > .nd");
+  if (roots.some((r, i) => r !== now[i])) N.stage.append(...roots);  // the Tab order is the reading order; moved only when it changed, because a moved element loses the focus
   N.stage.append(N.legend);
   paintHead(); layout(false);
   const want = N.focus && N.els[N.focus];
