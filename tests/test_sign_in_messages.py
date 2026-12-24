@@ -20,7 +20,7 @@ from unittest import mock
 
 from lunete import __main__ as cli
 from lunete import auth as A
-from lunete import me
+from lunete import me, server
 from lunete import sso as S
 from lunete.alerts import Acks, Alerter
 from lunete.server import AlertsContext, Hub, serve
@@ -222,11 +222,33 @@ class DamagedFile(Served):
     def test_the_terminal_lunete_runs_in_names_the_file_and_the_way_out(self):
         self.file.write_text("{")
         for password in (PASSWORD, "a wrong one"):
-            with self.subTest(password), contextlib.redirect_stderr(io.StringIO()) as log:
+            with self.subTest(password), mock.patch.object(server, "DAMAGE_LOG_EVERY_S", 0), contextlib.redirect_stderr(io.StringIO()) as log:
                 self.assertEqual(self.post("/api/pair", {"password": password, "code": "123456"})[0], 403)
                 self.assertIn(str(self.file), log.getvalue())
                 self.assertIn(f"{me()} 2fa off", log.getvalue())
                 self.assertNotIn(password, log.getvalue())
+
+    def test_many_tries_write_one_line_in_ten_minutes(self):
+        self.file.write_text("{")
+        clock = mock.Mock(wraps=time)
+        with mock.patch.object(server, "time", clock), contextlib.redirect_stderr(io.StringIO()) as log:
+            start = time.monotonic()
+            for minutes, lines in ((0, 1), (9.9, 1), (10.1, 2), (20, 2), (20.3, 3)):
+                clock.monotonic.side_effect = lambda m=minutes: start + m * 60
+                for password in (PASSWORD, "a wrong one") * 10:  # locked after the fifth, and that is a try too
+                    self.assertEqual(self.post("/api/pair", {"password": password, "code": "123456"})[0], 403)
+                with self.subTest(minutes=minutes):
+                    self.assertEqual(log.getvalue().count("\n"), lines)
+
+    def test_tries_at_the_same_moment_write_one_line_too(self):
+        self.file.write_text("{")
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            threads = [threading.Thread(target=self.post, args=("/api/pair", {"password": "a wrong one", "code": "123456"})) for _ in range(20)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(log.getvalue().count("\n"), 1)
 
     def test_the_alert_does_not_say_which_of_the_two_was_wrong(self):
         self.file.write_text("{")
@@ -238,7 +260,7 @@ class DamagedFile(Served):
         self.file.write_text("{")
         key = self.owner.start_session()  # paired with the link, which asks for no code
         for path in ("/api/2fa/disable", "/api/2fa/verify"):
-            with self.subTest(path), contextlib.redirect_stderr(io.StringIO()) as log:
+            with self.subTest(path), mock.patch.object(server, "DAMAGE_LOG_EVERY_S", 0), contextlib.redirect_stderr(io.StringIO()) as log:
                 status, d = self.post(path, {"code": self.code(self.secret)}, key)
                 self.assertEqual(status, 403)
                 self.assertIn(f"{me()} 2fa status", d["error"])

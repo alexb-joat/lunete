@@ -45,6 +45,7 @@ from .terminal import Terminal, WebSocket, accept_key
 
 SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
+DAMAGE_LOG_EVERY_S = 600  # a damaged totp.json is named in the log this often at most: anyone on this computer can enter wrong codes
 BEAT_EVERY_S = 2  # how often an idle stream says it is alive; app.js takes over after three missed
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
@@ -252,11 +253,19 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
 
+    damage_lock, damage_due = threading.Lock(), 0.0  # when the log may name the damaged file again (monotonic)
+
     def two_factor_hint() -> str:
         """The end of every answer to a wrong code. The same words whether the file is damaged or not, because a stranger may
         read them; what is wrong goes to the terminal Lunete runs in (or its journal)."""
+        nonlocal damage_due
         if damage := owner.totp_damage():
-            print(f"lunete: two-factor is on, but {damage}", file=sys.stderr, flush=True)
+            with damage_lock:
+                now = time.monotonic()
+                if due := now >= damage_due:
+                    damage_due = now + DAMAGE_LOG_EVERY_S
+            if due:
+                print(f"lunete: two-factor is on, but {damage}", file=sys.stderr, flush=True)
         return f". If this keeps happening, `{me()} 2fa status` in a terminal on this computer checks the two-factor file"
 
     def autostart_status():
