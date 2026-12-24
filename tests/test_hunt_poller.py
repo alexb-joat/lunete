@@ -72,6 +72,12 @@ class PollerEdgesTest(unittest.TestCase):
         self.assertTrue(h["stalled"], h)
         self.assertGreaterEqual(h["silent_s"], 99)
 
+    def test_a_long_interval_does_not_read_as_stalled_between_two_polls(self):
+        p = Poller("files", mock.Mock(poll=lambda: []), 60, lambda ev: None)
+        p.once()
+        self.assertFalse(p.health(now=p.last_ok + 45)["stalled"])
+        self.assertTrue(p.health(now=p.last_ok + 181)["stalled"])  # three polls missed
+
     def test_an_interval_that_is_not_a_number_still_polls(self):
         for bad in (float("nan"), float("inf"), -1, 0):
             p = Poller("files", mock.Mock(poll=lambda: []), bad, lambda ev: None)

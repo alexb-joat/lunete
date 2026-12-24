@@ -400,7 +400,7 @@ class CommandWatcher:
 
 def load_prices(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # as Trioditis reads it: PowerShell writes a mark
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):  # valid JSON, but not a table of models

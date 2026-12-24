@@ -425,6 +425,8 @@ def status_text(home: Path) -> str:
         def _of_cap(cap):
             return "(no cap)" if cap is None else f"of {u_money(cap)}"
         lines.append("Trioditis spend")
+        if b.get("problem"):
+            lines.append(f"  cloud calls are held: {b['problem']}")
         lines.append(f"  today      {u_money(b['today']):>8} {_of_cap(b['caps']['daily_usd'])}")
         lines.append(f"  this month {u_money(b['month']):>8} {_of_cap(b['caps']['monthly_usd'])}")
         for name, p in sorted((b.get("providers") or {}).items()):
@@ -435,6 +437,8 @@ def status_text(home: Path) -> str:
             if lim.get("remaining") is not None:
                 lines.append(f"  {lim['provider']} {lim['name'].replace('_', ' ')}: {lim['remaining']:,} left"
                              + (f" of {lim['limit']:,}" if lim.get("limit") else ""))
+    if b.get("problem") and not b.get("available"):  # no call recorded yet, so no spend section to say it in
+        lines.append(f"Trioditis: cloud calls are held: {b['problem']}")
     acct = u.accounts(trioditis)
     for name, a in sorted((acct.get("providers") or {}).items()):
         if not a.get("error") and a.get("limit") is not None:

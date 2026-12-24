@@ -1570,10 +1570,10 @@ class UsageTest(unittest.TestCase):
         rows = [(now, "big", 0, 200, 0.5), (now, "coder", 1, 200, 0.0), (now, "gpt", 0, 200, None), (now - 40 * 86400, "big", 0, 200, 9.0)]
         con.executemany("INSERT INTO calls (ts, route, model, local, status, cost) VALUES (?, 'code', ?, ?, ?, ?)", rows)
         con.commit(); con.close()
-        (home / "budget.json").write_text(json.dumps({"daily_usd": 2, "monthly_usd": "lots"}))
+        (home / "budget.json").write_text(json.dumps({"daily_usd": 2}))
         b = budget(home, now)
         self.assertEqual((b["today"], b["month"]), (0.5, 0.5))
-        self.assertEqual(b["caps"], {"daily_usd": 2.0, "monthly_usd": 15.0})  # bad values fall back
+        self.assertEqual(b["caps"], {"daily_usd": 2.0, "monthly_usd": 15.0})  # a missing key falls back
         self.assertEqual(b["calls_today"], {"total": 3, "local": 1})
         self.assertEqual((b["unpriced_today"], b["unpriced_models"]), (1, ["gpt"]))
 

@@ -27,6 +27,14 @@
 
 **Fixed**
 
+- A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
+- A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
+- With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.
+- A command you refused in Codex is no longer listed as run.
+- The plan windows count an answer once when its transcript line was copied into another session's file.
+- With `assume_unpriced_usd` set, spend and cap alerts count the calls without a price at that amount, as Trioditis does. Before, Lunete could show $0 while Trioditis was already skipping cloud calls.
+- A `budget.json` or `prices.json` saved with a byte order mark is read as Trioditis reads it, not as missing. When Trioditis would refuse either file, Lunete says that cloud calls are held and why, in an alert and in `lunete status`, instead of showing the default caps.
+- A spending cap that stays reached or close, and a rate limit that stays used up, raises one alert instead of one every five minutes, and is not repeated after a restart. A changed cap alerts again when it is reached.
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
 - Lunete starts without asking the network for this computer's name. Python's web server does that by itself, and on GitHub's Macs it took more than 30 seconds before the page answered.

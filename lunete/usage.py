@@ -30,6 +30,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 DEFAULT_CAPS = {"daily_usd": 1.0, "monthly_usd": 15.0}  # Trioditis's defaults (trioditis_metrics/guard.py)
 
@@ -91,15 +92,65 @@ def _family(model: str) -> str:
     return "other"
 
 
+CAP_KEYS = ("daily_usd", "monthly_usd")
+
+
+def _read_object(path: Path) -> tuple[dict | None, str | None]:
+    """A JSON file people edit by hand, read the way Trioditis reads it (trioditis_metrics/home.py): (its object,
+    None), (None, None) when there is no such file, or (None, why) when Trioditis can't use it."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # Windows PowerShell writes a byte order mark
+    except FileNotFoundError:
+        return None, None
+    except UnicodeDecodeError:
+        return None, "it isn't UTF-8 text"
+    except OSError as e:
+        return None, e.strerror or type(e).__name__
+    if not text.strip():
+        return None, "it is empty"
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        return None, f"line {e.lineno}, column {e.colno}: {e.msg}"
+    except ValueError:  # a number of thousands of digits
+        return None, "it holds a number too long to read"
+    except RecursionError:
+        return None, "it is nested too deep"
+    return (data, None) if isinstance(data, dict) else (None, "it must be one {...} object")
+
+
+def _budget_mistake(data: dict) -> str | None:
+    """Why Trioditis refuses a budget.json that parses (trioditis_metrics/guard.py, BudgetCaps.load), or None."""
+    providers = data.get("providers")
+    if providers is not None and not isinstance(providers, dict):
+        return "providers is not a {...} object"
+    parts = [("", data, CAP_KEYS, False), ("", data, ("assume_unpriced_usd", "assume_output_tokens"), True)]
+    for name, caps in (providers or {}).items():
+        if not isinstance(caps, dict):
+            return f"providers.{name} is not a {{...}} object"
+        parts.append((f"providers.{name}.", caps, CAP_KEYS, False))
+    for where, part, keys, amount in parts:
+        for k in keys:
+            v = part.get(k)
+            if v is None:
+                continue
+            # A cap may be negative or endless; an amount that is multiplied may be neither. v != v: NaN.
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or (amount and not 0 <= v < math.inf):
+                shown = json.dumps(v, ensure_ascii=False)
+                shown = shown if len(shown) <= 40 else shown[:37] + "..."
+                return f"{where}{k} is {shown}, not {'an amount' if amount else 'a number'}"
+    return None
+
+
 def _caps(d: dict) -> dict:
     """The caps in one part of budget.json, which people edit by hand. None for NaN, Infinity or a number too big to
     be a float: Trioditis never holds a call against those, so they mean no cap."""
     out = {}
-    for k in ("daily_usd", "monthly_usd"):
+    for k in CAP_KEYS:
         v = d.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             try:
-                out[k] = float(v) if math.isfinite(v) else None
+                out[k] = float(v) if math.isfinite(v) else (0.0 if v == -math.inf else None)  # -Infinity stops every call
             except OverflowError:  # an int of 400 digits
                 out[k] = None
     return out
@@ -109,29 +160,43 @@ def budget(home: Path, now: float | None = None) -> dict:
     now = now or time.time()
     caps = dict(DEFAULT_CAPS)
     caps_per: dict = {}
-    try:
-        data = json.loads((home / "budget.json").read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            caps.update(_caps(data))
-            providers = data.get("providers")
-            for name, c in providers.items() if isinstance(providers, dict) else ():
-                if isinstance(c, dict):
-                    caps_per[str(name)] = {k: v for k, v in _caps(c).items() if v is not None}
-    except (OSError, ValueError, RecursionError):
-        pass
+    data, why = _read_object(home / "budget.json")
+    why = why or (_budget_mistake(data) if data is not None else None)
+    problem, assume = None, 0.0  # assume: what Trioditis counts for a cloud call that had no price
+    if why:  # Trioditis holds every cloud call: no call passes, whatever caps the file meant
+        problem, data, caps = f"budget.json can't be used ({why})", None, dict.fromkeys(CAP_KEYS, 0.0)
+    if data is not None:
+        caps.update(_caps(data))
+        try:
+            assume = float(data.get("assume_unpriced_usd") or 0)
+        except OverflowError:  # an int of 400 digits
+            pass
+        for name, c in (data.get("providers") or {}).items():
+            caps_per[str(name)] = {k: v for k, v in _caps(c).items() if v is not None}
+    _, why = _read_object(home / "prices.json")
+    if why:  # Trioditis looks at its price list first: with no prices, no spend can be counted
+        problem = f"prices.json can't be used ({why})"
     db = home / "metrics.db"
     out = {"available": db.exists(), "caps": caps, "caps_file": (home / "budget.json").exists()}
+    if problem:
+        out["problem"] = problem
     if not db.exists():
         return out
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        # Quoted: a "#" or "?" in a folder's name would end the path there, open another file and lose mode=ro.
+        con = sqlite3.connect(f"file:{quote(os.fsencode(db), safe='/:' + os.sep)}?mode=ro", uri=True, timeout=2)
         try:
             def q(sql, *args):
                 return con.execute(sql, args).fetchone()
             day, month = _start_of_day(now), _start_of_month(now)
+            cols = {r[1] for r in con.execute("PRAGMA table_info(calls)")}
+            # What each call weighs against a cap, as in trioditis_metrics/guard.py: its cost, plus the assumed one if
+            # Trioditis marked it unpriced. An older database has no mark; the calls without a cost that answered then.
+            unpriced = "unpriced=1" if "unpriced" in cols else "cost IS NULL AND status<400"
+            spent = f"(COALESCE(cost,0) + CASE WHEN {unpriced} THEN {assume!r} ELSE 0 END)" if assume else "cost"
             out.update(
-                today=float(q("SELECT COALESCE(SUM(cost),0) FROM calls WHERE ts>=? AND local=0", day)[0]),
-                month=float(q("SELECT COALESCE(SUM(cost),0) FROM calls WHERE ts>=? AND local=0", month)[0]),
+                today=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", day)[0]),  # noqa: S608 (constants and a float)
+                month=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", month)[0]),  # noqa: S608 (constants and a float)
                 calls_today=q("SELECT COUNT(*), COALESCE(SUM(local),0) FROM calls WHERE ts>=?", day),
                 unpriced_today=int(q("SELECT COUNT(*) FROM calls WHERE ts>=? AND local=0 AND cost IS NULL AND status<400", day)[0]),
                 unpriced_models=[r[0] for r in con.execute(
@@ -139,11 +204,10 @@ def budget(home: Path, now: float | None = None) -> dict:
             )
             total, local = out.pop("calls_today")
             out["calls_today"] = {"total": int(total), "local": int(local or 0)}
-            cols = {r[1] for r in con.execute("PRAGMA table_info(calls)")}
             providers: dict = {}
             if "provider" in cols:  # Trioditis 0.3+
                 for name, t, m_, n in con.execute(
-                        "SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN cost END),0), COALESCE(SUM(cost),0), COUNT(*) "
+                        f"SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN {spent} END),0), COALESCE(SUM({spent}),0), COUNT(*) "  # noqa: S608 (constants and a float)
                         "FROM calls WHERE ts>=? AND local=0 AND provider IS NOT NULL GROUP BY provider", (day, month)):
                     providers[name] = {"today": float(t), "month": float(m_), "calls_month": int(n), "caps": caps_per.get(name, {})}
             for name, c in caps_per.items():
@@ -246,7 +310,7 @@ class ClaudeUsage:
                     s["last"] = ts
                     epoch = _epoch(ts)
                     if epoch:
-                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout))
+                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout, mid))
         return s
 
     def _folders(self) -> list[tuple[Path, str | None]]:
@@ -287,7 +351,11 @@ class ClaudeUsage:
         `week_anchor`: a known reset time for the weekly window (from the official panel); the
         window is then anchored to it instead of derived from the transcripts."""
         now = now if now is not None else time.time()
-        turns = sorted(t for _, part in self._parts() for t in part["turn_list"])
+        # A resumed or forked session's transcript holds copies of earlier lines: one answer, one message id, counted once.
+        by_id: dict[str, tuple] = {}
+        for t in sorted(t for _, part in self._parts() for t in part["turn_list"]):
+            by_id.setdefault(t[5], t)
+        turns = list(by_id.values())
         out = {"available": self.scope.is_dir(), "now": now, "scope": "all projects" if self.scope != self.dir else "this project",
                "week_anchored": week_anchor is not None}
         for key, length in (("session", session_h * 3600), ("week", week_d * 86400)):
@@ -296,6 +364,8 @@ class ClaudeUsage:
                 end = week_anchor
                 while end <= now:  # roll the known reset forward week by week
                     end += length
+                while end - length > now:  # and back, from a reset typed more than a week ahead
+                    end -= length
                 start = end - length
             else:
                 for t in turns:
@@ -304,7 +374,7 @@ class ClaudeUsage:
             active = start is not None and now < start + length
             inside = [t for t in turns if start is not None and start <= t[0] < start + length] if active else []
             fam: Counter = Counter()
-            for _, model, tin, _cached, tout in inside:
+            for _, model, tin, _cached, tout, _id in inside:
                 fam[_family(model)] += tin + tout
             out[key] = {"active": active, "started_at": start if active else None,
                         "resets_at": start + length if active else None, "length_s": length,
