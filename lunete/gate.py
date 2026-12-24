@@ -160,9 +160,10 @@ class Request:
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
         self.severity = severity(self.rules)
         self.danger = any(level == "danger" for level, _ in self.rules)
-        shown = redact_command(command, limit=None)
+        shown = redact_command(command, limit=None, paths=True)
         self.truncated = len(shown) > SHOWN_COMMAND
-        self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown
+        self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown  # for the card
+        self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
         self.hidden = visible(command) != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
         self.deadline = self.created + wait_s
@@ -258,7 +259,7 @@ class Gate:
             self.items.append(req)
             req.earlier = self._failed.get(req.key)
         self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
-                      "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
+                      "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.saved,
                       "rules": [t for _, t in req.rules], "severity": req.severity})
         # The Hub's stream and /api/state are readable without pairing, so an event says only which request, never what:
         # a paired page fetches the rest from GET /api/gate.
@@ -305,7 +306,7 @@ class Gate:
             head = {"id": nxt.id, "session": nxt.session_id} if nxt else None
             self.cond.notify_all()
         self._append({"event": "outcome", "id": req.id, "outcome": outcome, "by": by, "typed": reason,
-                      "command": req.command, "rules": [t for _, t in req.rules], "mode": req.mode,
+                      "command": req.saved, "rules": [t for _, t in req.rules], "mode": req.mode,
                       "session": req.session_id, "severity": req.severity})
         if follow:
             self._follow(follow)
@@ -340,7 +341,7 @@ class Gate:
             return None  # finding out how it ended never gets in the way of an answer
         if not offsets:
             return None
-        return {"id": req.id, "session": req.session_id, "tool": req.tool_use_id, "command": req.command, "key": req.key,
+        return {"id": req.id, "session": req.session_id, "tool": req.tool_use_id, "command": req.saved, "key": req.key,
                 "until": time.time() + FOLLOW_S, "offsets": offsets}
 
     def _follow(self, *items: dict) -> None:

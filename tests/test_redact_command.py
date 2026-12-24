@@ -94,11 +94,37 @@ class CommandTest(unittest.TestCase):
         command = "sudo grep -c '\"token\":' app.json && echo MIDDLE && echo 'done'"
         self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(command)).view(True)["command"], command)
 
+    def test_the_approval_card_shows_long_paths(self):
+        for command in ("rm -rf /home/ana/projects/a-long-folder/and/another/MIDDLE",
+                        "rm -rf src/customer-portal/backend-services/generated/MIDDLE",
+                        "git push --force && rm -rf ~/work/customer-portal/backend-services/v2/MIDDLE; echo done"):
+            with self.subTest(command):
+                self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(command)).view(True)["command"], command)
+
+    def test_the_card_still_hides_secrets_in_and_beside_a_path(self):
+        key = "a1" * 25
+        for written, shown in ((f"rm -rf /srv/{key}/MIDDLE", f"rm -rf /srv/{MASK}/MIDDLE"),
+                               ("TOKEN=ab/cd rm -rf /tmp/x", f"TOKEN={MASK} rm -rf /tmp/x"),
+                               ("rm -rf /srv/sk-abcdefghijklmnop1234/x", f"rm -rf /srv/{MASK}/x"),
+                               (f"rm -rf /tmp/x {key}", f"rm -rf /tmp/x {MASK}")):
+            with self.subTest(written):
+                self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(written)).view(True)["command"], shown)
+
+    def test_what_is_saved_keeps_a_long_path_masked(self):
+        """The card has to show what it asks about; a bare key with a "/" in it, which looks like a path, isn't also kept."""
+        home = temp_home(self)
+        g = gate.Gate(home)
+        req = g.submit(ask_body("rm -rf /home/ana/projects/a-long-folder/and/another/MIDDLE"))
+        g.decide(req.id, "deny")
+        saved = (home / "gate.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(saved.count('"command"'), 2)
+        self.assertNotIn("MIDDLE", saved)
+
     def test_a_long_hostile_command_is_quick(self):
         n = 30_000
         for piece in ("KEY", "a", "x://", "x://:", ":", "a:@", '"', "'", "\\", "`", "$(", "(", ")", ";", "\n", "#", " #'", "<<a\n", "<<'a' ",
                       '"token":', '"token":"', '\\"token\\":\\"', '"token":"\\"', "\"token\":'\\'", 'KEY="\\"', "KEY='' ", "KEY=' ", "KEY= ",
-                      "bearer ", "--token ", "password ", "\"'", "'\"' ", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
+                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
             for head in ("", "https://a:", '"token":"', "KEY=", "bash -c '", 'bash -c "', "<<E\n"):
                 line = head + piece * (n // len(piece))
                 with self.subTest(piece, head=head):
@@ -108,7 +134,7 @@ class CommandTest(unittest.TestCase):
     @staticmethod
     def _time(line: str) -> float:
         start = time.perf_counter()
-        redact_command(line)
+        redact_command(line, paths=True)
         return time.perf_counter() - start
 
 

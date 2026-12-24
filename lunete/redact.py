@@ -31,6 +31,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 # Long random-looking strings (hex or base64-ish, 40+ chars)
 _LONG = re.compile(r"\b[A-Za-z0-9+/_-]{40,}={0,2}")
+_LONG_NAME = re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}")  # the same inside one name of a path
 
 
 # Credentials inside URLs: https://user:pass@host, redis://:pass@host. (A scheme is short; the bound keeps a.a.a.a… quick.)
@@ -304,16 +305,17 @@ def visible(text: str) -> str:
     return _MARKS.sub(lambda m: m[0] if m[1] else f"\u27e8U+{ord(m[0]):04X}\u27e9", text)
 
 
-def redact_command(text: str, limit: int | None = 500) -> str:
+def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> str:
     """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
-    after a secret; and `visible` for its hidden characters. With no limit it is not cut."""
+    after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
+    long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
     out, pos = [], 0
     for start, end in sorted(_secrets(text)):
         if start >= pos:
             out += [text[pos:start], MASK]
         pos = max(pos, end)
     text = "".join([*out, text[pos:]])
-    for shape in [*_SHAPES, _LONG]:
+    for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
         text = shape.sub(MASK, text)
     text = visible(text)
     return text if limit is None else _cut(text, limit)
