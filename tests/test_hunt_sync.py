@@ -128,6 +128,7 @@ class SyncHuntTest(unittest.TestCase):
     def test_two_computers_with_one_name_still_exchange_settings(self):
         a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
         self.assertEqual((a.cfg["device"], b.cfg["device"]), ("MacBook-Pro", "MacBook-Pro 2"))
+        a.pull()  # sees b's copy, so a's next one is stamped after it even when Windows' 15 ms clock hasn't moved
         self.brightness(a, 33)
         a.push()
         self.assertTrue(b.pull())
