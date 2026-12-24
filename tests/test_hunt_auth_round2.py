@@ -100,5 +100,12 @@ class OddInput(Round2):
         self.assertIsNone(self.owner.redeem("\ud800" * 20))
 
 
+class LongPassword(Round2):
+    def test_a_password_too_long_to_be_accepted_is_not_set(self):
+        with self.assertRaises(ValueError):
+            self.owner.set_password("x" * 1001)
+        self.assertFalse(self.owner.has_password())
+
+
 if __name__ == "__main__":
     unittest.main()

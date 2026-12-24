@@ -42,6 +42,7 @@ from urllib.parse import quote
 PAIR_TTL_S = 600
 SESSION_TTL_S = 4 * 3600  # default; Settings (security.session_minutes) override it
 PASSWORD_MIN = 8
+PASSWORD_MAX = 1000  # longer ones are never checked, so they must not be set either
 PASSWORD_TRIES = 5  # wrong passwords within PASSWORD_WINDOW_S ...
 PASSWORD_WINDOW_S = 600
 PASSWORD_LOCK_S = 60  # ... lock pairing by password this long (wrong second-factor codes count too)
@@ -305,6 +306,8 @@ class Owner:
             return
         if not isinstance(password, str) or len(password) < PASSWORD_MIN:
             raise ValueError(f"the password needs at least {PASSWORD_MIN} characters")
+        if len(password) > PASSWORD_MAX:
+            raise ValueError(f"the password can have at most {PASSWORD_MAX} characters")
         write_private(self.password_file, hash_password(password))
 
     def password_lock_s(self) -> int:
@@ -325,7 +328,7 @@ class Owner:
                 stored = self.password_file.read_text(encoding="utf-8")
             except OSError:
                 return False
-            ok = isinstance(password, str) and len(password) <= 1000 and check_password_hash(stored, password)
+            ok = isinstance(password, str) and len(password) <= PASSWORD_MAX and check_password_hash(stored, password)
             if not ok:
                 self._fails.append(time.time())
             return ok
