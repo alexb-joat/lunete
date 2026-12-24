@@ -39,16 +39,24 @@ Made for people who are new to coding and work with an AI helper in VS Code. Lun
 
 ## Start in 2 minutes
 
-You need Python 3.10 or newer, and nothing else.
+You need Python 3.10 or newer, and nothing else. With Git, your commits show up too.
 
 ```bash
 python3 -m pip install lunete
 python3 -m lunete watch ~/projects/my-app
 ```
 
-If pip stops with `externally-managed-environment` (many Linux distributions), install with `pipx install lunete` and start it with `lunete watch ~/projects/my-app`. Or run it from a clone without installing: `git clone https://github.com/alexb-joat/lunete.git && cd lunete && python3 -m lunete watch ~/projects/my-app`.
+Give it the path of one project folder of yours, not your whole home folder. Your browser opens at `http://127.0.0.1:8788`. The first time, a window asks two things (your department, which picks the tabs you start with, and a look), then a short tour shows you around. Leave the terminal running while you work. **Ctrl+C** stops it and saves the session for Replay.
 
-On Windows: `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\you\projects\my-app`. Your browser opens at `http://127.0.0.1:8788`, and a short tour shows you around; leave the terminal running while you work. **Ctrl+C** stops it and saves the session for Replay. Point it at one project folder, not your whole home folder.
+- **pip stops with `externally-managed-environment`** (many Linux distributions): install with `pipx install lunete`, start with `lunete watch ~/projects/my-app`, and type `lunete` wherever these pages or Lunete's own page say `python3 -m lunete`.
+- **Windows:** `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\you\projects\my-app`. Type `py -3` wherever these pages or Lunete's own page say `python3`.
+- **From a clone, without installing:** `git clone https://github.com/alexb-joat/lunete.git && cd lunete && python3 -m lunete watch ~/projects/my-app`. Run every later `python3 -m lunete` command from that folder too.
+- **Port 8788 is taken:** Lunete says so and names a free port. Add it to the command, for example `--port 8789`.
+
+**What shows up.** File changes and commits need no setup. Two more kinds of step do:
+
+- **Commands you type in a terminal:** add the [shell hook](https://github.com/alexb-joat/lunete/blob/main/docs/guide.md#your-terminal-commands) once, then open a new terminal.
+- **AI steps:** use Claude Code in the same folder, or send your AI helper through Trioditis. See [AI steps and cost](https://github.com/alexb-joat/lunete/blob/main/docs/guide.md#ai-steps-and-cost).
 
 ## Privacy
 
