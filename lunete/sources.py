@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import stat
 import subprocess
 import time
 from collections import Counter, OrderedDict
@@ -48,9 +49,11 @@ def is_sensitive(rel: str) -> bool:
 
 def _read_text(path: Path) -> tuple[bytes, int, list[str] | None] | None:
     """(digest, line count, lines) of a small text file; lines only when it fits the cache.
-    None for binary, large or unreadable files."""
+    None for binary, large or unreadable files, and for what isn't a regular file: opening a named pipe
+    that nobody writes to never returns."""
     try:
-        if path.stat().st_size > TEXT_MAX_BYTES:
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size > TEXT_MAX_BYTES:
             return None
         data = path.read_bytes()
     except OSError:
