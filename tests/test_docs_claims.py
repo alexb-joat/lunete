@@ -826,8 +826,11 @@ class ApprovalsDocsTest(unittest.TestCase):
         src = (ROOT / "lunete" / "gate_hook.py").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'HTTPConnection\("([^"]+)"', src), ["127.0.0.1", "127.0.0.1"])
         find(r"on `127\.0\.0\.1`", limits, "approvals: the hook reaches this computer only")
-        # no pop-up or sound for a waiting command: a gate event is not an alert
-        self.assertNotIn("Notification", section_of_function(js("app.js"), "gateEvent"))
+        # "Each wait is announced once": the notification has the project and the rule, "never the command itself"
+        self.assertIn("**Each wait is announced once**", APPROVALS)
+        tell = section_of_function(js("app.js"), "gateTell")
+        self.assertIn("popUp(", tell)
+        self.assertNotIn("it.command", tell)
         for said in ("**Bash only.**", "**Claude Code only.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
             self.assertIn(said, limits)
 

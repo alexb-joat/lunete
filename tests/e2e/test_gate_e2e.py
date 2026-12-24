@@ -378,6 +378,82 @@ class GateCards(GateHarness):
 
 
 @harness
+class GateAlerts(GateHarness):
+    """Each command that starts to wait is told once, with its project's name."""
+
+    # Stands in for the computer's notifications: keeps each one, whether it was closed, and lets the test click it.
+    NOTES = """(() => { window.__notes = []; window.__toasts = [];
+      window.Notification = class { static permission = 'granted';
+        constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false }); window.__notes.push(this); }
+        close() { this.closed = true; } };
+      new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => n.classList?.contains('toast') && window.__toasts.push(n.textContent))))
+        .observe(document, { childList: true, subtree: true }); })()"""
+    TOLD = "() => ({ notes: window.__notes.map(n => [n.title, n.body, n.closed]), toasts: window.__toasts })"
+
+    def start(self, view):
+        self.page.add_init_script(self.NOTES)
+        self.pair(view)
+        self.page.wait_for_function("() => GATE.state === 'ready'", timeout=15000)
+        self.page.evaluate("PREFS.alerts.notify = true")
+
+    def wait_notes(self, n):
+        self.page.wait_for_function("n => window.__notes.length === n", arg=n, timeout=15000)
+
+    def worktree(self):
+        shop = self.tmp / "corner-shop"
+        tree = shop / ".claude" / "worktrees" / "fix-cart"
+        if not tree.exists():
+            (shop / ".git").mkdir(parents=True)
+            tree.mkdir(parents=True)
+            (tree / ".git").write_text(f"gitdir: {shop / '.git' / 'worktrees' / 'fix-cart'}\n")
+        return tree
+
+    def test_one_alert_names_the_project_and_ends_with_the_wait(self):
+        self.start("live")
+        FakeHook(self, cwd=str(self.worktree()))
+        self.wait_notes(1)
+        told = self.page.evaluate(self.TOLD)
+        self.assertEqual(told["toasts"], ["corner-shop (worktree fix-cart): a risky command waits for you in Review"])
+        self.assertEqual(told["notes"], [["Lunete · corner-shop (worktree fix-cart)",
+                                          "A risky command waits for your Allow or Deny. Deletes files and folders for good. There's no recycle bin.", False]])
+        self.page.evaluate("async () => { await loadGate(); await loadGate(); }")  # looked at again: nothing new to tell
+        self.assertEqual(self.page.evaluate("window.__notes.length"), 1)
+        self.page.evaluate("window.__notes[0].onclick()")  # a click opens the card it is about, and answers nothing
+        self.assertTrue(self.page.evaluate("document.activeElement.classList.contains('gate-card')"))
+        text = self.page.locator(".gate-card").inner_text()
+        self.assertIn("corner-shop", text)
+        self.assertIn("worktree fix-cart", text)
+        self.page.reload()
+        self.page.wait_for_function("() => GATE.state === 'ready' && GATE.items.length === 1", timeout=15000)
+        self.assertEqual(self.page.evaluate("window.__notes.length + window.__toasts.length"), 0)  # told before the reload
+
+    def test_the_notification_goes_away_with_the_answer_and_the_next_in_line_is_told_then(self):
+        self.start("live")
+        first = FakeHook(self, cwd="/work/shop")
+        self.wait_notes(1)
+        FakeHook(self, cwd="/work/shop", command=RM + " two")
+        self.page.wait_for_function("() => GATE.items.length === 2", timeout=15000)
+        self.assertEqual(self.page.evaluate("window.__notes.length"), 1)  # it isn't being asked yet
+        self.api("POST", "/api/gate/decide", {"id": self.api("GET", "/api/gate")[1]["pending"][0]["id"], "decision": "deny"})
+        first.wait()
+        self.wait_notes(2)
+        self.assertEqual(self.page.evaluate("window.__notes.map(n => n.closed)"), [True, False])
+
+    def test_review_in_front_shows_the_card_and_no_alert(self):
+        self.start("review")
+        FakeHook(self)
+        self.wait_cards(1)
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [], "toasts": []})
+
+    def test_with_the_switch_off_only_the_line_on_the_page_shows(self):
+        self.start("live")
+        self.page.evaluate("PREFS.alerts.notify = false")
+        FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_function("() => window.__toasts.length === 1", timeout=15000)
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [], "toasts": ["shop: a risky command waits for you in Review"]})
+
+
+@harness
 class GateLog(GateHarness):
     """Step 6: what was decided at the gate is in the Log, beside the changes. The wait is at its minimum (10 s) so a request can time out."""
     settings_file = {"version": 1, "setup_done": True, "approvals": {"wait_seconds": 10}}
@@ -699,6 +775,14 @@ class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
 
 
 class WebKitGateActivityTest(GateActivity, unittest.TestCase):
+    engine = "webkit"
+
+
+class FirefoxGateAlertsTest(GateAlerts, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateAlertsTest(GateAlerts, unittest.TestCase):
     engine = "webkit"
 
 

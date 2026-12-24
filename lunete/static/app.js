@@ -2902,18 +2902,25 @@ async function ackAlerts(uids) {
 let audioCtx = null;
 function notifyAlert(a) {
   toast(`${SEV[a.severity].label}: ${a.title}`);
+  popUp(`Lunete · ${SEV[a.severity].label}`, a.title, a.uid, a.severity);
+}
+/* The computer's own notification and the short sound, each only when its switch in Settings is on. Tabs that show the same
+   `tag` replace each other's, so there is one. */
+function popUp(title, body, tag, severity) {
+  let note = null;
   if (PREFS.alerts.notify && "Notification" in window && Notification.permission === "granted") {
-    try { new Notification(`Lunete · ${SEV[a.severity].label}`, { body: a.title, tag: a.uid }); } catch {}
+    try { note = new Notification(title, { body, tag }); } catch {}
   }
   if (PREFS.alerts.sound) {
     try {
       audioCtx = audioCtx || new AudioContext();
       const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.frequency.value = a.severity === "critical" ? 880 : a.severity === "high" ? 660 : 520;
+      o.frequency.value = severity === "critical" ? 880 : severity === "high" ? 660 : 520;
       g.gain.setValueAtTime(0.08, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
       o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.36);
     } catch {}
   }
+  return note;
 }
 function alertCard(a, compact) {
   const seen = AL.acks.has(a.uid);
@@ -2980,11 +2987,13 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
 /* =========================================================== waiting on you */
 /* A risky command (a rule at danger level: lunete/risks.py) is held by the Claude Code hook until a person answers here.
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
-   POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
-   what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null };
+   POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
+   reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null,
+  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), again: false };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
+const gatePlace = it => (it.project || gateProject(it.cwd)) + (it.worktree ? ` (worktree ${gateShort(it.worktree, 40)})` : "");
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(1)} GB`;
 const gateFallbackLine = mode => GATE_ASK_MODES.includes(mode)
@@ -3022,14 +3031,33 @@ function gateEnded(item, action, message) {
     gone: `${what} is no longer waiting: Claude Code stopped asking before you answered.`,
   }[action] || `${what} is no longer waiting.`);
 }
+/* One alert for each command that starts to wait, naming the project: a line at the bottom of the page unless Review is
+   already in front, and the computer's notification and the sound when they are switched on. The tab remembers which it told
+   (also after a reload), and the notification goes away with the wait. It never carries the command: it can show on a lock screen. */
+function gateTell() {
+  for (const [id, note] of GATE.told) if (note && !GATE.items.some(x => x.id === id)) note.close();
+  for (const it of GATE.items) {
+    if (it.queued || GATE.told.has(it.id)) continue;
+    GATE.told.set(it.id, null);
+    try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
+    if (currentTab === "alerts" && !document.hidden && document.hasFocus()) continue;
+    if (currentTab !== "alerts") toast(`${gatePlace(it)}: a risky command waits for you in Review`);
+    const note = popUp(`Lunete · ${gatePlace(it)}`, "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || ""), "gate-" + it.id, "high");
+    if (!note) continue;
+    GATE.told.set(it.id, note);
+    note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${it.id}"]`)?.focus(); };
+  }
+}
 function gateRemove(id) {
+  GATE.told.get(id)?.close();
   const i = GATE.items.findIndex(x => x.id === id);
   return i < 0 ? null : GATE.items.splice(i, 1)[0];
 }
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
   const it = ev.item || {};
-  if (GATE.state !== "ready") { if (OWNER.key && GATE.state !== "loading") loadGate(); return; }
+  if (GATE.state === "loading") { GATE.again = true; return; }  // the list being fetched may be from before this
+  if (GATE.state !== "ready") { if (OWNER.key) loadGate(); return; }
   if (ev.action === "request" || ev.action === "next" || ev.action === "result") {
     loadGate();  // the event says only which request: the stream is readable unpaired, so what it holds comes from GET /api/gate
     return;
@@ -3049,7 +3077,8 @@ async function loadGate() {
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
     else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; gateResults(j.results || []); }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
-  paintGate();
+  paintGate(); gateTell();
+  if (GATE.again) { GATE.again = false; if (GATE.state === "ready") loadGate(); }
 }
 async function gateDecide(item, decision) {
   if (GATE.busy.has(item.id) || item.queued) return;
@@ -3087,7 +3116,8 @@ function gateCard(it) {
       : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
   return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
-      h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, gateProject(it.cwd)),
+      h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
+      it.worktree ? worktreeChip(it.worktree) : null,
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
     it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,

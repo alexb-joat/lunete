@@ -62,7 +62,9 @@ Press **A** to allow or **D** to deny the card that has your focus. **Deny** tel
 
 If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)), **Allow** asks for a fresh code; **Deny** never does. A browser that isn't paired sees no commands and no buttons: pair it first.
 
-The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too. Nothing on the page counts down, rings or puts a number on the tab: look at Review while Claude works.
+The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too.
+
+**Each wait is announced once**, by the project's name (and the worktree's, when it is one): a line at the bottom of the page unless Review is open, and your computer's notification and a short sound if you switched those on in Settings → Watching. Click the notification to open the card; it goes away once the command is answered. It names the project and why the command is held, never the command itself. After that nothing counts down, repeats or puts a number on the tab. The alert comes from the page, so a Lunete page must be open.
 
 Sessions that wait for you somewhere else are listed below the cards, one row each, and the heading counts every waiting session (**3 sessions wait for you**). Lunete can't answer or restart those: answer it where the session runs, in VS Code or a terminal.
 
@@ -130,7 +132,7 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 - **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
 - **Claude Code only.** Another AI helper isn't asked.
 - **No teammate can answer for you.** The [team view](pairing-and-sync.md#team-view) doesn't show held commands, and only a browser paired with your own Lunete can allow or deny them.
-- **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone, and a waiting command raises no pop-up or sound.
+- **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone; a page you have open there shows the wait like any other.
 - **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
 - **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.

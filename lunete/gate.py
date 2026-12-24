@@ -141,6 +141,26 @@ def decision(kind: str, reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+def project_of(cwd: str) -> tuple[str, str | None]:
+    """What a person calls the place a command runs in: (the repo's folder name, the worktree's name or None). The
+    folder's own name when it is in no repo, "" when there is none. Reads at most one small file, and never raises."""
+    try:
+        here = Path(cwd)
+        for folder in (here, *here.parents) if here.is_absolute() else ():
+            git = folder / ".git"
+            if git.is_dir():
+                return folder.name, None
+            if git.is_file():  # a worktree: one line, "gitdir: <repo>/.git/worktrees/<name>"
+                with git.open(encoding="utf-8", errors="replace") as f:
+                    parts = Path(f.read(4096).removeprefix("gitdir:").strip()).parts
+                if len(parts) > 3 and parts[-3:-1] == (".git", "worktrees"):
+                    return parts[-4], folder.name if folder.parent.name == "worktrees" else parts[-1]
+                return folder.name, None  # a submodule, or something else entirely
+        return here.name, None
+    except (OSError, ValueError):
+        return "", None
+
+
 class GateError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -155,6 +175,7 @@ class Request:
         self.id = secrets.token_hex(8)
         self.session_id = clean(str(body.get("session_id") or ""))[:100]
         self.cwd = clean(str(body.get("cwd") or ""))[:500]
+        self.project, self.worktree = project_of(self.cwd)
         self.tool_use_id = clean(str(body.get("tool_use_id") or ""))[:100]
         self.mode = clean(body["permission_mode"]) if isinstance(body.get("permission_mode"), str) else None
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
@@ -177,8 +198,8 @@ class Request:
 
     def view(self, head: bool) -> dict:
         """What a paired page may see. No token, no raw command."""
-        return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "tool_use_id": self.tool_use_id,
-                "command": self.command, "truncated": self.truncated, "mode": self.mode,
+        return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "project": self.project,
+                "worktree": self.worktree, "tool_use_id": self.tool_use_id, "command": self.command, "truncated": self.truncated, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "earlier": self.earlier}
