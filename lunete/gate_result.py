@@ -101,7 +101,8 @@ def outcome_of(record, tool_id: str) -> dict | None:
     if code:
         return {"state": "failed", "code": int(code.group(1)), "line": _last_line(text[code.end():])}
     state = "failed" if _RAN.search(text) else "refused" if _REFUSED.search(text) else "unknown"
-    return {"state": state, "code": None, "line": _last_line(text)}
+    # why it was refused can be a person's own words or another hook's: not what the command printed, so not kept
+    return {"state": state, "code": None, "line": _last_line(text) if state == "failed" else ""}
 
 
 def find(projects: Path, session: str, tool_id: str, offsets: dict[Path, int]) -> dict | None:

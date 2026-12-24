@@ -133,6 +133,12 @@ class ResultTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.state_of(text)["state"], "unknown")
 
+    def test_only_a_failed_commands_words_are_kept(self):
+        for text in ("The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nask Ana first",
+                     "Another hook's reason"):
+            with self.subTest(text):
+                self.assertEqual(self.state_of(text)["line"], "")
+
     def test_words_a_timed_out_command_printed_do_not_make_it_refused(self):
         self.assertEqual(self.state_of("Command timed out after 2m 0s\nftp: access was denied, retrying")["state"], "failed")
         self.assertEqual(self.state_of("ftp: access was denied, retrying\nCommand timed out after 2m 0s")["state"], "failed")
