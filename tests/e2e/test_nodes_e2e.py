@@ -144,12 +144,14 @@ class NodesPage:
             self.settle()
 
     def settle(self) -> None:
-        """Wait until nothing on the map is moving (three frames with every card and circle where it was)."""
+        """Wait until nothing on the map is moving (three frames with every card and circle where it was, and no move left to run)."""
         self.page.evaluate("""() => new Promise(done => {
             const snap = () => [...document.querySelectorAll('.nd')].map(n => {
                 const r = n.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }).join('|');
+            const going = () => document.getAnimations().some(a => a.playState === 'running' && a.effect.target.closest('.nodes-stage'));
             let last = snap(), still = 0;
-            const tick = () => { const now = snap(); still = now === last ? still + 1 : 0; last = now; still >= 3 ? done() : requestAnimationFrame(tick); };
+            const tick = () => { const now = snap(); still = now === last && !going() ? still + 1 : 0; last = now;
+                still >= 3 ? done() : requestAnimationFrame(tick); };
             requestAnimationFrame(tick);
         })""")
 

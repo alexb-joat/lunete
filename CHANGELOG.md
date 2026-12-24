@@ -10,6 +10,7 @@
 **Changed**
 
 - A tab comes in from the side it is on, and the light under the open tab glides over to it. Dialogs, Settings and the Help menu open out of the button you pressed. Clicks count from the first moment, and Settings > Appearance > Animations or your computer's reduced-motion setting switches all of it off.
+- Nodes: a circle springs open into its card, and the card's words are laid out from the start instead of wrapping anew on the way. Pointing at a node, or reaching it with the keyboard, keeps the lines it has and fades the others.
 
 ## 0.8.3 (2026-12-23)
 

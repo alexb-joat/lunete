@@ -600,6 +600,8 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 #view-nodes .l-auto { stroke: var(--accent); }
 #view-nodes .l-hand, #view-nodes .l-both { stroke: var(--muted); }
 #view-nodes .fillit { stroke: none; }
+#view-nodes .nodes-lines path { transition: opacity var(--t-micro) var(--ease); }
+#view-nodes .nodes-lines path.dim { opacity: .2; }
 #view-nodes .fillit.l-auto { fill: var(--accent); }
 #view-nodes .fillit.l-hand, #view-nodes .fillit.l-both { fill: var(--muted); }
 #view-nodes .dashbox { stroke: var(--muted); }
@@ -624,7 +626,8 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 #view-nodes .nd.out { background: transparent; border: 1.5px dashed var(--muted); }
 #view-nodes .nd:not(.open):hover { border-color: var(--muted); }
 #view-nodes .nd.hub:not(.open):hover { border-color: var(--accent); }
-#view-nodes .nodes-stage.anim .nd { transition: left var(--t-std) var(--ease), top var(--t-std) var(--ease), width var(--t-std) var(--ease), height var(--t-std) var(--ease), border-radius var(--t-std) var(--ease); overflow: hidden; }
+#view-nodes .nodes-stage.anim .nd { transition: left var(--t-win) var(--spring), top var(--t-win) var(--spring), width var(--t-win) var(--spring), height var(--t-win) var(--spring), border-radius var(--t-std) var(--ease); overflow: hidden; }
+#view-nodes .nodes-stage.anim .nd.open > .nd-toggle, #view-nodes .nodes-stage.anim .nd.open > .nd-body { width: var(--inner); }
 #view-nodes .nd-toggle { appearance: none; -webkit-appearance: none; background: none; border: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; width: 100%; border-radius: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 8px; height: 100%; }
 #view-nodes .nd-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
