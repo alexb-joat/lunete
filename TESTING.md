@@ -14,7 +14,7 @@ These are the steps CI runs, on your machine, with one line per step and the end
 
 To run it on every push: `git config core.hooksPath .githooks` once per clone. `git push --no-verify` skips it for one push.
 
-CI then repeats these steps on every push to `main` and every pull request, on Linux, macOS and Windows, with CodeQL and dependency review. It also builds the Linux app's package (`app/`), which the script leaves to you: `python app/package.py`.
+CI then repeats these steps on every push to `main` and every pull request, on Linux, macOS and Windows, with CodeQL and dependency review. It also builds the Linux app's package (`app/`), which the script leaves to you: `python3 app/package.py`.
 
 ## Between releases
 
