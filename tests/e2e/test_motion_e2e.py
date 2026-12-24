@@ -159,6 +159,18 @@ class TabsAndPanels(Moves):
         pg.keyboard.press("Escape")
         self.assertEqual(pg.locator(".modal-back").count(), 0, "a dialog closes at once")
 
+    def test_closing_a_dialog_opened_from_the_help_menu_gives_the_focus_back_to_help(self):
+        pg = self.page
+        for item in ("Keyboard shortcuts", "Command decoder"):
+            with self.subTest(item):
+                pg.focus("#open-help")
+                pg.keyboard.press("Enter")
+                pg.locator(".help-menu [role=menuitem]", has_text=item).focus()
+                pg.keyboard.press("Enter")
+                pg.wait_for_selector(".modal")
+                pg.keyboard.press("Escape")
+                self.assertEqual(pg.evaluate("document.activeElement.id"), "open-help")
+
     def test_with_motion_off_tabs_and_panels_just_change(self):
         pg = self.page
         for how in ("settings", "system"):
