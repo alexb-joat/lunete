@@ -98,8 +98,9 @@ def seal(py: Path) -> None:
 
 def compile_library(python: Path, lib: Path, where: Path) -> None:
     """Compiled now: the installed folder belongs to root, so Python couldn't keep its compiled files there later. Each one
-    holds the path of its source: the installed one, not the one here."""
-    subprocess.run([python, "-m", "compileall", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash",
+    holds the path of its source: the installed one, not the one here. -B and -f, because Python also keeps compiled files
+    of what it imports to do this, with the path here, and compileall would leave those as they are."""
+    subprocess.run([python, "-B", "-m", "compileall", "-f", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash",
                     "-s", where, "-p", f"/{PLACE}", lib], check=True, cwd=where)
 
 

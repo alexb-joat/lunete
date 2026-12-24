@@ -4,6 +4,7 @@
 computer, and the app's README says what the app does."""
 import importlib.util
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -79,6 +80,7 @@ class BuildersFolders(unittest.TestCase):
             lib = where / "python/lib"
             lib.mkdir(parents=True)
             (lib / "till.py").write_text("price = 1", encoding="utf-8")
+            py_compile.compile(lib / "till.py")  # Python did this itself to the modules it needed before the compiling began
             package().compile_library(Path(sys.executable), lib, where)
             compiled = next(lib.rglob("*.pyc")).read_bytes()
         self.assertIn(f"/{package().PLACE}/python/lib/till.py".encode(), compiled)
