@@ -28,13 +28,18 @@ _STOPPED = re.compile(r"this call was stopped while running|\AInterrupted: the r
 _INTERRUPTED = "[Request interrupted by user"  # what follows the exit code of a command somebody stopped
 _RAN = re.compile(r"^Command (?:timed out after|killed:)", re.M)
 _REFUSED = re.compile(r"doesn't want to proceed|has been denied|was denied|requires approval|Claude requested permissions|"
-                      r"The action did not run|\A<tool_use_error>(?!Cancelled|Error: Streaming)|\APreToolUse:\S+ hook error|\A\[Tool call skipped|\ANot started:", re.I)
+                      r"The action did not run|\A<tool_use_error>(?!Cancelled|Error: Streaming)|"
+                      r"\APreToolUse:\S+ hook error|\A\[Tool call skipped|\ANot started:", re.I)
 # links and titles, colours, the rest
 _ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]")
 _ADDED = re.compile(r"<sandbox_violations>.*?(?:</sandbox_violations>|\Z)", re.S)  # by Claude Code, after what the command printed
 _CWD = "Shell cwd was reset to "  # the same
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)", re.S)
 _ONE_WORD = re.compile(r"[A-Za-z0-9+/_=.-]{8,}\Z")
+# What the text of a result says when its details (`toolUseResult`) are missing, as they can be for a subagent.
+_BACKGROUND = re.compile(r"^Command (?:running in background with ID:|was manually backgrounded|"
+                         r"did not complete within .* moved to the background)", re.M)
+_ABORTED = "<error>Command was aborted before completion</error>"
 
 
 def transcripts_of(projects: Path, session: str) -> list[Path]:
@@ -79,15 +84,17 @@ def outcome_of(record, tool_id: str) -> dict | None:
                   and b.get("tool_use_id") == tool_id), None) if isinstance(content, list) else None
     if block is None:
         return None
-    more = record.get("toolUseResult") if isinstance(record.get("toolUseResult"), dict) else {}
-    if more.get("interrupted") is True:
-        return {"state": "stopped", "code": None, "line": ""}
-    if block.get("is_error") is not True:
-        return {"state": "background" if more.get("backgroundTaskId") else "worked", "code": None, "line": ""}
     text = block.get("content")
     if isinstance(text, list):
         text = "\n".join(str(b.get("text") or "") for b in text if isinstance(b, dict))
     text = text if isinstance(text, str) else ""
+    more = record.get("toolUseResult")
+    if not isinstance(more, dict):
+        more = {"interrupted": text.rstrip().endswith(_ABORTED), "backgroundTaskId": _BACKGROUND.search(text)}
+    if more.get("interrupted") is True:
+        return {"state": "stopped", "code": None, "line": ""}
+    if block.get("is_error") is not True:
+        return {"state": "background" if more.get("backgroundTaskId") else "worked", "code": None, "line": ""}
     code = _EXIT.match(text)
     if _STOPPED.search(text) if code is None else text[code.end():].lstrip().startswith(_INTERRUPTED):
         return {"state": "stopped", "code": None, "line": ""}
@@ -103,6 +110,8 @@ def find(projects: Path, session: str, tool_id: str, offsets: dict[Path, int]) -
     for p in transcripts_of(projects, session):
         try:
             with p.open("rb") as f:
+                if f.seek(0, 2) < offsets.get(p, 0):  # written anew and shorter: where it ended says nothing now
+                    offsets[p] = 0
                 while True:
                     at = offsets.get(p, 0)
                     f.seek(at)

@@ -83,6 +83,8 @@ Three kinds of row:
 | It went on in the background | Lunete doesn't see how it ends. |
 | How it ended isn't known | Claude Code gave an error that doesn't say whether the command ran (another hook's refusal, for example). |
 
+If the session is closed or its computer goes down before the command ends, no result is ever written: the line keeps saying only that you allowed it, and Lunete stops looking after a day.
+
 If the session then asks for **the same command again** after it failed, the new card says that you allowed it before and how it failed, so you can tell a retry from a first try.
 
 ## When nobody can answer

@@ -177,6 +177,25 @@ class ResultTest(unittest.TestCase):
         self.write(result_line("toolu_1", "ok"), path=sub)
         self.assertEqual(self.result()["state"], "worked")
 
+    def test_a_background_or_stopped_command_is_told_by_its_text_when_there_are_no_details(self):
+        """A subagent's transcript can lack `toolUseResult`; the texts are Claude Code 2.1.358's."""
+        for state, text in (("background", "Command running in background with ID: b1. Output is being written to: /tmp/x"),
+                            ("background", "Command was manually backgrounded by user with ID: b1"),
+                            ("background", "Command did not complete within its 120s timeout and was moved to the background (ID: b1)"),
+                            ("stopped", "one\n<error>Command was aborted before completion</error>"),
+                            ("worked", "one\ntwo")):
+            with self.subTest(text):
+                rec = json.loads(result_line("t", text))
+                self.assertEqual(gate_result.outcome_of({k: v for k, v in rec.items() if k != "toolUseResult"}, "t")["state"], state)
+        self.assertEqual(gate_result.outcome_of(json.loads(result_line("t", "Command running in background with ID: said by echo")), "t")["state"],
+                         "worked")
+
+    def test_a_transcript_written_anew_and_shorter_is_read_from_its_start(self):
+        self.write(result_line("toolu_0", "x" * 5000))
+        self.allow()
+        self.file.write_text(result_line("toolu_1", "ok") + "\n", encoding="utf-8")
+        self.assertEqual(self.result()["state"], "worked")
+
     def test_half_written_and_broken_lines_wait_or_are_skipped(self):
         self.allow()
         line = result_line("toolu_1", "ok")
