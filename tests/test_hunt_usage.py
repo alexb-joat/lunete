@@ -87,6 +87,21 @@ class BudgetFile(unittest.TestCase):
         self.assertEqual(b["caps"]["daily_usd"], 1.0)
         self.assertEqual(self.held(), ["Cloud calls are held: prices.json can't be used"])
 
+    def test_unpriced_calls_count_at_the_assumed_price_as_trioditis_counts_them(self):
+        con = sqlite3.connect(self.home / "metrics.db")
+        con.execute("CREATE TABLE calls (ts REAL, model TEXT, local INTEGER, status INTEGER, cost REAL, provider TEXT, unpriced INTEGER)")
+        con.executemany("INSERT INTO calls VALUES (?, 'm', ?, 200, ?, 'openrouter', ?)",
+                        [(time.time(), 0, None, 1)] * 30 + [(time.time(), 0, 0.25, 0), (time.time(), 0, None, 0), (time.time(), 1, 0.0, 0)])
+        con.commit()
+        con.close()
+        self.write('{"daily_usd": 1, "assume_unpriced_usd": 0.05, "providers": {"openrouter": {"daily_usd": 1}}}')
+        b = budget(self.home)
+        self.assertAlmostEqual(b["today"], 1.75)
+        self.assertAlmostEqual(b["month"], 1.75)
+        self.assertAlmostEqual(b["providers"]["openrouter"]["today"], 1.75)
+        self.assertAlmostEqual(b["providers"]["openrouter"]["month"], 1.75)
+        self.assertIn("Daily cap reached ($1.75 of $1.00)", self.held())
+
     def test_status_says_why_cloud_calls_are_held(self):
         metrics(self.home, 0.5)
         self.write('{"daily_usd": "5"}')

@@ -161,11 +161,15 @@ def budget(home: Path, now: float | None = None) -> dict:
     caps_per: dict = {}
     data, why = _read_object(home / "budget.json")
     why = why or (_budget_mistake(data) if data is not None else None)
-    problem = None
+    problem, assume = None, 0.0  # assume: what Trioditis counts for a cloud call that had no price
     if why:  # Trioditis holds every cloud call: no call passes, whatever caps the file meant
         problem, data, caps = f"budget.json can't be used ({why})", None, dict.fromkeys(CAP_KEYS, 0.0)
     if data is not None:
         caps.update(_caps(data))
+        try:
+            assume = float(data.get("assume_unpriced_usd") or 0)
+        except OverflowError:  # an int of 400 digits
+            pass
         for name, c in (data.get("providers") or {}).items():
             caps_per[str(name)] = {k: v for k, v in _caps(c).items() if v is not None}
     _, why = _read_object(home / "prices.json")
@@ -183,9 +187,14 @@ def budget(home: Path, now: float | None = None) -> dict:
             def q(sql, *args):
                 return con.execute(sql, args).fetchone()
             day, month = _start_of_day(now), _start_of_month(now)
+            cols = {r[1] for r in con.execute("PRAGMA table_info(calls)")}
+            # What each call weighs against a cap, as in trioditis_metrics/guard.py: its cost, plus the assumed one if
+            # Trioditis marked it unpriced. An older database has no mark; the calls without a cost that answered then.
+            unpriced = "unpriced=1" if "unpriced" in cols else "cost IS NULL AND status<400"
+            spent = f"(COALESCE(cost,0) + CASE WHEN {unpriced} THEN {assume!r} ELSE 0 END)" if assume else "cost"
             out.update(
-                today=float(q("SELECT COALESCE(SUM(cost),0) FROM calls WHERE ts>=? AND local=0", day)[0]),
-                month=float(q("SELECT COALESCE(SUM(cost),0) FROM calls WHERE ts>=? AND local=0", month)[0]),
+                today=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", day)[0]),
+                month=float(q(f"SELECT COALESCE(SUM({spent}),0) FROM calls WHERE ts>=? AND local=0", month)[0]),
                 calls_today=q("SELECT COUNT(*), COALESCE(SUM(local),0) FROM calls WHERE ts>=?", day),
                 unpriced_today=int(q("SELECT COUNT(*) FROM calls WHERE ts>=? AND local=0 AND cost IS NULL AND status<400", day)[0]),
                 unpriced_models=[r[0] for r in con.execute(
@@ -193,11 +202,10 @@ def budget(home: Path, now: float | None = None) -> dict:
             )
             total, local = out.pop("calls_today")
             out["calls_today"] = {"total": int(total), "local": int(local or 0)}
-            cols = {r[1] for r in con.execute("PRAGMA table_info(calls)")}
             providers: dict = {}
             if "provider" in cols:  # Trioditis 0.3+
                 for name, t, m_, n in con.execute(
-                        "SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN cost END),0), COALESCE(SUM(cost),0), COUNT(*) "
+                        f"SELECT provider, COALESCE(SUM(CASE WHEN ts>=? THEN {spent} END),0), COALESCE(SUM({spent}),0), COUNT(*) "
                         "FROM calls WHERE ts>=? AND local=0 AND provider IS NOT NULL GROUP BY provider", (day, month)):
                     providers[name] = {"today": float(t), "month": float(m_), "calls_month": int(n), "caps": caps_per.get(name, {})}
             for name, c in caps_per.items():
