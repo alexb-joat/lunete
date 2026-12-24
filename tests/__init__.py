@@ -6,6 +6,10 @@ Tests call tempfile.mkdtemp() freely and most never clean up: each run left abou
 whose /tmp is a RAM disk they filled it. Pointing tempfile, and through TMPDIR, TEMP and TMP every program a test
 starts (Lunete itself, the browsers), at one folder keeps them together. That folder goes at exit; one a killed run
 left goes when a later run starts a day on (a run may still be using a newer one).
+
+The terminal tests open real shells, and those load the shell setup of whoever runs them: with Lunete's own hook
+in it, each run wrote its test commands into that person's ~/.lunete/commands.log and ~/.bash_history. LUNETE_HOME
+and HISTFILE point both into the run folder.
 """
 from __future__ import annotations
 
@@ -31,6 +35,8 @@ def _run_folder() -> str:
     tempfile.tempdir = run
     for name in ("TMPDIR", "TEMP", "TMP"):
         os.environ[name] = run
+    os.environ["LUNETE_HOME"] = os.path.join(run, "lunete-home")
+    os.environ["HISTFILE"] = os.path.join(run, "shell-history")
     return run
 
 
