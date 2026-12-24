@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 
-from .redact import redact
+from .redact import MASK, redact
 
 STEP = 8 * 1024 * 1024  # bytes read from one transcript at a time
 MAX_LINE = 200  # characters of the error line kept
+AROUND = 4000  # characters of the last line, and of what stands before it, looked at for secrets: masking is slow on long text
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,100}\Z")  # it becomes part of a file pattern
 _EXIT = re.compile(r"Exit code (\d{1,5})\b")
 # An error without an exit code. Claude Code words a call stopped halfway much like one refused before it began, so what says
@@ -26,7 +28,13 @@ _STOPPED = re.compile(r"this call was stopped while running|\AInterrupted: the r
 _INTERRUPTED = "[Request interrupted by user"  # what follows the exit code of a command somebody stopped
 _RAN = re.compile(r"^Command (?:timed out after|killed:)", re.M)
 _REFUSED = re.compile(r"doesn't want to proceed|has been denied|was denied|requires approval|Claude requested permissions|"
-                      r"The action did not run|\A<tool_use_error>|\APreToolUse:\S+ hook error|\A\[Tool call skipped|\ANot started:", re.I)
+                      r"The action did not run|\A<tool_use_error>(?!Cancelled|Error: Streaming)|\APreToolUse:\S+ hook error|\A\[Tool call skipped|\ANot started:", re.I)
+# links and titles, colours, the rest
+_ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]")
+_ADDED = re.compile(r"<sandbox_violations>.*?(?:</sandbox_violations>|\Z)", re.S)  # by Claude Code, after what the command printed
+_CWD = "Shell cwd was reset to "  # the same
+_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)", re.S)
+_ONE_WORD = re.compile(r"[A-Za-z0-9+/_=.-]{8,}\Z")
 
 
 def transcripts_of(projects: Path, session: str) -> list[Path]:
@@ -47,9 +55,18 @@ def sizes(projects: Path, session: str) -> dict[Path, int]:
 
 
 def _last_line(text: str) -> str:
-    # masked before it is cut, so a secret can't lose the part that gives it away
-    line = next((x.strip() for x in reversed(text.splitlines()) if x.strip()), "")
-    line = "".join(c if c.isprintable() else " " for c in redact(line[:20_000], limit=20_000))
+    """The last line a command printed, as plain words, masked. Colour codes and invisible characters go first (they can stand
+    between a secret and what gives it away), and the lines before it are masked with it (a secret can start there)."""
+    lines = _ADDED.sub("", _ESCAPES.sub("", text)).splitlines()
+    lines = ["".join(" " if c == "\t" else "" if unicodedata.category(c) in ("Cc", "Cf") else c for c in x).strip() for x in lines]
+    lines = [x for x in lines if x and not x.startswith(_CWD)]
+    if not lines:
+        return ""
+    before, last = "\n".join(lines[:-1])[-AROUND:], lines[-1][:AROUND]
+    if _ONE_WORD.match(last) and redact(before, limit=2 * AROUND).endswith(MASK):  # the rest of a key broken over lines
+        return MASK
+    masked = redact(_KEY_BLOCK.sub(MASK, f"{before}\n{last}"), limit=3 * AROUND)
+    line = "".join(c if c.isprintable() else " " for c in masked.rsplit("\n", 1)[-1])
     return line if len(line) <= MAX_LINE else line[:MAX_LINE - 1] + "…"
 
 

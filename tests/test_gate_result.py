@@ -87,7 +87,7 @@ class ResultTest(unittest.TestCase):
     def test_refused_stopped_background_and_unnumbered_errors_are_told_apart(self):
         cases = [("refused", result_line("t0", "The user doesn't want to proceed with this tool use. It was rejected.", error=True)),
                  ("refused", result_line("t1", "Permission to use Bash with command rm -rf build has been denied.", error=True)),
-                 ("refused", result_line("t2", "<tool_use_error>Cancelled: a parallel call failed</tool_use_error>", error=True)),
+                 ("refused", result_line("t2", "<tool_use_error>InputValidationError: no command</tool_use_error>", error=True)),
                  ("failed", result_line("t3", "Command timed out after 2m 0s", error=True)),
                  ("stopped", result_line("t4", "", interrupted=True)),
                  ("background", result_line("t5", "", backgroundTaskId="b1"))]
@@ -128,13 +128,47 @@ class ResultTest(unittest.TestCase):
                 self.assertEqual(self.state_of(text)["state"], "refused")
 
     def test_an_error_lunete_cannot_read_is_not_called_a_failed_run(self):
-        for text in ("Use the bin instead of rm.", "[Tool result missing due to internal error]", ""):
+        for text in ("Use the bin instead of rm.", "<tool_use_error>Cancelled: Claude ended the conversation</tool_use_error>",
+                     "[Tool result missing due to internal error]", ""):
             with self.subTest(text):
                 self.assertEqual(self.state_of(text)["state"], "unknown")
 
     def test_words_a_timed_out_command_printed_do_not_make_it_refused(self):
         self.assertEqual(self.state_of("Command timed out after 2m 0s\nftp: access was denied, retrying")["state"], "failed")
         self.assertEqual(self.state_of("ftp: access was denied, retrying\nCommand timed out after 2m 0s")["state"], "failed")
+
+    def line_of(self, printed):
+        return self.state_of("Exit code 1\n" + printed)["line"]
+
+    def test_a_secret_in_colour_or_with_invisible_characters_is_masked(self):
+        for printed, secret in (("\x1b[31mAKIA" + "MADEUPMADEUP1234\x1b[0m denied", "MADEUP"), ("password\x1b[0m: made-up-word", "made-up-word"),
+                                ("bad key \x1b[1;31msk-" + "MADEUPmadeup12345678\x1b[0m", "MADEUP"), ("to\u200bken=made-up-word", "made-up-word"),
+                                ("https://bob:\x1b[0mmade-up-word@example.org", "made-up-word")):
+            with self.subTest(printed):
+                self.assertNotIn(secret, self.line_of(printed))
+                self.assertIn("•••", self.line_of(printed))
+
+    def test_a_secret_split_over_lines_is_masked(self):
+        for printed in ("password:\nmade-up-word", MASK_ME + "\nmade-up-word", "--token\nmade-up-word",
+                        "-----BEGIN PRIVATE KEY-----\n" + "A" * 64 + "\nmade-up-word=="):
+            with self.subTest(printed):
+                self.assertNotIn("made-up-word", self.line_of(printed))
+        self.assertEqual(self.line_of("checking " + "a" * 40 + "\nrm: cannot remove 'x'"), "rm: cannot remove 'x'")
+
+    def test_colour_markup_and_direction_marks_leave_plain_words(self):
+        self.assertEqual(self.line_of("\x1b[31merror:\x1b[0m \u202e<b>no</b>\u202c\x07 \x1b]8;;https://example.org\x1b\\here\x1b]8;;\x1b\\"),
+                         "error: <b>no</b> here")
+
+    def test_the_line_is_the_commands_own_not_what_claude_code_adds(self):
+        self.assertEqual(self.line_of("rm: no\nShell cwd was reset to /work/shop"), "rm: no")
+        self.assertEqual(self.line_of("rm: no\n<sandbox_violations>\ndeny file-write\n</sandbox_violations>"), "rm: no")
+
+    def test_hostile_output_is_read_in_a_blink(self):
+        for printed in ("KEY" * 10_000, "a." * 15_000, "\x1b]" * 15_000, "-----BEGIN PRIVATE KEY-----" * 1000, "<sandbox_violations>" * 1500):
+            with self.subTest(printed[:20]):
+                start = time.monotonic()
+                self.line_of(printed)
+                self.assertLess(time.monotonic() - start, 1)
 
     def test_a_subagents_command_is_found_in_its_own_transcript(self):
         self.allow()
