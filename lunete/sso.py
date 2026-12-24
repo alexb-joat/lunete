@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from http import client
 from urllib import error, parse, request
 
 from . import env
@@ -63,14 +64,29 @@ def _call(url: str, form: dict | None = None, token: str | None = None) -> dict:
     try:
         req = request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")  # noqa: S310 -- https only
         with request.urlopen(req, timeout=20) as r:  # noqa: S310 -- https only, checked above
-            return json.loads(r.read().decode("utf-8") or "{}")
+            d = json.loads(r.read().decode("utf-8") or "{}")
     except error.HTTPError as e:
         try:
-            return json.loads(e.read().decode("utf-8"))  # OAuth errors come as JSON with a 4xx status
-        except ValueError:
+            d = json.loads(e.read().decode("utf-8"))  # OAuth errors come as JSON with a 4xx status
+        except (OSError, ValueError, RecursionError, client.HTTPException):
             raise SsoError(f"the provider answered {e.code}") from e
-    except (error.URLError, OSError, ValueError) as e:
+    except (error.URLError, OSError, ValueError, RecursionError, client.HTTPException) as e:  # HTTPException: cut off
         raise SsoError(f"couldn't reach the provider: {getattr(e, 'reason', e)}") from e
+    if not isinstance(d, dict):
+        raise SsoError("the provider's answer made no sense")
+    return d
+
+
+def _shape(data) -> dict:
+    """What sso.json may hold: per provider, text values. A damaged file means that much is not set up."""
+    if not isinstance(data, dict):
+        return {}
+    out = {p: {k: v for k, v in c.items() if isinstance(v, str)} for p, c in data.items() if isinstance(c, dict)}
+    for c in out.values():
+        if not (c.get("id") and c.get("name")):
+            c.pop("id", None)
+            c.pop("name", None)
+    return out
 
 
 class Sso:
@@ -79,14 +95,28 @@ class Sso:
         self.alerter = alerter
         self.lock = threading.Lock()
         self.flows: dict[str, dict] = {}
-        try:
-            self.cfg = json.loads(self.file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            self.cfg = {}
+        self._cfg: dict = {}
+        self._stamp: tuple | None = None
 
     # ------------------------------------------------------------ configuration
-    def _save(self) -> None:
-        write_private(self.file, json.dumps(self.cfg))
+    @property
+    def cfg(self) -> dict:
+        """Re-read when the file changes, so `sso link` and `sso unlink` apply without a restart.
+        Read only: a change goes to a copy (_draft), which _save writes."""
+        try:
+            st = self.file.stat()
+            stamp = (st.st_mtime_ns, st.st_ino, st.st_size)  # as for the owner key, see auth.Owner.key
+            if stamp != self._stamp:
+                self._cfg, self._stamp = _shape(json.loads(self.file.read_text(encoding="utf-8"))), stamp
+        except (OSError, ValueError, RecursionError):
+            self._cfg, self._stamp = {}, None
+        return self._cfg
+
+    def _draft(self) -> dict:
+        return {p: dict(c) for p, c in self.cfg.items()}
+
+    def _save(self, cfg: dict) -> None:
+        write_private(self.file, json.dumps(cfg))
 
     def _alert(self, severity, source, title, detail="", fp=None, expected=True):
         if self.alerter:
@@ -110,24 +140,27 @@ class Sso:
     def configure(self, provider: str, client_id: str, client_secret: str | None = None) -> None:
         if provider not in PROVIDERS:
             raise SsoError("unknown provider")
-        client_id = (client_id or "").strip()
+        client_id = client_id.strip() if isinstance(client_id, str) else ""
+        client_secret = client_secret.strip() if isinstance(client_secret, str) else ""
         if not client_id or len(client_id) > 200:
             raise SsoError("a client id is needed")
-        if PROVIDERS[provider]["secret"] and not (client_secret or "").strip():
+        if PROVIDERS[provider]["secret"] and not client_secret:
             raise SsoError(f"{PROVIDERS[provider]['name']} also issues a client secret for installed apps; paste it too")
         with self.lock:
-            c = self.cfg.setdefault(provider, {})
+            cfg = self._draft()
+            c = cfg.setdefault(provider, {})
             c["client_id"] = client_id
             if client_secret:
-                c["client_secret"] = client_secret.strip()
-            self._save()
+                c["client_secret"] = client_secret
+            self._save(cfg)
 
     def unlink(self, provider: str) -> None:
         with self.lock:
-            c = self.cfg.get(provider, {})
+            cfg = self._draft()
+            c = cfg.get(provider, {})
             was = c.pop("name", None)
             c.pop("id", None)
-            self._save()
+            self._save(cfg)
         if was:
             self._alert("medium", "security", f"{PROVIDERS[provider]['name']} account unlinked",
                         f"'{was}' can no longer pair a browser by signing in.", f"sso-unlink-{provider}")
@@ -145,22 +178,36 @@ class Sso:
             self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
             if sum(1 for f in self.flows.values() if f["status"] == "pending") >= MAX_PENDING:
                 raise SsoError("too many sign-ins in progress; wait a minute")
-        d = _call(_url(provider, "device"), {"client_id": self.cfg[provider]["client_id"], "scope": PROVIDERS[provider]["scope"]})
-        if "device_code" not in d:
-            raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
-        flow = {"id": new_token(), "provider": provider, "purpose": purpose, "device_code": d["device_code"],
-                "user_code": str(d.get("user_code", "")), "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
-                "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
-                "interval": max(POLL_MIN_S, float(d.get("interval", 5))), "status": "pending", "identity": None, "why": None, "consumed": False}
-        with self.lock:
+            # The place is taken before the provider is asked, so sign-ins started together can't all pass the cap.
+            flow = {"id": new_token(), "provider": provider, "purpose": purpose, "expires_at": now + FLOW_MAX_S,
+                    "status": "pending", "identity": None, "why": None, "consumed": False}
             self.flows[flow["id"]] = flow
+        try:
+            d = _call(_url(provider, "device"), {"client_id": self.cfg.get(provider, {}).get("client_id", ""),
+                                                 "scope": PROVIDERS[provider]["scope"]})
+            if "device_code" not in d:
+                raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
+            flow.update({"device_code": d["device_code"], "user_code": str(d.get("user_code", "")),
+                         "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
+                         "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
+                         "interval": max(POLL_MIN_S, float(d.get("interval", 5)))})
+        except BaseException:
+            with self.lock:
+                self.flows.pop(flow["id"], None)
+            raise
         threading.Thread(target=self._poll, args=(flow,), daemon=True, name="lunete-sso").start()
         return {"id": flow["id"], "user_code": flow["user_code"], "uri": flow["uri"], "expires_in": int(flow["expires_at"] - time.time()),
                 "provider": PROVIDERS[provider]["name"]}
 
     def _poll(self, flow: dict) -> None:
-        provider, cfg = flow["provider"], self.cfg[flow["provider"]]
-        form = {"client_id": cfg["client_id"], "device_code": flow["device_code"], "grant_type": GRANT}
+        try:
+            self._follow(flow)
+        except Exception as e:  # a thread that just died would leave the page waiting for ever
+            flow["status"], flow["why"] = "error", f"the sign-in failed: {type(e).__name__}"
+
+    def _follow(self, flow: dict) -> None:
+        provider, cfg = flow["provider"], self.cfg.get(flow["provider"], {})
+        form = {"client_id": cfg.get("client_id", ""), "device_code": flow["device_code"], "grant_type": GRANT}
         if PROVIDERS[provider]["secret"]:
             form["client_secret"] = cfg.get("client_secret", "")
         while flow["status"] == "pending":
@@ -196,15 +243,16 @@ class Sso:
         name, provider = PROVIDERS[flow["provider"]]["name"], flow["provider"]
         if flow["purpose"] == "link":
             with self.lock:
-                self.cfg.setdefault(provider, {}).update({"id": who["id"], "name": who["name"]})
-                self._save()
+                cfg = self._draft()
+                cfg.setdefault(provider, {}).update({"id": who["id"], "name": who["name"]})
+                self._save(cfg)
             flow["status"], flow["identity"] = "ok", who["name"]
             self._alert("medium", "security", f"{name} account linked: {who['name']}",
                         "Any browser on this computer can now pair by signing in there. Unlink it in Settings > Pairing.", f"sso-link-{provider}")
             return
         allowed = self.linked(provider)
         if allowed and allowed["id"] == who["id"]:
-            flow["status"], flow["identity"] = "ok", who["name"]
+            flow["who"], flow["identity"], flow["status"] = who["id"], who["name"], "ok"
         else:
             flow["status"], flow["why"] = "refused", f"that {name} account isn't the linked one"
             self._alert("medium", "refused_access", f"A sign-in with {name} as '{who['name']}' was refused",
@@ -222,6 +270,8 @@ class Sso:
         with self.lock:
             flow = self.flows.get(flow_id) if isinstance(flow_id, str) else None
             if not flow or flow["status"] != "ok" or flow["purpose"] != "pair" or flow["consumed"]:
+                return None
+            if (self.linked(flow["provider"]) or {}).get("id") != flow.get("who"):  # unlinked or changed since it was confirmed
                 return None
             flow["consumed"] = True
             return {"identity": flow["identity"], "provider": flow["provider"]}

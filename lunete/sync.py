@@ -19,6 +19,7 @@ Merge rule: settings follow the newest copy (last writer wins, and an alert says
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import hashlib
 import json
@@ -29,6 +30,7 @@ import stat
 import struct
 import threading
 import time
+from http import client
 from pathlib import Path
 from urllib import error, request
 
@@ -182,6 +184,7 @@ LATER = (("sources", "codex"),)
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
+GIST_RETRY_S = 60  # after a failure
 MAX_COPY = 8 * 1024 * 1024  # far above any real copy: settings are small and bounded
 
 
@@ -324,6 +327,9 @@ class GistBackend:
         # The id becomes part of an API path carrying your token: only what a gist id looks like is accepted.
         if gist_id is not None and not re.fullmatch(r"[0-9a-fA-F]{8,64}", gist_id):
             raise SyncError("that doesn't look like a gist id (letters a-f and digits, as in the end of the gist's address)")
+        # A header can't carry a line break, and the error that says so would repeat the token.
+        if not isinstance(token, str) or not re.fullmatch(r"[!-~]+", token):
+            raise SyncError("that doesn't look like a GitHub token (no spaces or line breaks in it)")
         self.token, self.gist_id = token, gist_id
 
     def where(self) -> str:
@@ -337,12 +343,15 @@ class GistBackend:
             **({"Content-Type": "application/json"} if data else {})})
         try:
             with request.urlopen(req, timeout=20) as r:  # noqa: S310 -- self.API is a fixed https:// constant
-                return json.loads(r.read().decode("utf-8") or "{}")
+                d = json.loads(r.read().decode("utf-8") or "{}")
+            if not isinstance(d, dict):
+                raise ValueError("an answer that makes no sense")
+            return d
         except error.HTTPError as e:
             why = {401: "GitHub refused the token", 403: "GitHub refused (rate limit or missing gist scope)",
                    404: "that gist doesn't exist, or the token can't see it"}.get(e.code, f"GitHub answered {e.code}")
             raise SyncError(why) from e
-        except (error.URLError, OSError, ValueError) as e:
+        except (error.URLError, OSError, ValueError, RecursionError, client.HTTPException) as e:  # HTTPException: cut off
             raise SyncError(f"couldn't reach GitHub: {getattr(e, 'reason', e)}") from e
 
     def read(self) -> str | None:
@@ -362,7 +371,7 @@ class GistBackend:
             try:
                 with request.urlopen(request.Request(raw, headers={"User-Agent": "Lunete"}), timeout=20) as r:  # noqa: S310 -- checked above
                     return r.read().decode("utf-8")
-            except (error.URLError, OSError) as e:
+            except (error.URLError, OSError, ValueError, client.HTTPException) as e:
                 raise SyncError(f"couldn't fetch the gist content: {e}") from e
         return f.get("content")
 
@@ -390,12 +399,16 @@ class Syncer:
         self.backend = None
         self._pushed_fp = None
         self._changed_at = 0.0
+        self._retry_at = 0.0
         try:
-            cfg = json.loads(self.file.read_text(encoding="utf-8"))
+            cfg =json.loads(self.file.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
                 raise ValueError("not a sync configuration")
+            if len(base64.b64decode(cfg["key"], validate=True)) != 32 or not base64.b64decode(cfg["salt"], validate=True):
+                raise ValueError("a damaged key")
             self.backend = self._backend(cfg)
             self.cfg = cfg
+            self._pushed_fp = cfg.get("pushed_fp")  # so that a restart with nothing changed sends nothing
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError, SyncError):
@@ -457,7 +470,11 @@ class Syncer:
         """Connect: join an existing copy (its passphrase must match) or start one."""
         if not isinstance(passphrase, str) or len(passphrase) < 8:
             raise SyncError("the passphrase needs at least 8 characters")
-        device = (device or self.default_device).strip()[:60] or self.default_device
+        for what, value in (("name of this computer", device), ("token", token), ("gist id", gist_id)):
+            if value is not None and not isinstance(value, str):
+                raise SyncError(f"the {what} must be text")
+        device = (device or self.default_device).encode("utf-8", "replace").decode()  # half a character can't be written out
+        device = device.strip()[:60] or self.default_device
         if kind == "folder":
             if not path:
                 raise SyncError("which folder?")
@@ -649,7 +666,8 @@ class Syncer:
             self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
-            self._pushed_fp, self.cfg["sent"] = fp, [__version__, fp]
+            self._pushed_fp = self.cfg["pushed_fp"] = fp  # kept: a start with nothing changed sends nothing
+            self.cfg["sent"] = [__version__, fp]
             self._save()
 
     def sync_now(self) -> dict:
@@ -663,10 +681,13 @@ class Syncer:
             return
         try:
             now = time.time()
+            if 0 < self._retry_at - now <= GIST_RETRY_S:  # GitHub counts requests: not one every few seconds
+                return
             fp = self.fingerprint()
-            if fp != self._pushed_fp and not self._changed_at:
-                self._changed_at = now
-            if now - float(self.cfg.get("last_pull") or 0) >= PULL_EVERY_S:
+            if fp != self._pushed_fp:
+                self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
+            # Nothing known to be sent (an older Lunete's sync.json): look at the copy before sending over it.
+            if self._pushed_fp is None or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
                 self.pull()
                 if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
                     self.cfg["last_error"] = None
@@ -676,9 +697,12 @@ class Syncer:
                 if self.fingerprint() != self._pushed_fp:
                     self.push()  # clears last_error; when it fails the error stays until a later push gets through
         except SyncError as e:
+            if self.backend and self.backend.kind == "gist":
+                self._retry_at = now + GIST_RETRY_S
             if self.cfg.get("last_error") != str(e):
                 self.cfg["last_error"] = str(e)
-                self._save()
+                with contextlib.suppress(OSError):  # a full disk: the error is still shown, and the worker lives
+                    self._save()
                 self._alert("medium", "Sync isn't working", str(e), "sync-error", expected=False)
         except Exception as e:  # never let the worker die
             self.cfg["last_error"] = f"{type(e).__name__}: {e}"
