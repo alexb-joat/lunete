@@ -6,6 +6,10 @@
 
 - Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
 
+**Fixed**
+
+- Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+
 ## 0.8.4 (2026-12-24)
 
 Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
