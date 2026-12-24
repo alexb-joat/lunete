@@ -194,6 +194,17 @@ class CopiedLines(unittest.TestCase):
             self.assertEqual((w[key]["turns"], w[key]["in"], w[key]["out"], w[key]["by_family"]), (2, 200, 100, {"opus": 300}), key)
 
 
+class WeeklyReset(unittest.TestCase):
+    def test_a_reset_typed_weeks_ahead_still_gives_the_window_that_runs_now(self):
+        d = Path(tempfile.mkdtemp())
+        line = {"type": "assistant", "timestamp": "2026-12-22T05:00:00Z",
+                "message": {"id": "m1", "model": "claude-opus-5-6", "content": [], "usage": {"input_tokens": 10, "output_tokens": 5}}}
+        (d / "s1.jsonl").write_text(json.dumps(line) + "\n")
+        now = usage._epoch("2026-12-22T06:00:00Z")
+        week = ClaudeUsage(d).windows(now=now, week_anchor=now + 3 * 86400 + 14 * 86400)["week"]
+        self.assertEqual((week["turns"], week["resets_at"]), (1, now + 3 * 86400))
+
+
 class DamagedTranscripts(unittest.TestCase):
     def test_a_damaged_line_costs_only_itself(self):
         good = {"type": "assistant", "timestamp": "2026-12-22T05:00:00Z",

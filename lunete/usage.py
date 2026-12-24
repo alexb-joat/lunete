@@ -364,6 +364,8 @@ class ClaudeUsage:
                 end = week_anchor
                 while end <= now:  # roll the known reset forward week by week
                     end += length
+                while end - length > now:  # and back, from a reset typed more than a week ahead
+                    end -= length
                 start = end - length
             else:
                 for t in turns:
