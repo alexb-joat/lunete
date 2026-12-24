@@ -136,7 +136,7 @@ class Owner:
         self._totp_pending: tuple[str, float] | None = None  # secret being set up, not yet confirmed
         self.ttl_provider = None  # callable -> seconds; the server wires Settings in
         self._lock = threading.RLock()  # redeem() starts a session while holding it
-        self._launch: tuple[str, float] | None = None
+        self._launch: tuple[str, float, str] | None = None  # code, when, and the key it was issued under
         self._stamp: tuple | None = None
         self._key = ""
         self._sessions: dict[str, dict] = {}
@@ -266,7 +266,7 @@ class Owner:
         """A one-time code for the link Lunete opens itself."""
         code = new_token()
         with self._lock:
-            self._launch = (code, time.time())
+            self._launch = (code, time.time(), self.key)
         return code
 
     def redeem(self, code) -> str | None:
@@ -275,7 +275,7 @@ class Owner:
             return None
         with self._lock:
             if self._launch and _same(code, self._launch[0]):
-                fresh = time.time() - self._launch[1] < PAIR_TTL_S
+                fresh = time.time() - self._launch[1] < PAIR_TTL_S and self._launch[2] == self.key
                 self._launch = None
                 return self.start_session() if fresh else None
             try:
@@ -432,9 +432,8 @@ def issue_pair_code(home: Path) -> str:
 
 
 def rotate_key(home: Path) -> None:
-    """A new owner key: every session ends (the running Lunete notices by itself)."""
+    """A new owner key: every session and unused pairing code ends (the running Lunete notices by itself)."""
     write_private(home / "owner.key", new_token())
-    try:
-        (home / "web-sessions.json").unlink()
-    except OSError:
-        pass
+    for name in ("web-sessions.json", "pair"):
+        with contextlib.suppress(OSError):
+            (home / name).unlink()

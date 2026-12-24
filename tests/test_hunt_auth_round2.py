@@ -53,5 +53,18 @@ class SecondFactor(Round2):
         self.assertTrue(self.owner.totp_verify(self.code(old)))
 
 
+class Rotation(Round2):
+    def test_a_launch_link_issued_before_a_rotation_no_longer_pairs(self):
+        code = self.owner.launch_code()
+        A.rotate_key(self.home)
+        self.assertIsNone(self.owner.redeem(code))
+
+    def test_a_pair_code_issued_before_a_rotation_no_longer_pairs(self):
+        code = A.issue_pair_code(self.home)
+        A.rotate_key(self.home)
+        self.assertIsNone(self.owner.redeem(code))
+        self.assertTrue(self.owner.redeem(A.issue_pair_code(self.home)))
+
+
 if __name__ == "__main__":
     unittest.main()
