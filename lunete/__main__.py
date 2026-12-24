@@ -437,6 +437,8 @@ def status_text(home: Path) -> str:
             if lim.get("remaining") is not None:
                 lines.append(f"  {lim['provider']} {lim['name'].replace('_', ' ')}: {lim['remaining']:,} left"
                              + (f" of {lim['limit']:,}" if lim.get("limit") else ""))
+    if b.get("problem") and not b.get("available"):  # no call recorded yet, so no spend section to say it in
+        lines.append(f"Trioditis: cloud calls are held: {b['problem']}")
     acct = u.accounts(trioditis)
     for name, a in sorted((acct.get("providers") or {}).items()):
         if not a.get("error") and a.get("limit") is not None:
