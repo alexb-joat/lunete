@@ -155,6 +155,7 @@ function openHelp(btn, focusFirst) {
   const y = r.bottom + 6 + mh <= innerHeight ? r.bottom + 6 : Math.max(8, r.top - 6 - mh);
   menu.style.top = y + "px";
   menu.style.left = Math.min(Math.max(8, r.right - mw), innerWidth - mw - 8) + "px";
+  springOpen(menu, btn);
   btn.setAttribute("aria-expanded", "true");
   helpMenu = { menu, btn };
   setTimeout(() => addEventListener("pointerdown", helpOutside, true), 0);

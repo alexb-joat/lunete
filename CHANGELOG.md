@@ -7,6 +7,10 @@
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 
+**Changed**
+
+- A tab comes in from the side it is on, and the light under the open tab glides over to it. Dialogs, Settings and the Help menu open out of the button you pressed. Clicks count from the first moment, and Settings > Appearance > Animations or your computer's reduced-motion setting switches all of it off.
+
 ## 0.8.3 (2026-12-23)
 
 Patch: fixes sign-in, sync and the team view: a recovery code works once, two computers with the same name exchange their settings, and Join asks before it starts a new team.

@@ -28,6 +28,7 @@ html.wait body { opacity: 0; }
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(24 32 58 / 0.06), 0 6px 16px rgb(24 32 58 / 0.06);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
+  --spring: linear(0, 0.18 6%, 0.62 15%, 0.94 24%, 1.06 32%, 1.07 38%, 1.02 50%, 0.995 62%, 1);
 }
 [data-theme="dusk"] {
   color-scheme: dark;
@@ -36,6 +37,7 @@ html.wait body { opacity: 0; }
   --radius: 8px; --radius-win: 12px; --radius-s: 6px; --radius-pill: 999px; --pad: 14px;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.3);
   --t-micro: 120ms; --t-std: 180ms; --t-large: 240ms; --ease: cubic-bezier(0.2,0,0,1); --travel: 6px; --t-hold: 180ms; --t-win-out: 200ms; --t-win: 420ms;
+  --spring: linear(0, 0.18 6%, 0.62 15%, 0.94 24%, 1.06 32%, 1.07 38%, 1.02 50%, 0.995 62%, 1);
 }
 /* Reduced motion, as on the board: when Settings > Animations is off, and when the system asks for less motion. */
 html.no-anim[data-theme], html.no-anim [data-theme] { --travel: 0px; --t-std: 1ms; --t-large: var(--t-micro); --t-hold: 0ms; --t-win-out: var(--t-micro); --t-win: 1ms; }
@@ -124,8 +126,8 @@ html.sky-on .sky-in { min-height: 86px; }
 html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names on, a bar wider than the screen goes onto a second row */
 
 /* ---------- navigation: icons, at the top, bottom, left or right */
-.nav { display: flex; gap: 4px; background: var(--surface); padding: 4px; border-radius: calc(var(--radius) + 2px); border: 1px solid var(--line); }
-.nav button { position: relative; border: 0; background: transparent; padding: 8px; border-radius: var(--radius); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 40px; min-height: 40px; font-weight: var(--w-strong); font-size: calc(var(--u) * 14); }
+.nav { isolation: isolate; display: flex; gap: 4px; background: var(--surface); padding: 4px; border-radius: calc(var(--radius) + 2px); border: 1px solid var(--line); }
+.nav button { position: relative; z-index: 1; border: 0; background: transparent; padding: 8px; border-radius: var(--radius); cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 40px; min-height: 40px; font-weight: var(--w-strong); font-size: calc(var(--u) * 14); }
 /* Icons (icons.js): one 24 px grid, drawn at 16, 20 or 24 px; they take the colour of the text unless a rule says otherwise. */
 .ic { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 .btn:has(> .ic) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
@@ -133,7 +135,9 @@ html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names
 .nav button svg { width: 20px; height: 20px; flex: none; }
 .nav button { transition: background var(--t-micro) var(--ease), color var(--t-micro) var(--ease); }
 .nav button:hover { background: var(--well); color: var(--text); }
-.nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.nav button[aria-selected="true"] { z-index: 0; background: transparent; color: var(--accent); }
+/* The open tab's light: a layer of its own, under every icon, so it can glide over from the tab before (app.js tabMove). */
+.nav button[aria-selected="true"]::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--accent-soft); }
 .nav .lbl { display: none; white-space: nowrap; }
 html.nav-labels .nav .lbl { display: inline; }
 .nav .badge-n { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--danger); color: var(--surface); font: var(--w-strong) calc(var(--u) * 10)/17px var(--sans); text-align: center; }
