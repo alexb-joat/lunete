@@ -65,21 +65,34 @@ class BundledPython(unittest.TestCase):
                     self.assertEqual(self.run_lunete(name, **env), "bundled")
 
 
+@unittest.skipIf(sys.platform == "win32", "the package is built on Linux")
 class BuildersFolders(unittest.TestCase):
-    """The compiler writes source paths into the program, for its crash messages: not the name of whoever built it."""
+    """Compilers write source paths into what they make, for crash messages: not the name of whoever built it."""
 
     def test_the_compiler_is_told_to_leave_the_home_folder_out(self):
         env = package().build_env({"PATH": "/bin", "RUSTFLAGS": "-C debuginfo=0"}, Path("/home/mira"))
         self.assertEqual(env, {"PATH": "/bin", "CARGO_ENCODED_RUSTFLAGS": "-C\x1fdebuginfo=0\x1f--remap-path-prefix=/home/mira=/build"})
 
-    def test_a_program_that_names_the_home_folder_is_not_packaged(self):
+    def test_compiled_python_names_the_installed_file(self):
         with tempfile.TemporaryDirectory() as tmp:
-            program = Path(tmp, "lunete-app")
+            where = Path(tmp).resolve()
+            lib = where / "python/lib"
+            lib.mkdir(parents=True)
+            (lib / "till.py").write_text("price = 1", encoding="utf-8")
+            package().compile_library(Path(sys.executable), lib, where)
+            compiled = next(lib.rglob("*.pyc")).read_bytes()
+        self.assertIn(f"/{package().PLACE}/python/lib/till.py".encode(), compiled)
+        self.assertNotIn(str(where).encode(), compiled)
+
+    def test_a_package_that_names_the_home_folder_is_not_made(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp, "usr/lunete-app")
+            program.parent.mkdir()
             program.write_bytes(b"\x7fELF /build/.cargo/registry/src/tao/event_loop.rs")
-            package().check_no_home(program, Path("/home/mira"))
+            package().check_no_home(Path(tmp), Path("/home/mira"))
             program.write_bytes(b"\x7fELF /home/mira/.cargo/registry/src/tao/event_loop.rs")
             with self.assertRaisesRegex(SystemExit, "lunete-app names /home/mira"):
-                package().check_no_home(program, Path("/home/mira"))
+                package().check_no_home(Path(tmp), Path("/home/mira"))
 
 
 class Readme(unittest.TestCase):
