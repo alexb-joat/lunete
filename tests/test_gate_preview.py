@@ -112,6 +112,11 @@ class ShellMeaningTest(unittest.TestCase):
         (self.cwd / "other").mkdir()
         (self.cwd / "a-star").mkdir()
         (self.dir / "tmp").mkdir()
+        # A home that is above none of these folders, wherever the temp folder is: under home they'd be shown as ~/…
+        home = str(self.dir / "home")
+        patch = mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home})  # Windows' home is USERPROFILE
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def names(self, command, cwd=None):
         p = gate_preview.preview(command, str(self.cwd) if cwd is None else cwd)
