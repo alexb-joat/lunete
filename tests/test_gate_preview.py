@@ -218,6 +218,21 @@ class BudgetTest(unittest.TestCase):
             self.assertLess(time.time() - t, 2)  # a hold starts on time
             self.assertIsNone(request.preview)
 
+    def test_the_request_does_not_rest_on_a_timed_thread_join(self):
+        """CPython 3.13 and early 3.14 can turn Thread.join(timeout) into an endless wait (python/cpython#161712)."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hangs(*a, **kw):
+            release.wait(5)
+            return []
+        join = threading.Thread.join
+        with mock.patch.object(gate_preview, "operands", hangs), \
+                mock.patch.object(threading.Thread, "join", lambda thread, timeout=None: join(thread)):
+            t = time.time()
+            self.assertIsNone(gate_preview.preview("rm -rf build", str(self.dir), join=0.3))
+            self.assertLess(time.time() - t, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

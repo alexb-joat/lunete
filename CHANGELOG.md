@@ -10,6 +10,7 @@
 
 **Fixed**
 
+- Approvals: with a disk or network mount that hung, a risky `rm` waiting for your answer could be held for as long as the mount stayed hung, and not show up in Review. It comes from a Python bug ([python/cpython#161712](https://github.com/python/cpython/issues/161712)) in Python 3.13 and some 3.14 releases, met rarely and most likely on Windows. Lunete now waits for the `rm` preview in a way the bug doesn't reach.
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
 
