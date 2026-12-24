@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Security**
+
+- System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
+
 **Added**
 
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
