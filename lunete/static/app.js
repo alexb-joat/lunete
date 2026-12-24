@@ -679,10 +679,13 @@ function makeWorldView(slot, src, extras) {
       entries.prepend(top);
     }
     top.append(el);
-    const n = top.querySelectorAll(".entry").length;
-    $("h3", top).textContent = `${who} ran ${n === 1 ? "a command" : n + " commands"}`;
+    top.dataset.who = who; retitle(top);
     const time = $("time", top); time.dataset.ts = ev.ts; time.textContent = ago(ev.ts);
     return el;
+  }
+  function retitle(box) {
+    const n = box.querySelectorAll(".entry").length;
+    $("h3", box).textContent = `${box.dataset.who} ran ${n === 1 ? "a command" : n + " commands"}`;
   }
   function draw(ev) {
     if (every) { const el = entry(ev); entries.prepend(el); return el; }
@@ -709,6 +712,7 @@ function makeWorldView(slot, src, extras) {
       const box = gone && gone.closest(".group");
       gone?.remove();
       if (box && !box.querySelector(".entry")) box.remove();
+      else if (box && box.dataset.who) retitle(box);
     }
     foot();
     if (mark && el) { entries.querySelectorAll(".now").forEach(e => e.classList.remove("now")); el.classList.add("now"); }
