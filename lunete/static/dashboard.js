@@ -8,7 +8,7 @@
    It asks again just after the next reading is due (the answer says how old its reading is), only while this tab is
    open and the window is visible, and keeps the row elements between reads so focus and tooltips stay put. */
 (() => {
-const D = { data: null, error: "", at: 0, timer: 0, seq: 0, rows: new Map(), lanes: new Map(), notes: null };
+const D = { data: null, error: "", at: 0, timer: 0, seq: 0, rows: new Map(), lanes: new Map(), notes: null, came: 0, changed: [] };
 /* Each state's status mark (icons.js), beside its word: they differ by shape, not only by colour. */
 const MARKS = { ok: "ok", slow: "warn", down: "danger", nodata: "none" };
 const SPARK = { w: 96, h: 28, pad: 3 };
@@ -17,7 +17,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 VIEWS.dashboard = { label: "Dashboard", tip: "Everything your work leans on, one row each: whether it is OK, its numbers, and the last hour as a line.", onShow };
 
 /* ------------------------------------------------------------------ loading */
-function onShow() { render(); load(); }
+function onShow() { D.came = 0; render(); load(); }
 function schedule(ms) { clearTimeout(D.timer); D.timer = setTimeout(() => { if (currentTab === "dashboard" && !document.hidden) load(); }, ms); }
 async function load() {
   const seq = ++D.seq;
@@ -88,6 +88,17 @@ function render() {
   for (const k of [...D.rows.keys()]) if (!seen.has(k)) D.rows.delete(k);
   for (const k of [...D.lanes.keys()]) if (!d.lanes.some(l => l.id === k)) D.lanes.delete(k);
   keep(slot, [D.notes, ...lanes]);
+  drawIn(slot);
+  for (const mark of D.changed.splice(0)) spring(mark, { transform: "scale(0.4)" }, { transform: "none" });
+}
+/* When the tab opens, each line draws itself from an hour ago to now, once. A read that lands on the way replaces the
+   lines, so the new ones go on from where the old ones were. */
+function drawIn(slot) {
+  const now = performance.now(), all = msOf("--t-win");
+  D.came = D.came || now;
+  if (stillMotion() || now - D.came >= all) return;
+  for (const s of slot.querySelectorAll(".spark:not(.empty)"))
+    play(s, [{ clipPath: "inset(-4px 100% -4px -4px)" }, { clipPath: "inset(-4px)" }], all, { since: now - D.came }).finished.then(a => a.cancel(), () => {});
 }
 function paintHead() {
   const d = D.data, count = $("#db-count"), stamp = $("#db-stamp");
@@ -130,6 +141,7 @@ function paintRow(k, r) {
     });
     D.rows.set(k, b);
   }
+  const changed = b._row && b._row.state !== r.state;
   b._row = r;
   b.className = "db-row " + r.state;
   b.dataset.id = r.id;
@@ -145,6 +157,7 @@ function paintRow(k, r) {
     h("span", { class: "nums" }, ...nums),
     spark(r),
     why);
+  if (changed) D.changed.push(b.firstChild);  // its mark
   return b;
 }
 function rowTip(b) {

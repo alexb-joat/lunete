@@ -813,6 +813,15 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 .db-row .spark { grid-area: spark; display: block; width: 96px; height: 28px; overflow: visible; }
 .db-row .spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .db-row .spark circle { stroke: none; }
+/* The row you point at, or reach with the keyboard, has the one strong line; the words of the others stay. */
+.db-row .spark, .db-row .spark polyline { transition: opacity var(--t-micro) var(--ease), stroke-width var(--t-micro) var(--ease); }
+#dashboard-slot:has(.db-row:focus-visible) .db-row:not(:focus-visible) .spark { opacity: .3; }
+.db-row:focus-visible .spark polyline { stroke-width: 2.5; }
+@media (hover: hover) {
+  #dashboard-slot:has(.db-row:hover) .db-row:not(:hover) .spark { opacity: .3; }
+  #dashboard-slot:has(.db-row:hover) .db-row:hover .spark { opacity: 1; }
+  .db-row:hover .spark polyline { stroke-width: 2.5; }
+}
 .db-row .spark.ok { color: var(--accent); } .db-row .spark.slow { color: var(--warn); } .db-row .spark.down { color: var(--danger); } .db-row .spark.nodata { color: var(--muted); }
 .db-row .why { grid-area: why; font-size: calc(var(--u) * 12.5); color: var(--muted); overflow-wrap: anywhere; }
 .db-row .why b { color: var(--text); font-weight: var(--w-mid); }

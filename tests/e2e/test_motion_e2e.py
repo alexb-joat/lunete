@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""End-to-end: the page's moves in real Firefox and WebKit: tab changes and panels, and
-the Nodes map.
+"""End-to-end: the page's moves in real Firefox and WebKit: tab changes and panels, the
+Nodes map and the Dashboard.
 
 Off by default, like the other browser tests:
 
@@ -14,8 +14,10 @@ many milliseconds as it starts, so "while it runs" is a fixed picture and not a 
 
 from __future__ import annotations
 
+import json
 import unittest
 
+from tests.e2e.test_dashboard_e2e import WITH_TOOLS, DashboardTab
 from tests.e2e.test_e2e import Dashboard
 from tests.e2e.test_nodes_e2e import EDGE_CHECK, NodesPage
 from tests.e2e.test_start_e2e import harness
@@ -28,7 +30,7 @@ RECORD = """(() => {
   Element.prototype.animate = function (frames, o) {
     const a = own.call(this, frames, o);
     window.__moves.push({ on: this.id || String(this.className.baseVal ?? this.className), part: o.pseudoElement || '',
-      frames: JSON.stringify(frames), ms: o.duration, easing: o.easing });
+      frames: JSON.stringify(frames), ms: o.duration, easing: o.easing, at: -(o.delay || 0) });
     if (window.__hold !== null) { a.pause(); a.currentTime = window.__hold; }
     return a;
   };
@@ -48,12 +50,14 @@ HOLD_NODES = """t => new Promise(done => requestAnimationFrame(() => {
 FADED = """() => [...document.querySelectorAll('.nodes-lines path')].filter(p => +getComputedStyle(p).opacity < 0.5).length"""
 
 
-def nodes_harness(cls):
-    """NodesPage's fixture servers and helpers for `cls`, without its own tests (they run in test_nodes_e2e.py)."""
-    for name, value in vars(NodesPage).items():
-        if name.startswith("test_") and getattr(cls, name) is value:
-            setattr(cls, name, None)
-    return cls
+def only_own_tests(base):
+    """The fixture servers and helpers of `base` for a class, without the tests of `base` (they run in its own file)."""
+    def strip(cls):
+        for name, value in vars(base).items():
+            if name.startswith("test_") and getattr(cls, name) is value:
+                setattr(cls, name, None)  # not callable, so unittest leaves it out
+        return cls
+    return strip
 
 
 class Moves:
@@ -258,13 +262,135 @@ class NodesMoves(Moves):
                 self.assertEqual(self.moves(), [])
 
 
-@nodes_harness
+@only_own_tests(NodesPage)
 class NodesMovesFirefoxTest(NodesMoves, NodesPage, unittest.TestCase):
     engine = "firefox"
 
 
-@nodes_harness
+@only_own_tests(NodesPage)
 class NodesMovesWebKitTest(NodesMoves, NodesPage, unittest.TestCase):
+    engine = "webkit"
+
+
+class DashboardMoves(Moves):
+
+    def open_with(self, answer: dict) -> None:
+        """Lunete on Activity, with a dashboard whose next answer is always self.answer."""
+        self.answer = answer
+        self.page.route("**/api/dashboard", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(self.answer)))
+        self.open_dashboard()
+        self.page.wait_for_selector(".db-row")
+        self.page.click("#tab-live")
+
+    def show(self) -> list[dict]:
+        """Open the tab, wait for its first read, and give the moves of the page's own parts (the tab change is tested above)."""
+        with self.page.expect_response("**/api/dashboard"):
+            self.page.click("#tab-dashboard")
+        self.read_again()
+        return [m for m in self.moves() if not m["on"].startswith(("view-", "tab-"))]
+
+    def read_again(self) -> None:
+        with self.page.expect_response("**/api/dashboard") as got:
+            self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        got.value.finished()
+        self.page.evaluate("() => new Promise(done => setTimeout(done, 60))")  # the answer is drawn
+
+    def test_the_last_hour_draws_itself_in_when_the_tab_opens_and_only_then(self):
+        self.open_with(WITH_TOOLS)
+        self.record()
+        moves = self.show()
+        lines = self.page.locator(".spark:not(.empty)").count()
+        self.assertGreater(lines, 3)
+        self.assertGreaterEqual(len(moves), lines)
+        for m in moves:
+            self.assertTrue(m["on"].startswith("spark"), m)
+            self.assertIn("inset(-4px 100% -4px -4px)", m["frames"])
+            self.assertEqual(m["ms"], 420, m)
+        self.page.wait_for_function(AT_REST)
+        self.read_again()
+        self.assertEqual(self.moves(), [], "a new reading moves nothing")
+        self.page.click("#tab-live")
+        self.moves()
+        self.assertGreaterEqual(len(self.show()), lines, "coming back draws them in again")
+
+    def test_a_read_in_the_middle_does_not_start_the_lines_over(self):
+        self.open_with(WITH_TOOLS)
+        self.record()
+        self.page.click("#tab-dashboard")
+        self.page.wait_for_function(AT_REST)
+        self.assertEqual(self.page.evaluate(MOVING), 0)
+        starts = self.page.evaluate("window.__moves.filter(m => m.on.startsWith('spark')).map(m => m.at)")
+        lines = self.page.locator(".spark:not(.empty)").count()
+        self.assertEqual(starts[:lines], [0] * lines)
+        self.assertTrue(all(t > 0 for t in starts[lines:]), f"the later draws go on from where the first ones were: {starts}")
+
+    def test_a_row_whose_state_changed_springs_its_mark_and_nothing_else_moves(self):
+        self.open_with(WITH_TOOLS)
+        self.page.click("#tab-dashboard")
+        self.record()
+        later = json.loads(json.dumps(WITH_TOOLS))
+        row = later["lanes"][0]["rows"][1]
+        row.update(state="ok", word="ok", reason="")
+        later["lanes"][0]["rows"][0]["numbers"][0].update(value=1300, text="1300")  # a new number on another row
+        self.answer = later
+        self.read_again()
+        moves = self.moves()
+        self.assertEqual([m["on"] for m in moves], ["mk ok"], moves)
+        self.assertIn("scale(0.4)", moves[0]["frames"])
+        self.assertTrue(moves[0]["easing"].startswith("linear("), moves)
+        self.assertIn("1300", self.page.locator('.db-row[data-id="trioditis"] .nums').inner_text())
+
+    def test_a_row_takes_a_click_while_its_line_comes_in(self):
+        self.open_with(WITH_TOOLS)
+        self.record(hold=40)
+        self.page.click("#tab-dashboard")
+        self.assertGreater(self.page.evaluate("document.querySelector('#view-dashboard').getAnimations({subtree: true}).length"), 3)
+        self.click_now('.db-row[data-id="trioditis"]')
+        self.page.wait_for_selector("#view-nodes:not([hidden])")
+
+    def test_pointing_at_a_row_thickens_its_line_and_fades_the_other_lines(self):
+        self.open_with(WITH_TOOLS)
+        self.page.click("#tab-dashboard")
+        look = """id => { const at = sel => getComputedStyle(document.querySelector(`.db-row[data-id="${id}"] ${sel}`));
+            return [+at('.spark').opacity, parseFloat(at('.spark polyline').strokeWidth), +at('.name').opacity]; }"""
+        self.assertEqual(self.page.evaluate(look, "ollama"), [1, 1.5, 1])
+        for how in ("pointer", "keyboard"):
+            with self.subTest(how):
+                if how == "pointer":
+                    self.page.locator('.db-row[data-id="trioditis"]').hover()
+                else:
+                    self.page.mouse.move(5, 5)
+                    self.page.locator('#tab-dashboard').focus()
+                    for _ in range(40):
+                        self.page.keyboard.press("Tab")
+                        if self.page.evaluate("document.activeElement.dataset.id") == "trioditis":
+                            break
+                self.page.wait_for_function("""() => +getComputedStyle(document.querySelector('.db-row[data-id="ollama"] .spark')).opacity === 0.3""")
+                self.page.wait_for_function(AT_REST)
+                self.assertEqual(self.page.evaluate(look, "ollama"), [0.3, 1.5, 1], "its words stay")
+                self.assertEqual(self.page.evaluate(look, "trioditis"), [1, 2.5, 1])
+
+    def test_with_motion_off_the_lines_are_simply_there(self):
+        for how in ("settings", "system"):
+            with self.subTest(how):
+                self.open_with(WITH_TOOLS)
+                self.record()
+                self.motion_off(how)
+                self.assertEqual(self.show(), [])
+                self.answer = {**WITH_TOOLS, "lanes": [{**WITH_TOOLS["lanes"][0], "rows": [{**r, "state": "ok"} for r in WITH_TOOLS["lanes"][0]["rows"]]}]}
+                self.read_again()
+                self.assertEqual(self.moves(), [])
+                self.assertEqual(self.page.evaluate(MOVING), 0)
+                self.page.unroute("**/api/dashboard")
+
+
+@only_own_tests(DashboardTab)
+class DashboardMovesFirefoxTest(DashboardMoves, DashboardTab, unittest.TestCase):
+    engine = "firefox"
+
+
+@only_own_tests(DashboardTab)
+class DashboardMovesWebKitTest(DashboardMoves, DashboardTab, unittest.TestCase):
     engine = "webkit"
 
 

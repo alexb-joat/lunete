@@ -2075,7 +2075,7 @@ const setupPart = id => SETUP.el.querySelector("#" + id);
 const setupSteps = () => [...SETUP.el.querySelectorAll(".step")];
 /* A curve from the motion tokens; a browser that can't read it (linear() is from 2023) gets the plain one. */
 const curveOf = v => { const c = getComputedStyle(document.documentElement).getPropertyValue(v).trim(); return c && CSS.supports("transition-timing-function", c) ? c : "ease"; };
-const play = (el, kf, d, { curve = "--ease", part } = {}) => el.animate(kf, { duration: Math.max(1, d), easing: curveOf(curve), fill: "both", ...(part ? { pseudoElement: part } : {}) });
+const play = (el, kf, d, { curve = "--ease", part, since = 0 } = {}) => el.animate(kf, { duration: Math.max(1, d), delay: -since, easing: curveOf(curve), fill: "both", ...(part ? { pseudoElement: part } : {}) });
 const unplay = el => { for (const a of el.getAnimations()) a.cancel(); };
 /* Something that is already in place springs into it from `from`. Only the picture moves: the element is there, and takes
    clicks, from the first frame, and nothing waits for the end. With motion off it is simply there. */
