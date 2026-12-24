@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 
 from lunete import gate, gate_hook
 from lunete.auth import Owner
@@ -21,7 +22,7 @@ ASK_AND_DENY = (*((m, "ask") for m in gate.ASK_MODES),
 
 
 class NoPageTest(unittest.TestCase):
-    """The rule itself, with a made-up count of how long the last page has been away (0: one is open)."""
+    """The rule itself, with a made-up count of how long the last page has been away (None: one is open)."""
 
     def setUp(self):
         self.away = 3600.0
@@ -59,7 +60,7 @@ class NoPageTest(unittest.TestCase):
         req, out = self.wait_in_background()
         time.sleep(0.2)
         self.assertEqual(out, {})
-        self.away = 0.0  # it is back
+        self.away = None  # it is back
         time.sleep(0.1)
         self.gate.decide(req.id, "allow")
         until(self, lambda: out)
@@ -74,9 +75,24 @@ class NoPageTest(unittest.TestCase):
         until(self, lambda: out)
         self.assertEqual((out["decision"], out["outcome"]), ("deny", "no page"))
 
+    def test_a_page_that_went_this_very_moment_is_not_an_open_one(self):
+        """Python 3.10's clock on Windows moves in steps of about 16 ms, so a page that just went is 0.0 s away."""
+        hub = Hub("demo", [], None, {})
+        with mock.patch("time.monotonic", return_value=5.0):
+            with hub.page():
+                self.assertIsNone(hub.page_away())
+            self.assertEqual(hub.page_away(), 0.0)
+        self.away = 0.0
+        _, out = self.wait_in_background()
+        time.sleep(0.2)
+        self.assertEqual(out, {})
+        self.away = 3600.0
+        until(self, lambda: out)
+        self.assertEqual((out["decision"], out["outcome"]), ("deny", "no page"))
+
     def test_once_a_page_could_show_it_the_whole_wait_stands(self):
         """A phone that locks, or a tab closed while deciding, doesn't refuse a command somebody has seen."""
-        self.away = 0.0
+        self.away = None
         req, out = self.wait_in_background()
         time.sleep(0.1)
         self.away = 3600.0
@@ -142,12 +158,12 @@ class OpenPagesTest(unittest.TestCase):
     def test_the_count_follows_the_streams(self):
         self.assertLess(self.hub.page_away(), 4)  # Lunete has just started: a page may be on its way back
         one, two = self.page(), self.page()
-        self.assertEqual(self.hub.page_away(), 0)
+        self.assertIsNone(self.hub.page_away())
         one()
         time.sleep(5)  # longer than a closed stream takes to be noticed
-        self.assertEqual(self.hub.page_away(), 0)
+        self.assertIsNone(self.hub.page_away())
         two()
-        until(self, lambda: self.hub.page_away() > 0, 10)
+        until(self, lambda: self.hub.page_away() is not None, 10)
 
     def test_the_hook_is_answered_soon_and_told_the_address(self):
         self.hub.page_seen -= 60  # the last page went a minute ago

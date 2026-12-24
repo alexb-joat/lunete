@@ -218,7 +218,7 @@ class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
                  publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None,
                  stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None,
-                 transcripts: Path | None = None, page_away: Callable[[], float] | None = None, page_url: str = ""):
+                 transcripts: Path | None = None, page_away: Callable[[], float | None] | None = None, page_url: str = ""):
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
@@ -228,7 +228,7 @@ class Gate:
         self._stalls = stalls  # sessions Claude Code stopped on a limit or an API error (sources.py); listed the same way
         self._permissions = permissions  # sessions waiting on a Claude Code permission prompt (sources.py); the same
         self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
-        self._page_away = page_away  # seconds since the last open page went, 0 while one is open (Hub.page_away); None: not known
+        self._page_away = page_away  # gives the seconds since the last open page went, None while one is open (Hub.page_away); not given: not known
         self.page_url = page_url  # what a person opens when no page is
         self.page_grace_s = float(PAGE_GRACE_S)
         self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
@@ -305,8 +305,8 @@ class Gate:
             away = self._page_away()
         except Exception:
             return False
-        req.shown = away <= 0
-        return away >= self.page_grace_s
+        req.shown = away is None
+        return away is not None and away >= self.page_grace_s
 
     def wait(self, req: Request, alive: Callable[[], bool] | None = None) -> dict:
         """Hold until a person answers, the deadline passes, the caller hangs up or it is plain that no page is open.

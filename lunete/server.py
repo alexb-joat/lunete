@@ -181,10 +181,12 @@ class Hub:
                 self.pages -= 1
                 self.page_seen = time.monotonic()
 
-    def page_away(self) -> float:
-        """Seconds since the last open page went (or since the start), 0 while one is open. For the approval gate."""
+    def page_away(self) -> float | None:
+        """Seconds since the last open page went (or since the start), None while one is open. For the approval gate.
+        Not 0 for an open one: on Windows before Python 3.13 the clock moves in steps of about 16 ms, so a page that
+        just went can be 0.0 s away."""
         with self.cond:
-            return 0.0 if self.pages else time.monotonic() - self.page_seen
+            return None if self.pages else time.monotonic() - self.page_seen
 
     def after(self, last_id: int, timeout: float) -> list[dict]:
         """Events newer than last_id. If those fell off the ring, everything held, the first marked
