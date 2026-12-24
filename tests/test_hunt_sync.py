@@ -165,6 +165,10 @@ class SyncHuntTest(unittest.TestCase):
         """One tick of a coarse clock (Windows moves in steps of ~16 ms): every copy written here carries one time."""
         return mock.patch.object(S.time, "time", return_value=1_800_000_000.0)
 
+    def not_arrived(self, s):
+        """The carrier has not brought the other computer's copy to `s` yet, so its push can't stamp itself after it."""
+        return mock.patch.object(s.backend, "read", return_value=None)
+
     def copy(self, text=None):
         """What the shared folder holds, or put `text` back there."""
         for name in (S.BLOB_NAME, S.OLD_BLOB_NAME):
@@ -176,7 +180,8 @@ class SyncHuntTest(unittest.TestCase):
         with self.frozen():
             a, b = self.computer("a", "A"), self.computer("b", "B")
             self.brightness(a, 33)
-            a.push()
+            with self.not_arrived(a):
+                a.push()
             self.assertEqual(S.peek(self.copy())["updated"], b.cfg["seen_updated"])  # the case: one time, two writers
             self.assertFalse(a.pull())  # its own copy
             self.assertTrue(b.pull())
@@ -190,8 +195,10 @@ class SyncHuntTest(unittest.TestCase):
             a, b = self.computer("a", "A"), self.computer("b", "B")
             of_b = self.copy()
             self.brightness(a, 33)
-            a.push()
+            with self.not_arrived(a):
+                a.push()
             of_a = self.copy()
+            self.assertEqual(S.peek(of_a)["updated"], S.peek(of_b)["updated"])
             self.assertTrue(b.pull())
             self.copy(of_b)  # a carrier brings the earlier one back
             self.assertFalse(b.pull())
@@ -229,6 +236,96 @@ class SyncHuntTest(unittest.TestCase):
             b.push()
             self.assertEqual([a.pull(), b.pull(), a.pull(), b.pull()], [True, False, False, False])
             self.assertEqual((self.brightness(a), self.brightness(b)), (44, 44))
+
+    T = 1_800_000_000
+
+    def run_workers(self, computers, start, end):
+        """Both workers from `start` to `end`, seconds after T; each computer's clock is off by its own amount."""
+        for t in range(start, end, 5):
+            for s, off in computers:
+                self.tick(s, self.T + t + off)
+
+    def apart(self, off_a):
+        """Two computers that have been running for a while, A's clock `off_a` seconds from B's."""
+        with mock.patch.object(S.time, "time", return_value=self.T):
+            b = self.computer("b", "B")
+        with mock.patch.object(S.time, "time", return_value=self.T + off_a):
+            a = self.computer("a", "A")
+        self.run_workers(((b, 0), (a, off_a)), 0, 700)  # the next scheduled pull is at 900
+        return a, b
+
+    def test_the_later_change_wins_when_its_computers_clock_is_behind(self):
+        for behind in (20, 60, 600):
+            with self.subTest(behind=behind):
+                self.setUp()
+                a, b = self.apart(-behind)
+                both = ((b, 0), (a, -behind))
+                self.brightness(b, 44)
+                self.run_workers(both, 700, 711)  # B sends
+                self.brightness(a, 33)
+                self.run_workers(both, 711, 731)  # A sends, without having pulled B's
+                self.run_workers(both, 731, 1000)
+                self.assertEqual((self.brightness(a), self.brightness(b)), (33, 33))
+
+    def test_sync_now_after_that_does_not_bring_the_earlier_change_back(self):
+        a, b = self.apart(-60)
+        self.brightness(b, 44)
+        self.run_workers(((b, 0),), 700, 716)
+        self.brightness(a, 33)
+        self.run_workers(((a, -60),), 716, 731)
+        with mock.patch.object(S.time, "time", return_value=self.T + 735):
+            b.sync_now()
+        self.run_workers(((b, 0), (a, -60)), 740, 1100)
+        self.assertEqual((self.brightness(a), self.brightness(b)), (33, 33))
+
+    def test_a_restart_with_nothing_changed_does_not_put_old_settings_over_newer_ones(self):
+        a, b = self.apart(-60)
+        start = self.brightness(a)
+        self.brightness(b, 44)
+        self.run_workers(((b, 0),), 700, 716)
+        a = S.Syncer(a.home, Settings(a.home / "settings.json"), Alerts(), device="A")  # sends again 10 s after a start
+        self.run_workers(((b, 0), (a, -60)), 716, 1000)
+        self.assertEqual(self.brightness(b), 44)
+        self.assertIn(self.brightness(a), (start, 44))
+
+    def test_an_upgrade_with_nothing_changed_does_not_put_old_settings_over_newer_ones(self):
+        strip = S._strip
+
+        def older(settings):  # a version that doesn't know one of today's settings
+            out = strip(settings)
+            out["sources"].pop("codex", None)
+            return out
+
+        for carried in ({}, {"later_settings": {"sources": {"codex": False}}}):  # new here, or carried unread until now
+            with self.subTest(carried=carried):
+                self.setUp()
+                with mock.patch.object(S, "__version__", "0.0.1"), mock.patch.object(S, "_strip", older):
+                    a, b = self.apart(-60)
+                a.cfg["carried"] = carried
+                a._save()
+                self.brightness(b, 44)
+                self.run_workers(((b, 0),), 700, 716)
+                a = S.Syncer(a.home, Settings(a.home / "settings.json"), Alerts(), device="A")
+                a.adopt_carried()
+                self.run_workers(((b, 0), (a, -60)), 716, 1000)
+                self.assertEqual(self.brightness(b), 44)
+
+    def test_a_forged_time_in_the_folder_moves_no_clock(self):
+        a, b = self.apart(0)
+        forged = json.loads(self.copy())
+        forged["aad"]["updated"] = self.T + 10_000_000
+        self.copy(json.dumps(forged))
+        self.brightness(a, 33)
+        self.run_workers(((a, 0),), 700, 716)
+        self.assertLess(S.peek(self.copy())["updated"], self.T + 1000)
+
+    def test_a_change_is_sent_over_a_copy_that_cannot_be_read(self):
+        a, b = self.apart(0)
+        self.brightness(a, 33)
+        with mock.patch.object(S.FolderBackend, "read", side_effect=S.SyncError("can't read")):
+            a.push()
+        self.assertTrue(b.pull())
+        self.assertEqual(self.brightness(b), 33)
 
     # ----- a computer still on 0.8.3
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+
 ## 0.8.4 (2026-12-24)
 
 Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
