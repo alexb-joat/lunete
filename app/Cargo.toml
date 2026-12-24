@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+# The desktop app: a window around the Lunete that runs on this computer. The PyPI package doesn't include it.
+[workspace]
+members = ["core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.8.4"
+edition = "2021"
+license = "LicenseRef-FSL-1.1-ALv2"
+publish = false
+
+[package]
+name = "lunete-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Lunete in its own window"
+
+[[bin]]
+name = "lunete-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false }
+
+[dependencies]
+lunete-app-core = { path = "core" }
+tauri = { version = "2", default-features = false, features = ["wry", "compression"] }
+# The folder picker: GTK's own dialog, which the window needs anyway.
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"] # the start screen comes from the program itself, never from a development server
+
+[profile.release]
+strip = true
+opt-level = "s"

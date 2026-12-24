@@ -32,7 +32,7 @@ From 1.0, the strongest heading sets the grade, and the number must match it exa
 ## Steps (maintainer)
 
 1. `python scripts/release_grade.py --next` prints the number `## Unreleased` needs, and why.
-2. Set the version in both `lunete/__init__.py` and `pyproject.toml`. Rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and write the grade line.
+2. Set the version in `lunete/__init__.py`, `pyproject.toml` and `app/Cargo.toml` (then run `cargo update -w` in `app/`). Rename `## Unreleased` to `## X.Y.Z (YYYY-MM-DD)` and write the grade line.
 3. `python scripts/release_grade.py --tag vX.Y.Z` must print `OK`.
 4. **Soak, alongside the release.** A release doesn't wait for it. From the tag on, the released version runs in the maintainer's use for three days, and a crash, privacy or security failure or wrong view found there is a bug someone hit: it gets a patch ([TESTING.md](TESTING.md)). A patch inside those three days doesn't start them over; a new big version with fundamental changes starts a fresh soak for that version. The soak holds nothing: no release, merge or other work waits for it, and it replaces none of the checks above.
 5. Merge through a PR with CI green. Then `git tag -a vX.Y.Z -m "Lunete X.Y.Z: …" && git push origin vX.Y.Z`.

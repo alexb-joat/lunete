@@ -31,6 +31,7 @@ import re
 import shlex
 import socket
 import subprocess
+import threading
 import time
 import webbrowser
 from pathlib import Path, PureWindowsPath
@@ -369,10 +370,23 @@ def watch(args, argv: list[str]) -> None:
         print("  tip: no Claude Code session transcripts found for this folder yet; run `claude` here to see its AI steps too")
     if not args.no_open:
         open_page(url)
+    if args.until_stdin_closes:
+        threading.Thread(target=_stop_with_stdin, args=(httpd,), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nSaved this session for Replay.")
+        pass
+    print("\nSaved this session for Replay.")
+
+
+def _stop_with_stdin(httpd) -> None:
+    """The desktop app holds the other end: it closes when the app quits, and also when the app crashes."""
+    try:
+        while os.read(0, 4096):
+            pass
+    except OSError:  # no standard input at all
+        pass
+    httpd.shutdown()
 
 
 def open_page(url: str) -> None:
@@ -648,6 +662,8 @@ def main(argv: list[str] | None = None) -> None:
     w.add_argument("--interval", type=float, default=1.0, help="seconds between checks (default: 1)")
     w.add_argument("--keep", type=int, default=50, help="how many past sessions to keep for Replay (default: 50)")
     w.add_argument("--no-open", action="store_true", help="don't open the browser")
+    w.add_argument("--until-stdin-closes", action="store_true",
+                   help="stop when standard input closes: for a program that starts Lunete and must not leave it behind")
     w.add_argument("--terminal", action="store_true",
                    help="also allow a real shell in the browser (Terminal tab); off by default")
 
