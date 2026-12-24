@@ -262,24 +262,28 @@ class Terminal:
             self.on_alert("info", "security", "A root-capable shell was opened in the Terminal tab",
                           "sudo asks for your password as usual. Switch this off in Settings > Watching.", "root-shell", True)
 
+        done = threading.Event()  # not Thread.join(timeout): CPython can turn that wait into an endless one (python/cpython#161712)
+
         def pump():  # shell -> browser
             try:
-                while True:
-                    data = shell.read()
-                    if not data:
-                        break
-                    ws.send(OP_BIN, data)
-            except OSError:
-                pass
-            code = shell.wait()
-            try:
-                ws.send(OP_TEXT, json.dumps({"exit": code}).encode())
-                ws.close(1000)
-            except OSError:
-                pass
+                try:
+                    while True:
+                        data = shell.read()
+                        if not data:
+                            break
+                        ws.send(OP_BIN, data)
+                except OSError:
+                    pass
+                code = shell.wait()
+                try:
+                    ws.send(OP_TEXT, json.dumps({"exit": code}).encode())
+                    ws.close(1000)
+                except OSError:
+                    pass
+            finally:
+                done.set()
 
-        reader = threading.Thread(target=pump, daemon=True)
-        reader.start()
+        threading.Thread(target=pump, daemon=True).start()
         try:  # browser -> shell
             while True:
                 op, data = ws.recv()
@@ -298,7 +302,7 @@ class Terminal:
             pass
         finally:
             shell.stop()
-            reader.join(timeout=2)
+            done.wait(2)
             shell.close()
             ws.closed = True
 
