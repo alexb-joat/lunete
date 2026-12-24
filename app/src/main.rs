@@ -4,7 +4,7 @@
 //! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, Stops, PORT};
+use lunete_app_core::{data_home, pair, Failure, Instance, Lunete, Setup, Stops, PORT};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,7 +17,8 @@ type Shown = Arc<Mutex<Option<Lunete>>>;
 fn main() {
     let app_handle: Arc<OnceLock<AppHandle>> = Arc::default();
     let to_show = app_handle.clone();
-    let home = data_home();
+    let given = first_env(&["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"]); // by the same names `python -m lunete` reads
+    let home = data_home(given, &std::env::home_dir().unwrap_or_default());
     let token = first_env(&["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]).and_then(|t| t.into_string().ok());
     let instance = match Instance::first(&home, token.as_deref(), move |token| {
         if let Some(app) = to_show.get() {
@@ -207,13 +208,6 @@ fn give_up(app: &AppHandle, f: &Failure) {
         rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title).set_description(text).show()
     });
     app.exit(1);
-}
-
-/// Lunete's data folder, by the same names `python -m lunete` reads.
-fn data_home() -> PathBuf {
-    first_env(&["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"])
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".lunete"))
 }
 
 fn first_env(names: &[&str]) -> Option<std::ffi::OsString> {

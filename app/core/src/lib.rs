@@ -30,6 +30,22 @@ impl Failure {
     }
 }
 
+/// Lunete's data folder: the one `given` in the environment, else ~/.lunete. A folder of 0.4 or 0.2 is used as it is until
+/// Lunete moves it (data_home in lunete/__main__.py), which it does only while there is no ~/.lunete: don't make one before.
+pub fn data_home(given: Option<OsString>, user: &Path) -> PathBuf {
+    if let Some(given) = given {
+        return given.into();
+    }
+    let new = user.join(".lunete");
+    if !new.exists() {
+        let old = [".hlidskjalv", ".arcade"].map(|name| user.join(name));
+        if let Some(old) = old.into_iter().find(|o| o.is_dir() && !o.is_symlink()) {
+            return old;
+        }
+    }
+    new
+}
+
 /// How this computer runs Lunete.
 pub struct Setup {
     pub home: PathBuf,         // Lunete's data folder
