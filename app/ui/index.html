@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
+<!-- SPDX-FileCopyrightText: 2026 Alex Bubnov -->
+<!-- What the window shows until Lunete's own page answers: Dawn or Dusk, as the system is set. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Lunete</title>
+<style>
+  :root { --bg: #F1F6FC; --text: #15223B; --muted: #4E5B72; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0D162A; --text: #E3EAF3; --muted: #A6B2C5; } }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); display: grid; place-content: center; text-align: center; font: 18px/1.5 system-ui, sans-serif; }
+  p { margin: 0; color: var(--muted); }
+  b { font-size: 28px; font-weight: 500; }
+</style>
+<main><b>Lunete</b><p role="status">Starting…</p></main>
+</html>
