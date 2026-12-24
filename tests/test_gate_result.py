@@ -8,9 +8,10 @@ import time
 import unittest
 
 from lunete import gate
-from tests.test_gate import SECRET, ask_body, temp_home
+from tests.test_gate import ask_body, temp_home
 
 SESSION = "0b7e1f7c-made-up"
+MASK_ME = "sk-ant-api03-" + "MADEUP" * 6  # shaped like a key so that it gets masked; it opens nothing
 
 
 def result_line(tool_id, text="", error=False, **more) -> str:
@@ -71,11 +72,11 @@ class ResultTest(unittest.TestCase):
 
     def test_a_failure_carries_its_exit_code_and_last_line_masked(self):
         self.allow()
-        self.write(result_line("toolu_1", f"Exit code 128\nTo example.org\nfatal: refused for {SECRET}\n\n", error=True))
+        self.write(result_line("toolu_1", f"Exit code 128\nTo example.org\nfatal: refused for {MASK_ME}\n\n", error=True))
         r = self.result()
         self.assertEqual((r["state"], r["code"]), ("failed", 128))
         self.assertTrue(r["line"].startswith("fatal: refused for "))
-        self.assertNotIn(SECRET, json.dumps(r) + (self.home / "gate.jsonl").read_text(encoding="utf-8"))
+        self.assertNotIn(MASK_ME, json.dumps(r) + (self.home / "gate.jsonl").read_text(encoding="utf-8"))
 
     def test_a_long_error_line_is_cut(self):
         self.allow()
