@@ -19,6 +19,7 @@ Merge rule: settings follow the newest copy (last writer wins, and an alert says
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import hashlib
 import json
@@ -611,7 +612,8 @@ class Syncer:
                 self._retry_at = now + GIST_RETRY_S
             if self.cfg.get("last_error") != str(e):
                 self.cfg["last_error"] = str(e)
-                self._save()
+                with contextlib.suppress(OSError):  # a full disk: the error is still shown, and the worker lives
+                    self._save()
                 self._alert("medium", "Sync isn't working", str(e), "sync-error", expected=False)
         except Exception as e:  # never let the worker die
             self.cfg["last_error"] = f"{type(e).__name__}: {e}"

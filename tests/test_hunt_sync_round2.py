@@ -198,5 +198,15 @@ class OddSetup(Base):
         self.assertEqual(st["device"], "lap?top")
 
 
+class Worker(Base):
+    def test_a_full_disk_while_sync_is_failing_does_not_stop_the_worker(self):
+        s = self.computer("a", "A")
+        t = s.cfg["last_push"] + 301
+        with mock.patch.object(S.FolderBackend, "read", side_effect=S.SyncError("away")), \
+                mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")):
+            self.tick(s, t)
+        self.assertEqual(s.cfg["last_error"], "away")
+
+
 if __name__ == "__main__":
     unittest.main()
