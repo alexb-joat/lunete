@@ -247,7 +247,8 @@ def watch(args, argv: list[str]) -> None:
     gate = Gate(home, wait=lambda: settings.data["approvals"]["wait_seconds"], publish=hub.publish,
                 questions=claude_code.waiting_questions if claude_code else None,
                 stalls=claude_code.waiting_stalls if claude_code else None,
-                permissions=claude_code.waiting_permissions if claude_code else None)  # a risky command waits for a person
+                permissions=claude_code.waiting_permissions if claude_code else None,
+                transcripts=claude_code.dir.parent if claude_code else None)  # a risky command waits for a person; then, how it ended
     from . import usage as usage_mod
     from .board import AgentTools, Board, Outside, TeamLane
     from .nodes import Nodes
