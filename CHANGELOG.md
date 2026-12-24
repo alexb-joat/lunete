@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
+- `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
+
 ## 0.8.4 (2026-12-24)
 
 Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
@@ -12,8 +19,6 @@ Patch: Activity and Review show what needs you first, Codex CLI's steps show in 
 
 **Added**
 
-- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
-- `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 - Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.
 - Codex CLI: its AI steps (model and tokens) and the commands it ran in the watched folder show in Activity, Replay and Details, read from its own session logs in `~/.codex/sessions`, and a risky command it ran raises an alert in Review. Before, someone working with Codex saw only their file changes. On by default; switch it off in Settings → Watching → Sources. Approvals, *Waiting on you* and the Dashboard still cover Claude Code only.
 
