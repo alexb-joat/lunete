@@ -402,7 +402,7 @@ class Syncer:
         self._retry_at = 0.0
         self._looked = False  # whether the copy was looked at since this start
         try:
-            cfg =json.loads(self.file.read_text(encoding="utf-8"))
+            cfg = json.loads(self.file.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
                 raise ValueError("not a sync configuration")
             if len(base64.b64decode(cfg["key"], validate=True)) != 32 or not base64.b64decode(cfg["salt"], validate=True):
