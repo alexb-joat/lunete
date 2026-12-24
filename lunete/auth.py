@@ -106,6 +106,8 @@ def check_password_hash(stored: str, password: str) -> bool:
 def totp_code(secret_b32: str, counter: int) -> str:
     """RFC 6238 / 4226: HMAC-SHA1 of the step counter, dynamically truncated to six digits."""
     key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8), casefold=True)
+    if not key:  # anyone can compute its codes, so none may count
+        raise ValueError("the secret is empty")
     mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     off = mac[-1] & 0x0F
     return f"{(int.from_bytes(mac[off:off + 4], 'big') & 0x7FFFFFFF) % 10 ** TOTP_DIGITS:0{TOTP_DIGITS}d}"

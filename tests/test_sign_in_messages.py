@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What sign-in says when it refuses: the real state and the next step, and nothing more than a stranger may know."""
 import contextlib
+import hmac
 import http.client
 import io
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -196,6 +198,13 @@ class DamagedFile(Served):
         self.file = self.home / "totp.json"
         self.whole = self.file.read_text()
 
+    @staticmethod
+    def code_of_no_secret(step):
+        """RFC 6238 with an empty key, written out because Lunete's own totp_code may refuse one."""
+        mac = hmac.new(b"", struct.pack(">Q", int(time.time() // A.TOTP_STEP_S) + step), "sha1").digest()
+        at = mac[-1] & 15
+        return f"{(int.from_bytes(mac[at:at + 4], 'big') & 0x7FFFFFFF) % 10 ** 6:06d}"
+
     def tries(self, password, n=7):
         """Status and answer of n tries in a row, the seconds left on the lock taken out."""
         self.owner._fails.clear()
@@ -249,6 +258,21 @@ class DamagedFile(Served):
             for t in threads:
                 t.join()
         self.assertEqual(log.getvalue().count("\n"), 1)
+
+    def test_an_empty_secret_is_damaged_and_its_code_is_refused(self):
+        """Anyone can compute the code of an empty secret."""
+        self.file.write_text('{"secret": ""}')
+        self.assertIsNotNone(self.owner.totp_damage())
+        for step in (-1, 0, 1):
+            code = self.code_of_no_secret(step)
+            with self.subTest(step=step), contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(self.owner.totp_verify(code))
+                self.assertEqual(self.post("/api/pair", {"password": PASSWORD, "code": code})[0], 403)
+
+    def test_an_empty_secret_leaves_the_recovery_codes_working(self):
+        """As any other damaged secret does: what the terminal says is only that no code from the app matches."""
+        self.file.write_text(json.dumps({**json.loads(self.whole), "secret": "", "recovery": [A._recovery_hash("aaaa-bbbb")]}))
+        self.assertEqual(self.post("/api/pair", {"password": PASSWORD, "code": "aaaa-bbbb"})[0], 200)
 
     def test_the_alert_does_not_say_which_of_the_two_was_wrong(self):
         self.file.write_text("{")
@@ -335,7 +359,7 @@ class InTheTerminal(unittest.TestCase):
         return out.getvalue()
 
     def test_status_and_setup_name_a_damaged_file_and_the_way_out(self):
-        for damaged in ("", "{", "[]", '{"secret": 5}', '{"secret": "not base32!"}'):
+        for damaged in ("", "{", "[]", '{"secret": 5}', '{"secret": ""}', '{"secret": "not base32!"}'):
             self.file.write_text(damaged)
             for action in ("status", "setup"):
                 with self.subTest((damaged, action)):

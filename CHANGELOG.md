@@ -8,6 +8,7 @@
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
 - With a damaged `totp.json`, only wrong passwords led to the one-minute lock, so the page told a right password from a wrong one. Now both lock after five tries.
+- A `totp.json` with an empty secret counts as damaged. `lunete 2fa status` called it "ON (authenticator app)", and Lunete accepted its codes, which anyone can compute; pairing still took the password.
 - `lunete sso unlink` now applies to the running Lunete at once, and a sign-in confirmed before the unlink doesn't pair.
 - `lunete pair --rotate` also cancels pairing links that haven't been used yet.
 - Sessions, fresh second-factor codes and pairing codes end on time after the clock is set back.
