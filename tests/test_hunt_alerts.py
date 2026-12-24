@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 
 from lunete import alerts
-from lunete.alerts import Alerter, PersistenceWatcher, read_history
+from lunete.alerts import Alerter, read_history
+from tests.own_watcher import own_watcher
 
 
 class OddCharactersTest(unittest.TestCase):
@@ -27,7 +28,7 @@ class OddCharactersTest(unittest.TestCase):
     def test_a_new_hook_whose_name_is_not_utf8_is_reported_and_so_is_the_one_after_it(self):
         hooks = self.root / "project" / ".git" / "hooks"
         hooks.mkdir(parents=True)
-        w = PersistenceWatcher(self.root / "project", self.alerter, every_s=0, home=self.root / "home")
+        w = own_watcher(self.root, self.root / "project", self.alerter, home=self.root / "home")
         try:
             (hooks / os.fsdecode(b"a\xff")).write_text("#!/bin/sh\n")
         except (OSError, UnicodeError):
