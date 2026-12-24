@@ -8,9 +8,20 @@
 - Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
 - Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
+**Added**
+
+- Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.
+- Codex CLI: its AI steps (model and tokens) and the commands it ran in the watched folder show in Activity, Replay and Details, read from its own session logs in `~/.codex/sessions`, and a risky command it ran raises an alert in Review. Before, someone working with Codex saw only their file changes. On by default; switch it off in Settings → Watching → Sources. Approvals, *Waiting on you* and the Dashboard still cover Claude Code only.
+
+**Changed**
+
+- Activity shows what needs you first. An unseen risky step (high or critical) is a row on top with **Mark seen**, the same seen mark as Review's. One sentence replaces the seven counters. Commands one agent ran in a row share a heading, every command line still shown. AI steps and file edits are behind **Show every step**; the sources, the model strip, the counters and the explanations are behind **Sources, models and counts**. Before, the screen led with an intro, a hint, six source chips and four empty counters.
+- Review counts the sessions that wait (*3 sessions wait for you*) and lists them as one list, then the things to look at. The filters and every earlier alert are under **All alerts and filters**. Before, it said no command was waiting above sessions that did wait, and repeated the same instruction and a session id on every card.
+
 **Fixed**
 
 - Sync: a change that another computer saved in the same instant as your last copy, by the two clocks, is no longer skipped. Windows' clock moves in steps of about 16 ms.
+- A force push is described as what it does: it replaces what is on GitHub with your copy. Before, it read "Uploads your save points to GitHub".
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
 
