@@ -48,6 +48,7 @@ class Marks(Dashboard):
 
         # Activity: the typed command and the AI's command, each with its mark
         live = self.page.locator("#view-live")
+        live.get_by_role("button", name="Show every step").click()  # the grouped list says who in its headings
         self.assertEqual(self.mark_of(live.locator("article.entry", has_text=typed)), person)
         ai_cmd = live.locator("article.entry", has_text=f"mark-{e}.sh")
         self.assertEqual(self.mark_of(ai_cmd), ai)
@@ -66,6 +67,7 @@ class Marks(Dashboard):
         # Review: the AI's risky command and the person's switch
         self.page.click("#tab-alerts")
         review = self.page.locator("#view-alerts")
+        review.get_by_text("All alerts and filters").click()
         self.assertEqual(self.mark_of(review.locator("article.alert", has_text="Claude Code ran a risky command")), ai)
         self.assertEqual(self.mark_of(review.locator("article.alert", has_text=f"switched on ({e})")), person)
 

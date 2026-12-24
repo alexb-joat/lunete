@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Sync between computers, 22 Dec 2026 hunt: same names, a folder that is away, a setup that fails, damaged files."""
+import base64
 import contextlib
 import json
 import os
@@ -15,9 +16,30 @@ from unittest import mock
 from lunete import sync as S
 from lunete.auth import Owner
 from lunete.redact import redact
-from lunete.settings import Settings
+from lunete.settings import DEPARTMENTS, SCHEMA, VIEWS, Settings
 
 PASS = "a long passphrase"
+
+
+# What Lunete 0.8.3 accepts, leaf by leaf: (kind, limits). It refuses a whole copy whose settings hold anything else.
+VIEWS_083 = ["live", "replay", "details", "terminal", "alerts", "nodes", "log", "dashboard"]
+DEPARTMENTS_083 = ["engineering", "data", "security", "operations", "finance", "legal", "learning", "product", "design",
+                   "research", "sales", "marketing", "support", "people", "leadership", "other"]
+SCHEMA_083 = {
+    "setup_done": ("bool",), "profile.department": ("enum", [None, *DEPARTMENTS_083]), "look.mode": ("enum", ["system", "light",
+    "dark", "sun"]), "look.brightness": ("int", 0, 100), "look.place.city": ("place_name",), "look.place.lat": ("coord", -90, 90),
+    "look.place.lon": ("coord", -180, 180), "look.contrast": ("bool",), "look.font_size": ("int", 12, 20), "look.density":
+    ("enum", ["compact", "comfortable", "spacious"]), "look.animations": ("bool",), "layout.nav_position": ("enum", ["top",
+    "bottom", "left", "right"]), "layout.nav_labels": ("bool",), "layout.views": ("views",), "layout.hidden": ("viewset",),
+    "layout.default_view": ("enum", VIEWS_083), "features.terminal": ("bool",), "features.terminal_root": ("bool",),
+    "alerts.ai_commands": ("bool",), "alerts.stalls": ("bool",), "alerts.refused_access": ("bool",), "alerts.persistence":
+    ("bool",), "alerts.system_log": ("bool",), "alerts.cost": ("bool",), "alerts.view": ("enum", ["grouped", "timeline",
+    "compact"]), "alerts.toast_min": ("enum", ["info", "medium", "high", "critical"]), "alerts.notify": ("bool",), "alerts.sound":
+    ("bool",), "sources.trioditis_log": ("path",), "sources.claude_code": ("bool",), "sources.skip_dirs": ("names", 50),
+    "sources.git_folder_only": ("bool",), "nodes.ninshubur_url": ("local_url",), "runs.remote_repos": ("paths", 10),
+    "security.session_minutes": ("int", 5, 10080), "approvals.wait_seconds": ("int", 10, 1800), "approvals.other_gates": ("names",
+    20), "usage.fresh_threshold": ("int", 10000, 1000000), "usage.week_anchor": ("datetime",),
+}
 
 
 class Alerts:
@@ -128,6 +150,7 @@ class SyncHuntTest(unittest.TestCase):
     def test_two_computers_with_one_name_still_exchange_settings(self):
         a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
         self.assertEqual((a.cfg["device"], b.cfg["device"]), ("MacBook-Pro", "MacBook-Pro 2"))
+        a.pull()  # as the sync loop does before it writes: the second computer's copy can carry the same clock tick
         self.brightness(a, 33)
         a.push()
         self.assertTrue(b.pull())
@@ -137,6 +160,189 @@ class SyncHuntTest(unittest.TestCase):
         a.push()
         b.pull()
         self.assertEqual(self.brightness(b), 34)
+
+    def frozen(self):
+        """One tick of a coarse clock (Windows moves in steps of ~16 ms): every copy written here carries one time."""
+        return mock.patch.object(S.time, "time", return_value=1_800_000_000.0)
+
+    def copy(self, text=None):
+        """What the shared folder holds, or put `text` back there."""
+        for name in (S.BLOB_NAME, S.OLD_BLOB_NAME):
+            if text is not None:
+                (self.folder / name).write_text(text, encoding="utf-8")
+        return (self.folder / S.BLOB_NAME).read_text(encoding="utf-8")
+
+    def test_another_computers_copy_of_the_same_moment_is_taken_once(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            self.brightness(a, 33)
+            a.push()
+            self.assertEqual(S.peek(self.copy())["updated"], b.cfg["seen_updated"])  # the case: one time, two writers
+            self.assertFalse(a.pull())  # its own copy
+            self.assertTrue(b.pull())
+            self.assertEqual(self.brightness(b), 33)
+            self.brightness(b, 44)  # not sent yet
+            self.assertFalse(b.pull())
+            self.assertEqual(self.brightness(b), 44)
+
+    def test_two_copies_of_one_moment_are_not_taken_back_and_forth(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            of_b = self.copy()
+            self.brightness(a, 33)
+            a.push()
+            of_a = self.copy()
+            self.assertTrue(b.pull())
+            self.copy(of_b)  # a carrier brings the earlier one back
+            self.assertFalse(b.pull())
+            self.copy(of_a)
+            self.assertFalse(b.pull())
+            self.assertEqual(self.brightness(b), 33)
+
+    def test_an_older_copy_put_back_is_still_refused(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        self.brightness(a, 33)
+        a.push()
+        older = self.copy()
+        self.brightness(a, 34)
+        a.push()
+        b.pull()
+        self.copy(older)
+        self.assertFalse(b.pull())
+        self.assertEqual(self.brightness(b), 34)
+
+    def test_after_an_upgrade_the_copy_already_seen_is_not_taken_again(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        a.push()
+        b.pull()
+        b.cfg.pop("seen_at", None)  # sync.json as 0.8.3 left it: the time it saw, not whose copy that was
+        self.brightness(b, 44)
+        self.assertFalse(b.pull())
+        self.assertEqual(self.brightness(b), 44)
+
+    def test_two_computers_within_one_tick_settle(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            self.brightness(a, 33)
+            a.push()
+            self.brightness(b, 44)
+            b.push()
+            self.assertEqual([a.pull(), b.pull(), a.pull(), b.pull()], [True, False, False, False])
+            self.assertEqual((self.brightness(a), self.brightness(b)), (44, 44))
+
+    # ----- a computer still on 0.8.3
+
+    def codex(self, s, value=None):
+        if value is not None:
+            s.settings.update({"sources": {"codex": value}})
+        return s.settings.data["sources"]["codex"]
+
+    def sent(self, s):
+        """The copy in the folder, opened."""
+        return S.open_blob(base64.b64decode(s.cfg["key"]), self.copy())
+
+    def write_copy(self, s, payload, device):
+        header = S.peek(self.copy())
+        self.copy(S.seal(base64.b64decode(s.cfg["key"]), header["salt"], device, payload, after=header["updated"], writer=device))
+
+    def passed_on_by_083(self, s, brightness):
+        """What 0.8.3 sends after taking the copy: its own settings (no codex), and every other key as it found it."""
+        payload = self.sent(s)
+        payload["settings"]["sources"].pop("codex", None)
+        payload["settings"]["look"]["brightness"] = brightness
+        self.write_copy(s, payload, "old-one")
+
+    def test_every_setting_is_known_to_083_or_travels_beside_the_settings(self):
+        def leaves(schema, path=()):
+            for k, v in schema.items():
+                if isinstance(v, dict):
+                    yield from leaves(v, (*path, k))
+                else:
+                    yield (*path, k), (v[0], *v[2:])
+        for path, spec in leaves(SCHEMA):
+            if path in S.LATER or path in S.MACHINE_ONLY:
+                continue
+            with self.subTest(".".join(path)):
+                self.assertEqual(spec, SCHEMA_083.get(".".join(path)),
+                                 "0.8.3 refuses every synced setting over this one: list it in sync.LATER")
+        self.assertEqual((VIEWS, DEPARTMENTS), (VIEWS_083, DEPARTMENTS_083), "0.8.3 refuses a list it doesn't know")
+
+    def test_the_settings_in_a_copy_hold_only_what_083_knows(self):
+        a = self.computer("a", "A")
+        for value in (False, True):
+            self.codex(a, value)
+            a.push()
+            payload = self.sent(a)
+            self.assertNotIn("codex", payload["settings"]["sources"])
+            self.assertEqual(payload["later_settings"], {"sources": {"codex": value}})
+
+    def test_a_newer_setting_arrives_both_ways_also_back_to_its_default(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        for writer, reader, value in ((a, b, False), (a, b, True), (b, a, False), (b, a, True)):
+            self.codex(writer, value)
+            writer.push()
+            self.assertTrue(reader.pull())
+            self.assertIs(self.codex(reader), value)
+
+    def test_a_newer_setting_survives_a_083_computer_in_the_middle(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        for value, brightness in ((False, 31), (True, 32)):
+            self.codex(a, value)
+            a.push()
+            self.passed_on_by_083(a, brightness)
+            self.assertTrue(b.pull())
+            self.assertEqual((self.codex(b), self.brightness(b)), (value, brightness))
+
+    def test_a_copy_with_the_setting_among_the_others_is_still_read(self):
+        a = self.computer("a", "A")
+        payload = self.sent(a)
+        del payload["later_settings"]
+        payload["settings"]["sources"]["codex"] = False
+        self.write_copy(a, payload, "main")
+        self.assertTrue(a.pull())
+        self.assertIs(self.codex(a), False)
+        payload["settings"]["sources"]["codex"] = True
+        payload["later_settings"] = {"sources": {"codex": False}}  # carried along unread by that computer: stale
+        self.write_copy(a, payload, "main")
+        self.assertTrue(a.pull())
+        self.assertIs(self.codex(a), True)
+
+    def test_a_bad_value_beside_the_settings_is_refused_like_one_among_them(self):
+        a = self.computer("a", "A")
+        payload = self.sent(a)
+        payload["later_settings"] = {"sources": {"codex": "no"}}
+        payload["settings"]["look"]["brightness"] = 12
+        self.write_copy(a, payload, "other")
+        a.pull()
+        self.assertEqual((self.codex(a), self.brightness(a)), (True, 50))
+        self.assertEqual(a.alerter.titles[-1], "Settings from another computer couldn't be applied")
+
+    def test_a_setting_newer_than_this_version_is_passed_on(self):
+        a = self.computer("a", "A")
+        payload = self.sent(a)
+        payload["later_settings"]["sources"].update({"codex": False, "next_one": 7})
+        payload["later_settings"]["another"] = {"thing": True}
+        self.write_copy(a, payload, "newer")
+        a.pull()
+        self.assertIs(self.codex(a), False)
+        self.assertNotIn("Settings from another computer couldn't be applied", a.alerter.titles)
+        self.codex(a, True)
+        a.push()
+        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": True, "next_one": 7}, "another": {"thing": True}})
+
+    def test_after_an_upgrade_from_083_what_it_carried_is_taken_up_and_not_overwritten(self):
+        a = self.computer("a", "A")
+        a.cfg["carried"] = {"later_settings": {"sources": {"codex": False}}}  # as 0.8.3 keeps it: unread
+        a._save()
+        a = S.Syncer(a.home, Settings(a.home / "settings.json"), Alerts(), device="A")
+        a.adopt_carried()
+        self.assertIs(self.codex(a), False)
+        a.push()
+        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": False}})
+        self.codex(a, True)  # changed here: what was carried has no say any more
+        a.push()
+        a.adopt_carried()
+        self.assertIs(self.codex(a), True)
 
     def test_setting_sync_up_again_keeps_the_name_and_this_computers_settings(self):
         a = self.computer("a", "laptop")
