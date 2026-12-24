@@ -45,6 +45,27 @@ jobs:
       - name: Ruff (rules in pyproject.toml)
         run: ruff check --output-format=github .
 
+  app:
+    # The Linux app: its Rust tests, then the whole .deb, so a change that breaks the package shows here and not on
+    # release day. The image has Rust. Ubuntu 24.04 by name: the package needs the libraries of the system it is built on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: App tests
+        run: cargo test --manifest-path app/Cargo.toml --locked -p lunete-app-core
+      - name: Install what the window is built with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential
+      - name: Build the package
+        run: python app/package.py --jobs 4
+
   e2e:
     # The page in real browsers: a live Lunete on a throwaway project, driven in Firefox and
     # WebKit (Safari's engine). Fails on any console error, CSP violation or off-origin request.
