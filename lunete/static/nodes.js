@@ -294,6 +294,7 @@ function layout(animate) {
   paintSentences();
   if (list) {
     for (const e of Object.values(N.els)) e.root.removeAttribute("style");
+    st.classList.remove("anim");  // its rules size a card on the map
     st.style.height = ""; N.svg.replaceChildren(); N.labels.replaceChildren();
     return;
   }

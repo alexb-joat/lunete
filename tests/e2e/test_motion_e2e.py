@@ -263,6 +263,16 @@ class NodesMoves(Moves):
         self.assertEqual([m["on"] for m in self.moves()], ["nd-body-trioditis"])
         self.assertEqual(self.page.evaluate(HOLD_NODES, 60), [])
 
+    def test_a_card_opened_on_the_map_keeps_its_whole_header_in_the_narrow_list(self):
+        self.open_nodes()
+        self.toggle("trioditis").click()
+        self.settle()
+        self.page.set_viewport_size({"width": 700, "height": 900})
+        self.page.wait_for_selector(".nodes-stage.list")
+        self.settle()
+        header, words = (self.node("trioditis").locator(s).bounding_box()["width"] for s in (".nd-toggle", ".nd-body"))
+        self.assertAlmostEqual(header, words, delta=1, msg="the button that folds the card is as wide as the card")
+
     def test_with_motion_off_a_circle_is_a_card_at_once(self):
         for how in ("settings", "system"):
             with self.subTest(how):
