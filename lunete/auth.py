@@ -42,6 +42,7 @@ from urllib.parse import quote
 PAIR_TTL_S = 600
 SESSION_TTL_S = 4 * 3600  # default; Settings (security.session_minutes) override it
 PASSWORD_MIN = 8
+PASSWORD_MAX = 1000  # longer ones are never checked, so they must not be set either
 PASSWORD_TRIES = 5  # wrong passwords within PASSWORD_WINDOW_S ...
 PASSWORD_WINDOW_S = 600
 PASSWORD_LOCK_S = 60  # ... lock pairing by password this long (wrong second-factor codes count too)
@@ -76,7 +77,7 @@ def write_private(path: Path, text: str) -> None:
 
 
 def _same(a, b: str | None) -> bool:
-    return isinstance(a, str) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
+    return isinstance(a, str) and bool(b) and hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode())
 
 
 def _digest(token: str) -> str:
@@ -122,7 +123,12 @@ def _recovery_hash(code: str) -> str:
 
 
 def _is_time(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e12  # not NaN, endless or too big to count with
+
+
+def _code_alive(issued: float) -> bool:
+    """Within PAIR_TTL_S of when it was issued. A time well ahead of now means the clock was set back since."""
+    return -60 < time.time() - issued < PAIR_TTL_S
 
 
 class Owner:
@@ -136,7 +142,7 @@ class Owner:
         self._totp_pending: tuple[str, float] | None = None  # secret being set up, not yet confirmed
         self.ttl_provider = None  # callable -> seconds; the server wires Settings in
         self._lock = threading.RLock()  # redeem() starts a session while holding it
-        self._launch: tuple[str, float] | None = None
+        self._launch: tuple[str, float, str] | None = None  # code, when, and the key it was issued under
         self._stamp: tuple | None = None
         self._key = ""
         self._sessions: dict[str, dict] = {}
@@ -178,7 +184,7 @@ class Owner:
                               if isinstance(k, str) and isinstance(v, dict) and _is_time(v.get("seen")) and _is_time(v.get("created"))
                               and _is_time(v.get("mfa", 0))}
             self._sessions_key = str(data.get("key", ""))
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             self._sessions, self._sessions_key = {}, ""
 
     def _save_sessions(self) -> None:
@@ -194,6 +200,9 @@ class Owner:
         if current != self._sessions_key:
             self._sessions, self._sessions_key = {}, current
         ttl = self.ttl_s
+        for s in self._sessions.values():
+            # A time from the future was noted before the clock was set back: it counts from now, so limits still end.
+            s["seen"], s["mfa"] = min(s["seen"], now), min(s.get("mfa", 0), now)
         for k in [k for k, s in self._sessions.items() if now - float(s.get("seen", 0)) > ttl]:
             del self._sessions[k]
 
@@ -266,7 +275,7 @@ class Owner:
         """A one-time code for the link Lunete opens itself."""
         code = new_token()
         with self._lock:
-            self._launch = (code, time.time())
+            self._launch = (code, time.time(), self.key)
         return code
 
     def redeem(self, code) -> str | None:
@@ -275,7 +284,7 @@ class Owner:
             return None
         with self._lock:
             if self._launch and _same(code, self._launch[0]):
-                fresh = time.time() - self._launch[1] < PAIR_TTL_S
+                fresh = _code_alive(self._launch[1]) and self._launch[2] == self.key
                 self._launch = None
                 return self.start_session() if fresh else None
             try:
@@ -289,7 +298,7 @@ class Owner:
                 self.pair_file.unlink()
             except OSError:
                 pass
-            return self.start_session() if time.time() - st.st_mtime < PAIR_TTL_S else None
+            return self.start_session() if _code_alive(st.st_mtime) else None
 
     # ------------------------------------------------------------- password
     def has_password(self) -> bool:
@@ -305,6 +314,8 @@ class Owner:
             return
         if not isinstance(password, str) or len(password) < PASSWORD_MIN:
             raise ValueError(f"the password needs at least {PASSWORD_MIN} characters")
+        if len(password) > PASSWORD_MAX:
+            raise ValueError(f"the password can have at most {PASSWORD_MAX} characters")
         write_private(self.password_file, hash_password(password))
 
     def password_lock_s(self) -> int:
@@ -325,7 +336,7 @@ class Owner:
                 stored = self.password_file.read_text(encoding="utf-8")
             except OSError:
                 return False
-            ok = isinstance(password, str) and len(password) <= 1000 and check_password_hash(stored, password)
+            ok = isinstance(password, str) and len(password) <= PASSWORD_MAX and check_password_hash(stored, password)
             if not ok:
                 self._fails.append(time.time())
             return ok
@@ -343,11 +354,15 @@ class Owner:
         return self._totp_load() is not None
 
     def _totp_load(self) -> dict | None:
+        """None when two-factor is off. A file that is there but can't be read or understood is {}:
+        still on, and no code matches, until `2fa off` removes it."""
         try:
             d = json.loads(self.totp_file.read_text(encoding="utf-8"))
-            return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else None
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return None
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else {}
 
     def _totp_save(self, d: dict) -> None:
         write_private(self.totp_file, json.dumps(d))
@@ -382,6 +397,8 @@ class Owner:
             pending = self._totp_pending
             if not pending or time.time() - pending[1] > PAIR_TTL_S or self.password_lock_s():
                 return None
+            if self.totp_enabled():  # replacing it takes switching it off first, which takes a code
+                return None
             counter = self._code_matches(pending[0], code)
             if counter is None:
                 self._fails.append(time.time())
@@ -396,7 +413,7 @@ class Owner:
         """A code from the app (each step counts once) or an unused recovery code (used up by this)."""
         with self._lock:  # read, compare and use up in one go: a code sent twice at the same moment counts once
             d = self._totp_load()
-            if d is None or self.password_lock_s():
+            if not d or self.password_lock_s():
                 return False
             last = d.get("last_counter")
             counter = self._code_matches(d["secret"], code, last if isinstance(last, int) else -1)
@@ -430,9 +447,8 @@ def issue_pair_code(home: Path) -> str:
 
 
 def rotate_key(home: Path) -> None:
-    """A new owner key: every session ends (the running Lunete notices by itself)."""
+    """A new owner key: every session and unused pairing code ends (the running Lunete notices by itself)."""
     write_private(home / "owner.key", new_token())
-    try:
-        (home / "web-sessions.json").unlink()
-    except OSError:
-        pass
+    for name in ("web-sessions.json", "pair"):
+        with contextlib.suppress(OSError):
+            (home / name).unlink()

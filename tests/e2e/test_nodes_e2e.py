@@ -300,7 +300,8 @@ class NodesPage:
             with self.subTest(part):
                 self.node("trioditis").locator(part).focus()
                 pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-                pg.wait_for_function("n => document.querySelector('.nd[data-id=trioditis] .nd-svc').textContent.includes(`running ${n} min`)", arg=len(reads) + 1)
+                pg.wait_for_function("n => document.querySelector('.nd[data-id=trioditis] .nd-svc').textContent.includes(`running ${n} min`)",
+                                     arg=len(reads) + 1)
                 self.assertTrue(self.node("trioditis").locator(part).evaluate("e => e === document.activeElement"))
         pg.unroute("**/api/nodes")
 

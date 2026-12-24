@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Security**
+
+- System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
+- A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
+- A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
+- `lunete sso unlink` now applies to the running Lunete at once, and a sign-in confirmed before the unlink doesn't pair.
+- `lunete pair --rotate` also cancels pairing links that haven't been used yet.
+- Sessions, fresh second-factor codes and pairing codes end on time after the clock is set back.
+- A GitHub token with a line break in it is refused without being repeated in the error.
+
 **Added**
 
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
@@ -18,7 +28,14 @@
 **Fixed**
 
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
+- A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
+- Terminal: closing a tab whose shell left a program running in a session of its own could, rarely, keep that terminal's place taken for as long as the program ran, and only so many terminals can be open. It comes from the same Python bug ([python/cpython#161712](https://github.com/python/cpython/issues/161712)) as the one fixed for approvals in 0.8.4.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+- Sync: a restart with nothing changed sends nothing, so it can't replace a newer change from another computer, and the first start of a new version looks at the copy before it sends.
+- Sync goes on after the computer's clock is set back. A refused or unreachable Gist is asked again after a minute, not every few seconds. A full disk no longer stops syncing for good, and a damaged sync key switches sync off with an alert.
+- Sync setup, sign-in setup and pairing answer in words when given odd input, or when GitHub's or Google's answer is cut off, instead of failing.
+- Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
+- A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.
 
 **Docs**
 
