@@ -132,6 +132,19 @@ class TabsAndPanels(Moves):
             over = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             self.assertLessEqual(over, 0, f"{width} px")
 
+    def test_the_tour_spotlight_is_on_its_control_when_a_step_opens_another_tab(self):
+        pg = self.page
+        pg.wait_for_selector(".tour-cloud", timeout=10000)
+        self.record(hold=0)
+        for _ in range(4):
+            pg.keyboard.press("Enter")  # focus is on Next
+        self.assertEqual(pg.text_content("#tour-title"), "Waiting on you")
+        off = pg.evaluate("""() => { document.getAnimations().forEach(a => a.cancel());  // where everything comes to rest
+          const h = document.querySelector('.tour-hole').getBoundingClientRect(), t = document.getElementById('gate-slot').getBoundingClientRect();
+          return [h.left + h.width / 2 - t.left - t.width / 2, h.top - t.top]; }""")
+        self.assertLess(abs(off[0]), 1, "the spotlight's middle is the control's middle")
+        self.assertLess(abs(off[1]), 8, off)
+
     def test_a_dialog_opens_from_the_button_that_opened_it_and_takes_a_click_at_once(self):
         pg = self.page
         self.record(hold=40)
