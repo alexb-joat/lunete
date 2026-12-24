@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import env
+from . import env, me
 from .programs import which
 
 UNIT = "lunete.service"
@@ -637,8 +637,8 @@ def status(home: Path, logs: int = 50) -> dict:
     else:
         return {"system": sysname, "services": []}
     this.update(app="Lunete", what="Watches one project folder and serves this page on 127.0.0.1",
-                  enable="python3 -m lunete autostart enable <folder>",
-                  remove="python3 -m lunete autostart disable")
+                  enable=f"{me()} autostart enable <folder>",
+                  remove=f"{me()} autostart disable")
     sb.update(app="Trioditis", what="Routes AI requests to local or cloud models on 127.0.0.1:8787",
               enable="./deploy/<your system>/install-service.sh  (in the Trioditis folder)",
               remove="./deploy/<your system>/install-service.sh --remove")
