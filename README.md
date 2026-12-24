@@ -19,7 +19,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-dark.png">
-  <img alt="The Activity view: the files changed this session, stats for edits, commands, AI steps and spend, and an activity log with AI steps, edits and alerts." src="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-light.png" width="880">
+  <img alt="The Activity view: a changed .bashrc on top with a Mark seen button, one sentence that sums up the session, the files changed, and an activity log that lists every command." src="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-light.png" width="880">
 </picture>
 
 ## What you get

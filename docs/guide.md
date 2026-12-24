@@ -74,7 +74,7 @@ prints the Claude plan windows, Trioditis spend against its caps (and per provid
 
 ## Review
 
-<img alt="The Review view: a changed .bashrc and a request Trioditis refused, grouped by severity." src="img/alerts-dark.png" width="640">
+<img alt="The Review view: nothing is waiting, and two things to look at, a changed .bashrc and a request Trioditis refused, each with a Mark seen button." src="img/alerts-dark.png" width="640">
 
 The top of Review lists the sessions that wait for you, then the unseen things to look at, each with **Mark seen**. The filters, the sources and everything already seen are under **All alerts and filters**.
 
