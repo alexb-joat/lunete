@@ -491,6 +491,22 @@ class Syncer:
                 pass
         self._alert("info", "Sync switched off", "The copy stays where it is; nothing is deleted.", "sync-off")
 
+    # ----- which copies were seen
+    def _seen(self, updated: float, writer: str | None) -> None:
+        """Remember a copy taken or written here: its time and, for that time, everyone whose copy it was."""
+        at = self.cfg.get("seen_at") or {}
+        writers = at["writers"] if at.get("updated") == updated else []
+        self.cfg["seen_updated"], self.cfg["seen_at"] = updated, {"updated": updated, "writers": [*writers, writer]}
+
+    def _is_new(self, header: dict) -> bool:
+        """Newer than what was seen, or of the same time from another computer: Windows' clock moves in steps of
+        ~16 ms, so two computers can stamp a copy alike. Each writer's copy of one time is taken once."""
+        seen = float(self.cfg.get("seen_updated") or 0)
+        if header["updated"] != seen:
+            return header["updated"] > seen
+        at = self.cfg.get("seen_at") or {}  # none after an upgrade: then whose copy that was isn't known
+        return at.get("updated") == seen and header["id"] not in at["writers"]
+
     # ----- payloads
     def _payload(self) -> dict:
         now = time.time()
@@ -522,7 +538,7 @@ class Syncer:
                                 "sync-pull", data={"reload": True})
             except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
-        self.cfg["seen_updated"] = header["updated"]
+        self._seen(header["updated"], header["id"])
         self.cfg["last_pull"] = time.time()
 
     # ----- push / pull
@@ -536,7 +552,7 @@ class Syncer:
                 self.cfg["last_pull"] = time.time()
                 self._save()
                 return False
-            if not force and header["updated"] <= float(self.cfg.get("seen_updated") or 0):
+            if not force and not self._is_new(header):
                 self.cfg["last_pull"] = time.time()
                 self._save()
                 return False
@@ -554,7 +570,7 @@ class Syncer:
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
                         after=float(self.cfg.get("seen_updated") or 0), writer=self.writer_id())
             self.backend.write(text)
-            self.cfg["seen_updated"] = peek(text)["updated"]
+            self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
             self._pushed_fp = self.fingerprint()
