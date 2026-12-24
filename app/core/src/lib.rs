@@ -34,7 +34,7 @@ impl Failure {
 /// Lunete moves it (data_home in lunete/__main__.py), which it does only while there is no ~/.lunete: don't make one before.
 pub fn data_home(given: Option<OsString>, user: &Path) -> PathBuf {
     if let Some(given) = given {
-        return given.into();
+        return std::path::absolute(&given).unwrap_or(given.into()); // Lunete runs in this folder, not where the app was started
     }
     let new = user.join(".lunete");
     if !new.exists() {

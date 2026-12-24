@@ -195,6 +195,13 @@ fn an_old_data_folder_is_used_until_lunete_has_moved_it() {
     assert_eq!(data_home(None, &s.0), s.0.join(".lunete"));
 }
 
+/// Lunete is started inside its data folder, so a relative one would name a second folder in there.
+#[test]
+fn a_relative_data_folder_is_one_folder() {
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(data_home(Some("try".into()), Path::new("/nowhere")), here.join("try"));
+}
+
 #[test]
 fn asks_again_when_the_last_folder_is_gone() {
     let s = Scratch::new();
