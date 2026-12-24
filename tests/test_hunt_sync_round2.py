@@ -132,5 +132,17 @@ class ClockSetBack(Base):
         self.assertEqual(self.in_the_copy(a), 44)
 
 
+class GistFailing(Base):
+    def test_a_gist_that_keeps_failing_is_not_asked_every_few_seconds(self):
+        s = self.computer("a", "A")
+        s.backend = S.GistBackend("t", "abcdef0123456789")
+        t = s.cfg["last_push"] + 301
+        with mock.patch.object(S.GistBackend, "read", side_effect=S.SyncError("GitHub refused")) as read:
+            for later in range(0, 300, S.TICK_S):
+                self.tick(s, t + later)
+        self.assertLessEqual(read.call_count, 5)
+        self.assertEqual(s.cfg["last_error"], "GitHub refused")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -178,6 +178,7 @@ MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("s
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
+GIST_RETRY_S = 60  # after a failure
 MAX_COPY = 8 * 1024 * 1024  # far above any real copy: settings are small and bounded
 
 
@@ -368,8 +369,9 @@ class Syncer:
         self.backend = None
         self._pushed_fp = None
         self._changed_at = 0.0
+        self._retry_at = 0.0
         try:
-            cfg = json.loads(self.file.read_text(encoding="utf-8"))
+            cfg =json.loads(self.file.read_text(encoding="utf-8"))
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
                 raise ValueError("not a sync configuration")
             self.backend = self._backend(cfg)
@@ -578,6 +580,8 @@ class Syncer:
             return
         try:
             now = time.time()
+            if 0 < self._retry_at - now <= GIST_RETRY_S:  # GitHub counts requests: not one every few seconds
+                return
             fp = self.fingerprint()
             if fp != self._pushed_fp:
                 self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
@@ -592,6 +596,8 @@ class Syncer:
                 if self.fingerprint() != self._pushed_fp:
                     self.push()  # clears last_error; when it fails the error stays until a later push gets through
         except SyncError as e:
+            if self.backend and self.backend.kind == "gist":
+                self._retry_at = now + GIST_RETRY_S
             if self.cfg.get("last_error") != str(e):
                 self.cfg["last_error"] = str(e)
                 self._save()
