@@ -141,7 +141,7 @@ function openHelp(btn, focusFirst) {
   closeHelp();
   hideTip();
   const item = (label, note, act, href) => h(href ? "a" : "button", href ? { role: "menuitem", href, target: "_blank", rel: "noopener noreferrer", tabindex: "-1", onclick: () => closeHelp() }
-    : { role: "menuitem", type: "button", tabindex: "-1", onclick: () => { closeHelp(); act(); } }, h("span", { text: label }), note ? h("small", { text: note }) : null);
+    : { role: "menuitem", type: "button", tabindex: "-1", onclick: () => { const b = helpMenu && helpMenu.btn; closeHelp(); if (b) b.focus(); act(); } }, h("span", { text: label }), note ? h("small", { text: note }) : null);
   const menu = h("div", { class: "help-menu", role: "menu", "aria-label": "Help", onkeydown: helpKeys },
     item("Take the tour", "A spotlight on each part of the page", () => startTour()),
     item("Keyboard shortcuts", "Or press ?", () => showShortcuts()),

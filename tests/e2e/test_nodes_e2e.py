@@ -282,6 +282,28 @@ class NodesPage:
         self.assertFalse(self.is_open("ollama"))
         self.assertEqual(pg.evaluate("document.activeElement.closest('.nd')?.dataset.id"), "ollama")
 
+    def test_a_new_reading_leaves_the_focus_where_it_is(self):
+        self.open_nodes()
+        pg, reads = self.page, []
+
+        def later(route) -> None:
+            answer = route.fetch().json()
+            reads.append(1)
+            for s in (s for n in answer["nodes"] for s in n["services"]):
+                s["detail"] = f"running {len(reads)} min"
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(answer))
+
+        pg.route("**/api/nodes", later)
+        self.toggle("trioditis").click()
+        self.settle()
+        for part in (".nd-toggle", ".sw >> nth=0"):
+            with self.subTest(part):
+                self.node("trioditis").locator(part).focus()
+                pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                pg.wait_for_function("n => document.querySelector('.nd[data-id=trioditis] .nd-svc').textContent.includes(`running ${n} min`)", arg=len(reads) + 1)
+                self.assertTrue(self.node("trioditis").locator(part).evaluate("e => e === document.activeElement"))
+        pg.unroute("**/api/nodes")
+
     def test_several_cards_can_be_open_and_open_all_and_fold_all_work(self):
         self.open_nodes()
         self.toggle("euboulia").click()

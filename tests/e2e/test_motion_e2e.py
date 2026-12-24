@@ -159,6 +159,18 @@ class TabsAndPanels(Moves):
         pg.keyboard.press("Escape")
         self.assertEqual(pg.locator(".modal-back").count(), 0, "a dialog closes at once")
 
+    def test_closing_a_dialog_opened_from_the_help_menu_gives_the_focus_back_to_help(self):
+        pg = self.page
+        for item in ("Keyboard shortcuts", "Command decoder"):
+            with self.subTest(item):
+                pg.focus("#open-help")
+                pg.keyboard.press("Enter")
+                pg.locator(".help-menu [role=menuitem]", has_text=item).focus()
+                pg.keyboard.press("Enter")
+                pg.wait_for_selector(".modal")
+                pg.keyboard.press("Escape")
+                self.assertEqual(pg.evaluate("document.activeElement.id"), "open-help")
+
     def test_with_motion_off_tabs_and_panels_just_change(self):
         pg = self.page
         for how in ("settings", "system"):
@@ -262,6 +274,16 @@ class NodesMoves(Moves):
         self.toggle("trioditis").click()
         self.assertEqual([m["on"] for m in self.moves()], ["nd-body-trioditis"])
         self.assertEqual(self.page.evaluate(HOLD_NODES, 60), [])
+
+    def test_a_card_opened_on_the_map_keeps_its_whole_header_in_the_narrow_list(self):
+        self.open_nodes()
+        self.toggle("trioditis").click()
+        self.settle()
+        self.page.set_viewport_size({"width": 700, "height": 900})
+        self.page.wait_for_selector(".nodes-stage.list")
+        self.settle()
+        header, words = (self.node("trioditis").locator(s).bounding_box()["width"] for s in (".nd-toggle", ".nd-body"))
+        self.assertAlmostEqual(header, words, delta=1, msg="the button that folds the card is as wide as the card")
 
     def test_with_motion_off_a_circle_is_a_card_at_once(self):
         for how in ("settings", "system"):
@@ -481,6 +503,26 @@ class RecapMoves(Moves):
         self.record()
         self.page.evaluate("seek(17); seek(18); seek(3)")
         self.assertEqual(self.moves(), [])
+
+    def test_a_recap_started_while_another_session_loads_does_not_run_on_into_it(self):
+        pg = self.page
+        self.open_replay(1000)
+        pg.evaluate("""() => { const own = window.fetch;
+            window.fetch = (u, o) => String(u).startsWith('/api/session?')
+              ? new Promise(done => { window.__answer = () => done(new Response(JSON.stringify(demoSession()))); }) : own(u, o);
+            window.__opened = openSession('another'); }""")
+        pg.click("#rp-speed >> text=Recap")
+        pg.wait_for_function("() => rp.idx > 100")  # further than the other session is long
+        pg.evaluate("async () => { window.__answer(); await window.__opened; }")
+        pg.wait_for_timeout(200)
+        self.assertEqual(pg.evaluate("[!!rp.timer, rp.idx]"), [False, 0], "the other session waits at its start")
+        self.assertEqual(pg.locator("#rp-play").inner_text().strip(), "Play")
+
+    def test_recap_with_no_saved_session_does_nothing(self):
+        self.page.evaluate("showTab('replay', false)")
+        self.page.evaluate("rp = { events: [], idx: 0, timer: null, speed: 1 }")  # as the page starts, before a session is open
+        self.page.click("#rp-speed >> text=Recap")
+        self.assertFalse(self.page.evaluate("!!rp.timer"))  # and no page error (tearDown)
 
     def test_with_motion_off_a_recap_is_its_last_moment(self):
         for how in ("settings", "system"):
