@@ -27,7 +27,8 @@ class AppContractTest(unittest.TestCase):
         self.home.mkdir()
         self.project.mkdir()
         self.port = free_port()
-        self.env = {**os.environ, "LUNETE_HOME": str(self.home), "HOME": str(self.home), "PYTHONPATH": str(ROOT)}
+        self.env = {**os.environ, "LUNETE_HOME": str(self.home), "HOME": str(self.home), "USERPROFILE": str(self.home),  # Windows reads this one
+                    "PYTHONPATH": str(ROOT)}
 
     def start(self, *more):
         p = subprocess.Popen([sys.executable, "-m", "lunete", "watch", str(self.project), "--no-open", "--port", str(self.port), *more],
