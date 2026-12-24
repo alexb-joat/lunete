@@ -75,6 +75,7 @@ class Mouse:
         row.hover()
         self.page.wait_for_function(f"() => {TIP_ON}", timeout=5000)
         self.assertIn("Click for every detail.", self.page.locator("#tip").inner_text())
+        self.page.click("#more-btn")
         self.assertIn("Hover over anything", self.page.locator("#world-sub").inner_text())
         row.click()
         self.page.wait_for_function("() => currentTab === 'details'", timeout=5000)
@@ -86,6 +87,7 @@ class PhoneWording:
     def test_the_page_says_tap_on_a_phone(self):
         pg = self.page
         self.assertTrue(pg.evaluate("matchMedia('(hover: none)').matches"))
+        pg.click("#more-btn")  # the explanations are behind "Sources, models and counts"
         for sel in ("#world-sub", "#hint"):
             text = pg.locator(sel).inner_text()
             self.assertIn("Tap", text, sel)
