@@ -93,5 +93,12 @@ class Rotation(Round2):
         self.assertTrue(self.owner.redeem(A.issue_pair_code(self.home)))
 
 
+class OddInput(Round2):
+    def test_half_a_character_as_a_pairing_code_is_refused_not_an_error(self):
+        self.owner.launch_code()
+        A.issue_pair_code(self.home)
+        self.assertIsNone(self.owner.redeem("\ud800" * 20))
+
+
 if __name__ == "__main__":
     unittest.main()

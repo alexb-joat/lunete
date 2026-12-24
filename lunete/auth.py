@@ -76,7 +76,7 @@ def write_private(path: Path, text: str) -> None:
 
 
 def _same(a, b: str | None) -> bool:
-    return isinstance(a, str) and bool(b) and hmac.compare_digest(a.encode(), b.encode())
+    return isinstance(a, str) and bool(b) and hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode())
 
 
 def _digest(token: str) -> str:
