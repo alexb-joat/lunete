@@ -107,5 +107,22 @@ class LongPassword(Round2):
         self.assertFalse(self.owner.has_password())
 
 
+class DamagedSessions(Round2):
+    def test_a_time_that_is_no_time_costs_only_that_session(self):
+        token = self.owner.start_session()
+        f = self.home / "web-sessions.json"
+        d = json.loads(f.read_text())
+        huge = "1" + "0" * 400
+        bad = ", ".join(f'"{n}": {{"seen": {v}, "created": 1}}' for n, v in (("a", huge), ("b", "NaN"), ("c", "Infinity")))
+        f.write_text(json.dumps(d).replace('"sessions": {', '"sessions": {' + bad + ", "))
+        again = A.Owner(self.home)
+        self.assertTrue(again.check(token))
+        self.assertEqual(len(again._sessions), 1)
+
+    def test_a_file_nested_too_deep_does_not_stop_the_start(self):
+        (self.home / "web-sessions.json").write_text("[" * 100_000)
+        self.assertTrue(A.Owner(self.home).start_session())
+
+
 if __name__ == "__main__":
     unittest.main()

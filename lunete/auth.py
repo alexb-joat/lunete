@@ -123,7 +123,7 @@ def _recovery_hash(code: str) -> str:
 
 
 def _is_time(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e12  # not NaN, endless or too big to count with
 
 
 class Owner:
@@ -179,7 +179,7 @@ class Owner:
                               if isinstance(k, str) and isinstance(v, dict) and _is_time(v.get("seen")) and _is_time(v.get("created"))
                               and _is_time(v.get("mfa", 0))}
             self._sessions_key = str(data.get("key", ""))
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             self._sessions, self._sessions_key = {}, ""
 
     def _save_sessions(self) -> None:
