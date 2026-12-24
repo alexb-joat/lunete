@@ -67,7 +67,7 @@ class Alerter:
                expected: bool = False, data: dict | None = None) -> dict | None:
         if not self.enabled(source):
             return None
-        fp = fingerprint or hashlib.sha256(f"{source}|{title}|{detail}".encode()).hexdigest()[:16]
+        fp = fingerprint or hashlib.sha256(f"{source}|{title}|{detail}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
         now = time.time()
         with self._lock:
             last, repeats = self._seen.get(fp, (0.0, 0))
@@ -91,18 +91,25 @@ class Alerter:
             return
         try:
             fd = os.open(self.history, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as f:
+            # A file name that isn't valid UTF-8 has lone surrogates in it: written as \udcff, which is JSON for the same.
+            with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
                 f.write(json.dumps({**ev, "ts": time.time()}, ensure_ascii=False) + "\n")
             if self.history.stat().st_size > HISTORY_MAX_LINES * 1500:  # keep the newest half
-                lines = self.history.read_text(encoding="utf-8", errors="replace").splitlines()[-HISTORY_MAX_LINES // 2:]
+                lines = _history_lines(self.history)[-HISTORY_MAX_LINES // 2:]
                 write_private(self.history, "\n".join(lines) + "\n")
         except OSError:
             pass
 
 
+def _history_lines(path: Path) -> list[str]:
+    """One alert a line. Split on "\n" only: str.splitlines() also cuts at U+2028, U+2029 and U+0085, which JSON leaves
+    unescaped inside a string, so one alert would arrive as two broken halves."""
+    return [ln for ln in path.read_text(encoding="utf-8", errors="replace").split("\n") if ln]
+
+
 def read_history(path: Path, limit: int = 500) -> list[dict]:
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
+        lines = _history_lines(path)[-limit:]
     except OSError:
         return []
     out = []

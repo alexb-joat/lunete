@@ -8,6 +8,7 @@ Temporary folders only, no network. Each test says what a user would see if it f
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -164,6 +165,51 @@ class FileWatcherEdgesTest(unittest.TestCase):
         self.root.rmdir()
         self.assertEqual([e["type"] for e in w.poll()], ["file_deleted"])
         self.dir._finalizer.detach()  # the folder is already gone
+
+
+@unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+class NamedPipeTest(unittest.TestCase):
+    """Opening a pipe that nobody writes to waits for ever: with one in the project, Lunete never started."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name).resolve()
+        (self.root / "a.txt").write_text("x\n")
+        self.pipe = self.root / "pipe"
+
+    def soon(self, look):
+        """What look() returns. A look that hangs fails the test, and its reader is let go."""
+        got = []
+        t = threading.Thread(target=lambda: got.append(look()), daemon=True)
+        t.start()
+        t.join(5)
+        if t.is_alive():
+            os.close(os.open(self.pipe, os.O_WRONLY | os.O_NONBLOCK))  # the waiting reader sees the end of the file
+            t.join(5)
+            self.fail("the watcher waits for someone to write to the pipe")
+        return got[0]
+
+    def test_a_pipe_that_is_there_at_the_start_is_listed_and_not_opened(self):
+        os.mkfifo(self.pipe)
+        files = self.soon(FileWatcher(self.root).snapshot)
+        self.assertEqual([(f["path"], f["lines"]) for f in files], [("a.txt", 1), ("pipe", None)])
+
+    def test_a_pipe_that_comes_later_does_not_stop_the_watching(self):
+        w = FileWatcher(self.root)
+        w.snapshot()
+        os.mkfifo(self.pipe)
+        self.assertEqual([(e["type"], e["path"]) for e in self.soon(w.poll)], [("file_created", "pipe")])
+        (self.root / "a.txt").write_text("x\ny\n")
+        self.assertEqual([(e["type"], e["path"], e["added"]) for e in self.soon(w.poll)], [("file_changed", "a.txt", 1)])
+
+    def test_a_file_that_becomes_a_pipe_does_not_stop_the_watching(self):
+        self.pipe.write_text("x\n")
+        w = FileWatcher(self.root)
+        w.snapshot()
+        self.pipe.unlink()
+        os.mkfifo(self.pipe)
+        self.assertEqual([(e["type"], e["path"]) for e in self.soon(w.poll)], [("file_changed", "pipe")])
 
 
 if __name__ == "__main__":
