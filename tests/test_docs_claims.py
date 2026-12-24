@@ -342,10 +342,10 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),
                                                   ("runs", "remote_repos")})
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
-        # the copy holds the settings, when each computer last synced and its id, and what an older version put there (carried unread),
+        # the copy holds the settings (newer ones beside the rest), when each computer last synced and its id, and what an older version put there (carried unread),
         # nothing else -- sync.py Syncer
         src = (ROOT / "lunete" / "sync.py").read_text(encoding="utf-8")
-        payload = find(r'return \{\*\*\(self\.cfg\.get\("carried"\) or \{\}\), "settings": _strip\(self\.settings\.data\), "devices": devices\}',
+        payload = find(r'return \{\*\*carried, "settings": settings, "later_settings": later, "devices": devices\}',
                        src, "sync: what the copy holds")
         self.assertTrue(find(r'devices\[self\.cfg\["device"\]\] = \{"updated": now, "id": self\.writer_id\(\)\}', src, "sync: a computer's entry"))
         # "Three things in the file stay readable: this computer's name, when the copy was written, and an id" -- what seal leaves open

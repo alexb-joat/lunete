@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib import error, request
 
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -175,6 +175,9 @@ def open_blob(key: bytes, text: str) -> dict | None:
 
 MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
                 ("runs", "remote_repos"))  # folder paths of this computer
+# Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
+# "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
+LATER = (("sources", "codex"),)
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
@@ -195,6 +198,24 @@ def _strip(settings: dict) -> dict:
         if isinstance(d, dict):
             d.pop(path[-1], None)
     return out
+
+
+def _take(d, path: tuple) -> tuple[bool, object]:
+    """Remove the value at `path`: (whether there was one, the value)."""
+    for k in path[:-1]:
+        d = d.get(k) if isinstance(d, dict) else None
+    if isinstance(d, dict) and path[-1] in d:
+        return True, d.pop(path[-1])
+    return False, None
+
+
+def _put(d: dict, path: tuple, value) -> None:
+    """Set the value at `path`. A section that is something else is left as it is, for the settings check to refuse."""
+    for k in path[:-1]:
+        d = d.setdefault(k, {})
+        if not isinstance(d, dict):
+            return
+    d[path[-1]] = value
 
 
 def _merge_settings(local: dict, remote: dict) -> dict:
@@ -514,7 +535,14 @@ class Syncer:
         devices[self.cfg["device"]] = {"updated": now, "id": self.writer_id()}
         # What an older Lunete put in the copy (its XP, its Learn levels) goes back unread, so a computer
         # still running that version loses nothing.
-        return {**(self.cfg.get("carried") or {}), "settings": _strip(self.settings.data), "devices": devices}
+        carried = json.loads(json.dumps(self.cfg.get("carried") or {}))
+        settings, later = _strip(self.settings.data), carried.get("later_settings")
+        later = later if isinstance(later, dict) else {}  # with what a newer version put there, passed on as it is
+        for path in LATER:
+            found, value = _take(settings, path)
+            if found:
+                _put(later, path, value)
+        return {**carried, "settings": settings, "later_settings": later, "devices": devices}
 
     def fingerprint(self) -> str:
         return hashlib.sha256(json.dumps({"settings": _strip(self.settings.data)}, sort_keys=True).encode()).hexdigest()
@@ -526,12 +554,19 @@ class Syncer:
         mine = self.cfg["device"]
         others = {k: v for k, v in (payload.get("devices") or {}).items() if k != mine and isinstance(v, dict)}
         self.cfg["devices"] = others
-        self.cfg["carried"] = {k: v for k, v in payload.items() if k not in ("settings", "devices")}
+        carried = json.loads(json.dumps({k: v for k, v in payload.items() if k not in ("settings", "devices")}))
+        settings = json.loads(json.dumps(payload.get("settings")))
+        for path in LATER:  # what this version knows is applied, not carried; one inside `settings` as well is newer
+            found, value = _take(carried.get("later_settings"), path)
+            if found and isinstance(settings, dict):
+                inside, its_value = _take(settings, path)
+                _put(settings, path, its_value if inside else value)
+        self.cfg["carried"] = carried
         own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
-        if not own and isinstance(payload.get("settings"), dict):
+        if not own and isinstance(settings, dict):
             had = self.fingerprint()
             try:
-                _, restart = self.settings.update(_merge_settings(self.settings.data, payload["settings"]))
+                _, restart = self.settings.update(_merge_settings(self.settings.data, settings))
                 if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
                     self._alert("info", f"Settings arrived from '{header['device']}'",
                                 "They apply now" + (", some after a restart" if restart else "") + ".",
@@ -540,6 +575,27 @@ class Syncer:
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
         self._seen(header["updated"], header["id"])
         self.cfg["last_pull"] = time.time()
+
+    def adopt_carried(self) -> None:
+        """After an upgrade: take up the settings the older Lunete here carried without knowing them. Otherwise this
+        computer's defaults would go out over them. Called before anything reads the settings."""
+        with self.lock:
+            carried = self.cfg.get("carried")
+            later = json.loads(json.dumps(carried.get("later_settings"))) if isinstance(carried, dict) else None
+            change: dict = {}
+            for path in LATER:
+                found, value = _take(later, path)
+                if found:
+                    _put(change, path, value)
+            if not change:
+                return
+            try:
+                self.settings.update(change)
+                carried["later_settings"] = later
+                self._save()
+            except (SettingsError, OSError) as e:
+                self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad",
+                            expected=False)
 
     # ----- push / pull
     def pull(self, force: bool = False) -> bool:
