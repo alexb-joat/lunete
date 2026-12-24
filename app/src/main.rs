@@ -21,7 +21,7 @@ fn main() {
     let to_show = app_handle.clone();
     let given = first_env(&HOME); // by the same names `python -m lunete` reads
     let named = given.is_some();
-    let home = data_home(given, &std::env::home_dir().unwrap_or_default());
+    let home = data_home(given, &std::env::home_dir().unwrap_or_default(), &python());
     let token = first_env(&["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]).and_then(|t| t.into_string().ok());
     let instance = match Instance::first(&home, token.as_deref(), move |token| {
         if let Some(app) = to_show.get() {
@@ -216,14 +216,17 @@ fn first_env(names: &[&str]) -> Option<std::ffi::OsString> {
     names.iter().filter_map(std::env::var_os).find(|v| !v.is_empty())
 }
 
-/// `named`: the environment names the data folder, so Lunete gets it as a full path.
-fn setup(home: PathBuf, named: bool) -> Setup {
-    // LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
-    let python = std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
+/// LUNETE_APP_PYTHON runs the app from a checkout; an installed one uses the Python it came with.
+fn python() -> std::ffi::OsString {
+    std::env::var_os("LUNETE_APP_PYTHON").unwrap_or_else(|| {
         let program = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default(); // not the link in /usr/bin
         program.with_file_name("python").join("bin/python3").into()
-    });
+    })
+}
+
+/// `named`: the environment names the data folder, so Lunete gets it as a full path.
+fn setup(home: PathBuf, named: bool) -> Setup {
     let port = first_env(&["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
     let env = if named { vec![(HOME[0].into(), home.clone().into())] } else { vec![] };
-    Setup { home, python: vec![python, "-m".into(), "lunete".into()], env, port, patience: Duration::from_secs(60) }
+    Setup { home, python: vec![python(), "-m".into(), "lunete".into()], env, port, patience: Duration::from_secs(60) }
 }

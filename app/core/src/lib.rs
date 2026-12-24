@@ -8,7 +8,7 @@ mod own;
 pub use instance::Instance;
 pub use own::Own;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -30,20 +30,13 @@ impl Failure {
     }
 }
 
-/// Lunete's data folder: the one `given` in the environment, else ~/.lunete. A folder of 0.4 or 0.2 is used as it is until
-/// Lunete moves it (data_home in lunete/__main__.py), which it does only while there is no ~/.lunete: don't make one before.
-pub fn data_home(given: Option<OsString>, user: &Path) -> PathBuf {
-    if let Some(given) = given {
-        return std::path::absolute(&given).unwrap_or(given.into()); // Lunete runs in this folder, not where the app was started
+/// Lunete's data folder: the one `given` in the environment, as a full path, because Lunete runs in this folder and not where
+/// the app was started. Else ~/.lunete, see `data_folder`.
+pub fn data_home(given: Option<OsString>, user: &Path, python: &OsStr) -> PathBuf {
+    match given {
+        Some(given) => std::path::absolute(&given).unwrap_or(given.into()),
+        None => data_folder(user.join(".lunete"), python),
     }
-    let new = user.join(".lunete");
-    if !new.exists() {
-        let old = [".hlidskjalv", ".arcade"].map(|name| user.join(name));
-        if let Some(old) = old.into_iter().find(|o| o.is_dir() && !o.is_symlink()) {
-            return old;
-        }
-    }
-    new
 }
 
 /// How this computer runs Lunete.
@@ -134,6 +127,18 @@ impl Setup {
         c.args(&self.python[1..]).envs(self.env.iter().map(|(k, v)| (k, v))).current_dir(&self.home);
         c
     }
+}
+
+/// Lunete's data folder in the home folder: `new`, unless only one from before the name Lunete is there. Lunete moves that
+/// one at its first run, but only while there is no `new`, so ask it before the app makes that folder for its own files.
+pub fn data_folder(new: PathBuf, python: &OsStr) -> PathBuf {
+    if new.exists() || ![".hlidskjalv", ".arcade"].iter().any(|old| new.with_file_name(old).is_dir()) {
+        return new;
+    }
+    let ask = "from lunete.__main__ import data_home; print(data_home())";
+    let said = Command::new(python).args(["-c", ask]).current_dir("/").stdin(Stdio::null()).output();
+    let said = said.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    if said.is_empty() { new } else { said.into() }
 }
 
 /// The last Lunete that started in this data folder. The record outlives a stopped one: ask `watches` and `answers` too.
