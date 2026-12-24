@@ -29,6 +29,7 @@ import stat
 import struct
 import threading
 import time
+from http import client
 from pathlib import Path
 from urllib import error, request
 
@@ -316,12 +317,15 @@ class GistBackend:
             **({"Content-Type": "application/json"} if data else {})})
         try:
             with request.urlopen(req, timeout=20) as r:  # noqa: S310 -- self.API is a fixed https:// constant
-                return json.loads(r.read().decode("utf-8") or "{}")
+                d = json.loads(r.read().decode("utf-8") or "{}")
+            if not isinstance(d, dict):
+                raise ValueError("an answer that makes no sense")
+            return d
         except error.HTTPError as e:
             why = {401: "GitHub refused the token", 403: "GitHub refused (rate limit or missing gist scope)",
                    404: "that gist doesn't exist, or the token can't see it"}.get(e.code, f"GitHub answered {e.code}")
             raise SyncError(why) from e
-        except (error.URLError, OSError, ValueError) as e:
+        except (error.URLError, OSError, ValueError, RecursionError, client.HTTPException) as e:  # HTTPException: cut off
             raise SyncError(f"couldn't reach GitHub: {getattr(e, 'reason', e)}") from e
 
     def read(self) -> str | None:
@@ -341,7 +345,7 @@ class GistBackend:
             try:
                 with request.urlopen(request.Request(raw, headers={"User-Agent": "Lunete"}), timeout=20) as r:  # noqa: S310 -- checked above
                     return r.read().decode("utf-8")
-            except (error.URLError, OSError) as e:
+            except (error.URLError, OSError, ValueError, client.HTTPException) as e:
                 raise SyncError(f"couldn't fetch the gist content: {e}") from e
         return f.get("content")
 

@@ -144,5 +144,34 @@ class GistFailing(Base):
         self.assertEqual(s.cfg["last_error"], "GitHub refused")
 
 
+class GistCut(Base):
+    def test_an_answer_cut_off_or_of_the_wrong_shape_is_an_error_with_words(self):
+        class Reply:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                if isinstance(self.body, Exception):
+                    raise self.body
+                return self.body
+
+        backend = S.GistBackend("t", "abcdef0123456789")
+        for body in (http.client.IncompleteRead(b"{"), b"[]", b'"x"', b"[" * 100_000):
+            with self.subTest(str(body)[:40]), mock.patch.object(S.request, "urlopen", return_value=Reply(body)), \
+                    self.assertRaises(S.SyncError):
+                backend.read()
+        truncated = {"truncated": True, "raw_url": "https://gist.githubusercontent.com/x/raw"}
+        for body in (http.client.IncompleteRead(b"{"), b"\xff\xfe"):
+            with self.subTest(str(body)[:40]), mock.patch.object(S.request, "urlopen", return_value=Reply(body)), \
+                    self.assertRaises(S.SyncError):
+                backend._content(truncated)
+
+
 if __name__ == "__main__":
     unittest.main()
