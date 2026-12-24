@@ -19,14 +19,14 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-dark.png">
-  <img alt="The Activity view: the files changed this session, stats for edits, commands, AI steps and spend, and an activity log with AI steps, edits and alerts." src="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-light.png" width="880">
+  <img alt="The Activity view: a changed .bashrc on top with a Mark seen button, one sentence that sums up the session, the files changed, and an activity log that lists every command." src="https://raw.githubusercontent.com/alexb-joat/lunete/main/docs/img/live-light.png" width="880">
 </picture>
 
 ## What you get
 
 | View | |
 |---|---|
-| **Activity** | The files changed this session, newest first, and a log of edits, commands, save points (Git commits) and AI steps |
+| **Activity** | An unseen risky step on top, one sentence on what happened, the files changed this session and the commands and save points; every AI step and edit is one click away |
 | **Replay** | Every session is saved on your computer; scrub through it step by step |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |
@@ -70,7 +70,7 @@ Give it the path of one project folder of yours, not your whole home folder. You
 ## Known limits
 
 - **One folder per run,** and up to 5,000 files in it (build and library folders and `.claude/worktrees/` are skipped first; past that the page says how many were left out).
-- **AI steps come from two places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log and Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`. A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
+- **AI steps come from three places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log, Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`, and Codex CLI's own session logs (no cost: they don't give one). A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
 - **Approvals hold Bash commands from Claude Code, on this computer, at danger level only:** not Edit or Write, not another AI helper, and nothing goes to a phone. A command that only mentions a risky one inside quotes, like a search pattern, is held too. When nobody can answer, a command is never let through silently: Claude Code asks you in its terminal, or refuses. The rest is in [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md#known-limits).
 - **Windows without symlink rights:** settings and history stay in `~/.hlidskjalv` instead of moving to `~/.lunete`. Everything still works.
 
