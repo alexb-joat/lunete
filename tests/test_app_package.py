@@ -73,9 +73,8 @@ class Readme(unittest.TestCase):
         self.assertNotIn("switch on", self.text)
         self.assertIn(f"/{package().PLACE}/python/bin/python3 -m lunete autostart enable", self.text)
 
-    def test_one_early_stop_closes_the_app(self):
-        self.assertNotIn("twice", self.text)
-        self.assertIn("within a minute of its last start", self.text)
+    def test_it_takes_a_second_stop_within_a_minute_to_close_the_app(self):
+        self.assertIn("twice within a minute", self.text)  # keeps_stopping() in app/core/src/lib.rs
 
 
 if __name__ == "__main__":

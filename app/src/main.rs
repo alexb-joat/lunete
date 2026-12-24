@@ -4,7 +4,7 @@
 //! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, PORT};
+use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, Stops, PORT};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -18,9 +18,10 @@ fn main() {
     let app_handle: Arc<OnceLock<AppHandle>> = Arc::default();
     let to_show = app_handle.clone();
     let home = data_home();
-    let instance = match Instance::first(&home, move || {
+    let token = first_env(&["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]).and_then(|t| t.into_string().ok());
+    let instance = match Instance::first(&home, token.as_deref(), move |token| {
         if let Some(app) = to_show.get() {
-            come_forward(app);
+            come_forward(app, token);
         }
     }) {
         Ok(Some(i)) => Ok(i),
@@ -53,8 +54,9 @@ fn main() {
 
 /// Opens Lunete's page, then watches over a Lunete the app started for as long as the window is open.
 fn run(app: &AppHandle, window: &WebviewWindow, home: PathBuf, shown: &Shown) {
+    let log = home.join("app.log");
     let setup = setup(home);
-    let lunete = match setup.open(|| pick_folder(app)) {
+    let lunete = match setup.open(|why| pick_folder(app, window, why)) {
         Ok(Some(l)) => l,
         Ok(None) => return app.exit(0),
         Err(f) => return give_up(app, &f),
@@ -69,17 +71,16 @@ fn run(app: &AppHandle, window: &WebviewWindow, home: PathBuf, shown: &Shown) {
     if let Err(e) = window.navigate(url.parse().expect("a link made from a port number")) {
         eprintln!("lunete-app: the page couldn't be opened: {e}");
     }
-    let mut started = Instant::now();
+    let mut stops = Stops::default();
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let mut shown = shown.lock().unwrap();
         let Some(l) = shown.as_mut() else { return }; // quitting
         if l.died() {
-            if started.elapsed() < Duration::from_secs(60) {
+            if stops.keeps_stopping(Instant::now()) {
                 drop(shown);
-                return give_up(app, &Failure { what: "Lunete keeps stopping.".into(), details: "What it printed is in app.log, in its data folder.".into() });
+                return give_up(app, &Failure { what: "Lunete keeps stopping.".into(), details: format!("What it printed is in {}.", log.display()) });
             }
-            started = Instant::now();
             if let Err(f) = l.start_again(&setup) {
                 drop(shown);
                 return give_up(app, &f);
@@ -151,12 +152,19 @@ fn free_name(path: PathBuf) -> PathBuf {
     std::iter::once(path.clone()).chain((1..).map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))).find(|p| !p.exists()).unwrap_or(path)
 }
 
-fn come_forward(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+/// `token` is the later launch's leave from the desktop to put a window in front.
+fn come_forward(app: &AppHandle, token: Option<String>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(w) = handle.get_webview_window("main") else { return };
         let _ = w.unminimize();
         let _ = w.show();
+        #[cfg(target_os = "linux")]
+        if let (Some(token), Ok(window)) = (token, w.gtk_window()) {
+            gtk::prelude::GtkWindowExt::set_startup_id(&window, &token);
+        }
         let _ = w.set_focus();
-    }
+    });
 }
 
 /// GTK's dialogs open on the main thread; this waits for the answer on the calling one.
@@ -173,27 +181,42 @@ where
     rx.recv().ok()
 }
 
-fn pick_folder(app: &AppHandle) -> Option<PathBuf> {
-    ask(app, || rfd::AsyncFileDialog::new().set_title("Which project should Lunete watch?").pick_folder())?.map(|f| f.path().to_owned())
+/// Asks for the project, after saying what was wrong with the last answer. It opens in the home folder: GTK's own start is
+/// the list of recent files, which has no folder to pick.
+fn pick_folder(app: &AppHandle, window: &WebviewWindow, why: Option<&str>) -> Option<PathBuf> {
+    if let Ok(mut page) = window.url() {
+        page.set_fragment(Some("pick")); // ui/index.html says what to do instead of "Starting…"
+        let _ = window.navigate(page);
+    }
+    if let Some(why) = why.map(str::to_owned) {
+        ask(app, move || rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Info).set_title("Pick a project folder").set_description(why).show());
+    }
+    let start = std::env::home_dir().unwrap_or_default();
+    let folder = ask(app, move || rfd::AsyncFileDialog::new().set_title("Which project should Lunete watch?").set_directory(start).pick_folder())?;
+    if let Ok(mut page) = window.url() {
+        page.set_fragment(Some("start"));
+        let _ = window.navigate(page);
+    }
+    folder.map(|f| f.path().to_owned())
 }
 
 fn give_up(app: &AppHandle, f: &Failure) {
     eprintln!("lunete-app: {}\n{}", f.what, f.details);
     let (title, text) = (f.what.clone(), f.details.clone());
     ask(app, move || {
-        rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title.as_str()).set_description(format!("{title}\n\n{text}")).show()
+        rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(title).set_description(text).show()
     });
     app.exit(1);
 }
 
 /// Lunete's data folder, by the same names `python -m lunete` reads.
 fn data_home() -> PathBuf {
-    first_env(["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"])
+    first_env(&["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"])
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".lunete"))
 }
 
-fn first_env(names: [&str; 3]) -> Option<std::ffi::OsString> {
+fn first_env(names: &[&str]) -> Option<std::ffi::OsString> {
     names.iter().filter_map(std::env::var_os).find(|v| !v.is_empty())
 }
 
@@ -203,6 +226,6 @@ fn setup(home: PathBuf) -> Setup {
         let program = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default(); // not the link in /usr/bin
         program.with_file_name("python").join("bin/python3").into()
     });
-    let port = first_env(["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
+    let port = first_env(&["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
     Setup { home, python: vec![python, "-m".into(), "lunete".into()], env: vec![], port, patience: Duration::from_secs(60) }
 }
