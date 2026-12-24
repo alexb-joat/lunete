@@ -532,6 +532,7 @@ class Syncer:
             had = self.fingerprint()
             try:
                 _, restart = self.settings.update(_merge_settings(self.settings.data, payload["settings"]))
+                self.cfg["sent"] = self.fingerprint()  # theirs, not a change made here
                 if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
                     self._alert("info", f"Settings arrived from '{header['device']}'",
                                 "They apply now" + (", some after a restart" if restart else "") + ".",
@@ -563,17 +564,33 @@ class Syncer:
             self._save()
             return True
 
+    def _time_replaced(self) -> float:
+        """The time of the copy a push is about to replace; 0 when there is none that this passphrase opens."""
+        try:
+            text = self.backend.read()
+        except SyncError:  # a push still goes over a copy that can't be read
+            return 0.0
+        header = peek(text) if text else None
+        if header is None or open_blob(base64.b64decode(self.cfg["key"]), text) is None:  # only a time that can't be forged
+            return 0.0
+        return header["updated"]
+
     def push(self) -> None:
         with self.lock:
             if not self.backend:
                 return
+            after, fp = float(self.cfg.get("seen_updated") or 0), self.fingerprint()
+            # A change made here is later than what it replaces, even if this computer's clock is behind the one that
+            # wrote that. Not so for settings only sent again (every start does): those keep their own time.
+            if fp != self.cfg.get("sent", fp):
+                after = max(after, self._time_replaced())
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
-                        after=float(self.cfg.get("seen_updated") or 0), writer=self.writer_id())
+                        after=after, writer=self.writer_id())
             self.backend.write(text)
             self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
-            self._pushed_fp = self.fingerprint()
+            self._pushed_fp = self.cfg["sent"] = fp
             self._save()
 
     def sync_now(self) -> dict:
