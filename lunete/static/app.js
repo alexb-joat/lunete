@@ -486,7 +486,7 @@ function worktreeChip(name) {
 function newWorld(snapshot) {
   const files = new Map();
   for (const f of snapshot.files || []) files.set(f.path, { path: f.path, lines: f.lines, edits: 0, added: 0, removed: 0, created: false, gone: false, last: null });
-  return { snapshot, files, stats: { edits: 0, created: 0, deleted: 0, commands: 0, commits: 0, ai: 0, local: 0, tokens: 0, cost: 0, costKnown: false, risky: 0, keptLocal: 0, secrets: 0, sub: 0 } };
+  return { snapshot, files, ran: new Map(), stats: { edits: 0, created: 0, deleted: 0, commands: 0, commits: 0, ai: 0, local: 0, tokens: 0, cost: 0, costKnown: false, risky: 0, keptLocal: 0, secrets: 0, sub: 0 } };
 }
 function applyEvent(w, ev) {
   const s = w.stats;
@@ -499,7 +499,7 @@ function applyEvent(w, ev) {
     if (ev.type === "file_changed") { s.edits++; f.edits++; }
     if (ev.type === "file_deleted") s.deleted++;
     w.shape = (w.shape || 0) + 1;  // the changed-files list needs redrawing: its order and counts moved
-  } else if (ev.type === "command") { s.commands++; if (explainCommand(ev.cmd).risks.some(r => r.level === "danger")) s.risky++; }
+  } else if (ev.type === "command") { w.ran.set(actorName(ev), (w.ran.get(actorName(ev)) || 0) + 1); s.commands++; if (explainCommand(ev.cmd).risks.some(r => r.level === "danger")) s.risky++; }
   else if (ev.type === "commit") s.commits++;
   else if (ev.type === "ai_call") {
     s.ai++; if (ev.local) s.local++; if (ev.subscription) s.sub++;
@@ -509,8 +509,37 @@ function applyEvent(w, ev) {
   }
 }
 
+/* Who ran a command, in words. A subagent counts with its agent. */
+const agentName = name => String(name || "").replace(/ \(subagent\)$/, "") || "An AI agent";
+const actorName = ev => ev.actor === "ai" ? agentName(ev.agent) : "You";
+const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/* One sentence for what happened. Only commands say who ran them: a changed file and a save point don't say who made
+   them, so the sentence doesn't either. */
+function summaryOf(w) {
+  const rank = name => name === "You" ? 2 : name === "An AI agent" ? 1 : 0;
+  const parts = [...w.ran].sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
+    .map(([name, n]) => `${name} ran ${many(n, "command")}`);
+  const files = [...w.files.values()].filter(f => f.edits || f.gone).length, commits = w.stats.commits;
+  if (files) parts.push(`${many(files, "file")} changed`);
+  if (commits) parts.push(`${many(commits, "save point")} ${commits === 1 ? "was" : "were"} made`);
+  if (!parts.length) return "No files have changed and no commands have run yet.";
+  const said = parts.map((p, i) => i ? p.replace(/^(An|You) /, m => m.toLowerCase()) : p);
+  const text = said.length === 1 ? said[0] : said.slice(0, -1).join(", ") + " and " + said[said.length - 1];
+  return text.charAt(0).toUpperCase() + text.slice(1) + ".";
+}
+/* Steps the grouped list leaves to "Show every step": routine AI steps, file edits (Changed files shows them) and the
+   alert for a risky command, whose command line is already in the list. Anything that failed or is unusual stays. */
+function isRoutine(ev) {
+  if (ev.type === "ai_call") return ev.model !== "none" && !ev.error && !(ev.status >= 400) && !(ev.attempts || []).some(a => a.error === "budget_blocked");
+  if (ev.type === "file_created" || ev.type === "file_changed") return fileInfo(ev.path).kind !== "secret";
+  return ev.type === "alert" && ev.source === "ai_commands";
+}
+
 /* =========================================================== world view */
-function makeWorldView(slot, src) {
+/* `more` is the Activity view's folded box: given, the view is the grouped one (one sentence, commands in a row under
+   one heading) with the model ribbon and the counts in that box. Replay passes none and shows every step. */
+function makeWorldView(slot, src, extras) {
+  const calm = !!extras;
   const ribbon = h("div", { class: "ribbon", tip: { title: "Model ribbon", body: "Shows the last AI step: which route Trioditis chose and which model answered." } },
     h("i", { class: "beam" }), icon("ai"), h("span", { class: "txt muted", text: "No AI steps yet. They appear here when your helper talks to a model through Trioditis, or a Claude Code session runs in this folder." }));
   const stats = h("div", { class: "stats" });
@@ -518,9 +547,14 @@ function makeWorldView(slot, src) {
   const more = h("button", { type: "button", class: "btn small cmore", hidden: true, "aria-expanded": "false", onclick: () => { showAll = !showAll; renderChanged(lastW); } });
   const changedPanel = h("section", { class: "panel changed" }, h("div", { class: "log-head" }, h("h2", { text: "Changed files" }), ccount), changed, more);
   const entries = h("div", { class: "entries" });
+  let every = !calm || store.get("everyStep", false), steps = [];
+  const summary = calm ? h("p", { class: "summary", tabindex: "-1" }) : null;
+  const everyBtn = calm ? h("button", { type: "button", class: "btn small every", "aria-pressed": String(every), hidden: true,
+    onclick: () => { every = !every; store.set("everyStep", every); everyBtn.setAttribute("aria-pressed", String(every)); redraw(); } }, "Show every step") : null;
   const count = h("span", { class: "muted", text: "0 events" });
-  const log = h("aside", { class: "panel log" }, h("div", { class: "log-head" }, h("h2", { text: "Activity" }), count), entries);
-  slot.append(h("div", { class: "grid" }, h("div", { style: "min-width:0" }, ribbon, stats, changedPanel), log));
+  const log = h("aside", { class: "panel log" }, h("div", { class: "log-head" }, h("h2", { text: "Activity" }), calm ? everyBtn : count), entries);
+  if (calm) { extras.append(ribbon, stats); slot.append(summary); }
+  slot.append(h("div", { class: "grid" }, h("div", { style: "min-width:0" }, calm ? null : ribbon, calm ? null : stats, changedPanel), log));
   const rows = new Map(), ROWS = 12;
   let shape = "", lastAi = null, lastW = null, showAll = false;
   pickable(ribbon, () => lastAi ? { kind: "event", ev: lastAi, src } : { kind: "overview", src });
@@ -560,8 +594,9 @@ function makeWorldView(slot, src) {
   }
   function fileRow(f) {
     const info = fileInfo(f.path), d = dirOf(f.path);
-    const state = f.gone ? "deleted" : f.created ? "new" : f.edits > 1 ? `edited ${f.edits}×` : "edited";
-    const lines = f.added || f.removed ? h("span", { class: "dl" }, h("span", { class: "a", text: "+" + f.added }), " ", h("span", { class: "r", text: "−" + f.removed })) : null;
+    const state = (info.kind === "secret" ? "secret, " : "") + (f.gone ? "deleted" : f.created ? "new" : f.edits > 1 ? `edited ${f.edits}×` : "edited");
+    const lines = f.added || f.removed ? h("span", { class: "dl" }, f.added ? h("span", { class: "a", text: "+" + f.added }) : null, f.added && f.removed ? " " : null,
+      f.removed ? h("span", { class: "r", text: "−" + f.removed }) : null) : null;
     const row = h("li", { class: `cfile k-${info.kind}${f.gone ? " gone" : ""}`, "aria-label": `${f.path}, ${state}`,
       tip: () => ({
         title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
@@ -578,6 +613,7 @@ function makeWorldView(slot, src) {
   function render(w) {
     if (w.shape !== shape || !lastW) { shape = w.shape; renderChanged(w); }  // only when a file event moved something
     renderStats(w);
+    if (calm) summary.textContent = summaryOf(w);
   }
   function showAi(ev) {
     lastAi = ev;
@@ -609,15 +645,75 @@ function makeWorldView(slot, src) {
       h("div", { style: "min-width:0" }, h("div", { class: "t", text: v.title }), h("div", { class: "s", text: v.sub }), v.extra, h("div", { class: "meta" }, ...v.chips, time)));
     return pickable(el, () => ({ kind: "event", ev, src }));
   }
+  /* The grouped list: a heading per thing that happened, and under it every command line. Commands one agent ran in a
+     row share a heading and read top to bottom; the newest heading is first. */
+  function commandLine(ev) {
+    const v = eventView(ev), line = v.extra;
+    for (const r of explainCommand(ev.cmd).risks) if (r.level === "danger") {
+      line.append(" ", h("span", { class: "chip bad", tip: { title: "Careful", body: r.text, tone: "danger" } }, "Careful"));
+      break;
+    }
+    const el = h("article", { class: "entry line", "data-id": ev.id, tip: { title: v.title, body: v.sub, why: EV.command.why, where: v.where || null } }, line);
+    return pickable(el, () => ({ kind: "event", ev, src }));
+  }
+  function plain(ev) {
+    const v = eventView(ev), c = EV[ev.type] || EV.command;
+    const title = ev.type === "commit" ? "Save point" : v.title;
+    const sub = ev.type === "commit" ? ev.message : v.sub;
+    const failed = ev.type === "ai_call" || ev.type === "file_created" || ev.type === "file_changed" || ev.type === "file_deleted" ? v.chips : [];
+    const el = h("article", { class: "entry line", "data-id": ev.id, tip: { title: v.title, body: v.sub, why: kindWhy(ev, c), where: v.where || null } },
+      sub ? h("div", { class: "s", text: sub }) : null, failed.length ? h("div", { class: "meta" }, ...failed) : null);
+    return { title, el: pickable(el, () => ({ kind: "event", ev, src })) };
+  }
+  const heading = (title, ts) => h("div", { class: "group-head" }, h("h3", { text: title }), h("time", { "data-ts": ts, text: ago(ts) }));
+  function group(ev) {
+    if (ev.type !== "command") {
+      const p = plain(ev);
+      entries.prepend(h("section", { class: "group" }, heading(p.title, ev.ts), p.el));
+      return p.el;
+    }
+    const who = actorName(ev), key = `${who}|${ev.worktree || ""}`, el = commandLine(ev);
+    let top = entries.firstElementChild;
+    if (!top || top.dataset.key !== key) {
+      top = h("section", { class: "group", "data-key": key }, heading("", ev.ts), ev.worktree ? worktreeChip(ev.worktree) : null);
+      entries.prepend(top);
+    }
+    top.append(el);
+    const n = top.querySelectorAll(".entry").length;
+    $("h3", top).textContent = `${who} ran ${n === 1 ? "a command" : n + " commands"}`;
+    const time = $("time", top); time.dataset.ts = ev.ts; time.textContent = ago(ev.ts);
+    return el;
+  }
+  function draw(ev) {
+    if (every) { const el = entry(ev); entries.prepend(el); return el; }
+    return isRoutine(ev) ? null : group(ev);
+  }
+  function redraw() {
+    entries.replaceChildren();
+    for (const ev of steps) draw(ev);
+    foot();
+  }
+  function foot() {
+    count.textContent = `${entries.querySelectorAll(".entry").length} event${entries.querySelectorAll(".entry").length === 1 ? "" : "s"}`;
+    if (!calm) return;
+    everyBtn.hidden = !steps.length;
+    if (!entries.children.length) entries.append(h("p", { class: "muted empty-log", text: steps.length ? "Only routine steps so far." : "Nothing yet. Commands and save points appear here." }));
+  }
   function add(ev, mark) {
     if (ev.type === "ai_call") showAi(ev);  // steps already in the log when the page opens show too
-    const el = entry(ev);
-    entries.prepend(el);
-    while (entries.children.length > 300) entries.lastChild.remove();
-    count.textContent = `${entries.children.length} event${entries.children.length === 1 ? "" : "s"}`;
-    if (mark) { entries.querySelectorAll(".now").forEach(e => e.classList.remove("now")); el.classList.add("now"); }
+    entries.querySelector(".empty-log")?.remove();
+    steps.push(ev);
+    let el = draw(ev);
+    if (steps.length > 300) {
+      const old = steps.shift(), gone = entries.querySelector(`.entry[data-id="${old.id}"]`);
+      const box = gone && gone.closest(".group");
+      gone?.remove();
+      if (box && !box.querySelector(".entry")) box.remove();
+    }
+    foot();
+    if (mark && el) { entries.querySelectorAll(".now").forEach(e => e.classList.remove("now")); el.classList.add("now"); }
   }
-  function clear() { entries.replaceChildren(); count.textContent = "0 events"; shape = ""; lastW = null; lastAi = null; $(".txt", ribbon).textContent = "No AI steps yet."; }
+  function clear() { steps = []; entries.replaceChildren(); foot(); shape = ""; lastW = null; lastAi = null; $(".txt", ribbon).textContent = "No AI steps yet."; }
   return { render, flash, add, clear, entries };
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
@@ -683,7 +779,7 @@ function demoSession() {
 }
 
 /* =========================================================== live / demo world */
-const worldView = makeWorldView($("#world-slot"), "live");
+const worldView = makeWorldView($("#world-slot"), "live", $("#more-live"));
 let world = null, mode = "demo", liveEvents = [];
 function setMode(m) {
   mode = m; const el = $("#mode");
@@ -714,8 +810,8 @@ function sourceChips(snap) {
     chip(snap.claude_code, "Claude Code", "Reading Claude Code's own session transcripts for this folder: model and tokens only, never text.", { body: "No Claude Code sessions for this folder yet. Run claude here and its steps appear.", where: "claude" }),
     ...(snap.codex ? [chip(true, "Codex", "Reading Codex's own session logs for this folder: model, tokens and the commands it ran, never text.")] : []),
     chip(snap.terminal, "Shell", "The Terminal tab runs a real shell in this folder.", { body: "The in-browser terminal is off. Start Lunete with --terminal to switch it on.", where: "python -m lunete watch <folder> --terminal" }),
-    ...stalledChips(),
   );
+  $("#stalled").replaceChildren(...stalledChips());
 }
 function capNote(snap) {
   const el = $("#cap-note"); el.hidden = !snap.truncated;
@@ -2693,6 +2789,46 @@ function paintAlertBadge() {
   const n = unread().length; b.hidden = !n; b.textContent = n > 99 ? "99+" : String(n);
   const worst = unread().reduce((m, a) => Math.max(m, SEV[a.severity].n), -1);
   b.style.background = worst >= 0 ? `var(--sev-${Object.keys(SEV).find(k => SEV[k].n === worst)})` : "";
+  paintLook();
+}
+const bySeverity = (x, y) => SEV[y.severity].n - SEV[x.severity].n || y.ts - x.ts;
+/* What an alert says at the top of a page: what happened, and what that means. A risky command's alert holds the
+   command, then one bulleted line per rule. */
+function lookText(a) {
+  const lines = String(a.detail || "").split("\n");
+  if (a.source !== "ai_commands") return { title: a.title, body: lines[0] };
+  const at = lines.findIndex(l => l.startsWith("\u2022 "));
+  const command = lines.slice(0, at < 0 ? lines.length : at).join("\n"), push = forcePush(command);
+  if (!push) return { title: a.title, body: at < 0 ? "" : lines[at].slice(2), command };
+  const who = agentName(whoOf(a)?.name);
+  return { title: `${who} ran a force push${push.branch ? " to " + push.branch : ""}`, body: FORCE_PUSH };
+}
+function lookCard(a) {
+  const t = lookText(a);
+  const el = h("article", { class: `panel look sev-${a.severity}`, style: `--c: var(--sev-${a.severity})`, "data-uid": a.uid },
+    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", { text: gateShort(t.command, 160) }) : null),
+    h("span", { class: "look-when" }, a.severity === "high" ? null : SEV[a.severity].label + " · ", h("time", { "data-ts": a.ts, text: ago(a.ts) })),
+    h("button", { type: "button", class: "btn small", "aria-label": "Mark seen: " + t.title, onclick: e => { e.stopPropagation(); markSeen(a, e.currentTarget); } }, "Mark seen"));
+  return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
+}
+/* Marking the row seen removes it: a keyboard user goes to the next one, or to what the page says below. */
+function markSeen(a, button) {
+  const had = document.activeElement === button, box = button.closest("#look-slot, #alerts-slot");
+  ackAlerts([a.uid]);
+  if (!had || !box) return;
+  (box.querySelector(".look button") || (box.id === "look-slot" ? $("#world-slot .summary") : $("#gate-h"))).focus();
+}
+/* Activity: one row on top while something risky is unseen, and no row and no room for it otherwise. */
+let lookShown = "";
+function paintLook() {
+  const slot = $("#look-slot"); if (!slot) return;
+  const risky = unread().filter(a => SEV[a.severity].n >= SEV.high.n && a.source !== "stalls").sort(bySeverity);
+  const key = risky.length ? `${risky[0].uid}|${risky.length}` : "";
+  slot.hidden = !risky.length;
+  if (key === lookShown) return;
+  lookShown = key;
+  fill(slot, risky.length ? [lookCard(risky[0]), risky.length > 1 ? h("button", { type: "button", class: "btn small look-more",
+    onclick: () => showTab("alerts") }, `${many(risky.length - 1, "more risky thing")} in Review`) : null] : []);
 }
 async function ackAlerts(uids) {
   uids.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") renderDetails();
@@ -2753,13 +2889,27 @@ function renderAlerts() {
     return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
   let body;
+  // A stopped session already has its own row above, with its name and the way back to it.
+  const listed = GATE.state === "ready" && GATE.stalls.length > 0;
+  const look = unread().filter(a => !(listed && a.source === "stalls")).sort(bySeverity);
+  const rest = unread().length - look.length;
   if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
   else if (P.view === "grouped") body = h("div", { class: "alert-groups" }, ...Object.keys(SEV).map(k => {
     const items = shown.filter(a => a.severity === k); if (!items.length) return null;
     return h("section", { class: "alert-group" }, h("div", { class: "eyebrow", style: `color: var(--sev-${k})`, text: `${SEV[k].label} · ${items.length}` }), ...items.map(a => alertCard(a)));
   }));
   else body = h("div", { class: "alert-list" + (P.view === "compact" ? " compact" : "") }, ...shown.map(a => alertCard(a, P.view === "compact")));
-  fill(slot, sources, bar, body);
+  const all10 = AL.every || look.length <= 10;
+  const top = look.length ? [h("div", { class: "look-head" }, h("h3", { text: `${many(look.length, "thing")} to look at` }),
+      look.length > 1 ? h("button", { type: "button", class: "btn small", onclick: () => { ackAlerts(look.map(a => a.uid)); $("#gate-h")?.focus(); } }, `Mark all ${look.length} seen`) : null),
+    ...(all10 ? look : look.slice(0, 10)).map(lookCard),
+    look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
+    : h("p", { class: "muted", text: "Nothing to look at." });
+  const fold = h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } },
+    h("summary", { text: "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "") }),
+    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
+    sources, bar, body);
+  fill(slot, top, fold);
 }
 VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
 
@@ -2876,33 +3026,45 @@ function gateShell() {
   if (GATE.shell) return GATE.shell;
   const s = GATE.shell = { head: h("h3", { id: "gate-h", tabindex: "-1", text: "Waiting on you" }), lead: h("p", { class: "muted gate-lead" }),
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
-    stalls: h("div", { class: "gate-questions gate-stalls" }), permissions: h("div", { class: "gate-questions gate-perms" }),
     team: h("div", { class: "gate-questions gate-team" }) };
-  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.permissions, s.stalls, s.team);
+  fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.team);
   return s;
 }
 /* A session that waits, by the name you know it by: the one you gave it or the title Claude Code wrote (sources.session_title).
    The command only opens it again; while its window is open the answer belongs there. */
-const sessionName = x => x.title ? h("p", { class: "gate-name", text: x.title }) : null;
-const sessionChip = x => h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${x.session}` } }, "session " + String(x.session).slice(0, 8));
-function reopen(x, verb = "Answer") {
-  if (!x.open) return h("p", { class: "muted gate-fine", text: verb + " it where the session runs, in VS Code or a terminal." });
-  return h("div", { class: "gate-actions gate-reopen" },
-    h("span", { class: "muted gate-fine", text: verb + " it in its own window, in VS Code or a terminal. Closed it?" }),
-    h("button", { type: "button", class: "btn small", tip: { title: "Open this session again", body: "Copies the command that opens it, for any terminal and any folder. If the session is still open somewhere, go there instead: with two windows on one session, messages can go missing.", where: x.open },
-      onclick: () => navigator.clipboard?.writeText(x.open).then(() => toast("Copied: " + x.open), () => toast("Couldn't copy. The command is: " + x.open)) }, "Copy the command to reopen it"));
+function reopen(x, name) {
+  if (!x.open) return null;
+  return h("div", { class: "gate-reopen" }, h("button", { type: "button", class: "btn small", "aria-label": "Copy the command to reopen it: " + name,
+    tip: { title: "Open this session again", body: "Copies the command that opens it, for any terminal and any folder. If the session is still open somewhere, go there instead: with two windows on one session, messages can go missing.", where: x.open },
+    onclick: () => navigator.clipboard?.writeText(x.open).then(() => toast("Copied: " + x.open), () => toast("Couldn't copy. The command is: " + x.open)) }, "Copy the command to reopen it"));
+}
+/* One row per waiting session: its name (its id only when it has none), what it waits for, and the way back to it. The
+   project is named only when it isn't the watched one. */
+function sessionRow(x, kind, ...says) {
+  const name = x.title || `Claude Code session ${String(x.session).slice(0, 8)}`;
+  const project = x.worktree || !x.cwd ? null : gateProject(x.cwd);
+  return h("li", { class: "gate-q " + kind },
+    h("div", { class: "grow" }, h("p", { class: "gate-name", text: name }), says,
+      project && project !== world?.snapshot.project ? h("span", { class: "chip", tip: { title: "Project", body: x.cwd } }, project) : null,
+      x.worktree ? worktreeChip(x.worktree) : null,
+      kind === "gate-stall" ? teamNote(x) : null),
+    reopen(x, name));
 }
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
   const s = gateShell();
   slot.hidden = GATE.state === "off";
   const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length + GATE.permissions.length : 0;
+  const sessions = ready ? new Set([...GATE.items, ...GATE.questions, ...GATE.stalls, ...GATE.permissions].map(x => x.session)).size : 0;
+  s.head.textContent = sessions ? `${many(sessions, "session")} ${sessions === 1 ? "waits" : "wait"} for you` : "Waiting on you";
   s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
-    : ready && !n && others ? "No command is waiting for your answer here. The sessions below wait for you where they run, in VS Code or a terminal."
+    : ready && !n && others ? ""
     : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
     : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
+  s.lead.hidden = !s.lead.textContent;
+  s.cards.hidden = !n; s.notes.hidden = !GATE.notes.length;
   // one group per session, oldest first; a group is redrawn only when its items change
   const bySession = new Map();
   for (const it of [...GATE.items].sort((a, b) => a.created - b.created)) bySession.set(it.session, [...(bySession.get(it.session) || []), it]);
@@ -2930,40 +3092,18 @@ function paintGate() {
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
     (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
   }
-  const qs = ready ? GATE.questions : [];
-  fill(s.questions, qs.length ? [h("h4", { text: "Waiting on a question" }),
-    h("p", { class: "muted gate-lead", text: "Claude asked these and is waiting for an answer. Lunete can't answer for you: open the session and answer it there." }),
-    h("ul", { class: "gate-qlist" }, ...qs.map(q => h("li", { class: "gate-q" },
-      sessionName(q), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
-        h("span", { class: "chip", tip: { title: "Project", body: q.cwd || "unknown folder" } }, gateProject(q.cwd)),
-        sessionChip(q),
-        q.worktree ? worktreeChip(q.worktree) : null),
-      h("p", { class: "gate-qtext", text: q.question }),
-      reopen(q))))] : null);
-  const pm = ready ? GATE.permissions : [];
-  fill(s.permissions, pm.length ? [h("h4", { text: "Waiting on a permission answer" }),
-    h("p", { class: "muted gate-lead", text: "Claude Code asked for permission in these sessions and waits for your answer there. Lunete can't answer it for you." }),
-    h("ul", { class: "gate-qlist" }, ...pm.map(x => h("li", { class: "gate-q gate-perm" },
-      sessionName(x), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
-        h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
-        sessionChip(x),
-        x.worktree ? worktreeChip(x.worktree) : null),
-      h("p", { class: "gate-qtext", text: x.message }),
-      h("p", { class: "muted gate-fine", text: "Asked " + ago(x.at) + ". It stays here until the session moves on, so a long command you allowed is listed until it finishes." }),
-      reopen(x),
-      teamNote(x))))] : null);
-  const st = ready ? GATE.stalls : [];
-  fill(s.stalls, st.length ? [h("h4", { text: "Stopped on a limit or an error" }),
-    h("p", { class: "muted gate-lead", text: "Claude Code stopped these sessions on its own, and they do nothing until you send a message in them. Lunete can't restart them: once the limit resets or the connection is back, open the session and continue." }),
-    h("ul", { class: "gate-qlist" }, ...st.map(x => h("li", { class: "gate-q gate-stall" },
-      sessionName(x), h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }),
-        h("span", { class: "chip", tip: { title: "Project", body: x.cwd || "unknown folder" } }, gateProject(x.cwd)),
-        sessionChip(x),
-        x.worktree ? worktreeChip(x.worktree) : null),
-      h("p", { class: "gate-qtext", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
-      h("p", { class: "muted gate-fine", text: x.detail }),
-      reopen(x, "Continue"),
-      teamNote(x))))] : null);
+  const rows = !ready ? [] : [
+    ...GATE.questions.map(q => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))),
+    ...GATE.permissions.map(x => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
+      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked " + ago(x.at)))),
+    ...GATE.stalls.map(x => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
+      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail }))))];
+  fill(s.questions, rows.length ? [
+    h("p", { class: "muted gate-where", text: rows.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
+      : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them." }),
+    h("ul", { class: "gate-qlist panel" }, ...rows)] : null);
+  const stallsListed = ready && GATE.stalls.length > 0;
+  if (stallsListed !== GATE.stallsListed) { GATE.stallsListed = stallsListed; renderAlerts(); }
   const tm = ready ? GATE.team : null;
   fill(s.team, tm ? [h("h4", { id: "team-h", tabindex: "-1", text: "Waiting on your team" }),
     tm.error ? h("p", { class: "risk caution", text: `Couldn't read the team folder: ${tm.error}. Your own list above is unaffected.` })
@@ -3219,8 +3359,9 @@ function approvalsSection(draft, set) {
 }
 
 /* =========================================================== boot */
-if (store.get("hint-x", false)) $("#hint").hidden = true;
-$("#hint-x").addEventListener("click", () => { $("#hint").hidden = true; store.set("hint-x", true); });
+$("#more-btn").addEventListener("click", () => {
+  const box = $("#more-live"); box.hidden = !box.hidden; $("#more-btn").setAttribute("aria-expanded", String(!box.hidden));
+});
 applyPrefs();  // last-known settings first, so the page doesn't flash
 /* The address of a view: its id, except Activity and Review, whose ids (live, alerts) predate their names. An old
    address (#live, #alerts) still opens its view and is rewritten to the new one. */

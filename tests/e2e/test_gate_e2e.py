@@ -246,7 +246,7 @@ class GateCards(GateHarness):
         self.open_review()
         self.shows("Which database should it use?")
         q = self.page.locator(".gate-q")
-        for want in ("Answer it where the session runs, in VS Code or a terminal.", "session sess-que", self.project.name, "Waiting on a question"):
+        for want in ("Answer it where the session runs, in VS Code or a terminal.", "session sess-que", "1 session waits for you"):
             self.assertIn(want, self.page.locator("#gate-slot").inner_text())
         self.assertEqual(q.count(), 1)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-q button, .gate-q input, .gate-q a').length"), 0)  # no button writes anything
@@ -273,9 +273,10 @@ class GateCards(GateHarness):
         self.shows("Waiting on a permission answer")
         slot = self.page.locator("#gate-slot").inner_text()
         for want in ("Claude needs your permission to use Bash", "session sess-per", "Answer it where the session runs",
-                     "No command is waiting for your answer here."):
+                     "1 session waits for you"):
             self.assertIn(want, slot)
         self.assertNotIn("Nothing is waiting for you", slot)
+        self.assertNotIn("No command is waiting", slot)
         self.assertEqual(self.page.locator(".gate-perm").count(), 1)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-perm button, .gate-perm input, .gate-perm a').length"), 0)
         with transcript.open("a") as f:
@@ -311,9 +312,9 @@ class GateCards(GateHarness):
         self.open_review()
         self.shows("Stopped: usage limit reached · resets 9:10pm (Europe/Belgrade)")
         slot = self.page.locator("#gate-slot").inner_text()
-        for want in ("Stopped on a limit or an error", "Continue it where the session runs, in VS Code or a terminal.", "session sess-sto",
-                     "No command is waiting for your answer here."):
+        for want in ("Answer it where the session runs, in VS Code or a terminal.", "session sess-sto", "1 session waits for you"):
             self.assertIn(want, slot)
+        self.assertNotIn("No command is waiting", slot)
         self.assertNotIn("Nothing is waiting for you", slot)
         self.assertEqual(self.page.locator(".gate-stall").count(), 1)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('.gate-stall button, .gate-stall input, .gate-stall a').length"), 0)
