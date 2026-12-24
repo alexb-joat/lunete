@@ -53,7 +53,7 @@ The package changes nothing in your home folder when it goes, so your data stays
 ```
 cd app
 cargo test -p lunete-app-core     # what it decides, against a stand-in Lunete: about 7 s
-LUNETE_APP_PYTHON=python3 PYTHONPATH=.. LUNETE_HOME=/tmp/lunete-try LUNETE_PORT=8799 cargo run
+LUNETE_APP_PYTHON=python3 PYTHONPATH="$PWD/.." LUNETE_HOME=/tmp/lunete-try LUNETE_PORT=8799 cargo run
 ```
 
 `core/` decides, `src/main.rs` is the window. `tests/test_app_contract.py` checks that the real Lunete keeps what the app relies on.
