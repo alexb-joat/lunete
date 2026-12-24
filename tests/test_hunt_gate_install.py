@@ -64,6 +64,26 @@ SHAPES = {
 }
 
 
+class HookOfARemovedLuneteTest(Base):
+    """Moving from pip to the Linux app: the pip Lunete is uninstalled, its hook stays. The shell then ends with 127, which
+    Claude Code takes as "no objection", so nothing is held."""
+
+    def setUp(self):
+        super().setUp()
+        self.gone = str(self.dir / "old-lunete" / "bin" / "python3")
+        with mock.patch.object(gi.sys, "executable", self.gone):
+            self.assertEqual(self.install(), 0, "\n".join(self.lines))
+        self.lines.clear()
+
+    def test_status_says_that_the_hooks_program_is_gone(self):
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        self.assertIn(self.gone, "\n".join(self.lines))
+
+    def test_install_puts_a_hook_that_runs_in_its_place(self):
+        self.install()
+        self.assertNotIn(self.gone, self.path.read_text(encoding="utf-8"), "\n".join(self.lines))
+
+
 class RoundTripTest(Base):
     def test_install_then_remove_gives_back_every_byte(self):
         for name, original in SHAPES.items():
