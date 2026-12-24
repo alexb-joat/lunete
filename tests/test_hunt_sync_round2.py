@@ -100,5 +100,20 @@ class Restart(Base):
         self.assertEqual((self.brightness(again), self.in_the_copy(b)), (30, 30))
 
 
+class ClockBehind(Base):
+    def test_a_push_from_a_computer_whose_clock_is_behind_is_still_taken(self):
+        a = self.computer("a", "A")
+        b = self.computer("b", "B")
+        now = time.time()
+        self.brightness(a, 10)
+        with self.at(now + 100):
+            a.push()
+        self.brightness(b, 30)
+        with self.at(now - 3600):
+            b.push()
+        self.assertTrue(a.pull())
+        self.assertEqual(self.brightness(a), 30)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -552,8 +552,14 @@ class Syncer:
         with self.lock:
             if not self.backend:
                 return
+            # The new copy is stamped later than the one it replaces, even from a computer whose clock is behind:
+            # otherwise the others would never take it.
+            try:
+                there = peek(self.backend.read() or "")
+            except SyncError:  # something unreadable is under the name: writing replaces it, or says why it can't
+                there = None
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
-                        after=float(self.cfg.get("seen_updated") or 0), writer=self.writer_id())
+                        after=max(float(self.cfg.get("seen_updated") or 0), there["updated"] if there else 0), writer=self.writer_id())
             self.backend.write(text)
             self.cfg["seen_updated"] = peek(text)["updated"]
             self.cfg["last_push"] = time.time()
