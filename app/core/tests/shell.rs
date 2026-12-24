@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 //! The app's decisions against a stand-in Lunete (tests/stand_in.py): attach, start, a taken port, a server that dies,
 //! quitting, a second launch. Every test has its own data folder, so a real Lunete on this computer is never touched.
-use lunete_app_core::{answers, data_folder, data_home, pair, Failure, Instance, Lunete, Setup, Stops};
+use lunete_app_core::{answers, asked, data_folder, data_home, pair, Asked, Failure, Instance, Lunete, Setup, Stops};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ impl Scratch {
             python: vec!["python3".into(), stand_in.into()],
             env: vec![("LUNETE_HOME".into(), self.home().into())],
             port,
+            folder: None,
             patience: Duration::from_secs(20),
         }
     }
@@ -158,9 +159,9 @@ fn the_home_folder_or_a_whole_drive_is_asked_again_with_the_reason() {
 fn a_second_launch_without_a_token_and_one_that_makes_no_sense() {
     let s = Scratch::new();
     let (tx, rx) = mpsc::channel();
-    let _first = Instance::first(&s.home(), None, move |token| tx.send(token).unwrap()).unwrap().unwrap();
+    let _first = Instance::first(&s.home(), None, None, move |token, _| tx.send(token).unwrap()).unwrap().unwrap();
     for bad in [None, Some(""), Some("a\0b"), Some("line\nbreak")] {
-        assert!(Instance::first(&s.home(), bad, |_| {}).unwrap().is_none());
+        assert!(Instance::first(&s.home(), bad, None, |_, _| {}).unwrap().is_none());
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("not asked to come forward"), None, "{bad:?}");
     }
 }
@@ -313,9 +314,9 @@ fn the_pairing_link_is_for_the_port_in_use() {
 fn a_second_launch_shows_the_first_window() {
     let s = Scratch::new();
     let (tx, rx) = mpsc::channel();
-    let first = Instance::first(&s.home(), None, move |token| tx.send(token).unwrap()).unwrap();
+    let first = Instance::first(&s.home(), None, None, move |token, _| tx.send(token).unwrap()).unwrap();
     assert!(first.is_some());
-    assert!(Instance::first(&s.home(), Some("kwin-42"), |_| panic!("the second one is asked to show itself")).unwrap().is_none());
+    assert!(Instance::first(&s.home(), Some("kwin-42"), None, |_, _| panic!("the second one is asked to show itself")).unwrap().is_none());
     let token = rx.recv_timeout(Duration::from_secs(5)).expect("the first window wasn't asked to come forward");
     assert_eq!(token.as_deref(), Some("kwin-42"), "without the token the desktop leaves the first window behind the others");
 }
@@ -326,7 +327,7 @@ fn a_crash_does_not_block_the_next_launch() {
     let sock = s.home().join("app.sock");
     drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
     assert!(sock.exists(), "nothing was left over, so this tests nothing");
-    assert!(Instance::first(&s.home(), None, |_| {}).unwrap().is_some());
+    assert!(Instance::first(&s.home(), None, None, |_, _| {}).unwrap().is_some());
 }
 
 #[test]
@@ -348,4 +349,108 @@ fn a_folder_from_before_the_name_lunete_is_moved_by_lunete_itself() {
     answer(&format!("#!/bin/sh\nmv {} {} && echo {}\n", old.display(), new.display(), new.display()));
     assert_eq!(data_folder(new.clone(), python.as_os_str()), new);
     assert!(new.is_dir());
+}
+
+fn watched(s: &Scratch) -> PathBuf {
+    std::fs::read_to_string(s.home().join("watched")).unwrap().into()
+}
+
+/// A second project beside the first, by its full path without links, as the app keeps it.
+fn other(s: &Scratch, name: &str) -> PathBuf {
+    std::fs::create_dir_all(s.0.join(name)).unwrap();
+    s.0.join(name).canonicalize().unwrap()
+}
+
+#[test]
+fn a_folder_given_at_the_start_wins_over_the_last_one() {
+    let s = Scratch::new();
+    s.record(free_port(), &s.project());
+    let given = other(&s, "bird atlas");
+    let l = Setup { folder: Some(given.clone()), ..s.setup(free_port()) }.open(never).unwrap().unwrap();
+    assert_eq!(watched(&s), given);
+    l.quit();
+}
+
+#[test]
+fn changes_the_project_on_the_same_port_and_asks_the_old_one_to_stop() {
+    let s = Scratch::new();
+    let setup = s.setup(free_port());
+    let mut l = setup.open(|_| Some(s.project())).unwrap().unwrap();
+    let port = l.port();
+    let next = other(&s, "bird-atlas");
+    assert!(l.cant_change(&setup).is_none());
+    l.change(&setup, &next).unwrap();
+    assert_eq!((l.port(), watched(&s)), (port, next.clone()));
+    assert!(l.watches(&next) && answers(port));
+    assert!(s.home().join("ended-well").exists(), "the old one was killed instead of being asked to stop");
+    l.quit();
+    assert!(!answers(port));
+}
+
+#[test]
+fn a_change_that_fails_goes_back_to_the_project_before() {
+    let s = Scratch::new();
+    let setup = s.setup(free_port());
+    let mut l = setup.open(|_| Some(s.project())).unwrap().unwrap();
+    let f = l.change(&setup, &other(&s, "refused")).unwrap_err();
+    assert!(f.details.contains("Pick a project folder"), "{f:?}");
+    assert!(!l.died() && answers(l.port()), "nothing runs after a change that failed");
+    assert!(l.watches(&s.project()));
+    assert_eq!(watched(&s), s.project());
+    l.quit();
+}
+
+#[test]
+fn a_lunete_the_app_did_not_start_keeps_its_project_and_says_how_to_change_it() {
+    let s = Scratch::new();
+    let port = free_port();
+    let _theirs = Theirs::start(&s, port);
+    let next = other(&s, "bird-atlas");
+    let setup = Setup { folder: Some(next.clone()), ..s.setup(free_port()) };
+    let mut l = setup.open(never).unwrap().unwrap();
+    assert!(l.watches(&s.project()) && !l.watches(&next));
+    let f = l.change(&setup, &next).unwrap_err();
+    assert!(f.details.contains(s.project().to_str().unwrap()) && f.details.contains("autostart enable"), "{f:?}");
+    assert!(answers(port), "the app stopped a Lunete it didn't start");
+    assert_eq!(watched(&s), s.project());
+}
+
+#[test]
+fn a_second_launch_hands_over_its_folder() {
+    let s = Scratch::new();
+    let (tx, rx) = mpsc::channel();
+    let _first = Instance::first(&s.home(), None, None, move |token, folder| tx.send((token, folder)).unwrap()).unwrap().unwrap();
+    let folder = Path::new("/srv/tea shop\nnew/été");
+    for token in [None, Some("kwin-42")] {
+        assert!(Instance::first(&s.home(), token, Some(folder), |_, _| {}).unwrap().is_none());
+        let (t, f) = rx.recv_timeout(Duration::from_secs(5)).expect("not asked to come forward");
+        assert_eq!((t.as_deref(), f.as_deref()), (token, Some(folder)));
+    }
+}
+
+#[test]
+fn what_was_typed_after_the_name() {
+    let s = Scratch::new();
+    let typed = |args: &[&str]| asked(args.iter().map(Into::into));
+    assert!(matches!(typed(&[]), Ok(Asked::Open(None))));
+    assert!(matches!(typed(&["--help"]), Ok(Asked::Help)) && matches!(typed(&["-h"]), Ok(Asked::Help)));
+    assert!(matches!(typed(&["--version"]), Ok(Asked::Version)));
+    let project = other(&s, "project");
+    match typed(&[s.0.join("home/../project").to_str().unwrap()]) {
+        Ok(Asked::Open(Some(f))) => assert_eq!(f, project),
+        other => panic!("{other:?}"),
+    }
+    std::fs::write(s.0.join("notes.txt"), "").unwrap();
+    let home = std::env::home_dir().unwrap();
+    for (bad, why) in [
+        (vec!["--folder"], "--folder"),
+        (vec!["a", "b"], "one folder"),
+        (vec![s.0.join("gone").to_str().unwrap()], "gone"),
+        (vec![s.0.join("notes.txt").to_str().unwrap()], "file"),
+        (vec![home.to_str().unwrap()], "home folder"),
+        (vec!["/"], "whole drive"),
+    ] {
+        let said = typed(&bad).unwrap_err();
+        assert!(said.contains(why), "{bad:?}: {said}");
+    }
 }

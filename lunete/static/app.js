@@ -2484,7 +2484,7 @@ function openSettings(section = "appearance") {
     const s = sections.find(x => x[0] === section);
     const pairNote = mode !== "demo" && !OWNER.key && s[2] ? h("p", { class: "risk caution", text: "This browser isn't paired, so changes can't be saved. " + PAIR_HINT }) : null;
     fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render) : section === "team" ? teamPane(render)
-      : [...setSub("Start at login", autostartPane()), ...setSub("Your settings", dataPane())])));
+      : [...(window.luneteApp ? setSub("Project", projectPane()) : []), ...setSub("Start at login", autostartPane()), ...setSub("Your settings", dataPane())])));
   }
   const body = h("div", { class: "settings" }, banner, h("div", { class: "set-grid" }, list, pane));
   openModal("Settings", body, { wide: true });
@@ -2496,6 +2496,12 @@ async function restartNow() {
 }
 // A short command, broken only between its words: "--dry-run" never splits at a hyphen. Copies as the same text.
 function cmdCode(text) { return h("code", {}, ...String(text || "").split(" ").flatMap((w, i) => i ? [" ", h("span", { class: "nobr", text: w })] : [h("span", { class: "nobr", text: w })])); }
+// Only in the Linux app's own window, which puts window.luneteApp there: the window takes this link and asks for the folder.
+function projectPane() {
+  const now = document.getElementById("project").textContent;
+  return [field("Project folder", `Lunete watches ${now}. Another folder starts Lunete again there; Replay keeps what it has recorded.`,
+    h("button", { type: "button", class: "btn", onclick: () => { location.href = window.luneteApp.pick; } }, "Pick another folder"))];
+}
 function autostartPane() {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { box.replaceChildren(h("p", { class: "muted", text: "Shows what starts at login on your computer. Not available in the example." })); return [box]; }
