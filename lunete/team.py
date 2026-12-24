@@ -28,6 +28,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from pathlib import Path
@@ -340,10 +341,18 @@ class Team:
     # ----- the others
     @staticmethod
     def _read(f: Path) -> str | None:
+        """A teammate's file, or None when it can't be read, is too long, or isn't a regular file. Whoever can write to the
+        folder can leave a pipe or a link to a device under a team file's name: opening the one, or reading the other to its
+        end, would never return. So it is looked at before it is opened and again once open, and never read past the limit."""
         try:
-            if f.stat().st_size > MAX_FILE:
+            if not stat.S_ISREG(f.stat().st_mode):
                 return None
-            return f.read_text(encoding="utf-8")
+            fd = os.open(f, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0))
+            with os.fdopen(fd, "rb") as file:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped in between
+                    return None
+                data = file.read(MAX_FILE + 1)
+            return data.decode("utf-8") if len(data) <= MAX_FILE else None
         except (OSError, UnicodeDecodeError):
             return None
 
