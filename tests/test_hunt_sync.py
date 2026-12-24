@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Sync between computers, 22 Dec 2026 hunt: same names, a folder that is away, a setup that fails, damaged files."""
+import contextlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +27,63 @@ class Alerts:
     def raise_(self, severity, source, title, detail="", **kw):
         self.titles.append(title)
         self.details.append(redact(detail, 2000))  # as the real alerter keeps it
+
+
+
+@unittest.skipUnless(os.name == "posix", "pipes and devices by name are POSIX")
+class NotAFile(unittest.TestCase):
+    """Something other than a regular file under the copy's name: opening or reading it may never end."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.folder = Path(t.name)
+        self.backend = S.FolderBackend(str(self.folder))
+
+    def test_a_pipe_named_like_the_copy_is_an_error_and_not_a_wait(self):
+        for name in (S.BLOB_NAME, S.OLD_BLOB_NAME):
+            with self.subTest(name):
+                pipe = self.folder / name
+                os.mkfifo(pipe)
+                said = []
+
+                def look(said=said):
+                    try:
+                        said.append(self.backend.read())
+                    except S.SyncError as e:
+                        said.append(str(e))
+                th = threading.Thread(target=look, daemon=True)
+                th.start()
+                th.join(10)
+                ended = not th.is_alive()
+                while th.is_alive():  # let a hung reader go: a writer that opens and closes is the end of the file
+                    with contextlib.suppress(OSError):
+                        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+                    th.join(0.05)
+                pipe.unlink()
+                self.assertTrue(ended, "sync waits for a pipe that nobody writes to")
+                self.assertEqual(said, [f"can't read {pipe}: it isn't a regular file"])
+
+    @unittest.skipUnless(sys.platform == "linux", "the memory limit that keeps this test safe holds on Linux")
+    def test_a_link_to_a_device_that_never_ends_is_an_error(self):
+        copy = self.folder / S.BLOB_NAME
+        copy.symlink_to("/dev/zero")
+        code = ("import resource, sys\nfrom lunete import sync as S\n"  # a child: it may eat memory
+                "resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))\n"
+                "try:\n    S.FolderBackend(sys.argv[1]).read()\nexcept S.SyncError as e:\n    print(e)")
+        r = subprocess.run([sys.executable, "-c", code, str(self.folder)], capture_output=True, text=True, timeout=30,
+                           cwd=Path(__file__).resolve().parent.parent)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, f"can't read {copy}: it isn't a regular file"), r.stderr[-300:])
+
+    def test_a_copy_over_the_limit_is_an_error_and_one_at_the_limit_is_read(self):
+        copy = self.folder / S.BLOB_NAME
+        with copy.open("wb") as f:
+            f.truncate(S.MAX_COPY + 1)  # a sparse file: it takes no room on the disk
+        with self.assertRaisesRegex(S.SyncError, "it is too large"):
+            self.backend.read()
+        with copy.open("wb") as f:
+            f.truncate(S.MAX_COPY)
+        self.assertEqual(len(self.backend._read(copy)), S.MAX_COPY)
 
 
 class SyncHuntTest(unittest.TestCase):
