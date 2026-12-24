@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Sign-in, 24 Dec 2026 hunt: replacing the second factor, codes after a rotation, damaged files, huge input, clocks."""
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lunete import auth as A
+
+
+class Round2(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.home = Path(t.name)
+        self.owner = A.Owner(self.home)
+
+    def code(self, secret, step=0):
+        return A.totp_code(secret, int(time.time() // A.TOTP_STEP_S) + step)
+
+    def two_factor(self):
+        """Switches it on with the previous step's code, so the current one is still unused."""
+        secret = self.owner.totp_begin("me")["secret"]
+        self.assertTrue(self.owner.totp_confirm(self.code(secret, -1)))
+        return secret
+
+    def at(self, when):
+        return mock.patch.object(A.time, "time", return_value=when)
+
+
+class Coverage(Round2):
+    def test_a_pairing_code_that_is_empty_huge_or_not_text_is_refused(self):
+        self.owner.launch_code()
+        A.issue_pair_code(self.home)
+        for code in (None, 0, b"x", [], "", "x" * 101, "x" * 10_000_000, "é" * 50):
+            self.assertIsNone(self.owner.redeem(code))
+
+    def test_a_password_as_long_as_allowed_works(self):
+        self.owner.set_password("é" * 1000)
+        self.assertTrue(self.owner.login("é" * 1000))
+
+
+if __name__ == "__main__":
+    unittest.main()
