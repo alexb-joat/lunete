@@ -465,7 +465,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     shared = {"stops": view["stops"]}
                 except Exception as e:
                     shared = {"stops": [], "error": str(e)[:300]}
-            self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "questions": gate.questions(),
+            self._json({"pending": gate.pending(), "wait_seconds": gate.wait_s(), "results": gate.results(), "questions": gate.questions(),
                         "stalls": stalls, "permissions": permissions, "team": shared})
 
         def _gate_state(self):

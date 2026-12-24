@@ -12,12 +12,15 @@ How it fits together
   (masked commands only) and answers the Log.
 - One request per session is asked at a time. Claude Code runs a session's hooks one after another, so a second
   risky call can only arrive after the first is answered; if one does arrive, it queues behind the first.
+- After an Allow, the session's transcript says how the command ended (gate_result.py); that goes to the Log, to the page
+  and onto the card when the same command is asked about again.
 - Nothing here ever returns `allow` by default. When nobody can answer (Lunete down, a bad token, the wait
   runs out, any error) `fallback()` decides: `ask` where a person sits at the terminal, `deny` everywhere else.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -25,9 +28,11 @@ import re
 import secrets
 import threading
 import time
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from pathlib import Path
 
+from . import gate_result
 from .auth import write_private
 from .gate_preview import RM_RULE, preview
 from .redact import redact
@@ -39,6 +44,8 @@ DEFAULT_WAIT_S = 300
 MAX_PENDING = 100
 SHOWN_COMMAND = 4000  # characters of the masked command kept and shown: a risky tail must not be cut off silently
 MAX_REASON = 300
+FOLLOW_S = 24 * 3600  # an allowed command with no result after this long is no longer looked for
+MAX_FOLLOWED = 200
 PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
 
 # Modes where a person sits at the terminal and Claude Code's own prompt shows the hook's reason: `ask` is safe there.
@@ -165,6 +172,8 @@ class Request:
                 self.preview = None
         self.wait_s = wait_s
         self.result: dict | None = None
+        self.key = hashlib.sha256(f"{self.session_id}\0{command}".encode()).hexdigest()  # the same command in the same session; memory only
+        self.earlier: dict | None = None  # how it ended when it was allowed before and didn't work
 
     def view(self, head: bool) -> dict:
         """What a paired page may see. No token, no raw command."""
@@ -172,13 +181,14 @@ class Request:
                 "command": self.command, "truncated": self.truncated, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
-                "queued": not head, "preview": self.preview}
+                "queued": not head, "preview": self.preview, "earlier": self.earlier}
 
 
 class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
                  publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None,
-                 stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None):
+                 stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None,
+                 transcripts: Path | None = None):
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
@@ -190,7 +200,15 @@ class Gate:
         self.publish = publish or (lambda ev: None)  # the Hub's publish; called with no gate lock held
         self.poll_s = 1.0  # how often a held request looks at its deadline and at its caller
         self._seen: dict[str, float] = {}  # nonces of signed requests already taken, until they are too old to be taken again
+        self.transcripts = transcripts  # Claude Code's projects folder; None: what happens after an Allow is not looked for
+        self.follow_s = 2.0  # how often the transcripts of allowed commands are looked at, while there are any
+        self._followed: list[dict] = []  # allowed commands whose result isn't known yet
+        self._results: deque[dict] = deque(maxlen=20)  # newest first, for the page
+        self._failed: OrderedDict[str, dict] = OrderedDict()  # Request.key -> how the last allowed run of it went wrong
+        self._closed = threading.Event()
+        self._follower: threading.Thread | None = None
         ensure_token(self.home)
+        self._resume()
 
     # ----------------------------------------------------------------- settings
     def wait_s(self) -> float:
@@ -236,6 +254,7 @@ class Gate:
             if len(self.items) >= MAX_PENDING:
                 raise GateError("too many requests are waiting; answer or clear some in Lunete", 429)
             self.items.append(req)
+            req.earlier = self._failed.get(req.key)
         self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
                       "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
                       "rules": [t for _, t in req.rules], "severity": req.severity})
@@ -263,6 +282,7 @@ class Gate:
                 return self._finish(req, "gone", None, None)
 
     def _finish(self, req: Request, outcome: str, reason: str | None, by: str | None) -> dict:
+        follow = self._followable(req) if outcome == "allowed" else None  # before the hook hears it: the result comes after
         with self.cond:
             if req.result is not None:  # a person answered while the deadline passed: the answer stands
                 return req.result
@@ -285,6 +305,8 @@ class Gate:
         self._append({"event": "outcome", "id": req.id, "outcome": outcome, "by": by, "typed": reason,
                       "command": req.command, "rules": [t for _, t in req.rules], "mode": req.mode,
                       "session": req.session_id, "severity": req.severity})
+        if follow:
+            self._follow(follow)
         self.publish({"type": "gate", "action": outcome, "item": {"id": req.id, "session": req.session_id}})
         if head:  # the next request of that session is now the one being asked
             self.publish({"type": "gate", "action": "next", "item": head})
@@ -305,6 +327,101 @@ class Gate:
                 raise GateError("this session is still waiting on an earlier request; answer that one first", 409)
         return self._finish(req, "allowed" if decision == "allow" else "denied",
                             redact(reason, limit=MAX_REASON) if reason else None, "person")
+
+    # ----------------------------------------------------------------- after an Allow
+    def _followable(self, req: Request) -> dict | None:
+        if self.transcripts is None or not req.tool_use_id:
+            return None
+        try:
+            offsets = gate_result.sizes(self.transcripts, req.session_id)
+        except Exception:
+            return None  # finding out how it ended never gets in the way of an answer
+        if not offsets:
+            return None
+        return {"id": req.id, "session": req.session_id, "tool": req.tool_use_id, "command": req.command, "key": req.key,
+                "until": time.time() + FOLLOW_S, "offsets": offsets}
+
+    def _follow(self, *items: dict) -> None:
+        with self.cond:
+            self._followed = [*self._followed, *items][-MAX_FOLLOWED:]
+            if self._followed and self._follower is None and not self._closed.is_set():
+                self._follower = threading.Thread(target=self._follow_loop, name="gate-results", daemon=True)
+                self._follower.start()
+
+    def _follow_loop(self) -> None:
+        """Runs only while an allowed command has no result yet."""
+        while not self._closed.wait(self.follow_s):
+            with self.cond:
+                items = list(self._followed)
+            for x in items:
+                try:
+                    found = gate_result.find(self.transcripts, x["session"], x["tool"], x["offsets"])
+                except Exception:
+                    found = None
+                if found or time.time() > x["until"]:
+                    self._ended(x, found)
+            with self.cond:
+                if not self._followed:
+                    self._follower = None
+                    return
+
+    def _ended(self, x: dict, found: dict | None) -> None:
+        with self.cond:
+            self._followed = [y for y in self._followed if y is not x]
+            if not found:
+                return
+            self._results.appendleft({"id": x["id"], "session": x["session"], "command": x["command"],
+                                      "at": round(time.time(), 3), **found})
+            if x["key"]:
+                before = self._failed.pop(x["key"], None)
+                if found["state"] == "failed":
+                    self._failed[x["key"]] = {"times": (before["times"] if before else 0) + 1, **found}
+                    while len(self._failed) > MAX_FOLLOWED:
+                        self._failed.popitem(last=False)
+        self._append({"event": "result", "id": x["id"], "session": x["session"], **found})
+        self.publish({"type": "gate", "action": "result", "item": {"id": x["id"], "session": x["session"]}})
+
+    def _resume(self) -> None:
+        """After a restart: look again for the results of what was allowed in the last day and had none yet. Each
+        transcript is read from its start, once, because where it ended at the Allow is not kept."""
+        if self.transcripts is None:
+            return
+        asked, open_ = {}, {}
+        for rec in self._records():
+            kind, rid = rec.get("event"), rec.get("id")
+            if not isinstance(rid, str):
+                continue
+            if kind == "request":
+                asked[rid] = rec
+            elif kind == "outcome" and rec.get("outcome") == "allowed":
+                open_[rid] = rec
+            elif kind == "result":
+                open_.pop(rid, None)
+        items = []
+        for rid, rec in open_.items():
+            tool, session, at = asked.get(rid, {}).get("tool_use_id"), rec.get("session"), rec.get("ts")
+            if (isinstance(tool, str) and tool and isinstance(session, str) and isinstance(at, int | float)
+                    and at + FOLLOW_S > time.time()):
+                items.append({"id": rid, "session": session, "tool": tool, "command": str(rec.get("command", "")), "key": None,
+                              "until": at + FOLLOW_S, "offsets": {}})
+        if items:
+            self._follow(*items)
+
+    def close(self) -> None:
+        """Stop looking for results (the server is going away; a restart picks them up again)."""
+        self._closed.set()
+        t = self._follower
+        if t is not None:
+            t.join(timeout=2)
+
+    def following(self) -> int:
+        with self.cond:
+            return len(self._followed)
+
+    def results(self) -> list[dict]:
+        """How the last allowed commands ended, newest first."""
+        with self.cond:
+            return list(self._results)
 
     def questions(self) -> list[dict]:
         try:
@@ -333,9 +450,8 @@ class Gate:
             return [r.view(self._head(r)) for r in self.items]
 
     # ----------------------------------------------------------------- the Log
-    def log_rows(self, *, before: int | None = None, limit: int = 50, person_only: bool = False) -> dict:
-        """Outcomes as Log rows, newest first: {"rows": [...], "next": seq or None}. `seq` counts outcomes from 1."""
-        outcomes = []
+    def _records(self) -> list[dict]:
+        out = []
         try:
             with self.log_path.open(encoding="utf-8", errors="replace") as f:
                 for line in f:
@@ -343,10 +459,18 @@ class Gate:
                         rec = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(rec, dict) and rec.get("event") == "outcome":
-                        outcomes.append(rec)
+                    if isinstance(rec, dict):
+                        out.append(rec)
         except OSError:
             pass
+        return out
+
+    def log_rows(self, *, before: int | None = None, limit: int = 50, person_only: bool = False) -> dict:
+        """Outcomes as Log rows, newest first: {"rows": [...], "next": seq or None}. `seq` counts outcomes from 1."""
+        records = self._records()
+        outcomes = [r for r in records if r.get("event") == "outcome"]
+        ended = {str(r.get("id")): {"state": str(r.get("state")), "code": r.get("code") if isinstance(r.get("code"), int) else None,
+                                    "line": str(r.get("line") or "")} for r in records if r.get("event") == "result"}
         rows = []
         for seq, rec in enumerate(outcomes, 1):
             if before is not None and seq >= before:
@@ -360,7 +484,8 @@ class Gate:
             rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
                          "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
                          "what": str(rec.get("command", "")), "outcome": outcome, "why": why,
-                         "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", "")})
+                         "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", ""),
+                         "result": ended.get(str(rec.get("id"))) if outcome == "allowed" else None})
         rows.reverse()
         page, rest = rows[:limit], rows[limit:]
         return {"rows": page, "next": page[-1]["seq"] if rest else None}

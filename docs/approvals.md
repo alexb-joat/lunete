@@ -72,6 +72,18 @@ Three kinds of row:
 - **Waiting on a permission answer**: Claude Code asked for permission (to run a tool, or a sandboxed command's network request) and the prompt has waited about six seconds; a prompt you answer sooner never shows. Claude Code tells nobody when a prompt is answered, so a session leaves the list when its transcript shows the next prompt, tool result or turn, and a long command you allowed stays listed until it finishes. Each prompt also raises one *Stalled agents* alert. This needs the second hook (`gate install` adds it).
 - **Stopped:** Claude Code stopped the session on its own (a usage limit, the API out of reach, another API error it gave up on) and nobody has moved on since; the row gives the reset time Claude Code gives for a limit, and **What Claude Code wrote** opens its own words. It does nothing until you send a message in it, so once the limit resets or the connection is back, continue it there. A session leaves the list when its transcript shows a new prompt or turn, and a session untouched for a day was left, not waiting. Subagents aren't listed; their stop shows as a *Stalled agents* alert.
 
+**After an Allow**, the line under the cards says how the command ended, within a few seconds of its end:
+
+| The line says | What happened |
+|---|---|
+| It ran, and Claude Code reported no error | It finished. A command that hides its own failure (`… \| tail`, `… ; true`) looks the same. |
+| It ran and failed, with the exit code and the last line it printed | It started and ended with an error. |
+| It didn't run | Claude Code's own checks, or you in its terminal prompt, refused it after your Allow. |
+| It was stopped | Somebody interrupted it. |
+| It went on in the background | Lunete doesn't see how it ends. |
+
+If the session then asks for **the same command again** after it failed, the new card says that you allowed it before and how it failed, so you can tell a retry from a first try.
+
 ## When nobody can answer
 
 If Lunete isn't running, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
@@ -102,7 +114,7 @@ A hook installed by a Lunete from before requests were signed is refused by a ne
 
 ## The Log
 
-Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when the wait ran out. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. Only a paired browser sees these rows.
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when the wait ran out. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
 
 ## Another tool that holds the same commands
 
@@ -117,8 +129,10 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
 - **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
 
+- **How it ended comes from the transcript.** Lunete reads it in the session's own file under `~/.claude/projects`, so it needs no second hook. A command with no result there after 24 hours stays without one, and so does every command allowed before this version. "The same command again" is remembered until Lunete restarts.
+
 ## Privacy
 
 - The hook sends the command only to the Lunete on this computer (`127.0.0.1`); nothing leaves the computer. Lunete masks secrets in it before showing or saving it.
 - The hook and Lunete share a key in `~/.lunete/gate-token`, readable only by you. The key itself is never sent: the hook signs each request with it and Lunete signs each answer, and an answer without the right signature is not believed.
-- Lunete keeps the masked commands and their outcomes in `~/.lunete/gate.jsonl`.
+- Lunete keeps the masked commands and their outcomes in `~/.lunete/gate.jsonl`. For a command you allowed that failed, that includes its exit code and the last line it printed, masked and cut to 200 characters. What a command printed when it worked is not kept.

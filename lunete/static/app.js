@@ -2931,6 +2931,24 @@ const gateFallbackLine = mode => GATE_ASK_MODES.includes(mode)
   ? "If nobody answers, Claude Code takes over: it asks you in the terminal, or refuses where it can't ask."
   : "If nobody answers, the command is refused.";
 
+/* How a command a person allowed ended (lunete/gate_result.py read it from the session's transcript). */
+function gateResultText(r) {
+  const code = r.code == null ? "" : ` with exit code ${r.code}`, said = r.line ? ` It said: “${r.line}”` : "";
+  return { worked: "It ran, and Claude Code reported no error.", failed: `It ran and failed${code}.${said}`,
+    refused: "It didn't run: it was refused in Claude Code after your Allow.", stopped: "It was stopped before it finished.",
+    background: "It went on in the background, so Lunete doesn't see how it ends." }[r.state] || "How it ended isn't known.";
+}
+function gateEarlier(e) {
+  const code = e.code == null ? "" : ` with exit code ${e.code}`;
+  return `You allowed this same command ${e.times > 1 ? `${e.times} times` : "once"} in this session and it failed${e.times > 1 ? " each time, last" : ""}${code}.` + (e.line ? ` It said: “${e.line}”` : "");
+}
+/* The line about an allowed command gets its ending. One nobody saw here, or that was cleared, stays in the Log only. */
+function gateResults(results) {
+  for (const r of results) {
+    const note = GATE.notes.find(x => x.id === r.id);
+    if (note) { note.text = `You allowed “${gateShort(r.command, 70)}”. ${gateResultText(r)}`; note.bad = r.state === "failed"; }
+  }
+}
 function gateNote(id, text) {
   if (GATE.noted.has(id)) return;
   GATE.noted.add(id); GATE.notes.unshift({ id, text, at: Date.now() }); GATE.notes.length = Math.min(GATE.notes.length, 5);
@@ -2952,7 +2970,7 @@ function gateRemove(id) {
 function gateEvent(ev) {
   const it = ev.item || {};
   if (GATE.state !== "ready") { if (OWNER.key && GATE.state !== "loading") loadGate(); return; }
-  if (ev.action === "request" || ev.action === "next") {
+  if (ev.action === "request" || ev.action === "next" || ev.action === "result") {
     loadGate();  // the event says only which request: the stream is readable unpaired, so what it holds comes from GET /api/gate
     return;
   }
@@ -2969,7 +2987,7 @@ async function loadGate() {
     if (r.status === 404) GATE.state = "off";
     else if (r.status === 401) GATE.state = "unpaired";
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
-    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; }
+    else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; gateResults(j.results || []); }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
   paintGate();
 }
@@ -3013,6 +3031,7 @@ function gateCard(it) {
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
     it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,
+    it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: ex.summary }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
     preview,
@@ -3115,7 +3134,7 @@ function paintGate() {
     : h("p", { class: "muted gate-lead", text: "Your teammates' agents stopped and wait for them. Offering help shows on everyone's list, so people don't pile on. Lunete can't answer or restart anything on their computer." }),
     tm.stops.length ? h("ul", { class: "gate-qlist" }, ...tm.stops.map(teamStop)) : null] : null);
   if (focusKey && !slot.contains(document.activeElement)) (slot.querySelector(`[data-team-key="${focusKey}"]`) || $("#team-h") || s.head).focus();
-  fill(s.notes, ...GATE.notes.map(x => h("li", { text: x.text })),
+  fill(s.notes, ...GATE.notes.map(x => h("li", { class: x.bad ? "bad" : null, text: x.text })),
     GATE.notes.length ? h("li", { class: "gate-clear" }, h("button", { type: "button", class: "btn small", onclick: () => { GATE.notes = []; paintGate(); } }, "Clear")) : null);
 }
 
@@ -3250,6 +3269,7 @@ function gateLogRow(c) {
     h("div", { class: "s" }, h("code", { class: "gate-cmd", text: c.what })),
     rule ? h("div", { class: "s" }, h("b", { text: "Held because: " }), rule) : null,
     typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
+    c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
