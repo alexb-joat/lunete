@@ -78,6 +78,19 @@ impl Lunete {
     }
 }
 
+/// When a Lunete the app started ended by itself, to tell one bad moment from one that can't run.
+#[derive(Default)]
+pub struct Stops {
+    last: Option<Instant>,
+}
+
+impl Stops {
+    /// Notes a stop. True when it is the second within a minute: starting it once more wouldn't help.
+    pub fn keeps_stopping(&mut self, now: Instant) -> bool {
+        self.last.replace(now).is_some_and(|before| now.duration_since(before) < Duration::from_secs(60))
+    }
+}
+
 impl Setup {
     /// The Lunete to show: the one that runs, or a new one in the folder it last watched. `pick` asks for a folder when
     /// there is none, and again with the reason when Lunete would refuse the answer; its None means the person closed the

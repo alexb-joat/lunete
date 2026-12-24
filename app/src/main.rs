@@ -4,7 +4,7 @@
 //! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, PORT};
+use lunete_app_core::{pair, Failure, Instance, Lunete, Setup, Stops, PORT};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -71,17 +71,16 @@ fn run(app: &AppHandle, window: &WebviewWindow, home: PathBuf, shown: &Shown) {
     if let Err(e) = window.navigate(url.parse().expect("a link made from a port number")) {
         eprintln!("lunete-app: the page couldn't be opened: {e}");
     }
-    let mut started = Instant::now();
+    let mut stops = Stops::default();
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let mut shown = shown.lock().unwrap();
         let Some(l) = shown.as_mut() else { return }; // quitting
         if l.died() {
-            if started.elapsed() < Duration::from_secs(60) {
+            if stops.keeps_stopping(Instant::now()) {
                 drop(shown);
                 return give_up(app, &Failure { what: "Lunete keeps stopping.".into(), details: format!("What it printed is in {}.", log.display()) });
             }
-            started = Instant::now();
             if let Err(f) = l.start_again(&setup) {
                 drop(shown);
                 return give_up(app, &f);

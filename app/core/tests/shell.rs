@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 //! The app's decisions against a stand-in Lunete (tests/stand_in.py): attach, start, a taken port, a server that dies,
 //! quitting, a second launch. Every test has its own data folder, so a real Lunete on this computer is never touched.
-use lunete_app_core::{answers, pair, Failure, Instance, Lunete, Setup};
+use lunete_app_core::{answers, pair, Failure, Instance, Lunete, Setup, Stops};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -252,6 +252,15 @@ fn a_server_that_dies_is_noticed_and_starts_again_on_its_port() {
     assert!(answers(port));
     assert!(!l.died());
     l.quit();
+}
+
+#[test]
+fn one_stop_right_after_the_start_is_forgiven_and_two_within_a_minute_are_not() {
+    let (start, s) = (Instant::now(), Duration::from_secs);
+    let mut stops = Stops::default();
+    assert!(!stops.keeps_stopping(start + s(5)), "gave up at the first stop");
+    assert!(!stops.keeps_stopping(start + s(70)), "65 s apart");
+    assert!(stops.keeps_stopping(start + s(100)), "30 s apart");
 }
 
 #[test]
