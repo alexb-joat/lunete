@@ -22,6 +22,8 @@ python3 -m lunete gate status     # is it in, does Lunete answer, is the key the
 - **`gate remove`** takes out only Lunete's two entries. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entries and leaves everything else as you left it. `--dry-run` shows the change first.
 - **`gate status`** says whether the hooks are in the file, whether Lunete answers right now, and whether the key is there.
 
+**Before you uninstall Lunete, run `gate remove`.** Otherwise the hooks stay in the file and point to a program that is gone: they hold nothing, Claude Code goes on as if approvals were off, and `gate status` from another Lunete still says they are installed.
+
 All three take `--settings FILE` if your Claude Code settings are somewhere else (by default `settings.json` in `$CLAUDE_CONFIG_DIR`, or `~/.claude`). Settings → Watching → Approvals in the page shows the same state and the same three commands, to copy.
 
 ## What gets held
@@ -130,7 +132,7 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
 - **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
 
-- **How it ended comes from the transcript.** Lunete reads it in the session's own file under `~/.claude/projects`, so it needs no second hook. A command with no result there after 24 hours stays without one, and so does every command allowed before this version. "The same command again" is remembered until Lunete restarts.
+- **How it ended comes from the transcript.** Lunete reads it in the session's own file under `~/.claude/projects`, so it needs no second hook. A command with no result there after 24 hours stays without one, and so does one you allowed more than a day before updating to the first version that looks for it. "The same command again" is remembered until Lunete restarts.
 
 ## Privacy
 
