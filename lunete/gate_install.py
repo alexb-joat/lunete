@@ -529,7 +529,11 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
     files = [user_settings, here / ".claude" / "settings.json", here / ".claude" / "settings.local.json",
              *([root / ".claude" / "settings.local.json"] if root else []), *managed_settings_files(),
              *map(Path, _state(home)["installs"])]
-    seen, found, unknown = {path.resolve()}, [], []
+    seen, found, unknown = set(), [], []
+    try:
+        seen.add(path.resolve())
+    except (OSError, RuntimeError):  # a link that leads back to itself (Python before 3.13 raises); `status` has said so
+        pass
     for file in files:
         try:
             if file.resolve() in seen:

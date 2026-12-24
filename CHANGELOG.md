@@ -17,6 +17,7 @@
 - With no browser to open (a server, a container), `lunete watch` says how to pair one.
 - The tip about recording terminal commands gives the guide's address. It named a file that an installed Lunete doesn't have.
 - `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while its own file has no hook. It also names every other settings file that holds the hook (yours, this folder's, your organization's and those `gate install` wrote to), so a project's hook isn't missed.
+- `lunete autostart enable --dry-run <folder>`, the order the guide shows, works on Python 3.10 and 3.11 too. It ended in *unrecognized arguments*.
 - `lunete watch --help` says what the folder is and states every default, and `lunete` alone names the command to start with.
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.

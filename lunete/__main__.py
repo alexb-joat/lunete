@@ -695,7 +695,12 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("action", choices=["check", "rebuild"])
     g.add_argument("--store", default="personal", help="'personal' (the default) or the path of a store file")
 
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    # Python before 3.12 can't read `autostart enable --dry-run <folder>`, the order the guide shows: take the folder here.
+    if extra and args.cmd == "autostart" and args.folder is None and len(extra) == 1 and not extra[0].startswith("-"):
+        args.folder = extra.pop()
+    if extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.cmd is None:
         ap.error("say what to do. To start: lunete watch ~/projects/my-app")
     if args.cmd == "watch":
