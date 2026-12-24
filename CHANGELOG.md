@@ -12,6 +12,10 @@
 
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
 
+**Docs**
+
+- Pairing and sync, and Approvals, say that no teammate can answer a held command for you: the team view never shows one, and only a browser paired with your own Lunete can allow or deny it. This was already so; tests now keep it so.
+
 ## 0.8.4 (2026-12-24)
 
 Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
