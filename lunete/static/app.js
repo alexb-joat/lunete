@@ -175,6 +175,23 @@ const COMMANDS = {
 };
 COMMANDS.python3 = COMMANDS.python; COMMANDS.py = { ...COMMANDS.python, d: "Runs Python (Windows launcher)." };
 COMMANDS.pip3 = COMMANDS.pip;
+/* A force push overwrites what GitHub has, so its sentence says so: "uploads your save points" alone left that out. */
+const FORCE_PUSH = "Replaces what is on GitHub with your copy. Save points that were only there can be lost.";
+const FORCE_FLAG = /^(--force(-with-lease)?(=.*)?|-[A-Za-z]*f[A-Za-z]*|\+\S+)$/;
+/* {branch} of the first force push in a command ("" when it names none), or null. */
+function forcePush(cmd) {
+  const toks = tokenize(asTheShellReadsIt(cmd));
+  for (let i = 0; i + 1 < toks.length; i++) {
+    if (!/(^|[\\/])git(\.exe)?$/.test(toks[i].t) || toks[i + 1].t !== "push") continue;
+    const rest = [];
+    for (let j = i + 2; j < toks.length && !toks[j].op; j++) rest.push(toks[j].t);
+    if (!rest.some(t => FORCE_FLAG.test(t))) continue;
+    const ref = rest.filter(t => !t.startsWith("-"))[1] || "";
+    const branch = ref.replace(/^\+/, "").split(":").pop();
+    return { branch: branch === "HEAD" ? "" : branch };
+  }
+  return null;
+}
 const MODULES = {
   venv: "Creates a virtual environment: a private box of libraries for this project only.", pip: "Python's package installer.",
   pytest: "Runs the automatic tests.", trioditis: "Your LLM router.", lunete: "This game.", "http.server": "A tiny web server for this folder.",
@@ -273,8 +290,9 @@ function explainCommand(cmd) {
       sawSub = true; parts.push({ t, cls: "sub", tip: { title: t, body: TRIODITIS_SUB[low] } }); summaries[summaries.length - 1] = TRIODITIS_SUB[low].replace(/\.$/, ""); continue;
     }
     if (spec && spec.sub && spec.sub[low] && !sawSub) {
-      sawSub = true; parts.push({ t, cls: "sub", tip: { title: `${prog} ${t}`, body: spec.sub[low] } });
-      summaries[summaries.length - 1] = spec.sub[low].replace(/\.$/, ""); continue;
+      const says = prog === "git" && low === "push" && forcePush(cmd) ? FORCE_PUSH : spec.sub[low];
+      sawSub = true; parts.push({ t, cls: "sub", tip: { title: `${prog} ${t}`, body: says } });
+      summaries[summaries.length - 1] = says.replace(/\.$/, ""); continue;
     }
     if (/^["']/.test(t)) { parts.push({ t, cls: "str", tip: { title: "Text in quotes", body: "Passed as one piece, spaces included. Often a message or a search phrase." } }); continue; }
     if (/^https?:\/\//.test(t)) { parts.push({ t, cls: "path", tip: { title: "Web address", body: "Where the command connects to." } }); continue; }
