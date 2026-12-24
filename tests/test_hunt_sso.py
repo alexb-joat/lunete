@@ -119,5 +119,14 @@ class DamagedFile(Base):
                 self.assertTrue(S.Sso(self.home).configured("github"))
 
 
+class CutHalfway(Base):
+    def test_unlinking_cancels_a_sign_in_that_was_confirmed_but_not_collected(self):
+        sso = self.linked()
+        flow = sso.start("github", "pair")["id"]
+        self.assertEqual(self.done(sso, flow)["status"], "ok")
+        sso.unlink("github")
+        self.assertIsNone(sso.consume(flow))
+
+
 if __name__ == "__main__":
     unittest.main()

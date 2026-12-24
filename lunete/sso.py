@@ -233,7 +233,7 @@ class Sso:
             return
         allowed = self.linked(provider)
         if allowed and allowed["id"] == who["id"]:
-            flow["status"], flow["identity"] = "ok", who["name"]
+            flow["who"], flow["identity"], flow["status"] = who["id"], who["name"], "ok"
         else:
             flow["status"], flow["why"] = "refused", f"that {name} account isn't the linked one"
             self._alert("medium", "refused_access", f"A sign-in with {name} as '{who['name']}' was refused",
@@ -251,6 +251,8 @@ class Sso:
         with self.lock:
             flow = self.flows.get(flow_id) if isinstance(flow_id, str) else None
             if not flow or flow["status"] != "ok" or flow["purpose"] != "pair" or flow["consumed"]:
+                return None
+            if (self.linked(flow["provider"]) or {}).get("id") != flow.get("who"):  # unlinked or changed since it was confirmed
                 return None
             flow["consumed"] = True
             return {"identity": flow["identity"], "provider": flow["provider"]}
