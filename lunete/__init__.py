@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Lunete: a local, live view of what you and your AI helper do in a project."""
 
-__version__ = "0.8.3"
+__version__ = "0.8.4"
 
 import os
 import sys
@@ -25,6 +25,15 @@ def deprecated(old: str, new: str, same: str = "same value") -> None:
     if old not in _warned:
         _warned.add(old)
         print(f"lunete: warning: {old} is deprecated and will be removed; rename it to {new} ({same})", file=sys.stderr)
+
+
+def me(system: str = os.name) -> str:
+    """How this person starts Lunete, for the commands it prints: `lunete` when that is what they typed (pipx puts it on
+    the PATH, and there `python3 -m lunete` finds no module), else Python's launcher as the README has it."""
+    program = sys.argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+    if program in ("lunete", "hlidskjalv"):
+        return "lunete"
+    return "py -3 -m lunete" if system == "nt" else "python3 -m lunete"
 
 
 def env(what: str) -> str | None:

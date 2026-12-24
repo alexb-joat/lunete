@@ -23,15 +23,19 @@ if __name__ == "__main__" and sys.argv[1:3] == ["gate", "check"]:
     sys.exit(_code)
 
 import argparse
+import errno
 import json
 import os
 import platform
 import re
+import shlex
+import socket
+import subprocess
 import time
 import webbrowser
 from pathlib import Path, PureWindowsPath
 
-from . import __version__, deprecated, env, permission_prompts
+from . import __version__, deprecated, env, me, permission_prompts
 from . import terminal as term
 from .alerts import Acks, Alerter, PersistenceWatcher, SystemLogWatcher, TrioditisSecurityWatcher
 from .auth import Owner, issue_pair_code, rotate_key, write_private
@@ -101,6 +105,9 @@ function global:prompt {
 }
 
 
+GUIDE = "https://github.com/alexb-joat/lunete/blob/main/docs/guide.md"  # docs/ isn't in the wheel, so tips give the address
+
+
 def _move_leaving_link(old: Path, new: Path) -> Path:
     """Move `old` to `new` and leave a symlink at `old`; returns the folder to use. Without the
     link, old shell hooks would make a fresh `old` and their commands would go missing, so a
@@ -154,8 +161,71 @@ def prune(sessions: Path, keep: int) -> None:
 
 def check_folder(folder: Path) -> None:
     home = Path.home().resolve()
-    if folder == home or folder == Path(folder.anchor) or not folder.is_dir():
+    if folder == home or folder == Path(folder.anchor):
         sys.exit(f"Pick a project folder (not your whole home folder or drive): {folder}")
+    if folder.is_file():
+        sys.exit(f"{folder} is a file. Give the project folder it is in: {folder.parent}")
+    if not folder.is_dir():
+        sys.exit(f"There is no folder {folder}. Give the path of a project folder that exists.")
+
+
+def _quote(arg: str) -> str:
+    return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
+
+
+def port_number(text: str) -> int:
+    try:
+        port = int(text)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port: give a number from 1 to 65535")
+    return port
+
+
+def default_port() -> int:
+    """$LUNETE_PORT, else 8788. Read only by the commands that use a port."""
+    try:
+        return port_number(env("PORT") or "8788")
+    except argparse.ArgumentTypeError as e:
+        sys.exit(f"LUNETE_PORT: {e}")
+
+
+def _try_port(port: int) -> None:
+    """Bind the port as the server will, and let it go. OSError says why it can't be had."""
+    with socket.socket() as s:
+        if os.name == "nt":  # there SO_REUSEADDR would let two programs share the port
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a port closed a moment ago is free
+        s.bind(("127.0.0.1", port))
+
+
+def _free_port(start: int) -> int | None:
+    for port in range(start, min(start + 50, 65536)):
+        try:
+            _try_port(port)
+        except OSError:
+            continue
+        return port
+    return None
+
+
+def check_port(port: int, folder: Path) -> None:
+    """Stop with the reason and the next step when the port can't be had, before anything is written."""
+    for last in ((False, False, False, True) if os.name == "nt" else (True,)):  # Windows: a restart overlaps the old process briefly
+        try:
+            return _try_port(port)
+        except PermissionError:
+            why, other = f"Port {port} needs administrator rights, or this system keeps it for itself.", _free_port(8788)
+            break
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                sys.exit(f"Port {port} can't be used: {e.strerror or e}")
+            why, other = f"Port {port} is already in use, by another program or by a Lunete that is still running.", _free_port(port + 1)
+            if not last:
+                time.sleep(0.5)
+    sys.exit(why + (f" Start on another port:\n  {me()} watch {_quote(str(folder))} --port {other}" if other else ""))
 
 
 def trioditis_prices(home: Path) -> dict:
@@ -166,11 +236,14 @@ def trioditis_prices(home: Path) -> dict:
 def watch(args, argv: list[str]) -> None:
     root = Path(args.folder).expanduser().resolve()
     check_folder(root)
+    port = args.port = args.port or default_port()
+    check_port(port, root)
     home = data_home()
     sessions = home / "sessions"
     prune(sessions, max(args.keep - 1, 0))
     owner = Owner(home)
     settings = Settings(home / "settings.json")
+    Syncer(home, settings).adopt_carried()  # first run after an upgrade: before the sources read their settings
     prefs = settings.data
 
     # Command-line flags win; otherwise Settings decide.
@@ -280,7 +353,7 @@ def watch(args, argv: list[str]) -> None:
         url += f"#pair={owner.launch_code()}"  # one use: pairs this browser for settings and the terminal
     else:
         print("  to pair a browser (needed for settings and the terminal): your password in Settings > Pairing,"
-              " or: python3 -m lunete pair")
+              f" or: {me()} pair")
     if shell:
         print("  terminal: ON (a real shell in this folder, in the Terminal tab)"
               + (" · root allowed" if prefs["features"]["terminal_root"] else " · no root") * (platform.system() == "Linux"))
@@ -289,17 +362,23 @@ def watch(args, argv: list[str]) -> None:
     if files.truncated:
         print(f"  note: {files.total:,} files; showing the first {len(snapshot):,}. Leave folders out in Settings > Watching > Skip folders")
     if not meta["commands_hook"]:
-        print("  tip: terminal commands aren't recorded yet; see docs/guide.md > Your terminal commands")
+        print(f"  tip: terminal commands aren't recorded yet; how to: {GUIDE}#your-terminal-commands")
     if sb_log and not meta["trioditis"]:
         print(f"  note: Trioditis log not found yet at {sb_path}; it appears after the first AI call")
     if claude_code and not meta["claude_code"]:
         print("  tip: no Claude Code session transcripts found for this folder yet; run `claude` here to see its AI steps too")
     if not args.no_open:
-        webbrowser.open(url)
+        open_page(url)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nSaved this session for Replay.")
+
+
+def open_page(url: str) -> None:
+    """Open the page; when there is no browser to open (a server, a container), say how to pair one later."""
+    if not webbrowser.open(url):
+        print(f"  note: no browser opened here. Open the address above yourself; to pair that browser, run: {me()} pair")
 
 
 def status_text(home: Path) -> str:
@@ -364,7 +443,7 @@ def password(args) -> None:
     owner = Owner(data_home())
     if args.clear:
         owner.set_password(None)
-        print("Password removed. Browsers now pair with a one-time link only (python3 -m lunete pair).")
+        print(f"Password removed. Browsers now pair with a one-time link only ({me()} pair).")
         return
     pw = getpass.getpass("New password (at least 8 characters): ")
     if pw != getpass.getpass("Again: "):
@@ -388,7 +467,7 @@ def two_factor(args) -> None:
         import getpass
         import socket
         if owner.totp_enabled():
-            sys.exit("Already set up. Run `python3 -m lunete 2fa off` first to start over.")
+            sys.exit(f"Already set up. Run `{me()} 2fa off` first to start over.")
         d = owner.totp_begin(f"{getpass.getuser()}@{socket.gethostname()}")
         print("In your authenticator app, add an account by entering this key (or scan the QR code in Settings > Pairing):")
         print(f"  {d['secret']}\n  {d['uri']}")
@@ -416,7 +495,7 @@ def sso_cmd(args) -> None:
                 import getpass
                 secret = getpass.getpass(f"{PROVIDERS[provider]['name']} client secret (shown nowhere): ")
             sso.configure(provider, args.client_id or input("Client id: "), secret)
-            print(f"{PROVIDERS[provider]['name']} is set up. Link your account: python3 -m lunete sso link {provider}")
+            print(f"{PROVIDERS[provider]['name']} is set up. Link your account: {me()} sso link {provider}")
         elif args.action == "unlink":
             sso.unlink(provider)
             print("Unlinked.")
@@ -454,14 +533,13 @@ def sync_cmd(args) -> None:
 
 
 def _answers(port: int) -> bool:
-    """True if an HTTP server replies on 127.0.0.1:port; a bare TCP connect can lie, a reply can't."""
+    """True if a Lunete replies on 127.0.0.1:port; another program there, or a bare TCP connect, doesn't count."""
     import http.client
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         conn.request("GET", "/api/sso")
-        conn.getresponse().read()
-        return True
-    except (OSError, http.client.HTTPException):
+        return "providers" in json.loads(conn.getresponse().read(65536))
+    except (OSError, http.client.HTTPException, ValueError, TypeError, RecursionError):
         return False
     finally:
         conn.close()
@@ -474,12 +552,13 @@ def pair(args) -> None:
         print("New owner key: every browser is un-paired.")
     try:
         last = json.loads((home / "server.json").read_text(encoding="utf-8"))
-        port, folder = int(last["port"]), str(last.get("folder") or "~/projects/my-app")
+        started = True
+        port, folder = int(last["port"]), _quote(str(last["folder"])) if last.get("folder") else "~/projects/my-app"
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        port, folder = int(env("PORT") or "8788"), "~/projects/my-app"
-    if not _answers(port):  # server.json outlives a stopped server; a link to it opens an error page
+        port, folder, started = default_port(), "~/projects/my-app", False  # every `watch` leaves server.json: none ran here
+    if not started or not _answers(port):  # server.json outlives a stopped server; a link to it opens an error page
         sys.exit(f"Lunete isn't running on port {port}, so the link would open an error page.\n"
-                 f"Start it with `python3 -m lunete watch {folder}`, then run `python3 -m lunete pair` again.")
+                 f"Start it with `{me()} watch {folder}`, then run `{me()} pair` again.")
     url = f"http://127.0.0.1:{port}/#pair={issue_pair_code(home)}"
     print(f"Open this once, within 10 minutes, in the browser to pair:\n  {url}")
     if args.open:
@@ -554,17 +633,20 @@ def main(argv: list[str] | None = None) -> None:
     # The 0.4 command, still installed by pip. PureWindowsPath splits at either slash, on any system.
     if argv is None and PureWindowsPath(sys.argv[0]).stem.lower() == "hlidskjalv":
         deprecated("the `hlidskjalv` command", "`lunete`", "same arguments")
+    env("PORT")  # its old names warn on every command; the value is read by the commands that use a port
     ap = argparse.ArgumentParser(prog="lunete", description="A live view of your coding workflow.")
     ap.add_argument("--version", action="version", version=__version__)
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="cmd")
 
     w = sub.add_parser("watch", help="watch a project folder and open Lunete")
-    w.add_argument("folder", nargs="?", default=".")
-    w.add_argument("--port", type=int, default=int(env("PORT") or "8788"))
+    w.add_argument("folder", nargs="?", default=".",
+                   help="one project folder, not your whole home folder (default: the folder you are in)")
+    w.add_argument("--port", type=port_number, default=None,
+                   help="where the page opens on 127.0.0.1 (default: 8788, or $LUNETE_PORT)")
     w.add_argument("--trioditis-log", "--switchboard-log", dest="trioditis_log",  # old name: one more version
                    help="path to Trioditis' logs/decisions.jsonl")
-    w.add_argument("--interval", type=float, default=1.0, help="seconds between checks")
-    w.add_argument("--keep", type=int, default=50, help="how many past sessions to keep for Replay")
+    w.add_argument("--interval", type=float, default=1.0, help="seconds between checks (default: 1)")
+    w.add_argument("--keep", type=int, default=50, help="how many past sessions to keep for Replay (default: 50)")
     w.add_argument("--no-open", action="store_true", help="don't open the browser")
     w.add_argument("--terminal", action="store_true",
                    help="also allow a real shell in the browser (Terminal tab); off by default")
@@ -593,7 +675,7 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("action", choices=["enable", "disable", "status"])
     a.add_argument("folder", nargs="?", help="project folder to watch (for enable; with a Lunete 0.5 login item "
                                               "installed, its folder is the default)")
-    a.add_argument("--port", type=int, default=None,
+    a.add_argument("--port", type=port_number, default=None,
                    help="default: the 0.5 login item's port when one is installed, else $LUNETE_PORT or 8788")
     a.add_argument("--dry-run", action="store_true", help="say what enable or disable would do; change nothing")
 
@@ -621,7 +703,14 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("action", choices=["check", "rebuild"])
     g.add_argument("--store", default="personal", help="'personal' (the default) or the path of a store file")
 
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    # Python before 3.12 can't read `autostart enable --dry-run <folder>`, the order the guide shows: take the folder here.
+    if extra and args.cmd == "autostart" and args.folder is None and len(extra) == 1 and not extra[0].startswith("-"):
+        args.folder = extra.pop()
+    if extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
+    if args.cmd is None:
+        ap.error("say what to do. To start: lunete watch ~/projects/my-app")
     if args.cmd == "watch":
         watch(args, list(argv if argv is not None else sys.argv[1:]))
     elif args.cmd == "pair":
@@ -643,16 +732,16 @@ def main(argv: list[str] | None = None) -> None:
             old = autostart.old_item()  # Lunete 0.5's login item: enable moves it, keeping its folder and port
             given = args.folder or (old or {}).get("folder")
             if not given:
-                sys.exit("Which folder? python3 -m lunete autostart enable ~/projects/my-app")
+                sys.exit(f"Which folder? {me()} autostart enable ~/projects/my-app")
             folder = Path(given).expanduser().resolve()
             check_folder(folder)
-            port = args.port or (old or {}).get("port") or int(env("PORT") or "8788")
+            port = args.port or (old or {}).get("port") or default_port()
             try:
                 print(autostart.enable(folder, port, home, dry_run=args.dry_run))
             except autostart.AutostartError as e:
                 sys.exit(str(e))
             if not args.dry_run and not old:  # a moved item keeps the browsers already paired
-                print("Pair a browser: python3 -m lunete pair --open")
+                print(f"Pair a browser: {me()} pair --open")
         elif args.action == "disable":
             print(autostart.disable(home, dry_run=args.dry_run))
         else:
