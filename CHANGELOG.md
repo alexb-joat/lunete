@@ -41,7 +41,7 @@
 - Dashboard: two repos whose folders have the same name each get their own GitHub Actions row, named with the folder above (`client/app CI`, `work/app CI`), and their own trend line. They shared one row, so a failing repo could be hidden behind a passing one. A folder listed twice shows once.
 - Nodes: switching off a service that takes more than 10 seconds says it *is stopping*, and one that ended with an error says it stopped and how it ended. Both read *systemctl couldn't stop* it, on the page and in the Log.
 - Dashboard: a program's own figure called `memory`, `CPU` or `restarts` has a trend line of its own. It shared one with Lunete's figure of that name, and the line jumped between the two.
-- `lunete autostart enable` and `disable` say when the system refused, and end with an error code. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
+- `lunete autostart enable` says when the system refused, and ends with an error code. So does `disable` on Windows; on Linux it says when the running service couldn't be stopped. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
 
 **Docs**
 
