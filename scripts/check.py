@@ -9,7 +9,8 @@
 One line per step: ok or FAIL with its duration. A failed step prints the end of
 its output. The exit code is the number of failed steps, so 0 means all passed. A default
 step that cannot run (its program or module is missing) counts as failed; a --full or
---online step that cannot run is skipped.
+--online step that cannot run is skipped. On Linux the --full steps are the first to be
+stopped when memory runs out, so they don't take your editor down.
 
 The steps mirror .github/workflows/ci.yml. tests/test_check_matches_ci.py fails when
 CI gains a step that is neither here nor listed in CI_ONLY with a reason.
@@ -93,6 +94,22 @@ def run_audit(args: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run([str(py), "-m", "pip_audit", *args], cwd=ROOT, capture_output=True, text=True)
 
 
+def gives_way(argv: list[str]) -> list[str]:
+    """The command, set to be the first to go when memory runs out (Linux). The kernel weighs size against a score, and an
+    editor's windows carry 300, so a test browser or a compiler could outgrow the memory and the editor was killed for it.
+    With a user systemd it also gets a limit of its own: 40% of the memory and 1 GB of swap."""
+    if not sys.platform.startswith("linux"):
+        return argv
+    if choom := shutil.which("choom"):
+        argv = [choom, "--adjust=1000", "--", *argv]
+    if systemd_run := shutil.which("systemd-run"):
+        scope = [systemd_run, "--user", "--scope", "--quiet", "--collect", "--slice-inherit", "--property=MemoryMax=40%",
+                 "--property=MemorySwapMax=1G", "--property=OOMPolicy=continue"]
+        if subprocess.run([*scope, "true"], capture_output=True).returncode == 0:  # CI and containers have no user systemd
+            argv = [*scope, *argv]
+    return argv
+
+
 def run_step(step: Step) -> tuple[str, float, str]:
     """Return (status, seconds, output tail); status is ok, FAIL or skip."""
     missing = [m for m in step.modules if importlib.util.find_spec(m) is None]
@@ -105,7 +122,8 @@ def run_step(step: Step) -> tuple[str, float, str]:
         program = sys.executable if step.argv[0] == "python" else find_program(step.argv[0])
         if program is None:
             return "skip", 0.0, f"{step.argv[0]} not found next to {sys.executable} or on PATH" + (f"; {step.hint}" if step.hint else "")
-        proc = subprocess.run([program, *step.argv[1:]], cwd=ROOT, capture_output=True, text=True,
+        argv = [program, *step.argv[1:]]
+        proc = subprocess.run(gives_way(argv) if step.when == "full" else argv, cwd=ROOT, capture_output=True, text=True,
                               env={**os.environ, **step.env})
     took = time.monotonic() - start
     out = (proc.stdout + proc.stderr).rstrip().splitlines()
