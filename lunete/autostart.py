@@ -146,7 +146,9 @@ def _ps_quote(s: str) -> str:
 def render_task_script(folder: Path, port: int, start: bool = True) -> str:
     cmd = command(folder, port)
     args = subprocess.list2cmdline(cmd[1:])
-    return (f"$env:PYTHONPATH = {_ps_quote(PKG_PARENT)}; $a = New-ScheduledTaskAction -Execute {_ps_quote(cmd[0])} -Argument {_ps_quote(args)} "
+    # Stop: a registration Windows refuses must not be forgotten when a later line works
+    return (f"$ErrorActionPreference = 'Stop'; $env:PYTHONPATH = {_ps_quote(PKG_PARENT)}; "
+            f"$a = New-ScheduledTaskAction -Execute {_ps_quote(cmd[0])} -Argument {_ps_quote(args)} "
             f"-WorkingDirectory {_ps_quote(str(folder))}; "
             "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "
             "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
@@ -373,7 +375,10 @@ class _Task:
     def remove(self, home: Path) -> tuple[int, str]:
         from .alerts import remember_expected
         remember_expected(home, "schtasks:\\" + self.name, None)
-        return self._ps(f"Unregister-ScheduledTask -TaskName {_ps_quote(self.name)} -Confirm:$false -ErrorAction SilentlyContinue")
+        # no such task: nothing to do, no error. Still there after a refusal: why, and exit code 1
+        return self._ps(f"try {{ Unregister-ScheduledTask -TaskName {_ps_quote(self.name)} -Confirm:$false -ErrorAction Stop }} "
+                        "catch { $why = $_.Exception.Message; $left = @(Get-ScheduledTask -ErrorAction Stop | "
+                        f"Where-Object {{ $_.TaskName -eq {_ps_quote(self.name)} }}); if ($left.Count) {{ $why; exit 1 }} }}; exit 0")
 
     def say(self, verb: str) -> str:
         return {"start": f"Start-ScheduledTask -TaskName '{self.name}'", "stop": f"Stop-ScheduledTask -TaskName '{self.name}'",
@@ -441,11 +446,12 @@ def move_plan(new, old, port: int) -> list[str]:
 
 def enable(folder: Path, port: int, home: Path, dry_run: bool = False) -> str:
     """Install the login item; if Lunete 0.5's is still there, move it: the old one is removed only once the
-    new one is running, and put back if it doesn't come up. `dry_run`: say what would happen, change nothing."""
+    new one is running, and put back if it doesn't come up. `dry_run`: say what would happen, change nothing.
+    Raises AutostartError when the system refuses."""
     sysname = system()
     items = _items(sysname, home)
     if not items:
-        return f"autostart isn't supported on {sysname}"
+        raise AutostartError(f"autostart isn't supported on {sysname}")
     new, old = items
     if old.installed():
         return _move(sysname, new, old, folder, port, home, dry_run)
@@ -455,6 +461,7 @@ def enable(folder: Path, port: int, home: Path, dry_run: bool = False) -> str:
                           f"1. write   {new.where}", f"2. start   {new.name}, now and at every login", "",
                           f"{new.where}:" if new.file else "PowerShell:", _indent(text)])
     if sysname == "linux":
+        fresh = not new.installed()
         stale = new.installed() and new.file.read_bytes() != text.encode() and new.running()[0]  # runs what the unit said before
         new.write(home, text)
         code, out = _run("systemctl", "--user", "enable", "--now", UNIT)
@@ -465,13 +472,28 @@ def enable(folder: Path, port: int, home: Path, dry_run: bool = False) -> str:
                         f"In another terminal: {new.say('start')}")
             else:
                 code, out = new.start()
-        return out if code else f"on: starts at login. Unit: {new.file}\nlogs: journalctl --user -u {UNIT} -f{note}"
+        if code:
+            if fresh:
+                new.remove(home)  # a unit that was never switched on is only in the way
+            raise _refused(new, out)
+        return f"on: starts at login. Unit: {new.file}\nlogs: journalctl --user -u {UNIT} -f{note}"
     if sysname == "darwin":
         new.write(home, text)
         code, out = new.start()
-        return out if code else f"on: starts at login. Agent: {new.file}\nlogs: {new.log}"
+        if code:
+            raise _refused(new, out)
+        return f"on: starts at login. Agent: {new.file}\nlogs: {new.log}"
     code, out = new.write(home, text)
-    return out if code else f"on: starts at logon (Scheduled Task '{TASK}')"
+    if code:
+        raise _refused(new, out)
+    return f"on: starts at logon (Scheduled Task '{TASK}')"
+
+
+def _refused(item, why: str) -> AutostartError:
+    """`enable` failed: why, and what is on this computer now."""
+    left = (f"{item.name} is still installed ({item.where}) and may start Lunete at your next login. To remove it: "
+            f"{me()} autostart disable") if item.installed() else "Nothing was installed."
+    return AutostartError(f"Couldn't switch on {item.name}: {why.rstrip('.') or 'the system gave no reason'}. {left}")
 
 
 def _indent(text: str) -> str:
@@ -522,7 +544,7 @@ def _move(sysname: str, new, old, folder: Path, port: int, home: Path, dry_run: 
 
 
 def disable(home: Path, dry_run: bool = False) -> str:
-    """Remove the login item under both names, Lunete's and 0.5's."""
+    """Remove the login item under both names, Lunete's and 0.5's. Raises AutostartError when one is still there."""
     sysname = system()
     items = _items(sysname, home)
     if not items:
@@ -530,9 +552,18 @@ def disable(home: Path, dry_run: bool = False) -> str:
     if dry_run:
         return "\n".join(["Dry run: nothing is changed. Without --dry-run, this removes both names:",
                           *(f"{i}. remove  {it.name}   ({it.say('remove')})" for i, it in enumerate(items, 1))])
+    kept, notes = [], ""
     for it in items:
-        it.remove(home)
-    return "off: nothing starts at login any more"
+        was = bool(it.file) and it.installed()
+        code, out = it.remove(home)
+        why = out.rstrip(".") or "the system gave no reason"
+        if code and not it.file:  # a Scheduled Task is only gone when Windows says so
+            kept.append(f"{it.name} still starts at login: {why}. Remove it in {it.logs}, or with: {it.say('remove')}")
+        elif code and was:  # its file is gone, so nothing starts at login; what runs now may go on
+            notes += f"\nBut couldn't stop {it.name} ({why}): if it is running, it goes on until you log out."
+    if kept:
+        raise AutostartError("\n".join(kept))
+    return "off: nothing starts at login any more" + notes
 
 
 # ---------------------------------------------------------------- status (read-only)
