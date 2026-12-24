@@ -51,7 +51,7 @@ Every other command runs as before, with no wait and no network. **Caution** com
 
 When a held command is asked about, **Review** shows it at the top, under **Waiting on you**:
 
-- the command, with secrets masked, and what it means in plain words;
+- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
 - the project it is for, and the rule that held it;
 - for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.

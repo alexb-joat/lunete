@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import permission_prompts, risks
 from .programs import which
-from .redact import redact, redact_path
+from .redact import redact, redact_command, redact_path
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", "__pycache__",
@@ -393,7 +393,7 @@ class CommandWatcher:
                 rel = Path(cwd).resolve().relative_to(self.root)
             except (ValueError, OSError):
                 continue  # typed somewhere else: not part of this project
-            events.append({"type": "command", "cmd": redact(cmd.strip(), 400),
+            events.append({"type": "command", "cmd": redact_command(cmd.strip(), 400),
                            "cwd": rel.as_posix() if str(rel) != "." else "."})
         return events
 
@@ -692,7 +692,7 @@ def raise_risk(alerter, tool_id: str, raw_cmd: str, ev: dict) -> None:
         return
     alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
                    ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
-                   fingerprint="ai-cmd-" + str(tool_id)[:80],
+                   fingerprint="ai-cmd-" + str(tool_id)[:80], masked=True,
                    data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
                          "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
@@ -792,7 +792,7 @@ class ClaudeCodeWatcher:
             except (ValueError, OSError):
                 home = str(Path.home())
                 where = "~" + cwd[len(home):] if cwd.startswith(home) else cwd
-        ev = {"type": "command", "cmd": redact(cmd, 1000), "cwd": where[:300], "actor": "ai",
+        ev = {"type": "command", "cmd": redact_command(cmd, 1000), "cwd": where[:300], "actor": "ai",
               "agent": "Claude Code" + (" (subagent)" if subagent else ""),
               "why": redact(str(inp.get("description") or ""), 200) or None}
         if worktree:

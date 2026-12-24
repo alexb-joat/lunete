@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from .redact import redact
+from .redact import redact, visible
 from .risks import RULES
 
 RM_RULE = RULES[0][3]  # the one rule this preview belongs to: "Deletes files and folders for good. ..."
@@ -270,6 +270,7 @@ def _shown(path: str, cwd: str) -> str:
     # One folder or file name at a time: the redactor takes any 40 characters of letters, digits, "/" and "-" for a key, so
     # a long path like macOS's /var/folders/xx/<random>/T/... would otherwise show as "/•••". A key in a name is still masked.
     shown = "".join(part if part in ("/", "\\") else redact(part, limit=10_000) for part in re.split(r"([/\\])", shown))
+    shown = visible(shown)
     return shown if len(shown) <= 200 else shown[:199] + "…"
 
 

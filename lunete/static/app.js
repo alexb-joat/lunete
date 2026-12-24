@@ -3091,6 +3091,7 @@ function gateCard(it) {
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
     it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,
+    it.hidden ? h("p", { class: "gate-cut", text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null,
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: ex.summary }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),

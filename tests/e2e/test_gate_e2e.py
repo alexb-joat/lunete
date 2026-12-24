@@ -129,6 +129,16 @@ class GateActivity(GateHarness):
 
 @harness
 class GateCards(GateHarness):
+    def test_a_card_hides_no_command_and_no_character(self):
+        self.open_review()
+        rest = " && grep -c 'API_KEY=' .env && echo MIDDLE && echo 'done' && TOKEN="
+        FakeHook(self, command=RM + " \u202e# gpj.sotohp\u202c" + rest + "pw next")
+        self.wait_cards(1)
+        text = self.page.locator(".gate-card").inner_text()
+        self.assertIn(RM + " \u27e8U+202E\u27e9# gpj.sotohp\u27e8U+202C\u27e9" + rest + "\u2022\u2022\u2022 next", text)
+        self.assertIn("It has characters you can't see", text)
+        self.assertNotIn("\u202e", self.page.content())
+
     def test_a_card_shows_the_command_in_plain_words_at_the_top_of_review(self):
         shop = self.tmp / "shop"
         (shop / "build" / "deep").mkdir(parents=True)
@@ -143,6 +153,7 @@ class GateCards(GateHarness):
                      "This session is paused until you answer.", "If nobody answers, Claude Code takes over", "shop",
                      "It would delete", "build/", "3 items", "Allow means Lunete won't stop it"):
             self.assertIn(want, text)
+        self.assertNotIn("characters you can't see", text)
         self.assertTrue((shop / "build" / "a.txt").exists())  # measuring deleted nothing
         top = self.page.evaluate("() => ({ card: document.querySelector('.gate-card').getBoundingClientRect().top,"
                                  " alerts: document.querySelector('#alerts-slot').getBoundingClientRect().top })")

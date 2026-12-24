@@ -5,6 +5,8 @@
 **Security**
 
 - Approvals: `gate status` and Settings say when the hook can't start because its Lunete or its Python is gone (after `pip uninstall`, for example), that it holds nothing until then, and which command repairs it. `gate install` puts a working hook in its place. Both used to say it was installed while no command was held.
+- Approvals, Review and Activity: a mask no longer hides other commands. In `grep 'API_KEY=' .env && other-command && echo 'done'` or `TOKEN=x;other-command`, what followed the name was shown as *•••*, so you could allow a command you had not seen. A mask now ends with the shell word it starts in, also inside `bash -c '…'`. The rules always read the whole command.
+- Approvals, Review, Activity and the Log: characters you can't see in a command show as their code, such as ⟨U+202E⟩, and the card says so. One of them could make a command that deletes `gpj.sotohp` read `photos.jpg`.
 - Masking hides more passwords in what Lunete shows and saves: `redis://:password@host`, a password with an `@` in a URL, and quoted names as in JSON or Python (`"password": "…"`, also token, secret and API key, with escaped quotes inside). A long line written to slow the masking down no longer can.
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.

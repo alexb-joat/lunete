@@ -188,7 +188,7 @@ class OddLinesTest(unittest.TestCase):
         with log.open("a", encoding="utf-8") as f:
             f.write(f"1\t{root.resolve()}\techo a b\n")
         [ev] = w.poll()
-        self.assertEqual(ev["cmd"], "echo a b")
+        self.assertEqual(ev["cmd"], "echo a\u27e8U+2028\u27e9b")  # one command, and the separator shows as its code
 
 
 class SeededFuzzTest(unittest.TestCase):

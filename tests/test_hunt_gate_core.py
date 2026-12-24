@@ -282,7 +282,7 @@ class StoreSurvivesOddTextTest(unittest.TestCase):
         self.assertEqual(self.gate.pending(), [])
 
     def test_the_whole_command_is_judged_even_when_only_the_start_is_shown(self):
-        req = self.gate.submit(ask_body("echo " + "a" * 6000 + "\nsudo ls"))
+        req = self.gate.submit(ask_body("echo " + "a " * 3000 + "\nsudo ls"))
         self.assertTrue(req.truncated)
         self.assertTrue(any("administrator" in text for _, text in req.rules))
 

@@ -64,7 +64,8 @@ class Alerter:
         return bool(self.settings.data.get("alerts", {}).get(source, True))
 
     def raise_(self, severity: str, source: str, title: str, detail: str = "", fingerprint: str | None = None,
-               expected: bool = False, data: dict | None = None) -> dict | None:
+               expected: bool = False, data: dict | None = None, masked: bool = False) -> dict | None:
+        """`masked`: the detail is a command that went through redact_command, which `redact` would mask too much of."""
         if not self.enabled(source):
             return None
         fp = fingerprint or hashlib.sha256(f"{source}|{title}|{detail}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
@@ -78,7 +79,7 @@ class Alerter:
         if repeats:
             detail = f"{detail} (and {repeats} more time{'s' if repeats != 1 else ''} in the last {REPEAT_WINDOW_S // 60} minutes)".strip()
         ev = {"type": "alert", "severity": severity if severity in SEVERITIES else "medium", "source": source,
-              "title": title[:200], "detail": redact(detail, 2000), "fingerprint": fp, "expected": expected,
+              "title": title[:200], "detail": detail[:2000] if masked else redact(detail, 2000), "fingerprint": fp, "expected": expected,
               "uid": hashlib.sha256(f"{fp}|{now}".encode()).hexdigest()[:20]}
         if data:
             ev["data"] = data

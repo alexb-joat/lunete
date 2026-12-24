@@ -35,7 +35,7 @@ from pathlib import Path
 from . import gate_result
 from .auth import write_private
 from .gate_preview import RM_RULE, preview
-from .redact import redact
+from .redact import redact, redact_command, visible
 from .risks import classify, holds, severity
 
 TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
@@ -160,8 +160,10 @@ class Request:
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
         self.severity = severity(self.rules)
         self.danger = any(level == "danger" for level, _ in self.rules)
-        self.command = redact(command, limit=SHOWN_COMMAND)
-        self.truncated = len(command) > SHOWN_COMMAND
+        shown = redact_command(command, limit=None)
+        self.truncated = len(shown) > SHOWN_COMMAND
+        self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown
+        self.hidden = visible(command) != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
@@ -178,7 +180,7 @@ class Request:
     def view(self, head: bool) -> dict:
         """What a paired page may see. No token, no raw command."""
         return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "tool_use_id": self.tool_use_id,
-                "command": self.command, "truncated": self.truncated, "mode": self.mode,
+                "command": self.command, "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "earlier": self.earlier}
@@ -483,7 +485,7 @@ class Gate:
             why = "".join(str(x) for x in rules[:1])  # the rule that held it; the typed reason is its own field
             rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
                          "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
-                         "what": str(rec.get("command", "")), "outcome": outcome, "why": why,
+                         "what": visible(str(rec.get("command", ""))), "outcome": outcome, "why": why,
                          "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", ""),
                          "result": ended.get(str(rec.get("id"))) if outcome == "allowed" else None})
         rows.reverse()
