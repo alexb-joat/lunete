@@ -40,7 +40,10 @@ impl Scratch {
         }
     }
     fn record(&self, port: u16, folder: &Path) {
-        let text = format!("{{\"port\": {port}, \"pid\": 1, \"folder\": {:?}, \"version\": \"0.8.2\"}}", folder);
+        self.record_by(1, port, folder);
+    }
+    fn record_by(&self, pid: u32, port: u16, folder: &Path) {
+        let text = format!("{{\"port\": {port}, \"pid\": {pid}, \"folder\": {:?}, \"version\": \"0.8.2\"}}", folder);
         std::fs::write(self.home().join("server.json"), text).unwrap();
     }
 }
@@ -160,6 +163,22 @@ fn a_second_launch_without_a_token_and_one_that_makes_no_sense() {
         assert!(Instance::first(&s.home(), bad, |_| {}).unwrap().is_none());
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).expect("not asked to come forward"), None, "{bad:?}");
     }
+}
+
+/// Two people on one computer, or two data folders: both want port 8788, and the record of a stopped Lunete stays.
+#[test]
+fn a_lunete_from_another_data_folder_on_the_last_port_is_not_shown() {
+    let (mine, other) = (Scratch::new(), Scratch::new());
+    let port = free_port();
+    let mut gone = Command::new("true").spawn().unwrap(); // the Lunete that wrote the record
+    gone.wait().unwrap();
+    mine.record_by(gone.id(), port, &mine.project());
+    let _theirs = Theirs::start(&other, port);
+    let l = mine.setup(free_port()).open(never).unwrap().unwrap();
+    assert!(matches!(l, Lunete::Ours(_)), "shows the Lunete of another data folder");
+    assert_ne!(l.port(), port);
+    l.quit();
+    assert!(answers(port), "stopped someone else's Lunete");
 }
 
 #[test]
