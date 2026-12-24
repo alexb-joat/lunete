@@ -30,6 +30,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 DEFAULT_CAPS = {"daily_usd": 1.0, "monthly_usd": 15.0}  # Trioditis's defaults (trioditis_metrics/guard.py)
 
@@ -182,7 +183,8 @@ def budget(home: Path, now: float | None = None) -> dict:
     if not db.exists():
         return out
     try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        # Quoted: a "#" or "?" in a folder's name would end the path there, open another file and lose mode=ro.
+        con = sqlite3.connect(f"file:{quote(os.fsencode(db), safe='/:' + os.sep)}?mode=ro", uri=True, timeout=2)
         try:
             def q(sql, *args):
                 return con.execute(sql, args).fetchone()

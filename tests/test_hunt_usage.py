@@ -102,6 +102,15 @@ class BudgetFile(unittest.TestCase):
         self.assertAlmostEqual(b["providers"]["openrouter"]["month"], 1.75)
         self.assertIn("Daily cap reached ($1.75 of $1.00)", self.held())
 
+    def test_a_folder_with_a_hash_or_a_question_mark_in_its_name_is_read_and_nothing_is_made_beside_it(self):
+        for name in ("x#y",) if os.name == "nt" else ("x#y", "x?y"):  # Windows takes no ? in a name
+            with self.subTest(name):
+                top = Path(tempfile.mkdtemp())
+                (top / name).mkdir()
+                metrics(top / name, 0.5)
+                self.assertEqual(budget(top / name).get("today"), 0.5)
+                self.assertEqual(os.listdir(top), [name])
+
     def test_status_says_why_cloud_calls_are_held(self):
         metrics(self.home, 0.5)
         self.write('{"daily_usd": "5"}')

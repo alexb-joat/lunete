@@ -27,6 +27,7 @@
 
 **Fixed**
 
+- A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
 - With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.
 - A command you refused in Codex is no longer listed as run.
 - The plan windows count an answer once when its transcript line was copied into another session's file.
