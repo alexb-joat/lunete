@@ -304,6 +304,9 @@ class GistBackend:
         # The id becomes part of an API path carrying your token: only what a gist id looks like is accepted.
         if gist_id is not None and not re.fullmatch(r"[0-9a-fA-F]{8,64}", gist_id):
             raise SyncError("that doesn't look like a gist id (letters a-f and digits, as in the end of the gist's address)")
+        # A header can't carry a line break, and the error that says so would repeat the token.
+        if not isinstance(token, str) or not re.fullmatch(r"[!-~]+", token):
+            raise SyncError("that doesn't look like a GitHub token (no spaces or line breaks in it)")
         self.token, self.gist_id = token, gist_id
 
     def where(self) -> str:

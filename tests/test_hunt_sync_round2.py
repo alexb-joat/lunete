@@ -173,5 +173,14 @@ class GistCut(Base):
                 backend._content(truncated)
 
 
+class GistToken(Base):
+    def test_a_token_that_is_no_token_is_refused_without_being_repeated(self):
+        s = self.computer("a", "A", setup=False)
+        with self.assertRaises(S.SyncError) as e:
+            s.setup("gist", PASS, token="ghp_first\r\nsecond", gist_id="abcdef0123456789")
+        self.assertNotIn("ghp_first", str(e.exception))
+        self.assertNotIn("second", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
