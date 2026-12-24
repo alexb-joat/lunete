@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Changed**
+
+- Activity shows what needs you first. An unseen risky step (high or critical) is a row on top with **Mark seen**, the same seen mark as Review's. One sentence replaces the seven counters. Commands one agent ran in a row share a heading, every command line still shown. AI steps and file edits are behind **Show every step**; the sources, the model strip, the counters and the explanations are behind **Sources, models and counts**. Before, the screen led with an intro, a hint, six source chips and four empty counters.
+- Review counts the sessions that wait (*3 sessions wait for you*) and lists them as one list, then the things to look at. The filters and every earlier alert are under **All alerts and filters**. Before, it said no command was waiting above sessions that did wait, and repeated the same instruction and a session id on every card.
+
+**Fixed**
+
+- A force push is described as what it does: it replaces what is on GitHub with your copy. Before, it read "Uploads your save points to GitHub".
+
 **Added**
 
 - Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.

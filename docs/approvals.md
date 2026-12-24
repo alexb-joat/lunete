@@ -62,13 +62,15 @@ If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)
 
 The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too. Nothing on the page counts down, rings or puts a number on the tab: look at Review while Claude works.
 
-Below the cards, **Waiting on a question** lists questions Claude asked in a session and is waiting on. Lunete can't answer those for you: answer them where the session runs, in VS Code or a terminal.
+Sessions that wait for you somewhere else are listed below the cards, one row each, and the heading counts every waiting session (**3 sessions wait for you**). Lunete can't answer or restart those: answer it where the session runs, in VS Code or a terminal.
 
-Each session in this list and the two below is headed by its name: the one you gave it (`claude -n`, `/rename`), else the title Claude Code wrote for it. **Copy the command to reopen it** copies `claude --resume` with the session's id, for when you closed its window; it works from any folder. If the session is still open somewhere, go there instead: with two windows on one session, messages can go missing. The name is masked like a command, and neither the name nor the command is shared with your team.
+A row is headed by the session's name: the one you gave it (`claude -n`, `/rename`), else the title Claude Code wrote for it, else its short id. It names the project only when that isn't the folder you watch. **Copy the command to reopen it** copies `claude --resume` with the session's id, for when you closed its window; it works from any folder. If the session is still open somewhere, go there instead: with two windows on one session, messages can go missing. The name is masked like a command, and neither the name nor the command is shared with your team.
 
-**Waiting on a permission answer** lists sessions where Claude Code asked for permission (to run a tool, or a sandboxed command's network request) and the prompt has waited about six seconds; a prompt you answer sooner never shows. Lunete can't answer it for you: answer it where the session runs. Claude Code tells nobody when a prompt is answered, so a session leaves the list when its transcript shows the next prompt, tool result or turn, and a long command you allowed stays listed until it finishes. Each prompt also raises one *Stalled agents* alert. This needs the second hook (`gate install` adds it).
+Three kinds of row:
 
-**Stopped on a limit or an error** lists sessions Claude Code stopped on its own (a usage limit, the API out of reach, another API error it gave up on) that nobody has moved on since, with the reset time Claude Code gives for a limit. They do nothing until you send a message in them, so Lunete can't restart them: once the limit resets or the connection is back, continue them where they run. A session leaves the list when its transcript shows a new prompt or turn, and a session untouched for a day was left, not waiting. Subagents aren't listed; their stop shows as a *Stalled agents* alert.
+- A **question** Claude asked in a session and is waiting on: the row shows the question.
+- **Waiting on a permission answer**: Claude Code asked for permission (to run a tool, or a sandboxed command's network request) and the prompt has waited about six seconds; a prompt you answer sooner never shows. Claude Code tells nobody when a prompt is answered, so a session leaves the list when its transcript shows the next prompt, tool result or turn, and a long command you allowed stays listed until it finishes. Each prompt also raises one *Stalled agents* alert. This needs the second hook (`gate install` adds it).
+- **Stopped:** Claude Code stopped the session on its own (a usage limit, the API out of reach, another API error it gave up on) and nobody has moved on since; the row gives the reset time Claude Code gives for a limit, and **What Claude Code wrote** opens its own words. It does nothing until you send a message in it, so once the limit resets or the connection is back, continue it there. A session leaves the list when its transcript shows a new prompt or turn, and a session untouched for a day was left, not waiting. Subagents aren't listed; their stop shows as a *Stalled agents* alert.
 
 ## When nobody can answer
 
@@ -113,7 +115,7 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 - **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone, and a waiting command raises no pop-up or sound.
 - **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
-- **A long question line.** The "Waiting on a question" list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
+- **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
 
 ## Privacy
 

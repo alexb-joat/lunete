@@ -12,7 +12,7 @@ Everything Lunete shows and how to tune it. Pairing and sync have [their own pag
 
 | View | What it does |
 |---|---|
-| **Activity** | The files changed this session (newest first, with lines added and removed) and an activity log of everything that happens, with "Careful" badges on risky commands |
+| **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
@@ -75,6 +75,8 @@ prints the Claude plan windows, Trioditis spend against its caps (and per provid
 ## Review
 
 <img alt="The Review view: a changed .bashrc and a request Trioditis refused, grouped by severity." src="img/alerts-dark.png" width="640">
+
+The top of Review lists the sessions that wait for you, then the unseen things to look at, each with **Mark seen**. The filters, the sources and everything already seen are under **All alerts and filters**.
 
 The **Review** view (flag icon, formerly Alerts) collects things you didn't do yourself, most severe first, with an unread count on the icon:
 
