@@ -4,12 +4,14 @@
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import alerts
-from lunete.alerts import Alerter, read_history
+from lunete.alerts import Alerter, SystemLogWatcher, read_history
 from tests.own_watcher import own_watcher
 
 
@@ -62,6 +64,112 @@ class OddCharactersTest(unittest.TestCase):
         self.assertEqual(len(lines), alerts.HISTORY_MAX_LINES // 2)
         self.assertEqual({json.loads(ln)["type"] for ln in lines}, {"alert"})
         self.assertEqual(self.titles()[-1], "newest")
+
+
+class FakeJournal:
+    """journalctl -o json as its manual describes it: a message with bytes that aren't printable text comes as a list of
+    numbers, one over 4096 bytes as null unless --all is given, and Unicode's own line breaks are left as they are."""
+
+    def __init__(self):
+        self.rows, self.asked = [], []
+
+    def add(self, ident, message: bytes):
+        self.rows.append((f"c{len(self.rows)}", ident, message))
+
+    def __call__(self, args):
+        self.asked.append(args)
+        rows = self.rows
+        if "--after-cursor" in args:
+            at = args[args.index("--after-cursor") + 1]
+            rows = rows[[r[0] for r in rows].index(at) + 1:]
+        if "-n" in args:
+            n = int(args[args.index("-n") + 1])
+            rows = rows[-n:] if n else []
+        out = ""
+        for cursor, ident, raw in rows:
+            try:
+                message = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                message = list(raw)
+            if len(raw) > 4096 and "--all" not in args:
+                message = None
+            out += json.dumps({"__CURSOR": cursor, "SYSLOG_IDENTIFIER": ident, "MESSAGE": message}, ensure_ascii=False) + "\n"
+        return out
+
+
+class JournalTest(unittest.TestCase):
+    """What sudo, SSH and the like wrote to the system journal reaches the alerts, however the command was spelled."""
+
+    COMMAND = b"sam : TTY=pts/1 ; PWD=/ ; USER=root ; COMMAND=/bin/echo "
+
+    def setUp(self):
+        linux = mock.patch.object(alerts, "_system", lambda: "linux")
+        linux.start()
+        self.addCleanup(linux.stop)
+        self.got = []
+        self.journal = FakeJournal()
+
+    def watcher(self):
+        return SystemLogWatcher(Alerter(self.got.append), every_s=0, runner=self.journal)
+
+    def after(self, message):
+        self.journal.add("systemd-logind", b"Removed session 1.")
+        w = self.watcher()
+        self.journal.add("sudo", message)
+        w.poll()
+        return [(a["title"], a["data"]["command"][:14]) for a in self.got]
+
+    def test_a_command_with_a_byte_that_is_not_text_is_reported(self):
+        self.assertEqual(self.after(self.COMMAND + b"\xff"), [("sudo by sam", "/bin/echo \ufffd")])
+
+    def test_an_entry_too_long_for_the_journal_to_hand_over_is_reported(self):
+        self.journal.add("systemd-logind", b"Removed session 1.")
+        w = self.watcher()
+        self.journal.add("sudo", self.COMMAND + b"x" * 5000)
+        w.poll()
+        self.assertEqual([(a["title"], a["severity"]) for a in self.got], [("sudo: an entry too long to show", "medium")])
+        self.assertIn("journalctl", self.got[0]["detail"])
+
+    def test_a_field_told_twice_and_rows_of_another_shape_stop_nothing(self):
+        self.journal.add("systemd-logind", b"Removed session 1.")
+        w = self.watcher()
+        rows = [["not", "a record"], 7, None, {"__CURSOR": 5, "SYSLOG_IDENTIFIER": ["su", "su"], "MESSAGE": [300, -1]},
+                {"__CURSOR": "c9", "SYSLOG_IDENTIFIER": "sudo", "MESSAGE": ["first", (self.COMMAND + b"hi").decode()]}]
+        w.run = lambda args: "\n".join(json.dumps(r) for r in rows)
+        w.poll()
+        self.assertIn("sudo by", " ".join(a["title"] for a in self.got))
+        self.assertEqual(w.cursor, "c9")
+
+    def test_the_last_entry_at_the_start_may_hold_a_line_break(self):
+        self.journal.add("sudo", self.COMMAND + "\u2028".encode())
+        self.assertEqual(self.watcher().cursor, "c0")
+
+    def test_an_entry_that_speaks_of_permissions_does_not_switch_the_alerts_off(self):
+        self.journal.add("sudo", self.COMMAND + b"'Insufficient permissions, no journal files'")
+        self.assertTrue(self.watcher().available)
+        w = SystemLogWatcher(Alerter(self.got.append), runner=lambda args: "No journal files were opened due to insufficient permissions.\n")
+        self.assertEqual((w.available, w.why[:13]), (False, "no permission"))
+
+    def test_the_journal_is_read_as_utf8_whatever_the_locale(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(alerts, "which", lambda name: "/bin/journalctl"), \
+                mock.patch.object(alerts.subprocess, "run", return_value=done) as run:
+            SystemLogWatcher._journalctl([])
+        self.assertEqual((run.call_args.kwargs.get("encoding"), run.call_args.kwargs.get("errors")), ("utf-8", "replace"))
+
+    def test_a_command_with_a_unicode_line_break_is_reported(self):
+        self.assertEqual(self.after(self.COMMAND + "\u2028".encode()), [("sudo by sam", "/bin/echo")])
+
+    def test_a_journal_with_nothing_of_ours_at_the_start_is_followed_from_there(self):
+        w = self.watcher()
+        w.poll()
+        self.journal.add("sudo", self.COMMAND + b"hi")
+        w.poll()
+        w.poll()
+        self.assertEqual([a["title"] for a in self.got], ["sudo by sam"])
+        first = self.journal.asked[1]
+        self.assertRegex(first[first.index("--since") + 1], r"^@\d+$")  # from Lunete's start, not the whole journal
+        self.assertIn("--after-cursor", self.journal.asked[-1])
 
 
 if __name__ == "__main__":

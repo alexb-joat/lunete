@@ -455,19 +455,18 @@ class SystemLogWatcher:
         self.cursor: str | None = None
         self.available, self.why = False, "only on Linux"
         self._next = 0.0
+        self.since = int(time.time())
         if _system() == "linux" and (runner or which("journalctl")):
             out = self.run(["-n", "1", "-o", "json", "--system", *self.MATCHES])
+            rows = self._rows(out or "")
             if out is None:
                 self.why = "journalctl failed"
-            elif "insufficient permissions" in out.lower() or "no journal files" in out.lower():
+            elif not rows and ("insufficient permissions" in out.lower() or "no journal files" in out.lower()):
                 self.why = "no permission: add yourself to the adm or systemd-journal group"
             else:
                 self.available, self.why = True, ""
-                for ln in out.splitlines():
-                    try:
-                        self.cursor = json.loads(ln).get("__CURSOR") or self.cursor
-                    except ValueError:
-                        continue
+                for rec in rows:
+                    self._follow(rec)
 
     @staticmethod
     def _journalctl(args: list[str]) -> str | None:
@@ -475,25 +474,61 @@ class SystemLogWatcher:
         if not exe:
             return None
         try:
-            r = subprocess.run([exe, "--no-pager", "-q", *args], capture_output=True, text=True, timeout=10,
-                               stdin=subprocess.DEVNULL)
+            r = subprocess.run([exe, "--no-pager", "-q", *args], capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=10, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             return None
         return r.stdout + (r.stderr if r.returncode else "")
+
+    @staticmethod
+    def _rows(out: str) -> list[dict]:
+        """journalctl's entries, one JSON object a line. Split at the newline only: the journal leaves Unicode's own line
+        breaks in a message as they are, and splitlines() would cut such an entry in two and lose it."""
+        rows = []
+        for ln in out.split("\n"):
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                rows.append(rec)
+        return rows
+
+    @staticmethod
+    def _texts(value) -> list[str]:
+        """A journal field as texts: a string; a list of numbers when it holds bytes that aren't text; a list of either
+        when the entry has the field more than once."""
+        def one(v) -> str | None:
+            if isinstance(v, str):
+                return v
+            if isinstance(v, list) and v and all(type(b) is int and 0 <= b < 256 for b in v):
+                return bytes(v).decode("utf-8", "replace")
+            return None
+        whole = one(value)
+        found = [whole] if whole is not None else [one(v) for v in value] if isinstance(value, list) else []
+        return [t for t in found if t is not None]
+
+    def _follow(self, rec: dict) -> None:
+        cursor = rec.get("__CURSOR")
+        if cursor and isinstance(cursor, str):
+            self.cursor = cursor
 
     def poll(self) -> list[dict]:
         if not self.available or time.monotonic() < self._next or not self.alerter.enabled("system_log"):
             return []
         self._next = time.monotonic() + self.every
-        args = ["-o", "json", "--system", *(["--after-cursor", self.cursor] if self.cursor else ["-n", "0"]), *self.MATCHES]
-        out = self.run(args) or ""
-        for ln in out.splitlines():
-            try:
-                rec = json.loads(ln)
-            except ValueError:
+        # No cursor yet: the journal held nothing of ours at the start, so everything since then is new.
+        start = ["--after-cursor", self.cursor] if self.cursor else ["--since", f"@{self.since}"]
+        for rec in self._rows(self.run(["-o", "json", "--system", *start, *self.MATCHES]) or ""):
+            self._follow(rec)
+            ident = next(iter(self._texts(rec.get("SYSLOG_IDENTIFIER"))), "")
+            if "MESSAGE" in rec and rec["MESSAGE"] is None:
+                # journalctl writes null for a field over 4096 bytes. --all would give it whole, however large, and any
+                # program here can write to the journal, so say that the entry is there and how to read it.
+                self.alerter.raise_("medium", "system_log", f"{ident}: an entry too long to show",
+                                    f"To read it: journalctl --system --all -t {ident}")
                 continue
-            self.cursor = rec.get("__CURSOR") or self.cursor
-            self.classify(str(rec.get("SYSLOG_IDENTIFIER") or ""), str(rec.get("MESSAGE") or ""))
+            self.classify(ident, " ".join(self._texts(rec.get("MESSAGE"))))
         return []
 
     def classify(self, ident: str, msg: str) -> None:
