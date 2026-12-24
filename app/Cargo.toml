@@ -32,6 +32,10 @@ tauri = { version = "2", default-features = false, features = ["wry", "compressi
 # The folder picker: GTK's own dialog, which the window needs anyway.
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 
+# The window's own GTK, only to hand it the desktop's leave to come forward (come_forward in src/main.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"] # the start screen comes from the program itself, never from a development server
