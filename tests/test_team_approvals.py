@@ -91,8 +91,8 @@ class OnlyTheOwnerApproves(unittest.TestCase):
         file = self.folder / f"lunete-team-{self.mei.team.cfg['member']}.json"
         shared = json.dumps(open_blob(self.mei.team.key(), file.read_text(encoding="utf-8")))
         self.assertIn("Mei", shared)  # it did open
-        for secret in (COMMAND, "made-up-folder", self.held.id, "rm -rf"):
-            self.assertNotIn(secret, shared)
+        for private in (COMMAND, "made-up-folder", self.held.id, "rm -rf"):
+            self.assertNotIn(private, shared)
 
 
 if __name__ == "__main__":
