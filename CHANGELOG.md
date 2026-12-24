@@ -4,7 +4,7 @@
 
 **Added**
 
-- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
+- Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 
 ## 0.8.3 (2026-12-23)
