@@ -241,6 +241,8 @@ class Dashboard:
     def open_look(self) -> None:
         self.page.click("#open-settings")
         self.page.wait_for_selector('.seg button[data-v="sun"]')
+        # A dialog takes the keyboard a moment after it opens: typing before that loses the keys that follow to its first button.
+        self.page.wait_for_function("() => document.querySelector('.modal').contains(document.activeElement)")
 
     def mode_button(self, mode: str):
         """Settings > Look > Light and dark: the button for one look.mode."""
