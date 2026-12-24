@@ -105,20 +105,6 @@ class BesideTheServer(Base):
         self.assertEqual(server.linked("github"), {"id": "42", "name": "sam"})
 
 
-class DamagedFile(Base):
-    def test_a_damaged_file_means_nothing_is_set_up(self):
-        f = self.home / "sso.json"
-        for damaged in ("", "{", "[]", "5", '{"github": []}', '{"github": "x"}', '{"github": {"client_id": 5, "id": "1"}}', "[" * 100_000):
-            with self.subTest(damaged[:40]):
-                f.write_text(damaged)
-                sso = S.Sso(self.home)
-                self.assertFalse(sso.available()["github"]["available"])
-                self.assertIsNone(sso.status()["github"]["linked"])
-                sso.unlink("github")
-                sso.configure("github", "cid")
-                self.assertTrue(S.Sso(self.home).configured("github"))
-
-
 class CutHalfway(Base):
     def test_unlinking_cancels_a_sign_in_that_was_confirmed_but_not_collected(self):
         sso = self.linked()
@@ -168,6 +154,20 @@ class OddSettings(Base):
                 sso.configure("google", cid, secret)
 
 
+class DamagedFile(Base):
+    def test_a_damaged_file_means_nothing_is_set_up(self):
+        f = self.home / "sso.json"
+        for damaged in ("", "{", "[]", "5", '{"github": []}', '{"github": "x"}', '{"github": {"client_id": 5, "id": "1"}}', "[" * 100_000):
+            with self.subTest(damaged[:40]):
+                f.write_text(damaged)
+                sso = S.Sso(self.home)
+                self.assertFalse(sso.available()["github"]["available"])
+                self.assertIsNone(sso.status()["github"]["linked"])
+                sso.unlink("github")
+                sso.configure("github", "cid")
+                self.assertTrue(S.Sso(self.home).configured("github"))
+
+
 class CutConnection(Base):
     def answer(self, body=b"", fails=None):
         class Reply:
@@ -194,6 +194,17 @@ class CutConnection(Base):
         for case in cases:
             with self.subTest(str(case)[:60]), self.answer(**case), self.assertRaises(S.SsoError):
                 S._call("https://example.test/token", {"a": "b"})
+
+
+class ThreadThatFails(Base):
+    def test_a_link_that_cannot_be_saved_ends_with_an_error(self):
+        self.provider()
+        sso = S.Sso(self.home)
+        sso.configure("github", "cid")
+        with mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")):
+            st = self.done(sso, sso.start("github", "link")["id"])
+        self.assertEqual(st["status"], "error")
+        self.assertIsNone(sso.linked("github"))
 
 
 if __name__ == "__main__":

@@ -200,6 +200,12 @@ class Sso:
                 "provider": PROVIDERS[provider]["name"]}
 
     def _poll(self, flow: dict) -> None:
+        try:
+            self._follow(flow)
+        except Exception as e:  # a thread that just died would leave the page waiting for ever
+            flow["status"], flow["why"] = "error", f"the sign-in failed: {type(e).__name__}"
+
+    def _follow(self, flow: dict) -> None:
         provider, cfg = flow["provider"], self.cfg.get(flow["provider"], {})
         form = {"client_id": cfg.get("client_id", ""), "device_code": flow["device_code"], "grant_type": GRANT}
         if PROVIDERS[provider]["secret"]:
