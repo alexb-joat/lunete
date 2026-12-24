@@ -27,7 +27,8 @@ class AppContractTest(unittest.TestCase):
         self.home.mkdir()
         self.project.mkdir()
         self.port = free_port()
-        self.env = {**os.environ, "LUNETE_HOME": str(self.home), "HOME": str(self.home), "PYTHONPATH": str(ROOT)}
+        self.env = {**os.environ, "LUNETE_HOME": str(self.home), "HOME": str(self.home), "USERPROFILE": str(self.home),  # Windows reads this one
+                    "PYTHONPATH": str(ROOT)}
 
     def start(self, *more):
         p = subprocess.Popen([sys.executable, "-m", "lunete", "watch", str(self.project), "--no-open", "--port", str(self.port), *more],
@@ -69,6 +70,13 @@ class AppContractTest(unittest.TestCase):
         self.assertEqual((record["port"], Path(record["folder"])), (self.port, self.project.resolve()))
         out = subprocess.run([sys.executable, "-m", "lunete", "pair"], env=self.env, cwd=self.home, capture_output=True, text=True, timeout=30)
         self.assertRegex(out.stdout, rf"(?m)^\s*http://127\.0\.0\.1:{self.port}/#pair=[\w-]{{20,100}}$")
+
+    def test_lunete_refuses_the_folders_the_app_asks_again_about(self):
+        for folder in (self.home, Path(self.home.anchor)):  # refused() in app/core/src/lib.rs has the same rule
+            p = subprocess.run([sys.executable, "-m", "lunete", "watch", str(folder), "--no-open", "--port", str(self.port)],
+                               env=self.env, cwd=self.home, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 1, folder)
+            self.assertIn("Pick a project folder", p.stderr)
 
 
 class StandInTest(unittest.TestCase):

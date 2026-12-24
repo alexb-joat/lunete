@@ -78,10 +78,24 @@ impl Lunete {
     }
 }
 
+/// When a Lunete the app started ended by itself, to tell one bad moment from one that can't run.
+#[derive(Default)]
+pub struct Stops {
+    last: Option<Instant>,
+}
+
+impl Stops {
+    /// Notes a stop. True when it is the second within a minute: starting it once more wouldn't help.
+    pub fn keeps_stopping(&mut self, now: Instant) -> bool {
+        self.last.replace(now).is_some_and(|before| now.duration_since(before) < Duration::from_secs(60))
+    }
+}
+
 impl Setup {
     /// The Lunete to show: the one that runs, or a new one in the folder it last watched. `pick` asks for a folder when
-    /// there is none; its None means the person closed the question, and then nothing starts.
-    pub fn open(&self, pick: impl FnOnce() -> Option<PathBuf>) -> Result<Option<Lunete>, Failure> {
+    /// there is none, and again with the reason when Lunete would refuse the answer; its None means the person closed the
+    /// question, and then nothing starts.
+    pub fn open(&self, mut pick: impl FnMut(Option<&str>) -> Option<PathBuf>) -> Result<Option<Lunete>, Failure> {
         let last = last(&self.home);
         if let Some((port, _)) = last {
             if answers(port) {
@@ -89,7 +103,11 @@ impl Setup {
             }
         }
         let known = last.and_then(|(_, folder)| folder).filter(|f| f.is_dir());
-        let Some(folder) = known.or_else(pick) else { return Ok(None) };
+        let mut answer = known.or_else(|| pick(None));
+        while let Some(why) = answer.as_deref().and_then(refused) {
+            answer = pick(Some(why));
+        }
+        let Some(folder) = answer else { return Ok(None) };
         let port = free_port(self.port)?;
         Own::start(self, &folder, port).map(|own| Some(Lunete::Ours(own)))
     }
@@ -108,6 +126,18 @@ fn last(home: &Path) -> Option<(u16, Option<PathBuf>)> {
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let port = u16::try_from(v["port"].as_u64()?).ok()?;
     Some((port, v["folder"].as_str().map(PathBuf::from)))
+}
+
+/// Why Lunete wouldn't watch this folder, by the same rule as check_folder in lunete/__main__.py; None when it would.
+fn refused(folder: &Path) -> Option<&'static str> {
+    let Ok(folder) = folder.canonicalize() else { return Some("That folder can't be opened. Pick another one.") };
+    if folder.parent().is_none() {
+        return Some("That is the whole drive. Lunete watches one project at a time: pick the project's own folder.");
+    }
+    if std::env::home_dir().and_then(|h| h.canonicalize().ok()).is_some_and(|h| h == folder) {
+        return Some("That is your whole home folder. Lunete watches one project at a time: pick the project's own folder.");
+    }
+    None
 }
 
 /// True if a Lunete replies on this computer's `port`. A connection alone proves nothing, and neither does a reply

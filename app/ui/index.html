@@ -11,7 +11,9 @@
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); display: grid; place-content: center; text-align: center; font: 18px/1.5 system-ui, sans-serif; }
   p { margin: 0; color: var(--muted); }
+  #pick, #pick:target ~ [role=status] { display: none; }
+  #pick:target { display: block; }
   b { font-size: 28px; font-weight: 500; }
 </style>
-<main><b>Lunete</b><p role="status">Starting…</p></main>
+<main><b>Lunete</b><p id="pick">Pick the project folder Lunete should watch.</p><p role="status">Starting…</p></main>
 </html>
