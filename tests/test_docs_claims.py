@@ -745,11 +745,12 @@ class ApprovalsDocsTest(unittest.TestCase):
     def test_the_card_the_page_draws_is_the_card_the_page_describes(self):
         src = js("app.js")
         for words in ("Waiting on you", "Reason for Claude (optional)", "Allow means Lunete won't stop it; Claude Code's own checks still apply.",
-                      "This session is paused until you answer.", "Next in this session, waiting behind the one above: ", "Waiting on a question",
-                      "Answer it in VS Code.", "It would delete", "Stopped on a limit or an error", "Continue it in VS Code."):
+                      "This session is paused until you answer.", "Next in this session, waiting behind the one above: ", "Waiting on a permission answer: ",
+                      "Answer it where the session runs, in VS Code or a terminal.", "Copy the command to reopen it",
+                      "It would delete", "Stopped: ", "wait for you"):
             self.assertIn(words, src, words)
-        for words in ("Waiting on you", "Next in this session, waiting behind the one above", "Waiting on a question", "what it would delete",
-                      "answer them in VS Code", "Stopped on a limit or an error", "continue them in VS Code"):
+        for words in ("Waiting on you", "Next in this session, waiting behind the one above", "**3 sessions wait for you**", "what it would delete",
+                      "answer it where the session runs", "**Stopped:**", "Waiting on a permission answer", "Copy the command to reopen it"):
             self.assertIn(words, APPROVALS)
         self.assertIn("**Allow** means *Lunete won't stop it*. Claude Code's own checks still apply", APPROVALS)
         # keys A and D answer the card that has focus; Allow asks a fresh code when two-factor is on, Deny never does

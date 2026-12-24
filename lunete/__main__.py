@@ -40,6 +40,7 @@ from . import __version__, deprecated, env, me, permission_prompts
 from . import terminal as term
 from .alerts import Acks, Alerter, PersistenceWatcher, SystemLogWatcher, TrioditisSecurityWatcher
 from .auth import Owner, issue_pair_code, rotate_key, write_private
+from .codex import CodexWatcher
 from .cost_alerts import CostWatcher
 from .poller import health_of, start_all
 from .server import NICE_HOST, AlertsContext, Hub, UsageContext, list_sessions, load_history, serve
@@ -255,6 +256,8 @@ def watch(args, argv: list[str]) -> None:
     ai = TrioditisWatcher(sb_path, trioditis_prices(home))
     claude_code = ClaudeCodeWatcher(root) if prefs["sources"]["claude_code"] else None
 
+    codex = CodexWatcher(root) if prefs["sources"]["codex"] else None
+
     snapshot = files.snapshot()
     git.prime()
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", root.name)[:60] or "project"
@@ -265,6 +268,7 @@ def watch(args, argv: list[str]) -> None:
         # the folder the page's tips name for prices.json and budget.json, with / on every system
         "trioditis_home": Path(shown_path(trioditis_home(home))).as_posix(),
         "claude_code": bool(claude_code and claude_code.available()),
+        "codex": bool(codex and codex.available()),
         "terminal": bool((args.terminal or prefs["features"]["terminal"]) and term.supported()),
         "truncated": files.truncated, "files_total": files.total, "version": __version__,
     }
@@ -274,6 +278,8 @@ def watch(args, argv: list[str]) -> None:
 
     # Alerts: things you didn't do yourself (see alerts.py). Each source can be switched off in Settings.
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
+    if codex is not None:
+        codex.alerter = alerter
     if claude_code is not None:
         claude_code.prompts_file = home / permission_prompts.FILE  # written by the `gate notify` hook
         claude_code.alerter = alerter  # a risky command Claude Code runs is an alert, counted by `status`
@@ -286,7 +292,7 @@ def watch(args, argv: list[str]) -> None:
 
     # One thread per source, each on its own cadence; a slow one never holds the others back.
     pollers = start_all({
-        "files": files, "git": git, "commands": cmds, "trioditis": ai, "claude_code": claude_code,
+        "files": files, "git": git, "commands": cmds, "trioditis": ai, "claude_code": claude_code, "codex": codex,
         "persistence": persistence, "system_log": syslog, "security": sb_security, "cost": cost,
     }, args.interval, hub.publish)
     hub.health = lambda: health_of(pollers)

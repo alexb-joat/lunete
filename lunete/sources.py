@@ -531,6 +531,11 @@ _TURN_LINE = re.compile(rb'"type"\s*:\s*"(?:user|assistant)"')
 _RESETS = re.compile(r"\bresets\s+([^·\n]{1,60})")
 
 
+# A line with a session's name: the one a person gave it (`claude -n`, /rename) or the one Claude Code wrote itself.
+_TITLE_LINE = re.compile(rb'"type"\s*:\s*"(?:custom-title|ai-title)"')
+_SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
 def _epoch(v) -> float | None:
     if isinstance(v, str):
         try:
@@ -557,6 +562,35 @@ def _tail_lines(path: Path, wanted: re.Pattern) -> list[bytes] | None:
                 window *= 2
     except OSError:
         return None
+
+
+def session_title(path: Path) -> str | None:
+    """A Claude Code session's name, from the end of its transcript: the one a person gave it, else the title Claude Code
+    wrote for it, the last of each: Claude Code goes on writing ai-title lines after a rename, so the last line of either
+    kind would be wrong (format and order: github.com/sirmalloc/ccstatusline/issues/734). One line, masked and cut; None
+    without one."""
+    given = written = None
+    for raw in _tail_lines(path, _TITLE_LINE) or []:
+        if not _TITLE_LINE.search(raw):
+            continue
+        try:
+            r = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        if isinstance(r.get("customTitle"), str) and r["customTitle"].strip():
+            given = r["customTitle"]
+        elif isinstance(r.get("aiTitle"), str) and r["aiTitle"].strip():
+            written = r["aiTitle"]
+    name = given or written
+    return redact(" ".join(name.split()), 80) if name else None
+
+
+def open_command(session: str) -> str | None:
+    """The command that opens a session again, from any folder. None unless `session` is an id Claude Code could have made:
+    someone pastes this in a shell, and a transcript's file name can be anything."""
+    return f"claude --resume {session}" if _SESSION_ID.fullmatch(session) else None
 
 
 def stopped_turn(path: Path) -> dict | None:
@@ -648,6 +682,19 @@ def unanswered_question(path: Path) -> dict | None:
                     if isinstance(b.get("tool_use_id"), str):  # a list or object there can't match, and can't be hashed
                         pending.pop(b["tool_use_id"], None)
     return list(pending.values())[-1] if pending else None
+
+
+def raise_risk(alerter, tool_id: str, raw_cmd: str, ev: dict) -> None:
+    """An alert when a command an AI ran is risky. Classified on the raw command (a masked secret still counts); the alert
+    shows the masked one. One alert per tool call: the fingerprint is the agent's own id for it."""
+    found = risks.classify(raw_cmd) if alerter is not None else None
+    if not found:
+        return
+    alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
+                   ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
+                   fingerprint="ai-cmd-" + str(tool_id)[:80],
+                   data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
+                         "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
 
 class ClaudeCodeWatcher:
@@ -752,22 +799,8 @@ class ClaudeCodeWatcher:
             ev["worktree"] = worktree[:60]
         if model:
             ev["model"] = model
-        self._risk_alert(bid, cmd, ev)
+        raise_risk(self.alerter, bid, cmd, ev)
         return ev
-
-    def _risk_alert(self, tool_id: str, raw_cmd: str, ev: dict) -> None:
-        """Classified on the raw command (a masked secret still counts); the alert shows the masked one.
-        One alert per tool call: the fingerprint is Claude Code's own id for it."""
-        if self.alerter is None:
-            return
-        found = risks.classify(raw_cmd)
-        if not found:
-            return
-        self.alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
-                            ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
-                            fingerprint="ai-cmd-" + str(tool_id)[:80],
-                            data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
-                                  "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
     def _stall_alert(self, r: dict, content: list, subagent: bool, worktree: str | None) -> None:
         """Claude Code gave up a turn on its own and waits for a person: it writes a "<synthetic>" line marked
@@ -838,7 +871,8 @@ class ClaudeCodeWatcher:
             q = unanswered_question(p) if now - touched <= QUESTION_MAX_AGE_S else None
             if q:
                 out.append({"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
-                            "question": redact(q["question"], 300), "at": q["at"] or touched})
+                            "question": redact(q["question"], 300), "at": q["at"] or touched,
+                            "title": session_title(p), "open": open_command(p.stem)})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def waiting_stalls(self, now: float | None = None) -> list[dict]:
@@ -873,7 +907,8 @@ class ClaudeCodeWatcher:
             out.append({"session": p.stem[:100], "worktree": worktree, "cwd": redact_path(s["cwd"] or "", 500),
                         "kind": s["kind"][:60], "reason": STALL_KINDS.get(s["kind"], "an API error"),
                         "detail": redact(s["text"], 300) or "It wrote no reason.",
-                        "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or self._untimed[(p, s["uuid"] or s["text"])]})
+                        "resets": resets.group(1).strip()[:60] if resets else None, "at": s["at"] or self._untimed[(p, s["uuid"] or s["text"])],
+                        "title": session_title(p), "open": open_command(p.stem)})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def _owner(self, transcript: str) -> tuple[bool, str | None]:
@@ -930,7 +965,7 @@ class ClaudeCodeWatcher:
             if mine and not moved_on_since(Path(transcript), r["at"]):
                 out.append({"session": str(r.get("session") or Path(transcript).stem)[:100], "worktree": worktree,
                             "cwd": redact_path(str(r.get("cwd") or ""), 500), "message": redact(str(r.get("message") or ""), 300),
-                            "at": r["at"]})
+                            "at": r["at"], "title": session_title(Path(transcript)), "open": open_command(Path(transcript).stem)})
         return sorted(out, key=lambda r: -r["at"])[:20]
 
     def poll(self) -> list[dict]:
