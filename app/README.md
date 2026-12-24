@@ -21,7 +21,7 @@ The package is 23 MB, 83 MB installed, for 64-bit Intel and AMD computers. It wa
 - **A Lunete is running already:** the window shows that one. Closing the window leaves it running.
 - **None is running:** it starts one in the folder Lunete last watched, or asks for a folder the first time. Closing the window stops it.
 - **Port 8788 is taken by another program:** it uses the next free one, up to 8797.
-- **Lunete stops by itself:** it is started again on the same port. If that happens twice within a minute, the app says so and closes.
+- **A Lunete the app started stops by itself:** it is started again on the same port. If that happens twice within a minute, the app says so and closes. One that was running already is not started again: close the window and open it once more.
 - **Opened a second time:** the first window comes forward.
 
 The window is paired through the same one-time link as `python3 -m lunete pair`. The page can't reach the app: it defines no commands for it. Links to other sites open in your browser, downloads go to your downloads folder and never replace a file.
@@ -53,7 +53,7 @@ The package changes nothing in your home folder when it goes, so your data stays
 ```
 cd app
 cargo test -p lunete-app-core     # what it decides, against a stand-in Lunete: about 7 s
-LUNETE_APP_PYTHON=python3 PYTHONPATH=.. LUNETE_HOME=/tmp/lunete-try LUNETE_PORT=8799 cargo run
+LUNETE_APP_PYTHON=python3 PYTHONPATH="$PWD/.." LUNETE_HOME=/tmp/lunete-try LUNETE_PORT=8799 cargo run
 ```
 
 `core/` decides, `src/main.rs` is the window. `tests/test_app_contract.py` checks that the real Lunete keeps what the app relies on.

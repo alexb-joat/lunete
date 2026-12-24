@@ -30,6 +30,22 @@ impl Failure {
     }
 }
 
+/// Lunete's data folder: the one `given` in the environment, else ~/.lunete. A folder of 0.4 or 0.2 is used as it is until
+/// Lunete moves it (data_home in lunete/__main__.py), which it does only while there is no ~/.lunete: don't make one before.
+pub fn data_home(given: Option<OsString>, user: &Path) -> PathBuf {
+    if let Some(given) = given {
+        return std::path::absolute(&given).unwrap_or(given.into()); // Lunete runs in this folder, not where the app was started
+    }
+    let new = user.join(".lunete");
+    if !new.exists() {
+        let old = [".hlidskjalv", ".arcade"].map(|name| user.join(name));
+        if let Some(old) = old.into_iter().find(|o| o.is_dir() && !o.is_symlink()) {
+            return old;
+        }
+    }
+    new
+}
+
 /// How this computer runs Lunete.
 pub struct Setup {
     pub home: PathBuf,         // Lunete's data folder
@@ -97,12 +113,12 @@ impl Setup {
     /// question, and then nothing starts.
     pub fn open(&self, mut pick: impl FnMut(Option<&str>) -> Option<PathBuf>) -> Result<Option<Lunete>, Failure> {
         let last = last(&self.home);
-        if let Some((port, _)) = last {
-            if answers(port) {
+        if let Some(Last { port, pid, .. }) = last {
+            if pid.is_none_or(watches) && answers(port) {
                 return Ok(Some(Lunete::Theirs { port }));
             }
         }
-        let known = last.and_then(|(_, folder)| folder).filter(|f| f.is_dir());
+        let known = last.and_then(|l| l.folder).filter(|f| f.is_dir());
         let mut answer = known.or_else(|| pick(None));
         while let Some(why) = answer.as_deref().and_then(refused) {
             answer = pick(Some(why));
@@ -120,12 +136,31 @@ impl Setup {
     }
 }
 
-/// Port and folder of the last Lunete that started. The record outlives a stopped one: ask `answers` too.
-fn last(home: &Path) -> Option<(u16, Option<PathBuf>)> {
+/// The last Lunete that started in this data folder. The record outlives a stopped one: ask `watches` and `answers` too.
+struct Last {
+    port: u16,
+    pid: Option<u32>,
+    folder: Option<PathBuf>,
+}
+
+fn last(home: &Path) -> Option<Last> {
     let text = std::fs::read_to_string(home.join("server.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let port = u16::try_from(v["port"].as_u64()?).ok()?;
-    Some((port, v["folder"].as_str().map(PathBuf::from)))
+    let pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+    Some(Last { port, pid, folder: v["folder"].as_str().map(PathBuf::from) })
+}
+
+/// True if `pid` is a `lunete watch`. When the one in the record is gone, a Lunete on its port belongs to another data
+/// folder or another person on this computer, and the window would show their work.
+#[cfg(target_os = "linux")]
+fn watches(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|line| line.split(|b| *b == 0).any(|arg| arg == b"watch"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn watches(_: u32) -> bool {
+    true // no /proc to ask
 }
 
 /// Why Lunete wouldn't watch this folder, by the same rule as check_folder in lunete/__main__.py; None when it would.
