@@ -160,5 +160,13 @@ class AtOnce(Base):
                 sso.start("github", "pair")
 
 
+class OddSettings(Base):
+    def test_a_client_id_or_secret_that_is_not_text_is_refused_not_an_error(self):
+        sso = S.Sso(self.home)
+        for cid, secret in ((5, None), (["x"], None), ({"a": 1}, None), ("cid", 5), ("cid", ["x"])):
+            with self.subTest((cid, secret)), self.assertRaises(S.SsoError):
+                sso.configure("google", cid, secret)
+
+
 if __name__ == "__main__":
     unittest.main()

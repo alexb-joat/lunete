@@ -136,17 +136,18 @@ class Sso:
     def configure(self, provider: str, client_id: str, client_secret: str | None = None) -> None:
         if provider not in PROVIDERS:
             raise SsoError("unknown provider")
-        client_id = (client_id or "").strip()
+        client_id = client_id.strip() if isinstance(client_id, str) else ""
+        client_secret = client_secret.strip() if isinstance(client_secret, str) else ""
         if not client_id or len(client_id) > 200:
             raise SsoError("a client id is needed")
-        if PROVIDERS[provider]["secret"] and not (client_secret or "").strip():
+        if PROVIDERS[provider]["secret"] and not client_secret:
             raise SsoError(f"{PROVIDERS[provider]['name']} also issues a client secret for installed apps; paste it too")
         with self.lock:
             cfg = self._draft()
             c = cfg.setdefault(provider, {})
             c["client_id"] = client_id
             if client_secret:
-                c["client_secret"] = client_secret.strip()
+                c["client_secret"] = client_secret
             self._save(cfg)
 
     def unlink(self, provider: str) -> None:
