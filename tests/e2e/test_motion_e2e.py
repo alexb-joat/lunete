@@ -496,6 +496,12 @@ class RecapMoves(Moves):
         self.assertEqual(pg.evaluate("[!!rp.timer, rp.idx]"), [False, 0], "the other session waits at its start")
         self.assertEqual(pg.locator("#rp-play").inner_text().strip(), "Play")
 
+    def test_recap_with_no_saved_session_does_nothing(self):
+        self.page.evaluate("showTab('replay', false)")
+        self.page.evaluate("rp = { events: [], idx: 0, timer: null, speed: 1 }")  # as the page starts, before a session is open
+        self.page.click("#rp-speed >> text=Recap")
+        self.assertFalse(self.page.evaluate("!!rp.timer"))  # and no page error (tearDown)
+
     def test_with_motion_off_a_recap_is_its_last_moment(self):
         for how in ("settings", "system"):
             with self.subTest(how):

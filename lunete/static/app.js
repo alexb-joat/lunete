@@ -1094,7 +1094,7 @@ $("#rp-speed").addEventListener("click", e => {
   stopReplay();
   rp.speed = recap ? "recap" : +b.dataset.s; $("#rp-speed").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
   if (playing && again) return;
-  if (recap) seek(0);
+  if (recap && rp.events.length) seek(0);
   if (recap || playing) playReplay();
 });
 
