@@ -38,7 +38,8 @@ class FakeHook:
         self.answer, self.status, self.error = None, None, None
         port = int(test.url.rstrip("/").rsplit(":", 1)[1])
         token = (test.data / "gate-token").read_text().strip()
-        body = {"session_id": session, "cwd": cwd, "permission_mode": mode, "tool_use_id": f"toolu_{session}_{time.time_ns()}",
+        self.tool = f"toolu_{session}_{time.time_ns()}"
+        body = {"session_id": session, "cwd": cwd, "permission_mode": mode, "tool_use_id": self.tool,
                 "command": command}
 
         payload = json.dumps(body).encode()
@@ -177,6 +178,40 @@ class GateCards(GateHarness):
         self.assertEqual(hook.wait()["decision"], "allow")
         self.wait_cards(0)
         self.shows("Lunete won't stop this command")  # the same words whether the stream's event or the reply to Allow gets there first
+
+    def test_after_allow_the_line_the_next_card_and_the_log_say_how_it_ended(self):
+        from tests.test_gate_result import result_line
+        transcript = self.home / ".claude" / "projects" / "-work-shop" / "sess-after.jsonl"  # another project than the watched one
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_text("")
+        self.addCleanup(transcript.unlink, True)
+
+        def ended(hook, *args, **more):
+            with transcript.open("a", encoding="utf-8") as f:
+                f.write(result_line(hook.tool, *args, **more) + "\n")
+        self.open_review()
+        first = FakeHook(self, session="sess-after")
+        self.wait_cards(1)
+        self.assertEqual(self.page.locator(".gate-earlier").count(), 0)
+        self.page.click(".gate-card [data-role=allow]")
+        self.assertEqual(first.wait()["decision"], "allow")
+        self.shows("Lunete won't stop this command")
+        ended(first, "Exit code 1\nrm: cannot remove 'build': Permission denied", error=True)
+        self.shows("It ran and failed with exit code 1. It said: “rm: cannot remove 'build': Permission denied”")
+        self.assertEqual(self.page.locator(".gate-notes li.bad").count(), 1)
+        again = FakeHook(self, session="sess-after")
+        self.wait_cards(1)
+        self.assertIn("You allowed this same command once in this session and it failed with exit code 1.",
+                      self.page.locator(".gate-card .gate-earlier").inner_text())
+        self.page.click(".gate-card [data-role=allow]")
+        self.assertEqual(again.wait()["decision"], "allow")
+        ended(again, "")
+        self.shows("It ran, and Claude Code reported no error.")
+        self.page.click("#tab-log")
+        self.page.wait_for_function("() => document.querySelectorAll('#log-slot .gate-result').length >= 2", timeout=10000)
+        lines = self.page.locator("#log-slot .gate-result").all_inner_texts()[:2]
+        self.assertEqual(lines[0], "After your Allow: It ran, and Claude Code reported no error.")
+        self.assertTrue(lines[1].startswith("After your Allow: It ran and failed with exit code 1."), lines[1])
 
     def test_a_second_session_is_its_own_card_and_a_same_session_item_is_queued(self):
         self.open_review()

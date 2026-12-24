@@ -6,10 +6,15 @@
 
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says.
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
+- Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
 
 **Fixed**
 
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+
+**Docs**
+
+- Pairing and sync, and Approvals, say that no teammate can answer a held command for you: the team view never shows one, and only a browser paired with your own Lunete can allow or deny it. This was already so; tests now keep it so.
 
 ## 0.8.4 (2026-12-24)
 

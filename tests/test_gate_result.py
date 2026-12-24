@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""What happened after Allow: the result of an allowed command, read from the session's transcript."""
+
+import json
+import threading
+import time
+import unittest
+
+from lunete import gate
+from tests.test_gate import ask_body, temp_home
+
+SESSION = "0b7e1f7c-made-up"
+MASK_ME = "sk-ant-api03-" + "MADEUP" * 6  # shaped like a key so that it gets masked; it opens nothing
+
+
+def result_line(tool_id, text="", error=False, **more) -> str:
+    """A Bash tool result as Claude Code 2.1 writes it: the block in the message, the details beside it."""
+    return json.dumps({"type": "user", "sessionId": SESSION, "timestamp": "2026-12-24T08:00:00Z",
+                       "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id,
+                                                                "content": text, "is_error": error}]},
+                       "toolUseResult": text if error else {"stdout": text, "stderr": "", "interrupted": False, **more}})
+
+
+class ResultTest(unittest.TestCase):
+    def setUp(self):
+        self.home = temp_home(self)
+        self.projects = temp_home(self) / "projects"
+        self.file = self.projects / "-work-shop" / f"{SESSION}.jsonl"
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text("", encoding="utf-8")
+        self.events = []
+        self.gate = self.new_gate()
+
+    def new_gate(self):
+        g = gate.Gate(self.home, wait=lambda: 30, publish=self.events.append, transcripts=self.projects)
+        g.follow_s = 0.02
+        self.addCleanup(g.close)
+        return g
+
+    def allow(self, tool_id="toolu_1", command="rm -rf build", decision="allow"):
+        req = self.gate.submit({**ask_body(command, session=SESSION), "tool_use_id": tool_id})
+        self.gate.decide(req.id, decision)
+        return req
+
+    def write(self, *lines, path=None):
+        with (path or self.file).open("a", encoding="utf-8") as f:
+            f.write("".join(x + "\n" for x in lines))
+
+    def until(self, check, seconds=5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if got := check():
+                return got
+            time.sleep(0.01)
+        self.fail("it never happened")
+
+    def result(self, n=1):
+        return self.until(lambda: len(self.gate.results()) >= n and self.gate.results())[0]
+
+    def test_a_command_that_ran_says_so_in_the_list_the_log_and_the_stream(self):
+        req = self.allow()
+        self.assertEqual(self.gate.results(), [])
+        self.write(result_line("toolu_other", "not mine"), result_line("toolu_1", "removed"))
+        r = self.result()
+        self.assertEqual((r["id"], r["session"], r["state"], r["code"], r["line"]), (req.id, SESSION, "worked", None, ""))
+        self.assertEqual(r["command"], "rm -rf build")
+        row = self.gate.log_rows()["rows"][0]
+        self.assertEqual((row["outcome"], row["result"]), ("allowed", {"state": "worked", "code": None, "line": ""}))
+        event = self.until(lambda: [e for e in self.events if e["action"] == "result"])[0]
+        self.assertEqual(event["item"], {"id": req.id, "session": SESSION})  # readable unpaired: which request, never what
+
+    def test_a_failure_carries_its_exit_code_and_last_line_masked(self):
+        self.allow()
+        self.write(result_line("toolu_1", f"Exit code 128\nTo example.org\nfatal: refused for {MASK_ME}\n\n", error=True))
+        r = self.result()
+        self.assertEqual((r["state"], r["code"]), ("failed", 128))
+        self.assertTrue(r["line"].startswith("fatal: refused for "))
+        self.assertNotIn(MASK_ME, json.dumps(r) + (self.home / "gate.jsonl").read_text(encoding="utf-8"))
+
+    def test_a_long_error_line_is_cut(self):
+        self.allow()
+        self.write(result_line("toolu_1", "Exit code 1\n" + "x" * 5000, error=True))
+        self.assertLessEqual(len(self.result()["line"]), 220)
+
+    def test_refused_stopped_background_and_unnumbered_errors_are_told_apart(self):
+        cases = [("refused", result_line("t0", "The user doesn't want to proceed with this tool use. It was rejected.", error=True)),
+                 ("refused", result_line("t1", "Permission to use Bash with command rm -rf build has been denied.", error=True)),
+                 ("refused", result_line("t2", "<tool_use_error>Cancelled: a parallel call failed</tool_use_error>", error=True)),
+                 ("failed", result_line("t3", "Command timed out after 2m 0s", error=True)),
+                 ("stopped", result_line("t4", "", interrupted=True)),
+                 ("background", result_line("t5", "", backgroundTaskId="b1"))]
+        for i, (state, line) in enumerate(cases):
+            with self.subTest(state=state, i=i):
+                self.allow(f"t{i}")
+                self.write(line)
+                self.assertEqual(self.result(i + 1)["state"], state)
+
+    def test_a_subagents_command_is_found_in_its_own_transcript(self):
+        self.allow()
+        sub = self.file.with_suffix("") / "subagents" / "agent-a1.jsonl"
+        sub.parent.mkdir(parents=True)
+        self.write(result_line("toolu_1", "ok"), path=sub)
+        self.assertEqual(self.result()["state"], "worked")
+
+    def test_half_written_and_broken_lines_wait_or_are_skipped(self):
+        self.allow()
+        line = result_line("toolu_1", "ok")
+        with self.file.open("a", encoding="utf-8") as f:
+            f.write('{"toolu_1": broken\n["toolu_1"]\n' + line[:60])
+            f.flush()
+            time.sleep(0.1)
+            self.assertEqual(self.gate.results(), [])
+            f.write(line[60:] + "\n")
+        self.assertEqual(self.result()["state"], "worked")
+
+    def test_a_denied_command_is_not_followed(self):
+        self.allow(decision="deny")
+        self.write(result_line("toolu_1", "denied", error=True))
+        time.sleep(0.1)
+        self.assertEqual(self.gate.results(), [])
+        self.assertIsNone(self.gate.log_rows()["rows"][0]["result"])
+
+    def test_a_restart_picks_up_what_was_still_running(self):
+        self.allow()
+        self.gate.close()
+        self.write(result_line("toolu_1", "ok"))
+        self.gate = self.new_gate()
+        self.assertEqual(self.result()["state"], "worked")
+        self.gate.close()
+        self.gate = self.new_gate()  # known now: not followed or written again
+        time.sleep(0.1)
+        self.assertEqual((self.home / "gate.jsonl").read_text(encoding="utf-8").count('"result"'), 1)
+
+    def test_the_same_command_asked_again_says_the_allowed_one_failed(self):
+        self.allow("t0")
+        self.write(result_line("t0", "Exit code 1\nrm: cannot remove 'build'", error=True))
+        self.result()
+        again = self.gate.submit({**ask_body("rm -rf build", session=SESSION), "tool_use_id": "t1"})
+        self.assertEqual(again.view(True)["earlier"], {"times": 1, "state": "failed", "code": 1, "line": "rm: cannot remove 'build'"})
+        self.gate.decide(again.id, "deny")
+        for command, session in (("rm -rf dist", SESSION), ("rm -rf build", "another-session")):
+            other = self.gate.submit({**ask_body(command, session=session), "tool_use_id": "t2"})
+            self.assertIsNone(other.view(True)["earlier"])
+            self.gate.decide(other.id, "deny")
+        self.allow("t3")
+        self.write(result_line("t3", "ok"))
+        self.result(2)
+        self.assertIsNone(self.allow("t4").view(True)["earlier"])  # it worked since: nothing to warn about
+
+    def test_a_session_id_that_is_a_pattern_or_a_path_reads_nothing(self):
+        for bad in ("*", "../x", "a/b", ""):
+            with self.subTest(bad):
+                req = self.gate.submit({**ask_body("rm -rf build", session=bad), "tool_use_id": "toolu_1"})
+                self.gate.decide(req.id, "allow")
+                self.assertEqual(self.gate.following(), 0)
+
+    def test_without_a_transcripts_folder_nothing_is_followed_and_no_thread_starts(self):
+        g = gate.Gate(temp_home(self), wait=lambda: 30)
+        before = threading.active_count()
+        req = g.submit(ask_body("rm -rf build"))
+        self.assertEqual(g.decide(req.id, "allow")["outcome"], "allowed")
+        self.assertEqual((threading.active_count(), g.results()), (before, []))
+
+
+if __name__ == "__main__":
+    unittest.main()
