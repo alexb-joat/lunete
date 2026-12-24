@@ -173,15 +173,23 @@ class Sso:
             self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
             if sum(1 for f in self.flows.values() if f["status"] == "pending") >= MAX_PENDING:
                 raise SsoError("too many sign-ins in progress; wait a minute")
-        d = _call(_url(provider, "device"), {"client_id": self.cfg.get(provider, {}).get("client_id", ""), "scope": PROVIDERS[provider]["scope"]})
-        if "device_code" not in d:
-            raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
-        flow = {"id": new_token(), "provider": provider, "purpose": purpose, "device_code": d["device_code"],
-                "user_code": str(d.get("user_code", "")), "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
-                "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
-                "interval": max(POLL_MIN_S, float(d.get("interval", 5))), "status": "pending", "identity": None, "why": None, "consumed": False}
-        with self.lock:
+            # The place is taken before the provider is asked, so sign-ins started together can't all pass the cap.
+            flow = {"id": new_token(), "provider": provider, "purpose": purpose, "expires_at": now + FLOW_MAX_S,
+                    "status": "pending", "identity": None, "why": None, "consumed": False}
             self.flows[flow["id"]] = flow
+        try:
+            d = _call(_url(provider, "device"), {"client_id": self.cfg.get(provider, {}).get("client_id", ""),
+                                                 "scope": PROVIDERS[provider]["scope"]})
+            if "device_code" not in d:
+                raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
+            flow.update({"device_code": d["device_code"], "user_code": str(d.get("user_code", "")),
+                         "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
+                         "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
+                         "interval": max(POLL_MIN_S, float(d.get("interval", 5)))})
+        except BaseException:
+            with self.lock:
+                self.flows.pop(flow["id"], None)
+            raise
         threading.Thread(target=self._poll, args=(flow,), daemon=True, name="lunete-sso").start()
         return {"id": flow["id"], "user_code": flow["user_code"], "uri": flow["uri"], "expires_in": int(flow["expires_at"] - time.time()),
                 "provider": PROVIDERS[provider]["name"]}

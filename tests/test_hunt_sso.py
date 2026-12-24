@@ -128,5 +128,37 @@ class CutHalfway(Base):
         self.assertIsNone(sso.consume(flow))
 
 
+class AtOnce(Base):
+    def test_sign_ins_started_together_stay_under_the_cap(self):
+        sso = self.linked()
+
+        def slow():
+            time.sleep(0.2)
+            return {"device_code": "d", "interval": 0.5}
+        self.provider(device=slow, token={"error": "authorization_pending"})
+        started = []
+
+        def go():
+            try:
+                started.append(sso.start("github", "pair"))
+            except S.SsoError:
+                pass
+        threads = [threading.Thread(target=go) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(started), S.MAX_PENDING)
+        for f in sso.flows.values():
+            f["status"] = "stopped"  # let the polling threads go
+
+    def test_a_sign_in_that_could_not_start_takes_no_place(self):
+        sso = self.linked()
+        self.provider(device={"error": "nope"})
+        for _ in range(S.MAX_PENDING + 2):
+            with self.assertRaisesRegex(S.SsoError, "nope"):
+                sso.start("github", "pair")
+
+
 if __name__ == "__main__":
     unittest.main()
