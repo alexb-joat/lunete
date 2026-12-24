@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 from .auth import write_private
-from .sync import derive_key, open_blob, peek, seal, write_fresh
+from .sync import derive_key, open_blob, peek, read_shared, seal, write_fresh
 
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
@@ -340,10 +340,9 @@ class Team:
     # ----- the others
     @staticmethod
     def _read(f: Path) -> str | None:
+        """A teammate's file, or None when it can't be read, is too long, isn't text or isn't a regular file."""
         try:
-            if f.stat().st_size > MAX_FILE:
-                return None
-            return f.read_text(encoding="utf-8")
+            return read_shared(f, MAX_FILE).decode("utf-8")
         except (OSError, UnicodeDecodeError):
             return None
 

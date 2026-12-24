@@ -68,6 +68,15 @@ def python_archive() -> Path:
     return file
 
 
+def seal(py: Path) -> None:
+    """Make the bundled Python look for code in its own folders only, however it is started (the window, a restart, the hook,
+    the login item): a `lunete` in ~/.local or on PYTHONPATH would otherwise run instead of the one it came with. A `._pth`
+    file beside the program does that; it ignores PYTHONPATH, PYTHONHOME and every other PYTHON* variable."""
+    name = next(py.glob("lib/python3.*")).name
+    (py / "bin" / f"{name}._pth").write_text("".join(f"../lib/{name}{sub}\n" for sub in ("", "/lib-dynload", "/site-packages")),
+                                            encoding="utf-8")
+
+
 def put_python(where: Path) -> None:
     with tarfile.open(python_archive()) as t:
         t.extractall(where, filter="data")  # makes python/
@@ -77,6 +86,7 @@ def put_python(where: Path) -> None:
             shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
     site = next(py.glob("lib/python3.*/site-packages"))
     shutil.copytree(ROOT / "lunete", site / "lunete", ignore=shutil.ignore_patterns("__pycache__"))
+    seal(py)
     # Compiled now: the installed folder belongs to root, so Python couldn't keep its compiled files there later.
     subprocess.run([py / "bin/python3", "-m", "compileall", "-q", "-j", "2", "--invalidation-mode", "unchecked-hash", py / "lib"],
                    check=True, cwd=where)

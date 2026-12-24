@@ -509,7 +509,8 @@ class GateTeam(GateHarness):
         self.page.keyboard.press("Tab")
         self.assertEqual(self.page.evaluate(focused), "Start a new team")
         self.page.keyboard.press("Enter")
-        self.shows("Your team sees you as 'Kofi'.")
+        # The joined pane, not the words alone: the "Team view on" alert says them too, and can show before the form is answered.
+        self.page.wait_for_selector(".set-pane small:text-is(\"Your team sees you as 'Kofi'.\")")
         self.assertEqual(self.page.evaluate(focused), "Team")  # the form is gone, and the keyboard stays in Settings
         self.assertEqual(len(list(folder.glob("lunete-team-*.json"))), 1)
         self.page.keyboard.press("Escape")

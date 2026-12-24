@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lunete import gate, gate_hook, server
+from lunete import gate, gate_hook, me, server
 from lunete import gate_install as gi
 from lunete.auth import Owner, issue_pair_code, totp_code
 from lunete.gate_install import install as install_
@@ -1129,12 +1129,12 @@ class InstallTest(unittest.TestCase):
 
     def test_the_undo_hint_names_the_settings_file_it_acted_on(self):
         self.install()
-        self.assertIn(f"Undo it with `python3 -m lunete gate remove --settings {self.path}`", self.text())
+        self.assertIn(f"Undo it with `{me()} gate remove --settings {self.path}`", self.text())
         self.assertEqual(self.remove(), 0)
         self.said.clear()
         with mock.patch.object(gi, "default_settings_path", lambda: self.path):  # the default file: a bare remove acts on it
             self.assertEqual(self.install(), 0)
-        self.assertIn("Undo it with `python3 -m lunete gate remove`.", self.text())
+        self.assertIn(f"Undo it with `{me()} gate remove`.", self.text())
 
     def test_the_hook_carries_a_data_folder_chosen_with_lunete_home(self):
         names = ("LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME")
