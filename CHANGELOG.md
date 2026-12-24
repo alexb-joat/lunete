@@ -17,6 +17,7 @@
 
 **Fixed**
 
+- Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
 
 **Docs**
