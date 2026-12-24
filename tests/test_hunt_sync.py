@@ -67,6 +67,7 @@ class SyncHuntTest(unittest.TestCase):
     def test_two_computers_with_one_name_still_exchange_settings(self):
         a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
         self.assertEqual((a.cfg["device"], b.cfg["device"]), ("MacBook-Pro", "MacBook-Pro 2"))
+        a.pull()  # as the sync loop does before it writes: the second computer's copy can carry the same clock tick
         self.brightness(a, 33)
         a.push()
         self.assertTrue(b.pull())
