@@ -27,6 +27,7 @@
 
 **Fixed**
 
+- A command you refused in Codex is no longer listed as run.
 - The plan windows count an answer once when its transcript line was copied into another session's file.
 - With `assume_unpriced_usd` set, spend and cap alerts count the calls without a price at that amount, as Trioditis does. Before, Lunete could show $0 while Trioditis was already skipping cloud calls.
 - A `budget.json` or `prices.json` saved with a byte order mark is read as Trioditis reads it, not as missing. When Trioditis would refuse either file, Lunete says that cloud calls are held and why, in an alert and in `lunete status`, instead of showing the default caps.

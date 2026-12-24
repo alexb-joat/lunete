@@ -154,7 +154,12 @@ class CodexWatcher:
             return self._step(s, _dict(_dict(p.get("info")).get("last_token_usage")))
         elif kind == "event_msg" and what == "item_completed" and _dict(p.get("item")).get("type") == "CommandExecution":
             it = p["item"]
-            return self._command(s, it.get("id"), _command_text(it.get("command")), it.get("cwd")) if it.get("status") != "declined" else None
+            if it.get("status") != "declined":
+                return self._command(s, it.get("id"), _command_text(it.get("command")), it.get("cwd"))
+            cid = it.get("id")  # refused: forget the call, or its output would list it as run
+            if isinstance(cid, str) and cid:
+                s.asked.pop(cid, None)
+                self._once(f"c-{s.tail.path}-{cid}")
         elif kind == "response_item" and what == "function_call" and p.get("name") in ("exec_command", "shell", "shell_command"):
             a = _dict(json.loads(p.get("arguments") or "{}"))
             s.asked[p["call_id"]] = (_command_text(a.get("cmd") or a.get("command")), a.get("workdir"))
