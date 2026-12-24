@@ -4,7 +4,7 @@
 
 **Security**
 
-- Git history: a repository you got from someone else, with its `.git` folder, could make Lunete start a program or connect to another computer when a new commit appeared. Lunete's Git commands no longer start programs the repository names or fetch from a remote. In a partial clone, a commit whose old contents aren't on this computer reads `+0 −0` for its lines, though lines did change, and a file renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too.
+- Git history: a repository you got from someone else, with its `.git` folder, could make Lunete start a program or connect to another computer when a new commit appeared. Lunete's Git commands no longer start programs the repository names or fetch from a remote. In a partial clone, a commit whose old contents aren't on this computer reads `+0 −0` for its lines, though lines did change, and a file it renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too.
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.

@@ -189,6 +189,39 @@ class GitSettingsTest(unittest.TestCase):
         counts = {e["message"]: e["files_changed"] for e in self.poll(w)}
         self.assertEqual(counts["merge"], 4)  # what the side branch brought
 
+    @NEEDS_SH
+    def test_a_conflicted_merge_never_starts_the_merge_driver(self):
+        def save(text, *files):
+            for name in files:
+                (self.root / name).write_text(f"{name} {text}\n")
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", text)
+
+        save("base", "a", "b", "c")
+        self.git("checkout", "-q", "-b", "side")
+        save("side", "a", "b", "c")
+        self.git("checkout", "-q", "main")
+        save("main", "a")
+        w = self.watcher()
+        with self.assertRaises(subprocess.CalledProcessError):  # a conflict in "a"
+            self.git("merge", "-q", "--no-ff", "side")
+        save("merge", "a")
+        # "remerge" tells git to redo a merge when it shows one, with the drivers the repository names.
+        self.git("config", "log.diffMerges", "remerge")
+        self.git("config", "merge.x.driver", f"'{self.marker.as_posix()}'")
+        (self.root / ".git" / "info").mkdir(exist_ok=True)
+        (self.root / ".git" / "info" / "attributes").write_text("* merge=x\n")
+        with self.subTest("a -m in any later command"):
+            w._run("show", "-m", "--name-only", "--format=", "HEAD")
+            self.assertFalse(self.ran.exists(), "the repository's merge driver was started")
+        self.ran.unlink(missing_ok=True)
+        self.remove_object("HEAD^1:b")
+        self.promise(str(self.root.parent))
+        with self.subTest("the file count without old contents"):
+            counts = {e["message"]: e["files_changed"] for e in self.poll(w)}
+            self.assertFalse(self.ran.exists(), "the repository's merge driver was started")
+            self.assertEqual(counts["merge"], 3)  # what differs from the first parent
+
     def test_commits_in_a_clone_without_old_folders_keep_their_message(self):
         self.commit("one\n")
         w = self.watcher()

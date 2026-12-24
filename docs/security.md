@@ -32,8 +32,8 @@ server of its own and no accounts. The design assumes:
   the page it frames is allowed by the CSP `frame-src` for the configured Ninshubur address alone.
 - **File contents never leave a module.** Only names and line counts become events. Files that look secret (`.env`,
   keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
-  credentials before they are shown or saved. Git runs with hooks, fsmonitor and signature checks switched off, so the
-  repository's own settings can't name a program for it to start, and it never fetches what a partial clone lacks. In such
+  credentials before they are shown or saved. Git runs with hooks, fsmonitor and signature checks switched off. Lunete's Git
+  commands start no program that the repository's own settings name, and never fetch what a partial clone lacks. In such
   a clone a commit whose old contents aren't here reads `+0 −0` for its lines, though lines did change, and a file
   renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too,
   and a commit can be missing from a subfolder's own list.
