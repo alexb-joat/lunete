@@ -3,11 +3,13 @@
 """What sign-in says when it refuses: the real state and the next step, and nothing more than a stranger may know."""
 import http.client
 import json
+import re
 import shutil
 import tempfile
 import threading
 import time
 import unittest
+from importlib import resources
 from pathlib import Path
 from unittest import mock
 
@@ -143,6 +145,14 @@ class AlreadyOn(Served):
         status, d = self.post("/api/2fa/confirm", {"code": "000"}, key)
         self.assertEqual(status, 403)
         self.assertIn("didn't match", d["error"])
+
+
+class Notices(unittest.TestCase):
+    def test_a_notice_is_in_front_of_the_dialog_it_speaks_of(self):
+        css = resources.files("lunete").joinpath("static/index.html").read_text(encoding="utf-8")
+        layer = {name: int(re.search(rf"^\.{name} {{[^}}]*z-index: (\d+)", css, re.M)[1]) for name in ("modal-back", "toasts", "tour-layer")}
+        self.assertLess(layer["modal-back"], layer["toasts"])
+        self.assertLess(layer["toasts"], layer["tour-layer"])
 
 
 if __name__ == "__main__":
