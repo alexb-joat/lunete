@@ -445,6 +445,63 @@ class SwitchTests(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertEqual(self.logged[-1][0], "medium")
 
+    def answers(self, rc, after):
+        """systemctl start/stop returns `rc`, and the unit then reads `after`. No real systemctl is called."""
+        orig = self.sysctl.__call__
+
+        def fake(args):
+            if args[-2] in ("start", "stop"):
+                self.sysctl.calls.append(list(args))
+                self.sysctl.units[args[-1]] = dict(after)
+                return rc, ""
+            return orig(args)
+        self.n._systemctl = fake
+
+    def turn(self, action, rc, after):
+        p = self.n.preview("ninshubur", "ninshubur-service", action)
+        self.answers(rc, after)
+        return self.n.switch("ninshubur", "ninshubur-service", action, p["token"])
+
+    def test_a_stop_that_takes_longer_than_the_wait_is_still_stopping(self):
+        r = self.turn("stop", 126, {**ACTIVE, "ActiveState": "deactivating", "SubState": "stop-sigterm"})  # 126: the wait ran out
+        self.assertEqual((r["ok"], r["message"]), (True, "ninshubur.service is stopping."))
+        self.assertEqual(self.logged[-1][0], "info")
+        self.assertNotIn("turned off", self.logged[-1][1])  # it isn't off yet
+
+    def test_a_service_that_stopped_with_an_error_has_stopped(self):
+        for after, why in ((FAILED, "exit-code"), ({**FAILED, "ActiveState": "inactive", "SubState": "dead"}, "exit-code"),
+                           ({**FAILED, "Result": "timeout"}, "timeout")):
+            with self.subTest(after=after):
+                self.sysctl.units["ninshubur.service"] = dict(ACTIVE)
+                self.n._systemctl = self.sysctl
+                self.n.state(force=True)
+                r = self.turn("stop", 0, after)
+                self.assertEqual((r["ok"], r["message"]), (True, f"ninshubur.service stopped, but ended with an error ({why})."))
+                self.assertEqual(self.logged[-1][0], "info")
+
+    def test_a_service_that_stopped_just_after_the_wait_ran_out_has_stopped(self):
+        r = self.turn("stop", 126, STOPPED)
+        self.assertEqual((r["ok"], r["message"]), (True, "ninshubur.service is off."))
+
+    def test_a_service_that_starts_again_or_stays_up_has_not_stopped(self):
+        for rc, after in ((0, {**ACTIVE, "ActiveState": "activating", "SubState": "auto-restart"}), (1, ACTIVE), (0, ABSENT)):
+            with self.subTest(rc=rc, after=after):
+                self.sysctl.units["ninshubur.service"] = dict(ACTIVE)
+                self.n._systemctl = self.sysctl
+                self.n.state(force=True)
+                r = self.turn("stop", rc, after)
+                self.assertFalse(r["ok"])
+                self.assertIn("systemctl couldn't stop ninshubur.service", r["message"])
+                self.assertEqual(self.logged[-1][0], "medium")
+
+    def test_a_start_that_ends_in_failure_is_not_a_success(self):
+        for rc in (0, 1):
+            self.sysctl.units["ninshubur.service"] = dict(STOPPED)
+            self.n._systemctl = self.sysctl
+            r = self.turn("start", rc, FAILED)
+            self.assertFalse(r["ok"])
+            self.assertIn("systemctl couldn't start ninshubur.service", r["message"])
+
     def test_switch_without_a_preview_is_refused_and_runs_nothing(self):
         for token in ("", "nope", None, 5):
             with self.assertRaises(NodeError) as c:

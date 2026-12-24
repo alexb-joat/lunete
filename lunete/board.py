@@ -31,6 +31,7 @@ History lives in memory only: one sample every 10 s, 360 per series (1 hour), go
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -40,7 +41,7 @@ import statistics
 import subprocess
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -146,7 +147,7 @@ class AgentTools:
         self._transcripts, self._clock = transcripts, clock
         self._tails: dict[Path, Tail] = {}
         self._pending: dict[str, tuple[str, str, float]] = {}  # tool_use id -> (row, tool, started)
-        self._done: deque[tuple[float, str, bool, float]] = deque()  # (finished, row, failed, waited), oldest first
+        self._done: list[tuple[float, str, bool, float]] = []  # (finished, row, failed, waited), sorted at each rows()
 
     @staticmethod
     def row_of(tool: str) -> str:
@@ -208,12 +209,12 @@ class AgentTools:
         """One row per tool group with a call in the last hour: Claude Code's own tools first, then MCP servers by name."""
         self._read(now)
         since = now - HOUR
-        while self._done and self._done[0][0] < since:
-            self._done.popleft()
+        # calls come in file by file, not in time order: one recent call must not keep the old ones behind it
+        self._done = sorted(c for c in self._done if c[0] >= since)
         for tid in [k for k, v in self._pending.items() if v[2] < since]:
             del self._pending[tid]  # a call with no answer for an hour: its session ended without one
         done: dict[str, list[tuple[float, bool, float]]] = {}
-        for t, row, failed, waited in sorted(self._done):  # results can arrive from several transcripts out of order
+        for t, row, failed, waited in self._done:
             done.setdefault(row, []).append((t, failed, waited))
         waiting: dict[str, float] = {}
         for row, _, started in self._pending.values():
@@ -439,13 +440,16 @@ class Outside:
 
     def _ci_rows(self, now: float) -> list[dict]:
         want = self._repos() or []
-        folders = list(dict.fromkeys(w.strip() for w in want if isinstance(w, str) and w.strip()))[:10]
+        listed: dict[str, str] = {}  # one folder written two ways (a slash at the end, ~) is one repo: its first spelling
+        for w in want:
+            if isinstance(w, str) and w.strip():
+                listed.setdefault(str(Path(os.path.expanduser(w.strip()))), w.strip())
+        wheres, folders = list(listed)[:10], list(listed.values())[:10]
         for gone in [k for k in self._ci if k not in folders]:
             del self._ci[gone]
         exe = self._gh() if folders else None
         rows = []
-        for folder in folders:
-            name = _clean(Path(folder).name)[:60] or _clean(folder)[:60] or "folder"
+        for folder, where, (rid, name) in zip(folders, wheres, self._ci_names(wheres), strict=True):
             if not exe:
                 got, err = {"note": "the GitHub CLI gh isn't installed"}, ""
             else:
@@ -453,8 +457,30 @@ class Outside:
                 if later is None:
                     later = self._ci[folder] = Later(lambda f=folder: self._ci_read(exe, f), GH_EVERY_S, background=self._background)
                 got, err = later.get(now)
-            rows.append(self._ci_row(name, folder, got, err))
+            rows.append({**self._ci_row(rid, name, folder, got, err), "series": "ci:" + where})
         return rows
+
+    @staticmethod
+    def _ci_names(wheres: list[str]) -> list[tuple[str, str]]:
+        """(row id, name) for each folder. A folder name nobody else has is both. Folders that share one are told apart
+        by their parents (client/app, work/app), and their ids carry a mark of the whole path."""
+        def tail(where: str, n: int) -> str:
+            p = Path(where)
+            return _clean("/".join([x for x in p.parts if x != p.anchor][-n:])) or _clean(where) or "folder"
+
+        out = []
+        for i, where in enumerate(wheres):
+            others = wheres[:i] + wheres[i + 1:]
+            plain = tail(where, 1)[:60]
+            if all(tail(o, 1)[:60] != plain for o in others):
+                out.append(("ci:" + plain, plain))
+                continue
+            deep = len(Path(where).parts)
+            name = next((t for t in (tail(where, n) for n in range(1, deep + 1))
+                         if all(tail(o, t.count("/") + 1) != t for o in others)), tail(where, deep))
+            mark = hashlib.sha256(where.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+            out.append((f"ci:{plain}~{mark}", name[:60]))
+        return out
 
     def _ci_read(self, exe: str, folder: str) -> dict:
         path = Path(folder).expanduser()
@@ -484,8 +510,8 @@ class Outside:
         keep = ("workflowName", "status", "conclusion", "headBranch", "createdAt", "updatedAt")
         return {"runs": [{k: x[k] for k in keep if isinstance(x.get(k), str)} for x in items[:GH_LIMIT] if isinstance(x, dict)]}
 
-    def _ci_row(self, name: str, folder: str, got, err: str) -> dict:
-        row = {"id": "ci:" + name, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,
+    def _ci_row(self, rid: str, name: str, folder: str, got, err: str) -> dict:
+        row = {"id": rid, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,
                "role": f"GitHub Actions for {redact(folder, 200)}, read with gh run list every 2 minutes (runs.remote_repos).",
                "never": "no passing run on main among the last 5", "numbers": [], "reason": ""}
         if not isinstance(got, dict):
@@ -590,7 +616,7 @@ class Board:
         self._cores = cores or os.cpu_count() or 1  # CPU is shown as a share of the whole machine, never over 100 %
         self._lock = threading.Lock()
         self._sampling = threading.RLock()  # one sample at a time: readers that arrive together share it
-        self._rings: dict[tuple[str, str], Ring] = {}
+        self._rings: dict[tuple, Ring] = {}  # (row, whose figure, label, unit, which of that name) -> its hour
         self._last_ok: dict[str, float] = {}
         self._cpu: dict[str, tuple[float, int]] = {}  # row -> (when, CPU ns) at the previous sample
         self._last: dict | None = None
@@ -704,7 +730,8 @@ class Board:
         if rows is None:
             return [], ""
         try:
-            return [self._trended(f"{lane}/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
+            # `series`: whose trend line it is, when the id alone doesn't say (a repo's id depends on the others listed)
+            return [self._trended(f"{lane}/" + r.pop("series", r["id"]), {**r, "open": None, "more": r["numbers"][SHOWN:],
                                                          "numbers": r["numbers"][:SHOWN]}, now) for r in rows(now)], ""
         except Exception as e:  # noqa: BLE001 - see above
             return [], f"Couldn't read {title} ({type(e).__name__}: {redact(str(e), 120)}). Lunete tries again on the next beat."
@@ -715,10 +742,16 @@ class Board:
             last = _num(row["last_ok"])
             row["last_ok"] = None if last is None else min(last, now)
         numbers = row["numbers"] + row["more"]
+        rings: list[Ring] = []
+        seen: Counter[tuple] = Counter()
         for x in numbers:
-            self._rings.setdefault((key, x["label"]), Ring()).add(now, x["value"])
+            # a tool may name a figure "memory" as Lunete does, or two of its own alike: each has a line of its own
+            series = (key, x.pop("own", False), x["label"], x["unit"])
+            rings.append(self._rings.setdefault((*series, seen[series]), Ring()))
+            rings[-1].add(now, x["value"])
+            seen[series] += 1
         first = numbers[0] if numbers else None
-        row["trend"] = first and {"label": first["label"], "unit": first["unit"], "points": self._rings[(key, first["label"])].points()}
+        row["trend"] = first and {"label": first["label"], "unit": first["unit"], "points": rings[0].points()}
         return row
 
     def _numbers(self, node: dict, now: float, took_ms: float, calls: tuple[int, int] | None) -> list[dict]:
@@ -727,7 +760,7 @@ class Board:
             out.append(_number("read time", round(took_ms), "ms"))
         if node["id"] == "trioditis" and calls is not None:
             out += [_number("requests, last hour", calls[0]), _number("errors, last hour", calls[1])]
-        out += [_number(x["label"], x["n"], x.get("unit", "")) for x in node["numbers"] if "n" in x]
+        out += [{**_number(x["label"], x["n"], x.get("unit", "")), "own": True} for x in node["numbers"] if "n" in x]
         units = [s for s in node["services"] if s["kind"] == "unit"]
         mem = [s["memory"] for s in units if s.get("memory") is not None]
         if mem:

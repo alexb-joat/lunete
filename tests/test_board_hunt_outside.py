@@ -3,15 +3,18 @@
 """Bug hunt, Dashboard: metrics.db in odd states, and `gh run list` that answers oddly or not at all."""
 
 import json
+import os
 import subprocess
 import threading
 import time
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 from lunete.board import GH_EVERY_S, Board
+from lunete.nodes import Nodes
 from tests.test_board import Clock
-from tests.test_board_outside import T0, OutsideTest, run
+from tests.test_board_outside import T0, FakeGh, OutsideTest, run
 from tests.test_nodes import FakeHttp, FakeSystem
 
 CALLS_SCHEMA = ("CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, ts REAL, route TEXT, model TEXT, local INTEGER, "
@@ -251,6 +254,88 @@ class GhTest(OutsideTest):
         self.assertEqual(args[1:3], ["run", "list"])
         self.assertEqual(kw["timeout"], B.GH_TIMEOUT_S)
         self.assertEqual(kw["stdin"], subprocess.DEVNULL)
+
+
+class SameFolderNameTest(OutsideTest):
+    """Two repos in folders of the same name: each keeps a row of its own."""
+
+    def folder(self, *parts):
+        d = self.tmp.joinpath(*parts)
+        d.mkdir(parents=True, exist_ok=True)
+        return str(d)
+
+    def ci(self, out=None):
+        return [r for r in (out or self.outside()).rows(self.clock()) if r["id"].startswith("ci:")]
+
+    def board(self):
+        nodes = Nodes(8788, systemctl=FakeSystem({}), http_get=FakeHttp({}), system="Linux", clock=self.clock, ttl=0)
+        return Board(nodes, clock=self.clock, outside=self.outside())
+
+    def board_ci(self, board):
+        return {r["name"]: r for lane in board.sample()["lanes"] for r in lane["rows"] if r["id"].startswith("ci:")}
+
+    def test_a_failing_repo_is_not_hidden_by_a_passing_one(self):
+        client, work = self.folder("client", "app"), self.folder("work", "app")
+        self.repos = [client, work]
+        self.gh = FakeGh({client: [run(conclusion="failure")], work: [run()]})
+        rows = self.ci()
+        self.assertEqual([(r["name"], r["state"]) for r in rows], [("client/app CI", "down"), ("work/app CI", "ok")])
+        self.assertEqual(len({r["id"] for r in rows}), 2, "the page keeps one row per id")
+
+    def test_a_repo_whose_name_nobody_shares_keeps_its_name_and_id(self):
+        self.repos = [self.folder("client", "app"), self.folder("work", "app"), self.folder("work", "site")]
+        self.gh = FakeGh([run()])
+        self.assertEqual([(r["id"], r["name"]) for r in self.ci()][2], ("ci:site", "site CI"))
+        self.repos = self.repos[:1]
+        self.assertEqual([(r["id"], r["name"]) for r in self.ci()], [("ci:app", "app CI")])
+
+    def test_the_ids_do_not_depend_on_the_order_of_the_list(self):
+        self.repos = [self.folder("client", "app"), self.folder("work", "app")]
+        self.gh = FakeGh([run()])
+        before = {r["name"]: r["id"] for r in self.ci()}
+        self.repos.reverse()
+        self.assertEqual({r["name"]: r["id"] for r in self.ci()}, before)
+
+    def test_parents_of_the_same_name_too(self):
+        self.repos = [self.folder("a", "src", "app"), self.folder("b", "src", "app"), self.folder("c", "app")]
+        self.gh = FakeGh([run()])
+        self.assertEqual([r["name"] for r in self.ci()], ["a/src/app CI", "b/src/app CI", "c/app CI"])
+
+    def test_one_folder_written_two_ways_is_one_row(self):
+        d = self.folder("client", "app")
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp), "USERPROFILE": str(self.tmp)}):
+            self.repos = [d, d + "/", "~/client/app"]
+            self.gh = FakeGh([run()])
+            self.assertEqual([(r["id"], r["name"]) for r in self.ci()], [("ci:app", "app CI")])
+        self.assertEqual(len(self.gh.calls), 1)
+
+    def test_at_most_ten_folders_are_read(self):
+        self.repos = [self.folder(f"p{i}", "app") for i in range(12)]
+        self.gh = FakeGh([run()])
+        self.assertEqual((len(self.ci()), len(self.gh.calls)), (10, 10))
+
+    def test_odd_entries_of_the_same_name_do_not_raise(self):
+        self.repos = ["app", "x/app", "/app", "~nobody-by-this-name/app", "/", "//", "\x00/app", "/" + "y" * 90 + "/app"]
+        rows = self.ci()
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+
+    def test_each_keeps_its_own_trend_when_the_list_changes(self):
+        client, work = self.folder("client", "app"), self.folder("work", "app")
+        self.gh = FakeGh({client: [run(conclusion="failure")], work: [run()]})
+        self.repos = [client]
+        board = self.board()
+        self.board_ci(board)
+        self.clock.t += 10
+        self.repos.append(work)
+        rows = self.board_ci(board)
+        points = lambda r: [v for _, v in r["trend"]["points"]]  # noqa: E731
+        self.assertEqual(points(rows["client/app CI"]), [1, 1])
+        self.assertEqual(points(rows["work/app CI"]), [0])
+        self.clock.t += 10
+        self.repos.remove(client)
+        rows = self.board_ci(board)
+        self.assertEqual(points(rows["app CI"]), [0, 0], "work's own line, not client's under the id client had alone")
+        self.assertNotIn("series", rows["app CI"])
 
 
 if __name__ == "__main__":

@@ -37,6 +37,11 @@
 - Sync setup, sign-in setup and pairing answer in words when given odd input, or when GitHub's or Google's answer is cut off, instead of failing.
 - Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
 - A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.
+- Dashboard: *calls, last hour* counts the last hour only. With two sessions in use when Lunete started, one of them days old, its old calls counted too, and an MCP server that failed days ago could show as down.
+- Dashboard: two repos whose folders have the same name each get their own GitHub Actions row, named with the folder above (`client/app CI`, `work/app CI`), and their own trend line. They shared one row, so a failing repo could be hidden behind a passing one. A folder listed twice shows once.
+- Nodes: switching off a service that takes more than 10 seconds says it *is stopping*, and one that ended with an error says it stopped and how it ended. Both read *systemctl couldn't stop* it, on the page and in the Log.
+- Dashboard: a program's own figure called `memory`, `CPU` or `restarts` has a trend line of its own. It shared one with Lunete's figure of that name, and the line jumped between the two.
+- `lunete autostart enable` says when the system refused, and ends with an error code. So does `disable` on Windows; on Linux it says when the running service couldn't be stopped. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
 
 **Docs**
 

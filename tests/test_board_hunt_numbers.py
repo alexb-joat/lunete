@@ -93,6 +93,57 @@ class BoardNumbersTest(unittest.TestCase):
                 no_odd_numbers(self, state)
 
 
+class OwnFiguresTest(unittest.TestCase):
+    """A tool's own figures may carry the names Lunete uses for its own: memory, CPU, restarts."""
+
+    def setUp(self):
+        self.clock = Clock(T0)
+        self.http = FakeHttp({})
+        nodes = Nodes(8788, systemctl=FakeSystem({"trioditis.service": running(MemoryCurrent="50000000")}), http_get=self.http,
+                      system="Linux", clock=self.clock, ttl=0)
+        self.board = Board(nodes, clock=self.clock, cores=1)
+
+    def sample(self, *numbers):
+        """One reading while Trioditis reports these figures; its row."""
+        self.http.answers["http://127.0.0.1:8787/health"] = (200, json.dumps({"numbers": list(numbers)}).encode())
+        self.clock.t += 10
+        return next(r for r in self.board.sample()["lanes"][0]["rows"] if r["id"] == "trioditis")
+
+    def line(self, row):
+        return row["trend"]["unit"], [v for _, v in row["trend"]["points"]]
+
+    def test_a_figure_named_memory_has_a_line_of_its_own(self):
+        for unit in ("GB", "MB"):  # another unit, then the very one Lunete uses
+            with self.subTest(unit=unit):
+                self.setUp()
+                for _ in range(3):
+                    row = self.sample({"label": "memory", "value": 7, "unit": unit})
+                self.assertEqual(self.line(row), (unit, [7, 7, 7]))
+                self.assertEqual([x["value"] for x in row["numbers"]][:2], [7, 50])  # both still show
+
+    def test_lunetes_own_line_goes_on_when_the_tool_stops_reporting(self):
+        self.sample({"label": "memory", "value": 7, "unit": "MB"})
+        self.assertEqual(self.line(self.sample()), ("MB", [50, 50]))
+
+    def test_two_figures_of_one_name_do_not_mix(self):
+        for _ in range(2):
+            row = self.sample({"label": "queue", "value": 1}, {"label": "queue", "value": 9})
+        self.assertEqual(self.line(row), ("", [1, 1]))
+
+    def test_a_figure_that_changes_its_unit_starts_a_new_line(self):
+        self.sample({"label": "cache", "value": 900, "unit": "MB"})
+        self.assertEqual(self.line(self.sample({"label": "cache", "value": 1.1, "unit": "GB"})), ("GB", [1.1]))
+
+    def test_a_figure_keeps_its_line_when_another_joins_before_it(self):
+        self.sample({"label": "queue", "value": 1})
+        self.sample({"label": "new", "value": 5}, {"label": "queue", "value": 2})
+        self.assertEqual(self.line(self.sample({"label": "queue", "value": 3})), ("", [1, 2, 3]))
+
+    def test_the_page_gets_the_same_fields_as_before(self):
+        row = self.sample({"label": "memory", "value": 7, "unit": "GB"})
+        self.assertEqual({tuple(x) for x in row["numbers"] + row["more"]}, {("label", "value", "unit", "text")})
+
+
 class UnitFiguresTest(unittest.TestCase):
     """What `systemctl show` may print in the figure fields, through to the row."""
 

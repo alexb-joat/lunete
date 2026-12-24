@@ -290,7 +290,7 @@ def fmt(value: float) -> str:
 
 
 def unit_state(props: dict[str, str]) -> dict | None:
-    """What `systemctl show` said as {state, detail, next, last, memory, cpu_ns, restarts, since},
+    """What `systemctl show` said as {state, detail, active, result, next, last, memory, cpu_ns, restarts, since},
     or None when the unit doesn't exist."""
     load, active, sub = props.get("LoadState", ""), props.get("ActiveState", ""), props.get("SubState", "")
     filestate, result = props.get("UnitFileState", ""), props.get("Result", "")
@@ -310,7 +310,7 @@ def unit_state(props: dict[str, str]) -> dict | None:
     else:
         state = STOPPED
         detail = {"enabled": "stopped · starts at login", "disabled": "stopped · not started at login"}.get(filestate, "stopped")
-    return {"state": state, "detail": detail, "next": nxt if state == ON else None, "last": last,
+    return {"state": state, "detail": detail, "active": active, "result": result, "next": nxt if state == ON else None, "last": last,
             "memory": _count(props.get("MemoryCurrent")), "cpu_ns": _count(props.get("CPUUsageNSec")),
             "restarts": _count(props.get("NRestarts")), "since": parse_when(props.get("ActiveEnterTimestamp", ""))}
 
@@ -647,18 +647,26 @@ class Nodes:
             raise NodeError(409, "show the preview first: it was never made, already used, or has run out")
         rc, out = self._systemctl(["--user", action, s.unit])
         after = self._show(s)
-        wanted = ON if action == "start" else STOPPED
-        got = after["state"] if after else UNKNOWN
-        ok = rc == 0 and (got == wanted or (action == "stop" and got in (STOPPED,)))
+        got, reads = (after["state"], after["detail"]) if after else (UNKNOWN, "unknown")
+        ok, title, message = False, "", f"systemctl couldn't {action} {s.unit}; it reads {reads} now."
+        if action == "start":
+            if rc == 0 and got == ON:
+                ok, title, message = True, f"{s.unit} turned on from the Nodes page", f"{s.unit} is on."
+        elif after and after["active"] in ("inactive", "failed"):  # it has stopped, whatever systemctl returned and however it ended
+            ok, title, message = True, f"{s.unit} turned off from the Nodes page", f"{s.unit} is off."
+            if got != STOPPED:
+                why = after["result"]
+                message = f"{s.unit} stopped, but ended with an error" + (f" ({why})." if why and why != "success" else ".")
+        elif after and after["active"] == "deactivating":  # a stop can take longer than the 10 s Lunete waits for systemctl
+            ok, title, message = True, f"{s.unit} asked to stop from the Nodes page", f"{s.unit} is stopping."
         if self.log:
-            self.log("info" if ok else "medium", f"{s.unit} turned {'on' if action == 'start' else 'off'} from the Nodes page",
-                      ("It now reads " + (after["detail"] if after else "unknown") + ".") if ok
-                      else f"systemctl {action} returned {rc}; the unit now reads {after['detail'] if after else 'unknown'}.")
+            if ok:
+                self.log("info", title, f"It now reads {reads}.")
+            else:
+                self.log("medium", f"{s.unit} didn't {action} from the Nodes page", f"systemctl {action} returned {rc}; the unit now reads {reads}.")
         self.state(force=True)
         return {"ok": ok, "node": node_id, "service": service_id, "action": action, "unit": s.unit,
-                "state": got, "detail": after["detail"] if after else "can't see",
-                "message": (f"{s.unit} is {'on' if got == ON else 'off' if got == STOPPED else got}." if ok
-                            else f"systemctl couldn't {action} {s.unit}; it reads {after['detail'] if after else 'unknown'} now.")}
+                "state": got, "detail": after["detail"] if after else "can't see", "message": message}
 
 
 def _name(nodes: tuple[Node, ...], node_id: str) -> str:

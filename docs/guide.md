@@ -163,7 +163,7 @@ The header counts the rows that need a look, and each lane does the same for its
 {"runs": {"remote_repos": ["~/code/my-project"]}}
 ```
 
-Up to 10 folders, each a full path (`~` is fine). The Settings page has no field for this yet. Lunete runs `gh run list` in each folder, in the background and at most once every two minutes per folder, and shows how many of the last 5 runs failed, how many are running and how long the last run on main took. It needs the [GitHub CLI](https://cli.github.com/) installed and logged in (`gh auth login`); the row says so when it isn't. This is the only network call the Dashboard makes, and it makes none while the list is empty.
+Up to 10 folders, each a full path (`~` is fine). The Settings page has no field for this yet. Lunete runs `gh run list` in each folder, in the background and at most once every two minutes per folder, and shows how many of the last 5 runs failed, how many are running and how long the last run on main took. Two folders of the same name show with the folder above them (`client/app CI`, `work/app CI`). It needs the [GitHub CLI](https://cli.github.com/) installed and logged in (`gh auth login`); the row says so when it isn't. This is the only network call the Dashboard makes, and it makes none while the list is empty.
 
 **History.** Lunete takes one reading of everything every 10 s for as long as it runs, so the lines already have history when you open the view; each line keeps the last hour. The history lives in memory only and is gone when Lunete stops. The page fetches each new reading only while the view is open and the window visible.
 

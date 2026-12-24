@@ -938,7 +938,7 @@ class DashboardDocsTest(unittest.TestCase):
                 self.assertIn(said, g)
                 self.assertEqual(held, want)
         # the folder list is cut to 10 where it is read too, not only where it is saved
-        self.assertIn("for w in want if isinstance(w, str) and w.strip()))[:10]", self.board_src)
+        self.assertIn("list(listed)[:10]", self.board_src)
 
     def test_the_lanes_and_states_are_the_ones_the_page_draws(self):
         titles = re.findall(r'"title": "([^"]+)"', self.board_src)
