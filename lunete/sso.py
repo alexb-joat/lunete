@@ -73,20 +73,46 @@ def _call(url: str, form: dict | None = None, token: str | None = None) -> dict:
         raise SsoError(f"couldn't reach the provider: {getattr(e, 'reason', e)}") from e
 
 
+def _shape(data) -> dict:
+    """What sso.json may hold: per provider, text values. A damaged file means that much is not set up."""
+    if not isinstance(data, dict):
+        return {}
+    out = {p: {k: v for k, v in c.items() if isinstance(v, str)} for p, c in data.items() if isinstance(c, dict)}
+    for c in out.values():
+        if not (c.get("id") and c.get("name")):
+            c.pop("id", None)
+            c.pop("name", None)
+    return out
+
+
 class Sso:
     def __init__(self, home, alerter=None):
         self.file = home / "sso.json"
         self.alerter = alerter
         self.lock = threading.Lock()
         self.flows: dict[str, dict] = {}
-        try:
-            self.cfg = json.loads(self.file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            self.cfg = {}
+        self._cfg: dict = {}
+        self._stamp: tuple | None = None
 
     # ------------------------------------------------------------ configuration
-    def _save(self) -> None:
-        write_private(self.file, json.dumps(self.cfg))
+    @property
+    def cfg(self) -> dict:
+        """Re-read when the file changes, so `sso link` and `sso unlink` apply without a restart.
+        Read only: a change goes to a copy (_draft), which _save writes."""
+        try:
+            st = self.file.stat()
+            stamp = (st.st_mtime_ns, st.st_ino, st.st_size)  # as for the owner key, see auth.Owner.key
+            if stamp != self._stamp:
+                self._cfg, self._stamp = _shape(json.loads(self.file.read_text(encoding="utf-8"))), stamp
+        except (OSError, ValueError, RecursionError):
+            self._cfg, self._stamp = {}, None
+        return self._cfg
+
+    def _draft(self) -> dict:
+        return {p: dict(c) for p, c in self.cfg.items()}
+
+    def _save(self, cfg: dict) -> None:
+        write_private(self.file, json.dumps(cfg))
 
     def _alert(self, severity, source, title, detail="", fp=None, expected=True):
         if self.alerter:
@@ -116,18 +142,20 @@ class Sso:
         if PROVIDERS[provider]["secret"] and not (client_secret or "").strip():
             raise SsoError(f"{PROVIDERS[provider]['name']} also issues a client secret for installed apps; paste it too")
         with self.lock:
-            c = self.cfg.setdefault(provider, {})
+            cfg = self._draft()
+            c = cfg.setdefault(provider, {})
             c["client_id"] = client_id
             if client_secret:
                 c["client_secret"] = client_secret.strip()
-            self._save()
+            self._save(cfg)
 
     def unlink(self, provider: str) -> None:
         with self.lock:
-            c = self.cfg.get(provider, {})
+            cfg = self._draft()
+            c = cfg.get(provider, {})
             was = c.pop("name", None)
             c.pop("id", None)
-            self._save()
+            self._save(cfg)
         if was:
             self._alert("medium", "security", f"{PROVIDERS[provider]['name']} account unlinked",
                         f"'{was}' can no longer pair a browser by signing in.", f"sso-unlink-{provider}")
@@ -145,7 +173,7 @@ class Sso:
             self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
             if sum(1 for f in self.flows.values() if f["status"] == "pending") >= MAX_PENDING:
                 raise SsoError("too many sign-ins in progress; wait a minute")
-        d = _call(_url(provider, "device"), {"client_id": self.cfg[provider]["client_id"], "scope": PROVIDERS[provider]["scope"]})
+        d = _call(_url(provider, "device"), {"client_id": self.cfg.get(provider, {}).get("client_id", ""), "scope": PROVIDERS[provider]["scope"]})
         if "device_code" not in d:
             raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
         flow = {"id": new_token(), "provider": provider, "purpose": purpose, "device_code": d["device_code"],
@@ -159,8 +187,8 @@ class Sso:
                 "provider": PROVIDERS[provider]["name"]}
 
     def _poll(self, flow: dict) -> None:
-        provider, cfg = flow["provider"], self.cfg[flow["provider"]]
-        form = {"client_id": cfg["client_id"], "device_code": flow["device_code"], "grant_type": GRANT}
+        provider, cfg = flow["provider"], self.cfg.get(flow["provider"], {})
+        form = {"client_id": cfg.get("client_id", ""), "device_code": flow["device_code"], "grant_type": GRANT}
         if PROVIDERS[provider]["secret"]:
             form["client_secret"] = cfg.get("client_secret", "")
         while flow["status"] == "pending":
@@ -196,8 +224,9 @@ class Sso:
         name, provider = PROVIDERS[flow["provider"]]["name"], flow["provider"]
         if flow["purpose"] == "link":
             with self.lock:
-                self.cfg.setdefault(provider, {}).update({"id": who["id"], "name": who["name"]})
-                self._save()
+                cfg = self._draft()
+                cfg.setdefault(provider, {}).update({"id": who["id"], "name": who["name"]})
+                self._save(cfg)
             flow["status"], flow["identity"] = "ok", who["name"]
             self._alert("medium", "security", f"{name} account linked: {who['name']}",
                         "Any browser on this computer can now pair by signing in there. Unlink it in Settings > Pairing.", f"sso-link-{provider}")

@@ -79,5 +79,45 @@ class Coverage(Base):
             self.assertIsNone(sso.consume(odd))
 
 
+class BesideTheServer(Base):
+    """`lunete sso link` and `unlink` run in their own process while the server is up."""
+
+    def test_unlinking_from_the_command_line_stops_the_running_server_pairing(self):
+        server = self.linked()
+        S.Sso(self.home).unlink("github")
+        self.assertIsNone(server.linked("github"))
+        self.assertFalse(server.available()["github"]["available"])
+        with self.assertRaises(S.SsoError):
+            server.start("github", "pair")
+
+    def test_the_server_does_not_write_an_unlinked_account_back(self):
+        server = self.linked()
+        S.Sso(self.home).unlink("github")
+        server.configure("github", "cid-2")
+        self.assertIsNone(S.Sso(self.home).linked("github"))
+
+    def test_an_account_linked_from_the_command_line_is_seen_by_the_running_server(self):
+        self.provider()
+        server = S.Sso(self.home)
+        cli = S.Sso(self.home)
+        cli.configure("github", "cid")
+        self.done(cli, cli.start("github", "link")["id"])
+        self.assertEqual(server.linked("github"), {"id": "42", "name": "sam"})
+
+
+class DamagedFile(Base):
+    def test_a_damaged_file_means_nothing_is_set_up(self):
+        f = self.home / "sso.json"
+        for damaged in ("", "{", "[]", "5", '{"github": []}', '{"github": "x"}', '{"github": {"client_id": 5, "id": "1"}}', "[" * 100_000):
+            with self.subTest(damaged[:40]):
+                f.write_text(damaged)
+                sso = S.Sso(self.home)
+                self.assertFalse(sso.available()["github"]["available"])
+                self.assertIsNone(sso.status()["github"]["linked"])
+                sso.unlink("github")
+                sso.configure("github", "cid")
+                self.assertTrue(S.Sso(self.home).configured("github"))
+
+
 if __name__ == "__main__":
     unittest.main()
