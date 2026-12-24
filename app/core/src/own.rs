@@ -63,11 +63,9 @@ impl Own {
     }
 
     pub fn stop(self) {} // see Drop
-}
 
-impl Drop for Own {
-    /// Asks it to finish, and ends it if it hasn't after five seconds.
-    fn drop(&mut self) {
+    /// Asks it to finish, and ends it if it hasn't after five seconds. Its port is free afterwards.
+    pub(crate) fn end(&mut self) {
         self.line = None;
         let end = Instant::now() + Duration::from_secs(5);
         while !self.ended() && Instant::now() < end {
@@ -77,6 +75,12 @@ impl Drop for Own {
             let _ = self.child.kill();
             let _ = self.child.wait();
         }
+    }
+}
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
