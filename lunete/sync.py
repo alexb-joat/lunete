@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from urllib import error, request
 
+from . import __version__
 from .auth import write_private
 from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, upgrade_layout
 
@@ -567,7 +568,7 @@ class Syncer:
             had = self.fingerprint()
             try:
                 _, restart = self.settings.update(_merge_settings(self.settings.data, settings))
-                self.cfg["sent"] = self.fingerprint()  # theirs, not a change made here
+                self.cfg["sent"] = [__version__, self.fingerprint()]  # theirs, not a change made here
                 if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
                     self._alert("info", f"Settings arrived from '{header['device']}'",
                                 "They apply now" + (", some after a restart" if restart else "") + ".",
@@ -637,8 +638,10 @@ class Syncer:
                 return
             after, fp = float(self.cfg.get("seen_updated") or 0), self.fingerprint()
             # A change made here is later than what it replaces, even if this computer's clock is behind the one that
-            # wrote that. Not so for settings only sent again (every start does): those keep their own time.
-            if fp != self.cfg.get("sent", fp):
+            # wrote that. Not so for settings only sent again (every start does): those keep their own time. Another version
+            # knows other settings, so what it noted says nothing about a change.
+            sent = self.cfg.get("sent")
+            if isinstance(sent, list) and sent[:1] == [__version__] and sent[1:] != [fp]:
                 after = max(after, self._time_replaced())
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
                         after=after, writer=self.writer_id())
@@ -646,7 +649,7 @@ class Syncer:
             self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
-            self._pushed_fp = self.cfg["sent"] = fp
+            self._pushed_fp, self.cfg["sent"] = fp, [__version__, fp]
             self._save()
 
     def sync_now(self) -> dict:

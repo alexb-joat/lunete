@@ -288,6 +288,28 @@ class SyncHuntTest(unittest.TestCase):
         self.assertEqual(self.brightness(b), 44)
         self.assertIn(self.brightness(a), (start, 44))
 
+    def test_an_upgrade_with_nothing_changed_does_not_put_old_settings_over_newer_ones(self):
+        strip = S._strip
+
+        def older(settings):  # a version that doesn't know one of today's settings
+            out = strip(settings)
+            out["sources"].pop("codex", None)
+            return out
+
+        for carried in ({}, {"later_settings": {"sources": {"codex": False}}}):  # new here, or carried unread until now
+            with self.subTest(carried=carried):
+                self.setUp()
+                with mock.patch.object(S, "__version__", "0.0.1"), mock.patch.object(S, "_strip", older):
+                    a, b = self.apart(-60)
+                a.cfg["carried"] = carried
+                a._save()
+                self.brightness(b, 44)
+                self.run_workers(((b, 0),), 700, 716)
+                a = S.Syncer(a.home, Settings(a.home / "settings.json"), Alerts(), device="A")
+                a.adopt_carried()
+                self.run_workers(((b, 0), (a, -60)), 716, 1000)
+                self.assertEqual(self.brightness(b), 44)
+
     def test_a_forged_time_in_the_folder_moves_no_clock(self):
         a, b = self.apart(0)
         forged = json.loads(self.copy())
