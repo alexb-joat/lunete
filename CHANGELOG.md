@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.8.4 (2026-12-24)
+
+Patch: Activity and Review show what needs you first, Codex CLI's steps show in Activity, sync no longer skips a change, and the first start says what went wrong and what to type.
+
+**Security**
+
+- A new login item, git hook or cron file whose name isn't valid UTF-8 raises its alert. It raised none, and the changes found after it in the same look were lost with it.
+- Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
+- Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
 **Added**
 
@@ -11,12 +19,6 @@
 
 - Activity shows what needs you first. An unseen risky step (high or critical) is a row on top with **Mark seen**, the same seen mark as Review's. One sentence replaces the seven counters. Commands one agent ran in a row share a heading, every command line still shown. AI steps and file edits are behind **Show every step**; the sources, the model strip, the counters and the explanations are behind **Sources, models and counts**. Before, the screen led with an intro, a hint, six source chips and four empty counters.
 - Review counts the sessions that wait (*3 sessions wait for you*) and lists them as one list, then the things to look at. The filters and every earlier alert are under **All alerts and filters**. Before, it said no command was waiting above sessions that did wait, and repeated the same instruction and a session id on every card.
-
-**Security**
-
-- A new login item, git hook or cron file whose name isn't valid UTF-8 raises its alert. It raised none, and the changes found after it in the same look were lost with it.
-- Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
-- Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
 **Fixed**
 
