@@ -43,5 +43,15 @@ class Coverage(Round2):
         self.assertTrue(self.owner.login("é" * 1000))
 
 
+class SecondFactor(Round2):
+    def test_a_second_factor_that_is_on_is_not_replaced_without_switching_it_off(self):
+        old = self.two_factor()
+        stolen = self.owner.start_session()  # paired, but never proved the second factor
+        new = self.owner.totp_begin("intruder")["secret"]
+        self.assertIsNone(self.owner.totp_confirm(self.code(new)))
+        self.assertFalse(self.owner.fresh_factor(stolen))
+        self.assertTrue(self.owner.totp_verify(self.code(old)))
+
+
 if __name__ == "__main__":
     unittest.main()

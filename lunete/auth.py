@@ -382,6 +382,8 @@ class Owner:
             pending = self._totp_pending
             if not pending or time.time() - pending[1] > PAIR_TTL_S or self.password_lock_s():
                 return None
+            if self.totp_enabled():  # replacing it takes switching it off first, which takes a code
+                return None
             counter = self._code_matches(pending[0], code)
             if counter is None:
                 self._fails.append(time.time())
