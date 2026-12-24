@@ -5,6 +5,7 @@
 **Added**
 
 - Review → *Waiting on you*: each session that waits on a question, a permission or after a stop is headed by its name (the one you gave it, else the title Claude Code wrote), and *Copy the command to reopen it* copies the `claude --resume` line that opens it again when its window is closed. Before, a row had only the first eight characters of the session's id, and said to answer in VS Code even when the session ran in a terminal.
+- Codex CLI: its AI steps (model and tokens) and the commands it ran in the watched folder show in Activity, Replay and Details, read from its own session logs in `~/.codex/sessions`, and a risky command it ran raises an alert in Review. Before, someone working with Codex saw only their file changes. On by default; switch it off in Settings → Watching → Sources. Approvals, *Waiting on you* and the Dashboard still cover Claude Code only.
 
 ## 0.8.3 (2026-12-23)
 

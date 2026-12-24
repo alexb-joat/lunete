@@ -434,9 +434,10 @@ function eventView(ev) {
       const answered = ev.model !== "none";
       if (answered) chips.push(ev.local ? h("span", { class: "chip ok", tip: { title: "Local model", body: "Ran on your computer: free and private." } }, "local · free")
         : ev.subscription ? h("span", { class: "chip", tip: { title: "Subscription", body: "Ran through Claude Code on your subscription: a flat plan, not billed per token, so there's no per-call cost to show." } }, "subscription")
+        : isCodex(ev) ? h("span", { class: "chip ai", tip: { title: "Codex", body: "Codex's log gives tokens but no price, and doesn't say here whether a plan or an API key paid." } }, "cloud")
         : h("span", { class: "chip ai", tip: { title: "Cloud model", body: "Ran at a provider and is billed per token.", why: ev.cost == null ? "Add prices in " + tri("prices.json") + " to see the cost." : null } }, "cloud · " + money(ev.cost)));
       if (ev.tokens_in != null) chips.push(h("span", { class: "chip", tip: { title: "Tokens", body: `${ev.tokens_in} in (your request and context), ${ev.tokens_out} out (the answer). A token is about ¾ of a word.`, why: ev.tokens_cached ? `${fmt(ev.tokens_cached)} of the input was cached context: re-read from earlier turns, cheaper and faster than new input.` : null } }, fmt(ev.tokens_in), icon("arrow", "to"), `${fmt(ev.tokens_out)} tokens`));
-      if (ev.client) chips.push(h("span", { class: "chip", tip: { title: "Sent by", body: `The program that made this request: ${ev.client}. Trioditis reads the name from the request's X-Trioditis-Client or User-Agent header; programs built on a shared library show that library's name.` } }, ev.client));
+      if (ev.client && !isCodex(ev)) chips.push(h("span", { class: "chip", tip: { title: "Sent by", body: `The program that made this request: ${ev.client}. Trioditis reads the name from the request's X-Trioditis-Client or User-Agent header; programs built on a shared library show that library's name.` } }, ev.client));
       const blocked = (ev.attempts || []).filter(a => a.error === "budget_blocked");
       const failure = aiFailure(ev, blocked);
       if (blocked.length && answered) chips.push(h("span", { class: "chip warn", tip: { title: "Budget guard", body: `Your spending cap was reached (${blocked[0].reason || "budget"}), so Trioditis skipped ${blocked.map(a => a.model).join(", ")} and used a free local model instead.`, where: "Caps: " + tri("budget.json") } }, "budget", icon("arrow", "to"), "local"));
@@ -607,7 +608,10 @@ function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts"
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It watches and never changes your project's files. Only when you switch them on, it can also start or stop a service on the Nodes tab and hold a risky Claude Code command for your Allow or Deny.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
-function kindWhy(ev, c) { return ev.type === "ai_call" && ev.model === "none" ? null : c.why; }
+/* A step from Codex's own log: Trioditis had no part in it, and the log gives no price. */
+const CODEX_WHY = "The model set in Codex answered this step. Codex talks to its provider directly; Lunete only reads its log.";
+const isCodex = ev => ev.route === "codex";
+function kindWhy(ev, c) { return isCodex(ev) ? CODEX_WHY : ev.type === "ai_call" && ev.model === "none" ? null : c.why; }
 /* Why no model answered: Trioditis 0.4+ says so in the log; older logs only show a 429 with a budget skip. */
 function aiFailure(ev, blocked) {
   if (ev.error) return ev.error;
@@ -673,7 +677,7 @@ function setMode(m) {
     : { title: "Reconnecting", body: "Lost the connection to Lunete on your computer. Is it still running?" });
   el.setAttribute("data-tip", "");
 }
-const SOURCE_LABELS = { files: "Files", git: "Git", commands: "Terminal", trioditis: "AI", claude_code: "Claude Code",
+const SOURCE_LABELS = { files: "Files", git: "Git", commands: "Terminal", trioditis: "AI", claude_code: "Claude Code", codex: "Codex",
   persistence: "Persistence", system_log: "sudo and logins", security: "Refused access", cost: "Spend" };
 let HEALTH = {};  // per-source poll health from the server (updated on the event stream)
 function stalledChips() {
@@ -690,6 +694,7 @@ function sourceChips(snap) {
     chip(snap.commands_hook, "Terminal", "Recording commands typed in this project's folder. Start a command with a space to keep it private.", { body: "Add the small shell hook to see commands here.", where: "python -m lunete hook bash >> ~/.bashrc" }),
     chip(snap.trioditis, "AI", "Reading Trioditis's log: route, model, tokens. Never your prompts.", { body: "Start Lunete with --trioditis-log to see AI steps.", where: "--trioditis-log ~/trioditis/logs/decisions.jsonl" }),
     chip(snap.claude_code, "Claude Code", "Reading Claude Code's own session transcripts for this folder: model and tokens only, never text.", { body: "No Claude Code sessions for this folder yet. Run claude here and its steps appear.", where: "claude" }),
+    ...(snap.codex ? [chip(true, "Codex", "Reading Codex's own session logs for this folder: model, tokens and the commands it ran, never text.")] : []),
     chip(snap.terminal, "Shell", "The Terminal tab runs a real shell in this folder.", { body: "The in-browser terminal is off. Start Lunete with --terminal to switch it on.", where: "python -m lunete watch <folder> --terminal" }),
     ...stalledChips(),
   );
@@ -1100,19 +1105,19 @@ function eventPanel(ev, src) {
     case "ai_call": {
       const sub = ev.subscription, blocked = (ev.attempts || []).filter(a => a.error === "budget_blocked"), failure = aiFailure(ev, blocked);
       const answered = ev.model !== "none";
-      rows.push(["Route", ev.route, sub ? "Claude Code talks to Anthropic directly; Trioditis didn't route this step." : "The kind of task Trioditis decided this was."],
+      rows.push(["Route", ev.route, isCodex(ev) ? CODEX_WHY : sub ? "Claude Code talks to Anthropic directly; Trioditis didn't route this step." : "The kind of task Trioditis decided this was."],
         ["Model", ev.model === "none" ? "none answered" : ev.model],
-        ev.client && ["Sent by", ev.client, "The program that made the request, from its X-Trioditis-Client or User-Agent header."],
+        ev.client && ["Sent by", ev.client, isCodex(ev) ? "Read from Codex's own session log." : "The program that made the request, from its X-Trioditis-Client or User-Agent header."],
         answered && ["Runs on", ev.local ? "your computer" : sub ? "Anthropic, on your subscription" : "a cloud provider", ev.local ? "Free and private: nothing left your computer." : sub ? "A flat plan: no per-call bill, but usage counts toward your plan's limits." : "Billed per token."],
         ["Status", ev.status == null ? "–" : String(ev.status), failure === "rate_limited" ? "Rate-limited: try again later." : failure === "budget_exceeded" ? "Refused: over budget." : failure === "refused" ? "Refused by Trioditis before any model was asked." : failure === "stream_broken" ? "The answer broke off before the end." : ev.status >= 400 ? "Failed." : "Answered."],
         ev.latency_ms != null && ["Time", (ev.latency_ms / 1000).toFixed(2) + " s"],
         answered && ["Tokens in", ev.tokens_in != null ? ev.tokens_in.toLocaleString() : "not reported", "Your request plus all the context sent with it."],
         ev.tokens_cached != null && ["of which cached", ev.tokens_cached.toLocaleString(), "Context re-read from earlier turns: cheaper and faster than new input."],
         answered && ["Tokens out", ev.tokens_out != null ? ev.tokens_out.toLocaleString() : "not reported", "The answer. Output tokens usually cost several times more than input."],
-        !answered ? ["Cost", "$0", "No model answered, so nothing was billed."] : ["Cost", ev.local ? "$0" : sub ? "included in plan" : ev.cost != null ? money(ev.cost) : "unknown", !ev.local && !sub && ev.cost == null ? "Add this model's prices to " + tri("prices.json") + "." : null],
+        !answered ? ["Cost", "$0", "No model answered, so nothing was billed."] : ["Cost", ev.local ? "$0" : sub ? "included in plan" : ev.cost != null ? money(ev.cost) : "unknown", isCodex(ev) ? "Codex's log gives tokens but no price." : !ev.local && !sub && ev.cost == null ? "Add this model's prices to " + tri("prices.json") + "." : null],
         ev.sensitive && ev.sensitive.length && ["Kept private", ev.sensitive.join(", "), "Trioditis spotted private data and kept this request on a local model."]);
       if (ev.reasons && ev.reasons.length) extra.push(h("div", { class: "eyebrow", text: failure === "refused" ? "Why it was refused" : "Why this model" }), h("ul", { class: "dlist" }, ...ev.reasons.map(r => h("li", { class: "ai", text: r }))));
-      else if (!sub) extra.push(h("p", { class: "muted", text: "Trioditis's reasons for this choice show here for steps logged by a current Trioditis." }));
+      else if (!sub && !isCodex(ev)) extra.push(h("p", { class: "muted", text: "Trioditis's reasons for this choice show here for steps logged by a current Trioditis." }));
       if (ev.attempts && ev.attempts.length) extra.push(h("div", { class: "eyebrow", text: "Tried first" }), h("ul", { class: "dlist" }, ...ev.attempts.map(a =>
         a.error === "budget_blocked" ? h("li", { class: "warn" }, `${a.model}: skipped, over budget`, h("small", { text: (a.reason || "") + ". Caps: " + tri("budget.json") }))
         : a.status ? h("li", { class: "bad" }, `${a.model}: answered ${a.status}`, h("small", { text: a.status === 429 ? "Rate-limited: too many requests." + (a.retry_after != null ? ` Asked to wait ${a.retry_after} s.` : "") : a.status >= 500 ? "The provider had a problem." : "Not usable for this request." }))
@@ -1492,7 +1497,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"codex":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1977,6 +1982,7 @@ function sourcesSection(draft, set) {
   return [
     field("Trioditis log", "Where Trioditis writes its decisions. Applies after a restart.", path),
     field("Claude Code", "Show Claude Code's AI steps for this folder (model and tokens only). Applies after a restart.", toggleCtl(draft.sources.claude_code, v => set("sources.claude_code", v), "On")),
+    field("Codex", "Show Codex's AI steps and commands for this folder (model, tokens and the command, never text). Applies after a restart.", toggleCtl(draft.sources.codex, v => set("sources.codex", v), "On")),
     field("Skip folders", "Folder names to leave out of watching, separated by commas (anywhere in the project, on top of the built-in list: .git, node_modules, .venv, build…). Up to 5,000 files are watched; skip data and log folders to stay under it. Applies after a restart.",
       h("input", { type: "text", value: (draft.sources.skip_dirs || []).join(", "), placeholder: "data, logs, assets", spellcheck: "false",
         onchange: e => set("sources.skip_dirs", e.target.value.split(",").map(x => x.trim()).filter(Boolean)) })),

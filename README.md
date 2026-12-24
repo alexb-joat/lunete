@@ -62,7 +62,7 @@ On Windows: `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\
 ## Known limits
 
 - **One folder per run,** and up to 5,000 files in it (build and library folders and `.claude/worktrees/` are skipped first; past that the page says how many were left out).
-- **AI steps come from two places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log and Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`. A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
+- **AI steps come from three places only:** [Trioditis](https://github.com/alexb-joat/trioditis)'s log, Claude Code's own transcripts, including those of sessions working in the folder's worktrees under `.claude/worktrees/`, and Codex CLI's own session logs (no cost: they don't give one). A helper that talks to a model provider directly shows its edits and commands, but not its AI steps or cost.
 - **Approvals hold Bash commands from Claude Code, on this computer, at danger level only:** not Edit or Write, not another AI helper, and nothing goes to a phone. A command that only mentions a risky one inside quotes, like a search pattern, is held too. When nobody can answer, a command is never let through silently: Claude Code asks you in its terminal, or refuses. The rest is in [Approvals](https://github.com/alexb-joat/lunete/blob/main/docs/approvals.md#known-limits).
 - **Windows without symlink rights:** settings and history stay in `~/.hlidskjalv` instead of moving to `~/.lunete`. Everything still works.
 

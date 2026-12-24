@@ -88,6 +88,7 @@ SCHEMA: dict = {
     "sources": {
         "trioditis_log": ("path", None),
         "claude_code": ("bool", True),
+        "codex": ("bool", True),
         # Folder names (anywhere in the tree) the file watcher leaves out, on top of its built-in list
         # (.git, node_modules, .venv, build…). For projects with more than 5,000 files.
         "skip_dirs": ("names", [], 50),
@@ -124,7 +125,8 @@ SCHEMA: dict = {
 }
 
 # Changing these only takes effect after a restart (POST /api/restart).
-RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "skip_dirs"), ("sources", "git_folder_only")}
+RESTART_KEYS = {("features", "terminal"), ("sources", "trioditis_log"), ("sources", "claude_code"), ("sources", "codex"),
+                ("sources", "skip_dirs"), ("sources", "git_folder_only")}
 
 
 class SettingsError(ValueError):

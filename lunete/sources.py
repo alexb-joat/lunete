@@ -681,6 +681,19 @@ def unanswered_question(path: Path) -> dict | None:
     return list(pending.values())[-1] if pending else None
 
 
+def raise_risk(alerter, tool_id: str, raw_cmd: str, ev: dict) -> None:
+    """An alert when a command an AI ran is risky. Classified on the raw command (a masked secret still counts); the alert
+    shows the masked one. One alert per tool call: the fingerprint is the agent's own id for it."""
+    found = risks.classify(raw_cmd) if alerter is not None else None
+    if not found:
+        return
+    alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
+                   ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
+                   fingerprint="ai-cmd-" + str(tool_id)[:80],
+                   data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
+                         "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
+
+
 class ClaudeCodeWatcher:
     """AI turns from Claude Code's own session transcripts (metadata only).
 
@@ -783,22 +796,8 @@ class ClaudeCodeWatcher:
             ev["worktree"] = worktree[:60]
         if model:
             ev["model"] = model
-        self._risk_alert(bid, cmd, ev)
+        raise_risk(self.alerter, bid, cmd, ev)
         return ev
-
-    def _risk_alert(self, tool_id: str, raw_cmd: str, ev: dict) -> None:
-        """Classified on the raw command (a masked secret still counts); the alert shows the masked one.
-        One alert per tool call: the fingerprint is Claude Code's own id for it."""
-        if self.alerter is None:
-            return
-        found = risks.classify(raw_cmd)
-        if not found:
-            return
-        self.alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
-                            ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
-                            fingerprint="ai-cmd-" + str(tool_id)[:80],
-                            data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
-                                  "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
     def _stall_alert(self, r: dict, content: list, subagent: bool, worktree: str | None) -> None:
         """Claude Code gave up a turn on its own and waits for a person: it writes a "<synthetic>" line marked
