@@ -37,6 +37,7 @@
 - Sync setup, sign-in setup and pairing answer in words when given odd input, or when GitHub's or Google's answer is cut off, instead of failing.
 - Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
 - A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.
+- Dashboard: *calls, last hour* counts the last hour only. With two sessions in use when Lunete started, one of them days old, its old calls counted too, and an MCP server that failed days ago could show as down.
 
 **Docs**
 

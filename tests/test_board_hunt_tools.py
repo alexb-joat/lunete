@@ -147,5 +147,38 @@ class ToolsHuntTest(unittest.TestCase):
         self.assertEqual(tools.rows(T0)[0]["numbers"][0]["value"], 1)
 
 
+class SeveralTranscriptsTest(unittest.TestCase):
+    """Calls come in file by file, so one session's days-old calls arrive after another's recent ones."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.clock = Clock(T0)
+        a, b = self.tmp / "a.jsonl", self.tmp / "b.jsonl"
+        Transcript(a).call("Bash", T0 - 600, 2, tool_id="a1")
+        old = Transcript(b)
+        for i in range(20):
+            old.call("Bash", T0 - 3 * 86400 + i, 1, tool_id=f"old{i}")
+        for i in range(5):
+            old.call("mcp__files__read", T0 - 3 * 86400 + 100 + i, 1, error=True, tool_id=f"mcp{i}")
+        old.call("Bash", T0 - 300, 2, tool_id="b1")
+        self.tools = AgentTools(lambda: [a, b], clock=self.clock)
+
+    def rows(self):
+        return {r["id"]: r for r in self.tools.rows(self.clock())}
+
+    def test_days_old_calls_are_not_counted_as_the_last_hour(self):
+        rows = self.rows()
+        self.assertEqual(rows["claude-code"]["numbers"][0]["value"], 2)
+        self.assertNotIn("mcp:files", rows, "failures from three days ago say nothing about the server now")
+
+    def test_each_call_leaves_when_it_is_an_hour_old(self):
+        self.rows()
+        self.clock.t = T0 + 3600 - 450  # a's call (600 s old at T0) is past the hour, b's (300 s old) isn't
+        self.assertEqual(self.rows()["claude-code"]["numbers"][0]["value"], 1)
+        self.clock.t = T0 + 3600
+        self.assertEqual(self.rows(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

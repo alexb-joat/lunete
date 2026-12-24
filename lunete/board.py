@@ -146,7 +146,7 @@ class AgentTools:
         self._transcripts, self._clock = transcripts, clock
         self._tails: dict[Path, Tail] = {}
         self._pending: dict[str, tuple[str, str, float]] = {}  # tool_use id -> (row, tool, started)
-        self._done: deque[tuple[float, str, bool, float]] = deque()  # (finished, row, failed, waited), oldest first
+        self._done: list[tuple[float, str, bool, float]] = []  # (finished, row, failed, waited), sorted at each rows()
 
     @staticmethod
     def row_of(tool: str) -> str:
@@ -208,12 +208,12 @@ class AgentTools:
         """One row per tool group with a call in the last hour: Claude Code's own tools first, then MCP servers by name."""
         self._read(now)
         since = now - HOUR
-        while self._done and self._done[0][0] < since:
-            self._done.popleft()
+        # calls come in file by file, not in time order: one recent call must not keep the old ones behind it
+        self._done = sorted(c for c in self._done if c[0] >= since)
         for tid in [k for k, v in self._pending.items() if v[2] < since]:
             del self._pending[tid]  # a call with no answer for an hour: its session ended without one
         done: dict[str, list[tuple[float, bool, float]]] = {}
-        for t, row, failed, waited in sorted(self._done):  # results can arrive from several transcripts out of order
+        for t, row, failed, waited in self._done:
             done.setdefault(row, []).append((t, failed, waited))
         waiting: dict[str, float] = {}
         for row, _, started in self._pending.values():
