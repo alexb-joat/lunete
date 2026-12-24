@@ -83,6 +83,118 @@ class HookOfARemovedLuneteTest(Base):
         self.install()
         self.assertNotIn(self.gone, self.path.read_text(encoding="utf-8"), "\n".join(self.lines))
 
+    def test_status_says_nothing_is_held_and_names_one_command(self):
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        text = "\n".join(self.lines)
+        self.assertIn("holds nothing until it is repaired", text)
+        self.assertIn("gate install --settings " + gi._quote(str(self.path)), text)
+        self.assertNotIn("Hook: installed", text)
+
+    def test_the_repaired_file_goes_back_to_the_original_on_remove(self):
+        self.install()
+        self.assertIn("Repaired.", "\n".join(self.lines))
+        self.assertEqual(self.path.read_text(encoding="utf-8").count("gate check"), 1)
+        self.assertEqual(self.path.read_text(encoding="utf-8").count("gate notify"), 1)
+        self.remove()
+        self.assertFalse(self.path.exists())  # there was no file before the first install
+
+    def test_a_dry_run_and_a_no_write_nothing(self):
+        before = self.path.read_bytes()
+        self.install(dry_run=True)
+        gi.install(self.path, self.home, confirm=lambda q: False, out=self.lines.append, user_settings=self.other)
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        gi.state(self.path, self.home, user_settings=self.other)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_the_page_gets_the_same_state(self):
+        st = gi.state(self.path, self.home, user_settings=self.other)
+        self.assertEqual((st["hook"], st["missing"]), ("broken", self.gone))
+        self.assertIn("gate install", st["repair"])
+
+    def test_another_settings_file_with_a_working_hook_is_told_apart(self):
+        self.assertEqual(gi.install(self.other, self.home, yes=True, out=lambda s: None, user_settings=self.other), 0)
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        text = "\n".join(self.lines)
+        self.assertIn(f"Hook: broken in {self.path}", text)
+        self.assertIn(f"Also installed in {self.other}", text)
+        self.lines.clear()
+        gi.status(self.other, self.home, out=self.lines.append, user_settings=self.other)
+        text = "\n".join(self.lines)
+        self.assertIn(f"Hook: installed in {self.other}", text)
+        self.assertIn(f"Also broken in {self.path}", text)
+
+
+class WhatAHookNeedsTest(Base):
+    """`missing_part`: which hooks count as broken. A wrong yes would tell a person that a working hook is dead."""
+
+    def hook(self, command: str) -> dict:
+        return {"type": "command", "command": command}
+
+    def python_at(self, *parts: str) -> str:
+        program = self.dir.joinpath(*parts)
+        program.parent.mkdir(parents=True)
+        program.symlink_to(gi.sys.executable)
+        return str(program)
+
+    def test_pip_uninstall_leaves_python_and_takes_the_package(self):
+        site = self.dir / "site-packages"
+        (site / "lunete").mkdir(parents=True)
+        (site / "lunete" / "__main__.py").write_text("")
+        with mock.patch.object(gi, "__file__", str(site / "lunete" / "gate_install.py")):
+            command = gi.hook_command(self.home, 330)
+        self.assertIsNone(gi.missing_part(self.hook(command)))
+        (site / "lunete" / "__main__.py").rename(site / "elsewhere.py")
+        self.assertEqual(gi.missing_part(self.hook(command)), str(site / "lunete"))
+
+    @unittest.skipIf(os.name == "nt", "links need a right on Windows")
+    def test_a_path_with_spaces(self):
+        program = self.python_at("My Programs", "it's here", "python3")
+        with mock.patch.object(gi.sys, "executable", program):
+            command = gi.hook_command(self.home, 330)
+        self.assertIsNone(gi.missing_part(self.hook(command)))
+        os.rename(program, program + ".old")
+        self.assertEqual(gi.missing_part(self.hook(command)), program)
+
+    @unittest.skipIf(os.name == "nt", "a POSIX command line")
+    def test_an_older_hook_whose_python_is_there_is_left_alone(self):
+        old = f"{gi.shlex.quote(gi.sys.executable)} -m lunete gate check"
+        data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(old)]}]}}
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.install(), 0)  # adds the permission-prompt hook, as before
+        self.assertIn(old, self.path.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "a POSIX command line")
+    def test_what_cannot_be_told_is_not_called_broken(self):
+        for command in ("$VENV/bin/python -m lunete gate check", ".venv/bin/python -m lunete gate check",
+                        "cd /nowhere && python3 -m lunete gate check", "FOO=1 python3 -m lunete gate check",
+                        "python3 'unbalanced -m lunete gate check"):
+            with self.subTest(command):
+                self.assertIsNone(gi.missing_part(self.hook(command)))
+
+    def test_a_dead_hook_of_another_tool_is_never_touched(self):
+        other = self.hook("/gone/guard --before-bash")
+        data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [other]}]}}
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        with mock.patch.object(gi.sys, "executable", str(self.dir / "gone" / "python3")):
+            self.install()
+        self.install()
+        groups = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        self.assertEqual(groups[0], data["hooks"]["PreToolUse"][0])
+        self.assertEqual(len(groups), 2)
+
+    def test_only_the_permission_prompt_hook_is_gone(self):
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        with mock.patch.object(gi.sys, "executable", str(self.dir / "gone" / "python3")):
+            data["hooks"]["Notification"][0]["hooks"][0]["command"] = gi.notify_command(self.home)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        self.assertIn("Permission prompts: not reported", "\n".join(self.lines))
+        self.install()
+        after = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual([len(after["PreToolUse"]), len(after["Notification"])], [1, 1])
+        self.assertNotIn("gone", json.dumps(after["Notification"]))
+
 
 class RoundTripTest(Base):
     def test_install_then_remove_gives_back_every_byte(self):

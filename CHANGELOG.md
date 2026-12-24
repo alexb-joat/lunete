@@ -4,6 +4,7 @@
 
 **Security**
 
+- Approvals: `gate status` and Settings say when the hook can't start because its Lunete or its Python is gone (after `pip uninstall`, for example), that it holds nothing until then, and which command repairs it. `gate install` puts a working hook in its place. Both used to say it was installed while no command was held.
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.

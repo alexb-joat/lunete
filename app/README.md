@@ -54,7 +54,7 @@ python3 -m lunete autostart disable    # with pipx: lunete autostart disable
 /usr/lib/lunete/python/bin/python3 -m lunete gate install
 ```
 
-**Don't skip `gate remove`.** A hook whose Lunete is gone holds nothing: Claude Code goes on as if approvals were off, while `gate status` still says the hook is installed.
+**Don't skip `gate remove`.** A hook whose Lunete is gone holds nothing: Claude Code goes on as if approvals were off, until `gate install` from another Lunete repairs it (`gate status` says when a hook is broken).
 
 ## Remove it
 

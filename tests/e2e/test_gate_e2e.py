@@ -517,6 +517,21 @@ class GateSettings(GateHarness):
         self.assertEqual(self.gate_cli("remove").returncode, 0)
         self.assertFalse((self.home / ".claude" / "settings.json").exists())  # put back as it was: there was no file
 
+    def test_3_a_hook_whose_program_is_gone_is_shown_as_broken_with_its_repair(self):
+        self.assertEqual(self.gate_cli("install", "--yes").returncode, 0)
+        path = self.home / ".claude" / "settings.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        hook = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        hook["command"] = "/opt/old-lunete/bin/python3" + hook["command"][hook["command"].index(" -c "):]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.pair()
+        self.open_approvals()
+        self.assertEqual(self.page.get_attribute(f"{self.BLOCK} [data-hook]", "data-hook"), "broken")
+        text = self.page.locator(f"{self.BLOCK} [data-broken]").inner_text()
+        for want in ("/opt/old-lunete/bin/python3", "holds nothing until it is repaired", "gate install"):
+            self.assertIn(want, text)
+        self.assertIn("Hook: broken", self.gate_cli("status").stdout)
+
 
 class GateTeam(GateHarness):
     """Step 4 of the stall alarm: join a team folder from Settings, see a teammate's stop under Review, offer help, say "I know"."""
