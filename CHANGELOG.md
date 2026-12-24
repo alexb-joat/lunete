@@ -21,6 +21,7 @@
 **Fixed**
 
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
+- Sync: a computer still on 0.8.3 applies settings from a newer one. It refused all of them over the new Codex switch.
 - Sync: a change that another computer saved in the same instant as your last copy, by the two clocks, is no longer skipped. Windows' clock moves in steps of about 16 ms.
 - A force push is described as what it does: it replaces what is on GitHub with your copy. Before, it read "Uploads your save points to GitHub".
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.

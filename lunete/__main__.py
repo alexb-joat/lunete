@@ -171,6 +171,7 @@ def watch(args, argv: list[str]) -> None:
     prune(sessions, max(args.keep - 1, 0))
     owner = Owner(home)
     settings = Settings(home / "settings.json")
+    Syncer(home, settings).adopt_carried()  # first run after an upgrade: before the sources read their settings
     prefs = settings.data
 
     # Command-line flags win; otherwise Settings decide.
