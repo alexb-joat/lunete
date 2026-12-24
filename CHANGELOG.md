@@ -27,6 +27,7 @@
 
 **Fixed**
 
+- Signing in with GitHub or Google: when five sign-ins were started and not finished, the page says how many minutes until the next one can start, and how to pair without waiting. It said "wait a minute" for up to 15 minutes.
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
 - Lunete starts without asking the network for this computer's name. Python's web server does that by itself, and on GitHub's Macs it took more than 30 seconds before the page answered.

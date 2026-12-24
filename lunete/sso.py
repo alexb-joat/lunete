@@ -20,12 +20,13 @@ anything else is refused and raises an alert. Tokens are used once, for that que
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from http import client
 from urllib import error, parse, request
 
-from . import env
+from . import env, me
 from .auth import new_token, write_private
 
 PROVIDERS = {
@@ -176,8 +177,12 @@ class Sso:
         with self.lock:
             now = time.time()
             self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
-            if sum(1 for f in self.flows.values() if f["status"] == "pending") >= MAX_PENDING:
-                raise SsoError("too many sign-ins in progress; wait a minute")
+            # Each keeps its place until it is answered or its code runs out, which its own thread sees at its next question.
+            ends = [f["expires_at"] + f.get("interval", 0) for f in self.flows.values() if f["status"] == "pending"]
+            if len(ends) >= MAX_PENDING:
+                left = max(1, math.ceil((min(ends) - now) / 60))
+                raise SsoError(f"{len(ends)} sign-ins were started here and not finished; the next one can start in {left} minute{'s' * (left > 1)}"
+                               " at the latest" + (f". To pair now, run `{me()} pair --open` in a terminal on this computer" if purpose == "pair" else ""))
             # The place is taken before the provider is asked, so sign-ins started together can't all pass the cap.
             flow = {"id": new_token(), "provider": provider, "purpose": purpose, "expires_at": now + FLOW_MAX_S,
                     "status": "pending", "identity": None, "why": None, "consumed": False}
