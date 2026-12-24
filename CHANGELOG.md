@@ -11,11 +11,25 @@
 
 - A new login item, git hook or cron file whose name isn't valid UTF-8 raises its alert. It raised none, and the changes found after it in the same look were lost with it.
 - Team view: a pipe, or a link to a device, left in the shared folder under a team file's name is skipped. Someone who can write to that folder could have made the team view and Join wait forever, or fill this computer's memory.
+- Sync through a folder: a pipe, or a link to a device, left there under the copy's name is now an error that names the file, and so is a copy over 8 MB. Someone who can write to that folder could have made sync wait forever, or fill this computer's memory.
 
 **Fixed**
 
+- `lunete watch` on a port that is taken says so and gives the command with a free port. It ended in a traceback and left an empty session in Replay. A port that needs administrator rights, or a number that is no port, gets a message too.
+- `lunete watch` on a folder that doesn't exist says that. It said to pick a project folder and not your whole home folder; a file got the same words.
+- The commands Lunete prints in the terminal match how you started it: `lunete …` after a pipx install, `py -3 -m lunete …` on Windows. They always said `python3 -m lunete`, which finds nothing after a pipx install.
+- `lunete pair` prints a link only when Lunete itself answers. It gave one when any other program held the port, or when Lunete had never been started for you.
+- With no browser to open (a server, a container), `lunete watch` says how to pair one.
+- The tip about recording terminal commands gives the guide's address. It named a file that an installed Lunete doesn't have.
+- `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while its own file has no hook. It also names every other settings file that holds the hook (yours, this folder's, your organization's and those `gate install` wrote to), so a project's hook isn't missed.
+- `lunete autostart enable --dry-run <folder>`, the order the guide shows, works on Python 3.10 and 3.11 too. It ended in *unrecognized arguments*.
+- `lunete watch --help` says what the folder is and states every default, and `lunete` alone names the command to start with.
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
+
+**Docs**
+
+- README: what to type after a pipx install, on Windows and from a clone; what to do when the port is taken; and which steps show up only after a setup (your terminal commands, AI steps).
 
 ## 0.8.3 (2026-12-23)
 

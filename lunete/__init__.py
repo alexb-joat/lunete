@@ -27,6 +27,15 @@ def deprecated(old: str, new: str, same: str = "same value") -> None:
         print(f"lunete: warning: {old} is deprecated and will be removed; rename it to {new} ({same})", file=sys.stderr)
 
 
+def me(system: str = os.name) -> str:
+    """How this person starts Lunete, for the commands it prints: `lunete` when that is what they typed (pipx puts it on
+    the PATH, and there `python3 -m lunete` finds no module), else Python's launcher as the README has it."""
+    program = sys.argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+    if program in ("lunete", "hlidskjalv"):
+        return "lunete"
+    return "py -3 -m lunete" if system == "nt" else "python3 -m lunete"
+
+
 def env(what: str) -> str | None:
     """The first of a setting's env var names that is set and not empty (LUNETE_* first; the
     HLIDSKJALV_* and ARCADE_* names still work for one release, with a warning)."""
