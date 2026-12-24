@@ -13,6 +13,7 @@ writes the interpreter's path into the login item and the approvals hook.
 """
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -50,6 +51,22 @@ StartupWMClass=lunete-app
 
 def version() -> str:
     return re.search(r'__version__ = "([^"]+)"', (ROOT / "lunete/__init__.py").read_text(encoding="utf-8"))[1]
+
+
+def build_env(env: dict[str, str], home: Path) -> dict[str, str]:
+    """The environment for the compiler. It writes the paths of its sources into the program, for crash messages, and those
+    are in the builder's home folder: everyone who installs the package would get that name."""
+    env = dict(env)
+    flags = env.pop("RUSTFLAGS", "").split()
+    if "CARGO_ENCODED_RUSTFLAGS" in env:  # Cargo reads this one first, and then not RUSTFLAGS
+        flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([*filter(None, flags), f"--remap-path-prefix={home}=/build"])
+    return env
+
+
+def check_no_home(program: Path, home: Path) -> None:
+    if f"{home}/".encode() in program.read_bytes():
+        sys.exit(f"{program.name} names {home}, the home folder it was built in, so it isn't packaged.")
 
 
 def python_archive() -> Path:
@@ -110,7 +127,10 @@ def main() -> None:
         python = f"use      {OUT / NAME}" if (OUT / NAME).exists() else f"download {URL}"
         print(f"Dry run: nothing is changed.\n1. build    {APP}/target/release/lunete-app\n2. {python}\n3. write    {deb}")
         return
-    subprocess.run(["cargo", "build", "--release", "--locked", "-j", args.jobs], cwd=APP, check=True)  # noqa: S607
+    home = Path.home()
+    subprocess.run(["cargo", "build", "--release", "--locked", "-j", args.jobs], cwd=APP, check=True,  # noqa: S607
+                   env=build_env(dict(os.environ), home))
+    check_no_home(APP / "target/release/lunete-app", home)
     OUT.mkdir(exist_ok=True)
     tree = OUT / "tree"
     shutil.rmtree(tree, ignore_errors=True)

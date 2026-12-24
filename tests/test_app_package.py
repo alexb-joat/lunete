@@ -65,6 +65,23 @@ class BundledPython(unittest.TestCase):
                     self.assertEqual(self.run_lunete(name, **env), "bundled")
 
 
+class BuildersFolders(unittest.TestCase):
+    """The compiler writes source paths into the program, for its crash messages: not the name of whoever built it."""
+
+    def test_the_compiler_is_told_to_leave_the_home_folder_out(self):
+        env = package().build_env({"PATH": "/bin", "RUSTFLAGS": "-C debuginfo=0"}, Path("/home/mira"))
+        self.assertEqual(env, {"PATH": "/bin", "CARGO_ENCODED_RUSTFLAGS": "-C\x1fdebuginfo=0\x1f--remap-path-prefix=/home/mira=/build"})
+
+    def test_a_program_that_names_the_home_folder_is_not_packaged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp, "lunete-app")
+            program.write_bytes(b"\x7fELF /build/.cargo/registry/src/tao/event_loop.rs")
+            package().check_no_home(program, Path("/home/mira"))
+            program.write_bytes(b"\x7fELF /home/mira/.cargo/registry/src/tao/event_loop.rs")
+            with self.assertRaisesRegex(SystemExit, "lunete-app names /home/mira"):
+                package().check_no_home(program, Path("/home/mira"))
+
+
 class Readme(unittest.TestCase):
     def setUp(self):
         self.text = (ROOT / "app/README.md").read_text(encoding="utf-8")
