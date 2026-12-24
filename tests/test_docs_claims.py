@@ -503,7 +503,11 @@ class SecurityPageTest(unittest.TestCase):
         for name in (".env", "deploy.key", "id_ed25519", "my_secret.txt", "aws_credentials.json"):
             self.assertTrue(sources.SENSITIVE.search(name), name)
         self.assertFalse(sources.SENSITIVE.search("main.py"))
-        # "Git runs with hooks and fsmonitor switched off" -- sources.py GitWatcher SAFE
+        # "Git runs with hooks, fsmonitor and signature checks switched off ... never fetches" -- sources.py GitWatcher
+        find(r"Git runs with hooks, fsmonitor and signature checks switched off", SECURITY, "security: what git runs without")
+        self.assertIn("log.showSignature=false", sources.GitWatcher.SAFE)
+        self.assertEqual(sources.GitWatcher.SAFE_ENV["GIT_NO_LAZY_FETCH"], "1")
+        self.assertEqual(sources.GitWatcher.SAFE_ENV["GIT_ALLOW_PROTOCOL"], "none")
         find(r'"core\.fsmonitor=false", "-c", "core\.hooksPath=" \+ os\.devnull', (ROOT / "lunete" / "sources.py").read_text(encoding="utf-8"),
              "security: git runs without hooks and fsmonitor")
 

@@ -32,7 +32,10 @@ server of its own and no accounts. The design assumes:
   the page it frames is allowed by the CSP `frame-src` for the configured Ninshubur address alone.
 - **File contents never leave a module.** Only names and line counts become events. Files that look secret (`.env`,
   keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
-  credentials before they are shown or saved. Git runs with hooks and fsmonitor switched off.
+  credentials before they are shown or saved. Git runs with hooks, fsmonitor and signature checks switched off, so the
+  repository's own settings can't name a program for it to start, and it never fetches what a partial clone lacks. In such
+  a clone a commit can show its file count with no line counts, and in one made without old folders (`--filter=tree:0`)
+  some counts, or a commit in a subfolder's own list, can be missing.
 - **Outbound connections are opt-in** and listed under [Outbound connections](#outbound-connections). A default install makes none.
 - **Dependencies.** The Python side uses the standard library only. The browser side vendors four files
   from three packages (xterm.js and its stylesheet, its fit addon, qrcode-generator), copied unmodified from npm and checked against a committed checksum

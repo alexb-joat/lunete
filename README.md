@@ -64,7 +64,7 @@ Give it the path of one project folder of yours, not your whole home folder. You
 - **Local only:** it listens on `127.0.0.1` and makes no outbound connection unless you set one up.
 - **Nodes looks at this computer only:** to see what is running it asks `systemctl --user` (Linux, read only) and sends HTTP requests to a few ports on `127.0.0.1` and `localhost`; nothing it reads there leaves your computer.
 - **File contents never leave:** only names and line counts; secret-looking files aren't read and secrets in commands are masked.
-- **Read-only:** it never runs anything from your project; Git runs with hooks off.
+- **Read-only:** it never runs anything from your project; Git runs with hooks and signature checks off and fetches nothing from a remote.
 - **Approvals stay on this computer:** a held command goes from Claude Code's hook to the Lunete on `127.0.0.1` only, signed with a key only you can read (the key itself is never sent); nothing leaves the computer.
 - **The Dashboard reads names and counts:** Agents' tools reads tool names, never their inputs or outputs. Teammates see four counts from your Dashboard, never which rows. Its one network call, `gh run list` for GitHub Actions, runs only for the repo folders you list in `runs.remote_repos`; with none listed it makes none.
 
