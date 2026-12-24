@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from itertools import islice
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 from .auth import Owner
@@ -905,6 +906,12 @@ CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 class Server(ThreadingHTTPServer):
     """A browser that closes a tab or reloads mid-response is normal, not an error: say nothing.
     Anything else still prints its traceback, so real bugs stay visible in the log."""
+
+    def server_bind(self):
+        # Python's own also asks for this computer's network name (socket.getfqdn), which can wait on the network: over
+        # 30 seconds on GitHub's Macs. Nothing here needs the name.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], CLIENT_GONE):

@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete.alerts import Acks, Alerter
 from lunete.auth import Owner
@@ -74,6 +75,19 @@ class Served(unittest.TestCase):
         key = f"\r\nX-Lunete-Key: {token}" if token else ""
         return self.raw(f"POST {path} HTTP/1.0\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: http://127.0.0.1:{self.port}\r\n"
                         f"Content-Type: application/json\r\nContent-Length: {len(data)}{key}", data)
+
+
+class StartsWithoutTheNetwork(unittest.TestCase):
+    """Python's own HTTP server asks for this computer's network name as it starts. On GitHub's Macs that took over 30 seconds."""
+
+    def test_starting_asks_nobody_for_this_computers_name(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, True)
+        port = free_port()
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("it asked for this computer's name")):
+            httpd = serve(Hub("demo", [], None, {}), home, port)
+        self.addCleanup(httpd.server_close)
+        self.assertEqual((httpd.server_name, httpd.server_port), ("127.0.0.1", port))
 
 
 class OddRequests(Served):

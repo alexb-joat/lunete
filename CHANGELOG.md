@@ -29,6 +29,7 @@
 
 - Keyboard: on Nodes, a new reading no longer drops the focus, not even while a switch asks whether you are sure. Closing a dialog opened from the Help menu puts the focus back on Help.
 - A program whose request Lunete refuses now gets the refusal and its reason. On Windows the connection could be reset first (`WinError 10053`), so the answer was lost: Lunete closed the connection with the request's body still unread. It now reads that body and drops it, at most 64 KiB and for no longer than the read timeout.
+- Lunete starts without asking the network for this computer's name. Python's web server does that by itself, and on GitHub's Macs it took more than 30 seconds before the page answered.
 - Terminal: closing a tab whose shell left a program running in a session of its own could, rarely, keep that terminal's place taken for as long as the program ran, and only so many terminals can be open. It comes from the same Python bug ([python/cpython#161712](https://github.com/python/cpython/issues/161712)) as the one fixed for approvals in 0.8.4.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
 - Sync: a restart with nothing changed sends nothing, so it can't replace a newer change from another computer, and the first start of a new version looks at the copy before it sends.
