@@ -421,7 +421,7 @@ function whoOf(ev) {
 const GATE_LINES = {
   request: "A risky command is waiting for you in Review", next: "A risky command is waiting for you in Review",
   allowed: "You allowed a risky command", denied: "You denied a risky command",
-  "no answer": "A risky command went unanswered", gone: "A waiting command was withdrawn",
+  "no answer": "A risky command went unanswered", gone: "A waiting command was withdrawn", "no page": "A risky command came while no page was open",
 };
 function eventView(ev) {
   const name = ev.path ? base(ev.path) : "";
@@ -3029,6 +3029,7 @@ function gateEnded(item, action, message) {
     denied: `You denied ${what}. ${message || "Claude was told."}`,
     "no answer": `Nobody answered ${what} in time. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused."),
     gone: `${what} is no longer waiting: Claude Code stopped asking before you answered.`,
+    "no page": `No Lunete page was open to show ${what}. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused; it can be run again now."),
   }[action] || `${what} is no longer waiting.`);
 }
 /* One alert for each command that starts to wait, naming the project: a line at the bottom of the page unless Review is
@@ -3350,7 +3351,8 @@ function logWhen(ms) {
 const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 /* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
    and the reason typed on Deny, and the AI mark for the session that asked. */
-const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn" };
+const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn",
+  "no page": "A command came while no page was open" };
 function gateLogRow(c) {
   const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
@@ -3361,6 +3363,7 @@ function gateLogRow(c) {
     typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
+    c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
 function logRow(c) {

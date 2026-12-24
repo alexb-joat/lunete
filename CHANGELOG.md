@@ -20,6 +20,7 @@
 
 **Changed**
 
+- Approvals: with no Lunete page open, a risky command no longer waits out the full five minutes. It is refused at once, or asked about in the terminal where Claude Code can ask, and the reason gives the address to open before running it again. A page on a phone counts, and one that is only reloading gets 15 seconds.
 - Approvals: a command that starts to wait is announced once, with the project's name and the worktree's: a line on the page, and your computer's notification and the sound if they are switched on. A click opens its card, and the notification goes away with the answer. Before, a waiting command said nothing outside Review.
 - A tab comes in from the side it is on, and the light under the open tab glides over to it. Dialogs, Settings and the Help menu open out of the button you pressed. Clicks count from the first moment, and Settings > Appearance > Animations or your computer's reduced-motion setting switches all of it off.
 - Nodes: a circle springs open into its card, and the card's words are laid out from the start instead of wrapping anew on the way. Pointing at a node, or reaching it with the keyboard, keeps the lines it has and fades the others.

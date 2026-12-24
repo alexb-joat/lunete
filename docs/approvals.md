@@ -93,14 +93,16 @@ If the session then asks for **the same command again** after it failed, the new
 
 ## When nobody can answer
 
-If Lunete isn't running, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
+If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
 
 | Claude Code's mode | What happens to the held command |
 |---|---|
 | `default`, `acceptEdits`, `plan` | Claude Code asks you in its own terminal prompt, with Lunete's reason in it. Where nobody can be asked (a headless `claude -p`), it is refused. |
-| `auto`, `bypassPermissions`, `dontAsk`, and any mode Lunete doesn't recognise | Refused, with "nobody could approve this; start Lunete or run it yourself". |
+| `auto`, `bypassPermissions`, `dontAsk`, and any mode Lunete doesn't recognise | Refused, with "nobody could approve this; start Lunete or run it yourself". With no page open the reason says which address to open, and to run the command again. |
 
 `auto` is refused on purpose: in that mode Claude Code's own classifier would answer a question meant for you, and it was measured letting `rm -rf` through.
+
+**With no Lunete page open the command doesn't wait**, because nobody would see it. A page on your phone or on another computer counts as open while it is connected, and so does one that isn't paired yet. A page that is only reloading, or a Lunete that has just started, gets 15 seconds to come back. Once a page has been open during the wait, the command keeps its whole wait, also if you then close the page or your phone locks. A phone that dropped off the network can count as open for some minutes more, and then the command waits as usual.
 
 ## The wait
 
@@ -121,7 +123,7 @@ A hook installed by a Lunete from before requests were signed is refused by a ne
 
 ## The Log
 
-Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when the wait ran out. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
 
 ## Another tool that holds the same commands
 

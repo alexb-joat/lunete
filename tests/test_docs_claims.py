@@ -763,23 +763,33 @@ class ApprovalsDocsTest(unittest.TestCase):
         find(r'maxlength: "300"', src, "app.js: the reason box")
         self.assertIn("Press **A** to allow or **D** to deny the card that has your focus", APPROVALS)
 
+    def test_no_page_open(self):
+        text = section(APPROVALS, "When nobody can answer")
+        self.assertIn(f"gets {gate.PAGE_GRACE_S} seconds to come back", text)
+        for mode in ("auto", None):
+            said = gate.fallback(mode, "no page", "http://127.0.0.1:4321/")["hookSpecificOutput"]
+            self.assertEqual(said["permissionDecision"], "deny")
+            self.assertIn("open http://127.0.0.1:4321/ and run it again", said["permissionDecisionReason"])
+        self.assertIn("which address to open, and to run the command again", text)
+
     def test_the_log_rows_say_who_decided(self):
-        # "You for an Allow or Deny, no answer when the wait ran out ... Allowed, Denied, went unanswered, was withdrawn"
+        # "You for an Allow or Deny, no answer when nobody did ... Allowed, Denied, went unanswered, came while no page was open, was withdrawn"
         home = self.tmp / "home"
         g = gate.Gate(home, wait=lambda: 300)
-        for outcome, by in (("allowed", "person"), ("denied", "person"), ("no answer", None), ("gone", None)):
+        for outcome, by in (("allowed", "person"), ("denied", "person"), ("no answer", None), ("no page", None), ("gone", None)):
             g._append({"event": "outcome", "id": outcome, "outcome": outcome, "by": by, "typed": "because" if outcome == "denied" else None,
                        "command": "rm -rf build", "rules": ["Deletes files and folders for good."], "mode": "default", "session": "s1", "severity": "high"})
         rows = g.log_rows()["rows"]
-        self.assertEqual(sorted(r["outcome"] for r in rows), ["allowed", "denied", "gone", "no answer"])
+        self.assertEqual(sorted(r["outcome"] for r in rows), ["allowed", "denied", "gone", "no answer", "no page"])
         who = {r["outcome"]: r["who"]["name"] for r in rows}
-        self.assertEqual(who, {"allowed": "You", "denied": "You", "no answer": "no answer", "gone": "no answer"})
+        self.assertEqual(who, {"allowed": "You", "denied": "You", "no answer": "no answer", "no page": "no answer", "gone": "no answer"})
         self.assertEqual([r["reason"] for r in rows if r["outcome"] == "denied"], ["because"])
         verbs = find(r"const GATE_VERB = \{([^}]+)\}", js("app.js"), "app.js: the Log's words for each outcome").group(1)
-        for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command was withdrawn"):
+        for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command came while no page was open",
+                     "A command was withdrawn"):
             self.assertIn(said, verbs)
         log = section(APPROVALS, "The Log")
-        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*was withdrawn*"):
+        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*came while no page was open*", "*was withdrawn*"):
             self.assertIn(word, log)
         self.assertIn("Only a paired browser sees these rows", log)
         find(r"if gate is not None and owner is not None and owner\.check\(session_key\(self\.headers\)\):",
