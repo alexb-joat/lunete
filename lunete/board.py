@@ -31,6 +31,7 @@ History lives in memory only: one sample every 10 s, 360 per series (1 hour), go
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -439,13 +440,16 @@ class Outside:
 
     def _ci_rows(self, now: float) -> list[dict]:
         want = self._repos() or []
-        folders = list(dict.fromkeys(w.strip() for w in want if isinstance(w, str) and w.strip()))[:10]
+        listed: dict[str, str] = {}  # one folder written two ways (a slash at the end, ~) is one repo: its first spelling
+        for w in want:
+            if isinstance(w, str) and w.strip():
+                listed.setdefault(str(Path(os.path.expanduser(w.strip()))), w.strip())
+        wheres, folders = list(listed)[:10], list(listed.values())[:10]
         for gone in [k for k in self._ci if k not in folders]:
             del self._ci[gone]
         exe = self._gh() if folders else None
         rows = []
-        for folder in folders:
-            name = _clean(Path(folder).name)[:60] or _clean(folder)[:60] or "folder"
+        for folder, where, (rid, name) in zip(folders, wheres, self._ci_names(wheres), strict=True):
             if not exe:
                 got, err = {"note": "the GitHub CLI gh isn't installed"}, ""
             else:
@@ -453,8 +457,30 @@ class Outside:
                 if later is None:
                     later = self._ci[folder] = Later(lambda f=folder: self._ci_read(exe, f), GH_EVERY_S, background=self._background)
                 got, err = later.get(now)
-            rows.append(self._ci_row(name, folder, got, err))
+            rows.append({**self._ci_row(rid, name, folder, got, err), "series": "ci:" + where})
         return rows
+
+    @staticmethod
+    def _ci_names(wheres: list[str]) -> list[tuple[str, str]]:
+        """(row id, name) for each folder. A folder name nobody else has is both. Folders that share one are told apart
+        by their parents (client/app, work/app), and their ids carry a mark of the whole path."""
+        def tail(where: str, n: int) -> str:
+            p = Path(where)
+            return _clean("/".join([x for x in p.parts if x != p.anchor][-n:])) or _clean(where) or "folder"
+
+        out = []
+        for i, where in enumerate(wheres):
+            others = wheres[:i] + wheres[i + 1:]
+            plain = tail(where, 1)[:60]
+            if all(tail(o, 1)[:60] != plain for o in others):
+                out.append(("ci:" + plain, plain))
+                continue
+            deep = len(Path(where).parts)
+            name = next((t for t in (tail(where, n) for n in range(1, deep + 1))
+                         if all(tail(o, t.count("/") + 1) != t for o in others)), tail(where, deep))
+            mark = hashlib.sha256(where.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+            out.append((f"ci:{plain}~{mark}", name[:60]))
+        return out
 
     def _ci_read(self, exe: str, folder: str) -> dict:
         path = Path(folder).expanduser()
@@ -484,8 +510,8 @@ class Outside:
         keep = ("workflowName", "status", "conclusion", "headBranch", "createdAt", "updatedAt")
         return {"runs": [{k: x[k] for k in keep if isinstance(x.get(k), str)} for x in items[:GH_LIMIT] if isinstance(x, dict)]}
 
-    def _ci_row(self, name: str, folder: str, got, err: str) -> dict:
-        row = {"id": "ci:" + name, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,
+    def _ci_row(self, rid: str, name: str, folder: str, got, err: str) -> dict:
+        row = {"id": rid, "name": f"{name} CI", "state": "nodata", "word": WORDS["nodata"], "last_ok": None,
                "role": f"GitHub Actions for {redact(folder, 200)}, read with gh run list every 2 minutes (runs.remote_repos).",
                "never": "no passing run on main among the last 5", "numbers": [], "reason": ""}
         if not isinstance(got, dict):
@@ -704,7 +730,8 @@ class Board:
         if rows is None:
             return [], ""
         try:
-            return [self._trended(f"{lane}/" + r["id"], {**r, "open": None, "more": r["numbers"][SHOWN:],
+            # `series`: whose trend line it is, when the id alone doesn't say (a repo's id depends on the others listed)
+            return [self._trended(f"{lane}/" + r.pop("series", r["id"]), {**r, "open": None, "more": r["numbers"][SHOWN:],
                                                          "numbers": r["numbers"][:SHOWN]}, now) for r in rows(now)], ""
         except Exception as e:  # noqa: BLE001 - see above
             return [], f"Couldn't read {title} ({type(e).__name__}: {redact(str(e), 120)}). Lunete tries again on the next beat."

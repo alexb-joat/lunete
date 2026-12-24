@@ -38,6 +38,7 @@
 - Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
 - A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.
 - Dashboard: *calls, last hour* counts the last hour only. With two sessions in use when Lunete started, one of them days old, its old calls counted too, and an MCP server that failed days ago could show as down.
+- Dashboard: two repos whose folders have the same name each get their own GitHub Actions row, named with the folder above (`client/app CI`, `work/app CI`), and their own trend line. They shared one row, so a failing repo could be hidden behind a passing one. A folder listed twice shows once.
 
 **Docs**
 
