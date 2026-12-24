@@ -128,7 +128,7 @@ class SyncHuntTest(unittest.TestCase):
     def test_two_computers_with_one_name_still_exchange_settings(self):
         a, b = self.computer("a", "MacBook-Pro"), self.computer("b", "MacBook-Pro")
         self.assertEqual((a.cfg["device"], b.cfg["device"]), ("MacBook-Pro", "MacBook-Pro 2"))
-        a.pull()  # sees b's copy, so a's next one is stamped after it even when Windows' 15 ms clock hasn't moved
+        a.pull()  # as the sync loop does before it writes: the second computer's copy can carry the same clock tick
         self.brightness(a, 33)
         a.push()
         self.assertTrue(b.pull())
@@ -138,6 +138,75 @@ class SyncHuntTest(unittest.TestCase):
         a.push()
         b.pull()
         self.assertEqual(self.brightness(b), 34)
+
+    def frozen(self):
+        """One tick of a coarse clock (Windows moves in steps of ~16 ms): every copy written here carries one time."""
+        return mock.patch.object(S.time, "time", return_value=1_800_000_000.0)
+
+    def copy(self, text=None):
+        """What the shared folder holds, or put `text` back there."""
+        for name in (S.BLOB_NAME, S.OLD_BLOB_NAME):
+            if text is not None:
+                (self.folder / name).write_text(text, encoding="utf-8")
+        return (self.folder / S.BLOB_NAME).read_text(encoding="utf-8")
+
+    def test_another_computers_copy_of_the_same_moment_is_taken_once(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            self.brightness(a, 33)
+            a.push()
+            self.assertEqual(S.peek(self.copy())["updated"], b.cfg["seen_updated"])  # the case: one time, two writers
+            self.assertFalse(a.pull())  # its own copy
+            self.assertTrue(b.pull())
+            self.assertEqual(self.brightness(b), 33)
+            self.brightness(b, 44)  # not sent yet
+            self.assertFalse(b.pull())
+            self.assertEqual(self.brightness(b), 44)
+
+    def test_two_copies_of_one_moment_are_not_taken_back_and_forth(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            of_b = self.copy()
+            self.brightness(a, 33)
+            a.push()
+            of_a = self.copy()
+            self.assertTrue(b.pull())
+            self.copy(of_b)  # a carrier brings the earlier one back
+            self.assertFalse(b.pull())
+            self.copy(of_a)
+            self.assertFalse(b.pull())
+            self.assertEqual(self.brightness(b), 33)
+
+    def test_an_older_copy_put_back_is_still_refused(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        self.brightness(a, 33)
+        a.push()
+        older = self.copy()
+        self.brightness(a, 34)
+        a.push()
+        b.pull()
+        self.copy(older)
+        self.assertFalse(b.pull())
+        self.assertEqual(self.brightness(b), 34)
+
+    def test_after_an_upgrade_the_copy_already_seen_is_not_taken_again(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        a.push()
+        b.pull()
+        b.cfg.pop("seen_at", None)  # sync.json as 0.8.3 left it: the time it saw, not whose copy that was
+        self.brightness(b, 44)
+        self.assertFalse(b.pull())
+        self.assertEqual(self.brightness(b), 44)
+
+    def test_two_computers_within_one_tick_settle(self):
+        with self.frozen():
+            a, b = self.computer("a", "A"), self.computer("b", "B")
+            self.brightness(a, 33)
+            a.push()
+            self.brightness(b, 44)
+            b.push()
+            self.assertEqual([a.pull(), b.pull(), a.pull(), b.pull()], [True, False, False, False])
+            self.assertEqual((self.brightness(a), self.brightness(b)), (44, 44))
 
     def test_setting_sync_up_again_keeps_the_name_and_this_computers_settings(self):
         a = self.computer("a", "laptop")

@@ -31,6 +31,7 @@
 - `lunete gate status` no longer says that risky commands fall back to Claude Code's prompt while its own file has no hook. It also names every other settings file that holds the hook (yours, this folder's, your organization's and those `gate install` wrote to), so a project's hook isn't missed.
 - `lunete autostart enable --dry-run <folder>`, the order the guide shows, works on Python 3.10 and 3.11 too. It ended in *unrecognized arguments*.
 - `lunete watch --help` says what the folder is and states every default, and `lunete` alone names the command to start with.
+- Sync: a change that another computer saved in the same instant as your last copy, by the two clocks, is no longer skipped. Windows' clock moves in steps of about 16 ms.
 - A force push is described as what it does: it replaces what is on GitHub with your copy. Before, it read "Uploads your save points to GitHub".
 - An alert whose text holds one of Unicode's own line breaks (U+2028, U+2029, U+0085) is kept in the alert history. It was left out whenever the history was read back.
 - A project with a named pipe in it (made with `mkfifo`) can be watched. `lunete watch` never got as far as its page there, and a pipe made later stopped the file log and the map. The pipe is listed like a file whose lines aren't counted.
