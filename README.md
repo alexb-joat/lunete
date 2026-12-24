@@ -50,6 +50,7 @@ Give it the path of one project folder of yours, not your whole home folder. You
 
 - **pip stops with `externally-managed-environment`** (many Linux distributions): install with `pipx install lunete`, start with `lunete watch ~/projects/my-app`, and type `lunete` wherever these pages or Lunete's own page say `python3 -m lunete`.
 - **Windows:** `py -3 -m pip install lunete`, then `py -3 -m lunete watch C:\Users\you\projects\my-app`. Type `py -3` wherever these pages or Lunete's own page say `python3`.
+- **On Linux, in a window of its own:** you can build a package that opens Lunete without a browser and brings its own Python. How to build, start, update and remove it: [the Linux app](https://github.com/alexb-joat/lunete/blob/main/app/README.md).
 - **From a clone, without installing:** `git clone https://github.com/alexb-joat/lunete.git && cd lunete && python3 -m lunete watch ~/projects/my-app`. Run every later `python3 -m lunete` command from that folder too.
 - **Port 8788 is taken:** Lunete says so and names a free port. Add it to the command, for example `--port 8789`.
 
