@@ -131,7 +131,8 @@ def main(argv: list[str] | None = None) -> None:
     hub = Hub("fixture", [], None, {})
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
     ctx = AlertsContext(alerter, home / "alerts.jsonl", Acks(home / "acks.json"))
-    httpd = serve(hub, home, args.port, None, owner, settings, None, ctx, nodes=nodes, gate=Gate(home, publish=hub.publish))
+    httpd = serve(hub, home, args.port, None, owner, settings, None, ctx, nodes=nodes,
+                  gate=Gate(home, publish=hub.publish, page_away=hub.page_away, page_url=f"http://127.0.0.1:{args.port}/"))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     if args.ninshubur == "up":
         threading.Thread(target=stub_ninshubur(args.ninshubur_port, args.port).serve_forever, daemon=True).start()

@@ -62,7 +62,9 @@ Press **A** to allow or **D** to deny the card that has your focus. **Deny** tel
 
 If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)), **Allow** asks for a fresh code; **Deny** never does. A browser that isn't paired sees no commands and no buttons: pair it first.
 
-The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too. Nothing on the page counts down, rings or puts a number on the tab: look at Review while Claude works.
+The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too.
+
+**Each wait is announced once**, by the project's name (and the worktree's, when it is one): a line at the bottom of the page unless Review is open, and your computer's notification and a short sound if you switched those on in Settings → Watching. Click the notification to open the card; it goes away once the command is answered. It names the project and why the command is held, never the command itself. After that nothing counts down, repeats or puts a number on the tab. The alert comes from the page, so a Lunete page must be open.
 
 Sessions that wait for you somewhere else are listed below the cards, one row each, and the heading counts every waiting session (**3 sessions wait for you**). Lunete can't answer or restart those: answer it where the session runs, in VS Code or a terminal.
 
@@ -91,14 +93,16 @@ If the session then asks for **the same command again** after it failed, the new
 
 ## When nobody can answer
 
-If Lunete isn't running, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
+If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
 
 | Claude Code's mode | What happens to the held command |
 |---|---|
 | `default`, `acceptEdits`, `plan` | Claude Code asks you in its own terminal prompt, with Lunete's reason in it. Where nobody can be asked (a headless `claude -p`), it is refused. |
-| `auto`, `bypassPermissions`, `dontAsk`, and any mode Lunete doesn't recognise | Refused, with "nobody could approve this; start Lunete or run it yourself". |
+| `auto`, `bypassPermissions`, `dontAsk`, and any mode Lunete doesn't recognise | Refused, with "nobody could approve this; start Lunete or run it yourself". With no page open the reason says which address to open, and to run the command again. |
 
 `auto` is refused on purpose: in that mode Claude Code's own classifier would answer a question meant for you, and it was measured letting `rm -rf` through.
+
+**With no Lunete page open the command doesn't wait**, because nobody would see it. A page on your phone or on another computer counts as open while it is connected, and so does one that isn't paired yet. A page that is only reloading, or a Lunete that has just started, gets 15 seconds to come back. Once a page has been open during the wait, the command keeps its whole wait, also if you then close the page or your phone locks. A phone that dropped off the network can count as open for some minutes more, and then the command waits as usual.
 
 ## The wait
 
@@ -119,7 +123,7 @@ A hook installed by a Lunete from before requests were signed is refused by a ne
 
 ## The Log
 
-Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when the wait ran out. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
 
 ## Another tool that holds the same commands
 
@@ -130,7 +134,7 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 - **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
 - **Claude Code only.** Another AI helper isn't asked.
 - **No teammate can answer for you.** The [team view](pairing-and-sync.md#team-view) doesn't show held commands, and only a browser paired with your own Lunete can allow or deny them.
-- **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone, and a waiting command raises no pop-up or sound.
+- **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone; a page you have open there shows the wait like any other.
 - **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
 - **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.

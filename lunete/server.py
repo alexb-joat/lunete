@@ -24,6 +24,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -150,6 +151,8 @@ class Hub:
         self.next_id = len(hist) + 1
         self.history_n = len(hist)
         self.boot = round(time.time(), 3)  # a restarted Lunete has a new stamp: the page reloads on it
+        self.pages = 0  # live event streams: the open pages, on this computer or a phone (tabs of one browser share one)
+        self.page_seen = time.monotonic()  # when the last of them went; at the start, now: a page may be on its way back
         self.health: Callable[[], dict] | None = None  # per-source poll health (poller.py), for /api/state and the stream
         self.snapshot = {"type": "snapshot", "ts": time.time(), "project": project,
                          "files": snapshot, "boot": self.boot, **meta}
@@ -165,6 +168,25 @@ class Hub:
             if self.out:
                 self.out.write(json.dumps(ev, ensure_ascii=False) + "\n")
             self.cond.notify_all()
+
+    @contextmanager
+    def page(self):
+        """Counts one open page for as long as its stream runs."""
+        with self.cond:
+            self.pages += 1
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.pages -= 1
+                self.page_seen = time.monotonic()
+
+    def page_away(self) -> float | None:
+        """Seconds since the last open page went (or since the start), None while one is open. For the approval gate.
+        Not 0 for an open one: on Windows before Python 3.13 the clock moves in steps of about 16 ms, so a page that
+        just went can be 0.0 s away."""
+        with self.cond:
+            return None if self.pages else time.monotonic() - self.page_seen
 
     def after(self, last_id: int, timeout: float) -> list[dict]:
         """Events newer than last_id. If those fell off the ring, everything held, the first marked
@@ -635,6 +657,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 pass
 
         def _stream(self, last: int):
+            with hub.page():
+                self._follow_events(last)
+
+        def _follow_events(self, last: int):
             self._headers(200, "text/event-stream")
             try:
                 self.wfile.write(f"event: hello\ndata: {json.dumps({'boot': hub.boot})}\n\n".encode())  # which process this is
