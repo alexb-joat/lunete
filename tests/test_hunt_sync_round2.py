@@ -115,5 +115,22 @@ class ClockBehind(Base):
         self.assertEqual(self.brightness(a), 30)
 
 
+class ClockSetBack(Base):
+    def test_pulls_and_pushes_go_on_after_the_clock_is_set_back(self):
+        a = self.computer("a", "A")
+        b = self.computer("b", "B")
+        self.tick(a, time.time() + 1)
+        self.brightness(b, 30)
+        b.push()
+        back = time.time() - 7200
+        self.tick(a, back)
+        self.assertEqual(self.brightness(a), 30)
+        self.tick(a, back + 15)
+        self.brightness(a, 44)
+        self.tick(a, back + 20)
+        self.tick(a, back + 35)
+        self.assertEqual(self.in_the_copy(a), 44)
+
+
 if __name__ == "__main__":
     unittest.main()

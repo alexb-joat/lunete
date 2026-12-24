@@ -579,10 +579,10 @@ class Syncer:
         try:
             now = time.time()
             fp = self.fingerprint()
-            if fp != self._pushed_fp and not self._changed_at:
-                self._changed_at = now
+            if fp != self._pushed_fp:
+                self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
             # Nothing known to be sent (an older Lunete's sync.json): look at the copy before sending over it.
-            if self._pushed_fp is None or now - float(self.cfg.get("last_pull") or 0) >= PULL_EVERY_S:
+            if self._pushed_fp is None or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
                 self.pull()
                 if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
                     self.cfg["last_error"] = None
