@@ -247,6 +247,8 @@ function asTheShellReadsIt(cmd) {
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
 }
 function risksOf(cmd) {
+  if (cmd.length > 20_000 && [...cmd].length > 20_000)  // risks.py MAX_CHECKED, in characters: JS counts an emoji as two
+    return [{ level: "danger", text: "Too long for Lunete to check, so it is held. Read it before you approve it." }];
   const inner = new Set([cmd, commandsAsWords(cmd), ...fromTheInsideOut(cmd)]);
   const texts = [...new Set([cmd, ...[...inner].map(asTheShellReadsIt)])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));

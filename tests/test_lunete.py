@@ -2605,6 +2605,13 @@ class RisksTest(unittest.TestCase):
                              capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
         self.assertEqual(json.loads(out), [True] * len(risky) + [False] * len(plain))
         self.assertEqual([bool(risks.classify(c)) for c in risky + plain], json.loads(out))
+        # the length limit, counted in characters as the server does (an emoji is one, though JS counts it as two)
+        lengths = "['a'.repeat(20000), 'a'.repeat(20001), '\\u{1F600}'.repeat(10500)]"
+        out = subprocess.run([shutil.which("node"), "-e", f"{code}\nprocess.stdout.write(JSON.stringify("
+                              f"{lengths}.map(c => risksOf(c).map(r => [r.level, r.text]))));"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+        self.assertEqual(json.loads(out), [[], [["danger", risks.TOO_LONG]], []])
+        self.assertEqual([len(risks.classify(c)) for c in ("a" * 20000, "a" * 20001, "\U0001f600" * 10500)], [0, 1, 0])
 
     def test_classify(self):
         from lunete import risks
