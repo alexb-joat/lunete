@@ -702,6 +702,18 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
             "custom_home": bool(env("HOME"))}
 
 
+def warn_old_hook(path: Path, home: Path, alerter, out=print) -> None:
+    """At a start: somebody who only updated would not learn that the hook in Claude Code's settings file still has the old
+    fault, because such a hook ends before it can ask Lunete anything. Reads the file, never writes it."""
+    try:
+        old = state(path, home)["old"]
+    except Exception:  # noqa: BLE001 -- a notice must never keep Lunete from starting
+        return
+    if old:
+        out(f"  note: {old}")
+        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook")
+
+
 def managed_settings_files() -> list[Path]:
     """The organization's settings files Claude Code reads on this system, the drop-in folder's too (docs, 24 Dec 2026)."""
     base = Path({"darwin": "/Library/Application Support/ClaudeCode",

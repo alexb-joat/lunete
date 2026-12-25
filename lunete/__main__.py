@@ -365,6 +365,8 @@ def watch(args, argv: list[str]) -> None:
               + (" · root allowed" if prefs["features"]["terminal_root"] else " · no root") * (platform.system() == "Linux"))
     elif args.terminal or prefs["features"]["terminal"]:
         print("  note: the in-browser terminal needs Linux, macOS or Windows 10 (1809+); it stays off on this system")
+    from . import gate_install
+    gate_install.warn_old_hook(gate_install.default_settings_path(), home, alerter)
     if files.truncated:
         print(f"  note: {files.total:,} files; showing the first {len(snapshot):,}. Leave folders out in Settings > Watching > Skip folders")
     if not meta["commands_hook"]:

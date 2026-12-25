@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from lunete import gate_install as gi
+from lunete.alerts import Alerter
 from tests.test_gate import temp_home
 from tests.test_hunt_gate_install import Base
 
@@ -165,6 +166,26 @@ class OldLauncherTest(Base):
         self.assertIsNone(gi.state(self.path, self.home, user_settings=self.other)["old"])
         page = (ROOT / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("st.old", page)  # and the page shows it
+
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_a_start_says_so_and_leaves_the_file_alone(self):
+        self.write(self.STARTS["v0.8.4"])
+        before = self.path.read_bytes()
+        told = []
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            gi.warn_old_hook(self.path, self.home, Alerter(told.append), out=self.lines.append)
+        self.assertEqual([(e["title"], e["detail"], e["expected"]) for e in told],
+                         [("Renew the approvals hook", gi.OLD_LAUNCHER_LINE, False)])
+        self.assertIn("a file in your project", "\n".join(self.lines))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_start_with_a_new_hook_or_none_says_nothing(self):
+        told = []
+        for step in (lambda: None, self.install):
+            step()
+            self.lines.clear()
+            gi.warn_old_hook(self.path, self.home, Alerter(told.append), out=self.lines.append)
+            self.assertEqual((told, self.lines), ([], []))
 
     def test_a_hook_that_ignores_the_project_folder_is_not_old(self):
         for start in (f"-Ic {shlex.quote(gi.launcher())}", "-I -m lunete"):
