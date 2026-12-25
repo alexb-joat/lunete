@@ -158,3 +158,24 @@ class DeletesThroughCloudToolsAndHttpTest(Base):
                 'npm remove lodash',
             ],
         )
+
+
+class DockerVolumesTest(Base):
+    """Docker volumes."""
+
+    def test_held_and_not_held(self):
+        self.check(
+            [
+                'docker compose down -v',
+                'docker-compose -f a.yml down --volumes',
+                'docker volume rm pg',
+                'docker system prune -af --volumes',
+            ],
+            [
+                'docker compose down',
+                'docker compose up -d',
+                'docker system prune -f',
+                'docker volume ls',
+                'docker run -v .:/x img',
+            ],
+        )

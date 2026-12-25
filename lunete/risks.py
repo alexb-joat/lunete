@@ -57,6 +57,8 @@ RULES: list[tuple[str, bool, str, str]] = [
      "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
     (r"^(?=[\s\S]*?\b(?:curl|gh[ \t]+api)\b)(?=[\s\S]*?\bmutation\b[\s\S]{0,200}?(?:delete|destroy)\w{0,40}\s*\()", True, "danger",
      "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]+[ \t]|\bssh[ \t]+(?:-[^\s;&|]+[ \t]+)*[^\s;&|-][^\s;&|]*[ \t])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b[^;&|\n]*[ \t]down\b[^;&|\n]*[ \t](?:-v|--volumes)\b|docker\b[^;&|\n]*[ \t](?:volume[ \t]+(?:rm|prune)\b|system[ \t]+prune\b[^;&|\n]*[ \t]--volumes\b))", False, "danger",
+     "Deletes Docker volumes: the data in them, such as a database, is gone."),
     (r"\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)", True, "caution",
      "Prints secret values on screen, where they can end up in logs or AI chats."),
     (r"\bgit\s+add\s+(\.|-A|--all)(\s|$)", False, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."),
