@@ -13,9 +13,10 @@ second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync co
 (where, the token, the derived key) stays in ~/.lunete/sync.json, readable only by you, and is
 never part of what is synced.
 
-Merge rule: a setting changed here and not sent yet stays; every other one follows the newest copy (last writer wins, and
-an alert says so). Only when both computers changed the same one is there a choice: the change made here in the last minutes wins, whatever the
-clocks say; one that waited longer (the folder was away) wins only over a copy written before it.
+Merge rule: a setting changed here and not sent yet stays; every other one follows the newest copy (an alert says so).
+When both computers changed the same one, the last to send wins, not the last to change: a change up to five minutes old
+goes out over the copy, whatever the clocks say. One that waited longer (the folder was away) wins only over a copy
+written before it.
 """
 
 from __future__ import annotations
