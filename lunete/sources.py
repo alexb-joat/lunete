@@ -214,9 +214,15 @@ class GitWatcher:
     """Reports new commits, branch switches and other moves of HEAD (reset, rebase, checkout).
     Runs only read-only git commands."""
 
-    # Repo-local config can name programs for git to run (fsmonitor, hooks).
-    # Switch those off so a cloned repo can't execute anything through us.
-    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
+    # A repository's own settings can name programs for git to run (fsmonitor, hooks, the program that checks a
+    # signature) and places to fetch missing objects from. Switch those off so a cloned repo can't execute anything
+    # or connect anywhere through us. Every git command goes through _run, which applies both.
+    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "log.showSignature=false",
+            "-c", "fetch.bundleURI=",  # a bundle address is downloaded before git looks at the allowed transports
+            "-c", "log.diffMerges=first-parent"]  # "remerge" would redo a merge with the repository's merge drivers
+    # Environment variables, because no setting in the repository can override them. GIT_ALLOW_PROTOCOL lists the
+    # only transports git may use and "none" isn't one: that covers gits that don't know GIT_NO_LAZY_FETCH.
+    SAFE_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
     def __init__(self, root: Path, folder_only: bool = False):
         self.root = root
@@ -235,7 +241,7 @@ class GitWatcher:
         try:
             r = subprocess.run([self.git, *self.SAFE, "-C", str(self.root), *args],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
-                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
+                               env={**os.environ, **self.SAFE_ENV})
         except (OSError, subprocess.SubprocessError):
             return None
         return r.stdout.strip() if r.returncode == 0 else None
@@ -303,7 +309,7 @@ class GitWatcher:
             else:
                 # Back or sideways (reset, rebase, amend, checkout of another commit): a move, not a save point
                 events.append({"type": "checkout", "sha": head[:7], "previous": old[:7],
-                               "message": redact(self._run("show", "-s", "--format=%s", head) or "", 140)})
+                               "message": redact(self._run("log", "--no-walk", "--format=%s", head) or "", 140)})
             self.head = head
         self.branch = branch or self.branch
         return events
@@ -314,9 +320,14 @@ class GitWatcher:
         return redact(branch or "?", 80)
 
     def _commit(self, sha: str, first: bool = False) -> dict:
-        info = (self._run("show", "-s", "--format=%s%x00%ae", sha) or "").split("\0")
-        stat = self._run("show", "--no-ext-diff", "--no-textconv", "--shortstat", "--format=", sha) or ""
-        nums = {k: int(v) for v, k in re.findall(r"(\d+) (file|insertion|deletion)", stat)}
+        # `log --no-walk`, not `show -s`: show wants the commit's folders even to print its message
+        info = (self._run("log", "--no-walk", "--format=%s%x00%ae", sha) or "").split("\0")
+        stat = self._run("show", "--no-ext-diff", "--no-textconv", "--shortstat", "--format=", sha)
+        nums = {k: int(v) for v, k in re.findall(r"(\d+) (file|insertion|deletion)", stat or "")}
+        if stat is None:  # a partial clone without the old contents: the files can still be counted, the lines can't
+            names = self._run("show", "--no-ext-diff", "--no-textconv", "--find-renames=100%", "--first-parent",
+                              "--name-only", "--format=", sha)  # a merge counts against its first parent, like --shortstat
+            nums = {"file": len((names or "").splitlines())}
         ev = {"type": "commit", "sha": sha[:7], "message": redact(info[0], 140),
               "files_changed": nums.get("file", 0), "insertions": nums.get("insertion", 0),
               "deletions": nums.get("deletion", 0), "first": first}
