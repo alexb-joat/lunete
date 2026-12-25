@@ -394,6 +394,7 @@ class PersistenceWatcher:
             now = set(_ssh_fingerprints((new or b"").decode("utf-8", "replace")))
             added, gone = sorted(now - before), sorted(before - now)
             sev = "critical" if added else "medium"
+        shown = redact_path(shown)  # before it is cut; the title and the data carry it too, not only the detail
             detail = (f"{len(now)} key(s) now. " + (f"New: {', '.join(added)}. " if added else "")
                       + (f"Removed: {', '.join(gone)}." if gone else "")).strip()
             title = f"SSH login keys {'gained a key' if added else 'changed'}"
@@ -406,7 +407,7 @@ class PersistenceWatcher:
             title = f"{t.label}: {change} {Path(short).name if '/' in short or os.sep in short else short}"
         expected = self._expected(name, new)
         self.alerter.raise_("info" if expected else sev, "persistence", title,
-                            f"{short if t.kind == 'ssh' else redact_path(short)}\n{t.why}\n{detail}".strip(), fingerprint=None,
+                            f"{short}\n{t.why}\n{detail}".strip(), fingerprint=None,
                             expected=expected, masked=t.kind != "ssh",
                             data={"path": short, "change": change, "what": t.label})
 
