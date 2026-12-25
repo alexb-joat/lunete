@@ -64,6 +64,7 @@ SCHEMA: dict = {
     "layout": {
         "nav_position": ("enum", "top", ["top", "bottom", "left", "right"]),
         "nav_labels": ("bool", False),
+        "single_keys": ("bool", True),  # 1-9, ? and / act from anywhere on the page (WCAG 2.1.4 needs a way off)
         "views": ("views", list(VIEWS)),
         "hidden": ("viewset", []),
         "default_view": ("enum", "live", VIEWS),

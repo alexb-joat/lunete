@@ -1722,7 +1722,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"codex":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"single_keys":true,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"codex":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1973,15 +1973,17 @@ async function savePrefs(change) {
 
 /* =========================================================== keyboard shortcuts */
 /* 1-9: the views in nav order; ?: this list; /: search alerts. Never while typing, in the terminal, with a
-   modifier key or with a dialog open. */
+   modifier key or with a dialog open, and not at all with layout.single_keys off. A and D stay: they act only on
+   the card that has focus. */
 /* Keys, then what they do. A key is its name, or the arrow drawn and named. */
-const SHORTCUTS = () => [[["1 – 9"], "Open the views, in the order of the navigation bar"],
+const SHORTCUTS = () => { const on = PREFS.layout.single_keys; return [...(on ? [[["1 – 9"], "Open the views, in the order of the navigation bar"]] : []),
   [[icon("back", "Left arrow"), icon("arrow", "Right arrow"), "Home", "End"], "Move between views while the view bar has focus"],
-  [["Enter", "Space"], "Open the details of a file, entry or chip"], [["/"], "Search the alerts"], [["A"], "Allow the command in the focused card under Waiting on you (Review)"],
-  [["D"], "Deny the command in the focused card under Waiting on you (Review)"], [["?"], "Show these shortcuts"], [["Esc"], "Close a dialog"]];
+  [["Enter", "Space"], "Open the details of a file, entry or chip"], ...(on ? [[["/"], "Search the alerts"]] : []), [["A"], "Allow the command in the focused card under Waiting on you (Review)"],
+  [["D"], "Deny the command in the focused card under Waiting on you (Review)"], ...(on ? [[["?"], "Show these shortcuts"]] : []), [["Esc"], "Close a dialog"]]; };
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
-    h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what })))))));
+    h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what }))))),
+    PREFS.layout.single_keys ? null : h("p", { class: "muted", text: "Single-key shortcuts (the number keys, the question mark and the slash) are off. Settings, Appearance turns them on." })));
 }
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -1990,6 +1992,7 @@ document.addEventListener("keydown", e => {
   if (document.querySelector(".modal-back, .help-menu, .setup:not([hidden])")) return;
   const card = el && el.closest && el.closest(".gate-card[data-id]");  // A and D answer the card that has focus, never another
   if (card && /^[ad]$/i.test(e.key) && !e.shiftKey) { e.preventDefault(); gateKey(card, e.key.toLowerCase() === "a" ? "allow" : "deny"); return; }
+  if (!PREFS.layout.single_keys) return;
   if (/^[1-9]$/.test(e.key)) {
     const v = visibleViews()[Number(e.key) - 1];
     if (v) { e.preventDefault(); showTab(v); }
@@ -1997,7 +2000,8 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); showShortcuts();
   } else if (e.key === "/" && visibleViews().includes("alerts")) {
     e.preventDefault(); showTab("alerts");
-    requestAnimationFrame(() => { const q = $('input[aria-label="Search alerts"]'); if (q) q.focus(); });
+    // the field sits in the list of all alerts, which starts folded: unfold it, or it can't take the focus
+    requestAnimationFrame(() => { const q = $('input[aria-label="Search alerts"]'); if (q) { q.closest("details").open = true; q.focus(); } });
   }
 });
 
@@ -2044,6 +2048,8 @@ function toggleCtl(value, onPick, label) {
   const box = h("input", { type: "checkbox", checked: value, onchange: e => onPick(e.target.checked) });
   return h("label", { class: "toggle" }, box, h("span", { text: label || "" }));
 }
+/* A field's title is not tied to its box, so a box whose words are only "On" needs its own name. */
+function namedToggle(toggle, name) { toggle.querySelector("input").setAttribute("aria-label", name); return toggle; }
 function rangeCtl(min, max, step, value, fmtV, onPick) {
   const out = h("output", { text: fmtV(value) });
   const inp = h("input", { type: "range", min, max, step, value, "aria-valuetext": fmtV(value), oninput: e => {
@@ -2187,6 +2193,7 @@ function layoutSection(draft, set) {
   return [
     field("Navigation position", null, pos),
     field("Labels", "Icons only, or icons with their names.", segCtl([[false, "Icons only"], [true, "Icons + names"]], L.nav_labels, v => set("layout.nav_labels", v === true || v === "true"))),
+    field("Single-key shortcuts", "The number keys, ? and / act from anywhere on the page; turn them off if typing or voice control sets them off by accident.", namedToggle(toggleCtl(L.single_keys, v => set("layout.single_keys", v), "On"), "On: single-key shortcuts")),
     field("Views", "Tick to show, arrows to reorder.", order),
     field("Open on", null, h("select", { onchange: e => set("layout.default_view", e.target.value) },
       ...L.views.filter(v => VIEWS[v]).map(v => h("option", { value: v, text: VIEWS[v].label, selected: L.default_view === v })))),
