@@ -379,6 +379,167 @@ class SyncHuntTest(unittest.TestCase):
         self.assertEqual(self.brightness(b), 33)
         self.assertEqual(b.alerter.titles, ["Settings arrived from 'A'"])
 
+    def private_team(self):
+        """A is in the team and switched reading Claude Code off; B isn't in it yet and still has the defaults."""
+        a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
+        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.push()
+        return a, b
+
+    def assertPrivate(self, *computers):
+        for s in computers:
+            self.assertEqual((s.settings.data["sources"]["claude_code"], s.settings.data["approvals"]["wait_seconds"]), (False, 900))
+
+    def answer_lost(self):
+        """The next copy is saved, but this computer is told that it wasn't."""
+        write = S.FolderBackend.write
+
+        def lost(backend, text):
+            write(backend, text)
+            raise S.SyncError("the answer was lost")
+        return mock.patch.object(S.FolderBackend, "write", lost)
+
+    def test_a_join_tried_again_after_its_copy_was_written_leaves_the_teams_settings(self):
+        a, b = self.private_team()
+        with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
+            b.setup("folder", PASS, path=str(self.folder))
+        self.assertTrue(b.settings.data["sources"]["claude_code"])  # its own again: it isn't in the team
+        b.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual(b.cfg["device"], "B")  # not "B 2"
+        a.pull()
+        self.assertPrivate(a, b)
+        a.disconnect()
+        a.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual(a.cfg["device"], "A")
+
+    def test_setting_up_again_that_fails_late_leaves_the_teams_settings(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.push()
+        with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
+            b.setup("folder", PASS, path=str(self.folder))
+        b.pull()
+        b.settings.update({"look": {"font_size": 18}})
+        b.sync_now()
+        a.pull()
+        self.assertPrivate(a, b)
+        self.assertEqual(a.settings.data["look"]["font_size"], 18)
+
+    def test_a_change_that_arrives_while_a_computer_joins_is_kept(self):
+        a, b = self.private_team()
+        derive = S.derive_key
+
+        def meanwhile(*args):
+            a.settings.update({"look": {"font_size": 18}})
+            a.push()
+            return derive(*args)
+        with mock.patch.object(S, "derive_key", meanwhile), self.answer_lost(), self.assertRaises(S.SyncError):
+            b.setup("folder", PASS, path=str(self.folder))
+        self.assertNotEqual(b.settings.data["look"]["font_size"], 18)  # all of it is put back
+        b.setup("folder", PASS, path=str(self.folder))
+        a.pull()
+        self.assertPrivate(a, b)
+        self.assertEqual([s.settings.data["look"]["font_size"] for s in (a, b)], [18, 18])
+
+    def test_a_change_that_waited_is_not_undone_by_this_computers_own_earlier_one(self):
+        """B's first change is saved, but no answer comes. B changes it again, and can't send that for ten minutes. A, which
+        changed something else, has passed the first one on meanwhile."""
+        for first_retry_looks in (False, True):
+            for restart in (False, True):
+                with self.subTest(first_retry_looks=first_retry_looks, restart=restart):
+                    self.setUp()
+                    a, b = self.apart(0)
+                    with mock.patch.object(S.time, "time", return_value=self.T + 700):
+                        b.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 600}})
+                        with self.answer_lost(), self.assertRaises(S.SyncError):
+                            b.push()
+                        b.settings.update({"approvals": {"wait_seconds": 900}})
+                        b._note_changes()
+                        if first_retry_looks:
+                            with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("no")), self.assertRaises(S.SyncError):
+                                b.push()
+                    if restart:
+                        b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+                    with mock.patch.object(S.time, "time", return_value=self.T + 720):
+                        a.settings.update({"look": {"font_size": 18}})
+                        a.sync_now()
+                    with mock.patch.object(S.time, "time", return_value=self.T + 1400):
+                        b.sync_now()
+                        a.sync_now()
+                    self.assertPrivate(a, b)
+                    self.assertEqual(b.settings.data["look"]["font_size"], 18)
+
+    # ----- settings saved, but not where they came from
+
+    def stopped_between(self, fail):
+        """A switches reading on, and B takes that; `fail` is how B's saves go. B starts again, and A switches it off."""
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        for on in (False, True):
+            if on:
+                b.pull()
+            a.settings.update({"sources": {"claude_code": on}})
+            a.sync_now()
+        with fail, self.assertRaises((S.SyncError, OSError)):
+            b.pull()
+        b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+        a.settings.update({"sources": {"claude_code": False}})
+        a.sync_now()
+        b.sync_now()
+        a.sync_now()
+        self.assertEqual([s.settings.data["sources"]["claude_code"] for s in (a, b)], [False, False])
+
+    def test_a_full_disk_while_settings_arrive_does_not_make_them_a_change_made_here(self):
+        self.stopped_between(mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")))
+
+    def test_a_stop_between_the_two_saves_does_not_make_what_arrived_a_change_made_here(self):
+        real, saves = S.write_private, []
+
+        def once(file, text):
+            saves.append(file)
+            if len(saves) > 1:
+                raise OSError(28, "No space left on device")
+            real(file, text)
+        self.stopped_between(mock.patch.object(S, "write_private", once))
+        self.assertEqual(len(saves), 2)
+
+    # ----- a settings.json that is gone
+
+    def without_its_file(self, b, forget=False):
+        """B's settings.json is deleted, and B starts again. `forget`: sync.json is from 0.8.4, which kept no settings."""
+        (b.home / "settings.json").unlink()
+        if forget:
+            cfg = json.loads((b.home / "sync.json").read_text())
+            del cfg["base"]
+            (b.home / "sync.json").write_text(json.dumps(cfg))
+        return S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+
+    def test_a_deleted_settings_file_does_not_send_the_defaults(self):
+        for forget, last in ((False, "a"), (False, "b"), (True, "a"), (True, "b")):
+            for go in ("sync_now", "push", "worker"):
+                with self.subTest(forget=forget, last=last, go=go):
+                    self.setUp()
+                    a, b = self.private_team()
+                    b.setup("folder", PASS, path=str(self.folder))
+                    (a if last == "a" else b).sync_now()  # who wrote the copy
+                    b = self.without_its_file(b, forget)
+                    self.assertEqual("Your settings were put back" in b.alerter.titles, not forget)
+                    if go == "worker":
+                        now = S.time.time()
+                        self.tick(b, now)
+                        self.tick(b, now + 20)
+                    else:
+                        getattr(b, go)()
+                    a.sync_now()
+                    self.assertPrivate(a, b)
+                    self.assertPrivate(S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B"))
+
+    def test_the_settings_last_synced_stay_when_sync_is_switched_off_after_the_file_was_deleted(self):
+        a, b = self.private_team()
+        b.setup("folder", PASS, path=str(self.folder))
+        b = self.without_its_file(b)
+        b.disconnect()
+        self.assertPrivate(S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B"))
+
     # ----- a settings.json that can't be used
 
     def broken(self, text=None, **change):

@@ -6,6 +6,7 @@ disk, the shared folder away. Two rules hold in every order:
    shared copy none of them may ever go down, and what only a newer Lunete knows may never vanish.
 2. No computer stays stuck once the cause is gone: at the end all hold the same settings, with every change that was due."""
 import contextlib
+import functools
 import os
 import random
 import tempfile
@@ -176,6 +177,79 @@ class RandomOrders(unittest.TestCase):
         for seed in range(60):
             with self.subTest(seed=seed):
                 self.go(seed)
+
+    def test_joins_that_fail_late_change_nothing_for_the_team(self):
+        """Found by a random run on 25 Dec 2026. Each computer raises a setting of its own, and one switches reading Claude
+        Code off, once. Between that: the answer to a send is lost, sync is set up again, settings.json is deleted, a restart.
+        No copy may ever hold an older value, or reading switched on again."""
+        derive = functools.lru_cache(None)(S.derive_key)  # the slow part; the passphrase is always the same
+        with mock.patch.object(S, "derive_key", derive):
+            for seed in range(5, 17):
+                with self.subTest(seed=seed), tempfile.TemporaryDirectory() as t:
+                    self.late_failures(random.Random(seed), Path(t))  # noqa: S311 -- a test
+
+    def late_failures(self, rng, root):
+        (root / "shared").mkdir()
+        write, now, log, newest, lose = S.FolderBackend.write, [time.time()], [], {}, [False]
+
+        def values(d):
+            return {**{k: d[g][k] for g, k, _ in OWN}, "reading off": not d["sources"]["claude_code"]}
+
+        def carried(backend, text):
+            write(backend, text)
+            held = values(S.open_blob(S.derive_key(PASS, S.peek(text)["salt"]), text)["settings"])
+            for k, v in held.items():
+                self.assertGreaterEqual(v, newest.get(k, v), f"{k} went back in the shared copy: {log}")
+            newest.update(held)
+            if lose[0]:
+                raise S.SyncError("the answer was lost")
+
+        def start(home):
+            return S.Syncer(home, C.Settings(home / "settings.json"), Alerts(), device=home.name)
+
+        def send(s, act):
+            with contextlib.suppress(S.SyncError):
+                act()
+
+        def join(s):
+            s.setup("folder", PASS, path=str(root / "shared"))
+
+        homes = [root / f"pc{n}" for n in range(3)]
+        for h in homes:
+            h.mkdir()
+            Owner(h)
+        with mock.patch.object(S.FolderBackend, "write", carried), mock.patch.object(time, "time", lambda: now[0]):
+            pcs = [start(h) for h in homes]
+            for _ in range(2):
+                for s in pcs:
+                    s.sync_now() if s.configured else join(s)
+            for _ in range(25):
+                n, what = rng.randrange(3), rng.choice(("change", "change", "sync", "sync", "again", "off and on", "restart", "deleted"))
+                now[0] += rng.choice((1, 20, 400))
+                lose[0] = rng.random() < 0.3
+                log.append((n, what, "answer lost" if lose[0] else ""))
+                s, (group, key, _) = pcs[n], OWN[n]
+                if what == "change" and s.configured:
+                    s.settings.update({group: {key: s.settings.data[group][key] + 1}, **({"sources": {"claude_code": False}} if n == 0 else {})})
+                    send(s, s.sync_now)
+                elif what == "off and on":
+                    s.disconnect()
+                    send(s, lambda s=s: join(s))
+                elif what == "again" or not s.configured:
+                    send(s, lambda s=s: join(s))
+                elif what == "sync":
+                    send(s, s.sync_now)
+                else:
+                    if what == "deleted":
+                        (s.home / "settings.json").unlink(missing_ok=True)
+                    pcs[n] = start(s.home)
+            lose[0] = False
+            for _ in range(2):
+                for s in pcs:
+                    now[0] += 400
+                    s.sync_now() if s.configured else join(s)
+            for s in pcs:
+                self.assertEqual(values(s.settings.data), newest, log)
 
 
 if __name__ == "__main__":
