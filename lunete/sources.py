@@ -689,9 +689,9 @@ def moved_on_since(path: Path, at: float) -> bool:
 
 def unanswered_question(path: Path) -> dict | None:
     """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
-    with no tool result after it, and no later turn (a session that was killed at the question and goes on without its
-    answer isn't waiting). {"id": the call's id, "question": text, "cwd": folder or None, "at": epoch or None}, the latest
-    if several; None when everything asked was answered, or the file can't be read. The last QUESTION_TAIL bytes are read first; if
+    with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
+    None when everything asked was answered, or the file can't be read. A later turn doesn't end the wait: the same session
+    may be open in two windows, and then the first still asks. The last QUESTION_TAIL bytes are read first; if
     no whole line in them holds a question (a long line after it can push it out) the window doubles, up to
     QUESTION_TAIL_MAX. A line that doesn't parse is skipped, and nothing but the question's own words is returned."""
     lines = _tail_lines(path, _ASK_CALL)
@@ -714,16 +714,13 @@ def unanswered_question(path: Path) -> dict | None:
         content = msg.get("content")
         blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
         if r.get("type") == "assistant":
-            turn = msg.get("id") if isinstance(msg.get("id"), str) else None  # one turn is split over lines with one id
-            if turn and r.get("isSidechain") is not True:
-                pending = {k: q for k, q in pending.items() if q["turn"] in (None, turn)}
             for b in blocks:
                 if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" and isinstance(b.get("id"), str):
                     qs = (b.get("input") or {}).get("questions") if isinstance(b.get("input"), dict) else None
                     qs = [q for q in qs if isinstance(q, dict)] if isinstance(qs, list) else []
                     first = qs[0].get("question") if qs and isinstance(qs[0].get("question"), str) else "a question"
                     pending[b["id"]] = {"question": first + (f" (and {len(qs) - 1} more)" if len(qs) > 1 else ""),
-                                        "cwd": cwd, "at": _epoch(r.get("timestamp")), "id": b["id"], "turn": turn}
+                                        "cwd": cwd, "at": _epoch(r.get("timestamp"))}
         elif r.get("type") == "user":
             for b in blocks:
                 if b.get("type") == "tool_result":
@@ -917,10 +914,10 @@ class ClaudeCodeWatcher:
     def waiting_questions(self, now: float | None = None) -> list[dict]:
         """Sessions of this project (and its worktrees) that wait on a question Claude asked, newest first. Read only:
         the question is masked and cut, and a session whose transcript hasn't moved for a day isn't waiting, it was left.
-        A resumed or forked session's copy of a question (same call id, time and text) is the same question: it is listed
-        once, under the transcript untouched the longest, because the copy was made after the session stopped to ask."""
+        A forked session holds a copy of the question it was made from, and nothing in the transcripts says which of the
+        two waits, so both are listed: a row too many is better than a hidden wait."""
         now = time.time() if now is None else now
-        found: dict[tuple, tuple[float, dict]] = {}  # (call id, time, text) -> when its transcript was touched, its row
+        out = []
         for p, worktree in self._transcripts():
             if p.parent.name == "subagents":  # a subagent can't ask a person
                 continue
@@ -929,12 +926,11 @@ class ClaudeCodeWatcher:
             except OSError:
                 continue
             q = unanswered_question(p) if now - touched <= QUESTION_MAX_AGE_S else None
-            key = (q["id"], q["at"], q["question"]) if q else None  # not the id alone: nothing promises it is unique
-            if q and touched <= found.get(key, (touched,))[0]:
-                found[key] = (touched, {"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
+            if q:
+                out.append({"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
                             "question": redact(q["question"], 300), "at": q["at"] or touched,
                             "title": session_title(p), "open": open_command(p.stem)})
-        return sorted((r for _, r in found.values()), key=lambda r: -r["at"])[:20]
+        return sorted(out, key=lambda r: -r["at"])[:20]
 
     def waiting_stalls(self, now: float | None = None) -> list[dict]:
         """Sessions of this project (and its worktrees) that Claude Code stopped on its own (a usage limit, an API error)

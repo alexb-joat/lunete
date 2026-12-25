@@ -184,7 +184,8 @@ class UnreadPaste(unittest.TestCase):
 
 
 class LeftQuestion(unittest.TestCase):
-    """A question is over once the session goes on without its answer (Claude Code was killed, then resumed)."""
+    """Transcripts alone can't tell a question that was left from one that still waits in another window, so every
+    question without an answer stays on the list: a row too many is better than a hidden wait."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -205,22 +206,30 @@ class LeftQuestion(unittest.TestCase):
     def waiting(self):
         return [q["session"] for q in ClaudeCodeWatcher(self.root, self.tmp / "claude").waiting_questions()]
 
-    def test_a_later_turn_ends_the_wait(self):
+    def test_a_session_that_went_on_in_a_second_window_still_waits_in_the_first(self):
+        # the same lines as a session killed at the question and resumed: the two can't be told apart
         prompt = {"type": "user", "message": {"content": "never mind, go on"}}
         write(self.dir / "s1.jsonl", self.asked(), prompt, self.said("m2"))
+        self.assertEqual(self.waiting(), ["s1"])
+
+    def test_an_answer_ends_the_wait(self):
+        answer = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "A"}]}}
+        write(self.dir / "s1.jsonl", self.asked(), answer, self.said("m2"))
         self.assertEqual(self.waiting(), [])
 
     def test_the_same_turn_or_a_subagents_does_not(self):
         write(self.dir / "s1.jsonl", self.asked(), self.said("m1"), self.said("m9", isSidechain=True))
         self.assertEqual(self.waiting(), ["s1"])
 
-    def test_a_copy_of_the_question_in_a_forked_session_is_one_wait(self):
-        # the session that asked waits; the fork made from it afterwards only holds the copied line
+    def test_a_forked_session_and_the_one_it_came_from_are_both_listed(self):
+        # whichever file was touched last: a notice can touch the waiting one after the fork was made
         q = self.asked()
-        write(self.dir / "s1.jsonl", q)
-        write(self.dir / "s2.jsonl", q)
-        os.utime(self.dir / "s1.jsonl", (time.time() - 60,) * 2)
-        self.assertEqual(self.waiting(), ["s1"])
+        for older in ("s1", "s2"):
+            with self.subTest(older=older):
+                write(self.dir / "s1.jsonl", q)
+                write(self.dir / "s2.jsonl", q)
+                os.utime(self.dir / f"{older}.jsonl", (time.time() - 60,) * 2)
+                self.assertEqual(sorted(self.waiting()), ["s1", "s2"])
 
     def test_two_questions_with_the_same_call_id_are_two_waits(self):
         # a gateway that numbers its calls from zero gives every session a "call_0"
