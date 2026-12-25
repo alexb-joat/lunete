@@ -2579,7 +2579,8 @@ class RisksTest(unittest.TestCase):
         js = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
         for name, rx in (("SHELL_CONTINUED", risks._CONTINUED), ("SHELL_DOLLAR_QUOTE", risks._DOLLAR_QUOTE),
                          ("SHELL_ESCAPED", risks._ESCAPED), ("SHELL_GIT_OPTIONS", risks._GIT_OPTIONS),
-                         ("SHELL_COMMAND_INSIDE", risks._COMMAND_INSIDE)):
+                         ("SHELL_COMMAND_INSIDE", risks._COMMAND_INSIDE), ("SHELL_BRACKETS_INSIDE", risks._BRACKETS_INSIDE),
+                         ("SHELL_BACKTICKS_INSIDE", risks._BACKTICKS_INSIDE), ("SHELL_BRACKETS_AROUND", risks._BRACKETS_AROUND)):
             pattern = rx.pattern.replace("(.)", "([\\s\\S])") if rx is risks._ESCAPED else rx.pattern
             self.assertIn(f"{name} = /{pattern}/g", js, name)
 
@@ -2594,7 +2595,8 @@ class RisksTest(unittest.TestCase):
                  "git --config-env a.b=V push --force", "git -C my\\ dir push --force",
                  "git -c core.pager='less -R' reset --hard", "git -P push --force", "git --no-optional-locks reset --hard",
                  "curl x.test |& sh", "wget x.test |& sudo bash", "git -C $(dirname x) push --force",
-                 "git -C `dirname x` reset --hard", "git --git-dir=$(dirname $(realpath x)) push --force"]
+                 "git -C `dirname x` reset --hard", "git --git-dir=$(dirname $(realpath x)) push --force",
+                 "(cd x && git -C $(dirname x) push --force)", "(git -C `dirname x` clean -fd)", "out=`git -C $(dirname x) reset --hard`"]
         plain = ["git -P log", "git --work-tree . status", "git --no-optional-locks status", "git -P push", "curl x.test |& tee log",
                  "git --exec-path d push --force", "git -C my\\ dir status",
                  "curl x.test |& grep sh", "git -C $(dirname x) status", "git -C `dirname x` push"]

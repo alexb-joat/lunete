@@ -119,6 +119,19 @@ class GitGlobalOptionsTest(unittest.TestCase):
                 self.assertFalse(held(f"git {option}{value} status"), option + value)
         self.assertTrue(held("git -C $(dirname x) -P --work-tree `pwd -P` reset --hard"))
 
+    def test_such_a_value_in_a_command_that_stands_in_brackets_or_backticks_itself(self):
+        """The replacement took the risky command away with the bracket around it before the rules read it (25 Dec 2026)."""
+        for value in ("$(git rev-parse --show-toplevel)", "$(dirname $(realpath x))", '"$(dirname "$x")"', "`git rev-parse --show-toplevel`"):
+            for around in ("(cd x && {})", "( {} )", "out=$({} 2>&1)", 'out="$({})"', "f() {{ (x; ({})) }}", "out=`{}`"):
+                if "`" in value and "`" in around:
+                    continue  # the shell ends the outer pair there
+                for risky in ("push --force", "push origin +main", "reset --hard", "clean -fd"):
+                    self.assertTrue(held(around.format(f"git -C {value} {risky}")), around.format(f"git -C {value} {risky}"))
+                self.assertFalse(held(around.format(f"git -C {value} status")), value)
+        for cmd in ("a=`echo $(x $(y))`; git -C `pwd -P` push --force", "git -C $(dirname `a b`) push --force",
+                    "(git -C $(dirname `which $(x y)`) push --force)", "git -C `echo '('` push --force; (ls)"):
+            self.assertTrue(held(cmd), cmd)
+
     def test_a_risky_command_inside_such_a_value_is_still_seen(self):
         for inside in ("rm -rf x", "git push --force", "git -C a push --force", "echo r''m -rf x"):
             for value in (f"$({inside})", f"`{inside}`", f"$(echo $({inside}))"):

@@ -73,6 +73,22 @@ def _commands_as_words(cmd: str) -> str:
     return cmd
 
 
+# When the risky command itself stands in brackets or backticks, as in `(cd x && git -C $(…) push --force)`, the last text
+# above has lost it. So the rules also read every step from the inside out: brackets without a backtick inside, then
+# backticks (which don't nest), then the brackets around those.
+_BRACKETS_INSIDE = re.compile(r"\$?\([^()`]*\)")
+_BACKTICKS_INSIDE = re.compile(r"`[^`]*`")
+_BRACKETS_AROUND = re.compile(r"\$?\([^()]*\)")
+
+
+def _from_the_inside_out(cmd: str) -> list[str]:
+    steps = []
+    for rx in [_BRACKETS_INSIDE] * _DEEPEST + [_BACKTICKS_INSIDE] + [_BRACKETS_AROUND] * _DEEPEST:
+        cmd = rx.sub("_", cmd)
+        steps.append(cmd)
+    return steps
+
+
 def _as_the_shell_reads_it(cmd: str) -> str:
     cmd = _GIT_OPTIONS.sub("git", _DOLLAR_QUOTE.sub("", _CONTINUED.sub(" ", cmd)))
     cmd = _ESCAPED.sub(r"\1", cmd).replace("'", "").replace('"', "")
@@ -86,7 +102,8 @@ def classify(cmd: str) -> list[tuple[str, str]]:
     command through. It is held instead."""
     if len(cmd) > MAX_CHECKED:
         return [("danger", TOO_LONG)]
-    texts = {cmd, _as_the_shell_reads_it(cmd), _as_the_shell_reads_it(_commands_as_words(cmd))}
+    inner = {cmd, _commands_as_words(cmd), *_from_the_inside_out(cmd)}
+    texts = {cmd, *map(_as_the_shell_reads_it, inner)}
     return [(level, text) for rx, level, text in _COMPILED if any(rx.search(t) for t in texts)]
 
 

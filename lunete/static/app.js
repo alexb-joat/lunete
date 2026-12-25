@@ -234,12 +234,21 @@ function commandsAsWords(cmd) {
   }
   return cmd;
 }
+// Every step from the inside out, for a risky command that stands in brackets or backticks itself; explained in risks.py
+const SHELL_BRACKETS_INSIDE = /\$?\([^()`]*\)/g;
+const SHELL_BACKTICKS_INSIDE = /`[^`]*`/g;
+const SHELL_BRACKETS_AROUND = /\$?\([^()]*\)/g;
+function fromTheInsideOut(cmd) {
+  const five = re => Array(5).fill(re);
+  return [...five(SHELL_BRACKETS_INSIDE), SHELL_BACKTICKS_INSIDE, ...five(SHELL_BRACKETS_AROUND)].map(re => cmd = cmd.replace(re, "_"));
+}
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
 }
 function risksOf(cmd) {
-  const texts = [...new Set([cmd, asTheShellReadsIt(cmd), asTheShellReadsIt(commandsAsWords(cmd))])];
+  const inner = new Set([cmd, commandsAsWords(cmd), ...fromTheInsideOut(cmd)]);
+  const texts = [...new Set([cmd, ...[...inner].map(asTheShellReadsIt)])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
 }
 function tokenize(s) {
