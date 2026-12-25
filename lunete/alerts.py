@@ -72,12 +72,12 @@ class Alerter:
         now = time.time()
         with self._lock:
             last, repeats = self._seen.get(fp, (0.0, 0))
-            if now - last < REPEAT_WINDOW_S:
+            if 0 <= now - last < REPEAT_WINDOW_S:  # below 0: the clock was set back, and folding would last until it caught up
                 self._seen[fp] = (last, repeats + 1)
                 return None
             self._seen[fp] = (now, 0)
         if repeats:
-            detail = f"{detail} (and {repeats} more time{'s' if repeats != 1 else ''} in the last {REPEAT_WINDOW_S // 60} minutes)".strip()
+            detail = f"{detail} (and {repeats} more time{'s' if repeats != 1 else ''} in the {REPEAT_WINDOW_S // 60} minutes after the previous alert)".strip()
         ev = {"type": "alert", "severity": severity if severity in SEVERITIES else "medium", "source": source,
               "title": title[:200], "detail": detail[:2000] if masked else redact(detail, 2000), "fingerprint": fp, "expected": expected,
               "uid": hashlib.sha256(f"{fp}|{now}".encode()).hexdigest()[:20]}
@@ -186,13 +186,13 @@ class Target:
 
     def read(self) -> dict[str, bytes] | None:
         """name -> content, for everything this target covers right now; None when it can't be read
-        (no permission), so the watcher keeps what it knew instead of reporting every file as gone."""
+        (no permission, a command that gave no answer), so the watcher keeps what it knew instead of reporting every file as gone."""
         try:
             return self._read()
         except PermissionError:
             return None
 
-    def _read(self) -> dict[str, bytes]:
+    def _read(self) -> dict[str, bytes] | None:
         if self.reader:
             return self.reader()
         if self.command:
@@ -202,7 +202,9 @@ class Target:
             try:
                 r = subprocess.run([exe, *self.command[1:]], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
             except (OSError, subprocess.TimeoutExpired):
-                return {}
+                return None  # no answer is not "no jobs"
+            if r.returncode < 0:  # killed before it could answer
+                return None
             return {" ".join(self.command): r.stdout} if r.returncode == 0 and r.stdout.strip() else {}
         if self.path is None:
             return {}
@@ -215,7 +217,10 @@ class Target:
         out = {}
         for p in files[:500]:
             try:
-                out[str(p)] = (b"-> " + _link_target(p).encode()) if p.is_symlink() else p.read_bytes()[:200_000]
+                link = b"-> " + os.fsencode(_link_target(p)) if p.is_symlink() else b""
+                # A single file kept elsewhere and linked here (dotfiles): what it says counts, not only where it is.
+                # In a folder the link alone: expected.json knows Lunete's own login link by it.
+                out[str(p)] = link if link and self.glob else (link + b"\n" if link else b"") + p.read_bytes()[:200_000]
             except PermissionError:
                 raise  # one unreadable file: the whole target counts as unreadable this round
             except OSError:
@@ -322,7 +327,8 @@ def persistence_targets(root: Path, home: Path | None = None) -> list[Target]:
               Target("Run keys (registry)", "high", "Programs Windows starts at sign-in.", reader=_windows_run_keys),
               Target("Run keys for every user (registry)", "high", "Programs Windows starts at every sign-in.",
                      reader=lambda: _windows_run_keys("HKLM")),
-              Target("Scheduled tasks", "high", "Programs Windows runs at logon, at boot or on a schedule.", reader=windows_tasks)]
+              Target("Scheduled tasks", "high", "Programs Windows runs at logon, at boot or on a schedule.",
+                     reader=lambda: windows_tasks() or None)]  # Windows always has tasks: none means schtasks gave no answer
     return t
 
 
@@ -388,13 +394,13 @@ class PersistenceWatcher:
         sev = t.severity if change != "removed" else "medium"
         home = str(Path.home())
         shown = "~" + name[len(home):] if name.startswith(home + os.sep) else name
+        shown = redact_path(shown)  # before it is cut; the title and the data carry it too, not only the detail
         short = shown if len(shown) < 120 else "…" + shown[-118:]
         if t.kind == "ssh":
             before = set(_ssh_fingerprints((old or b"").decode("utf-8", "replace")))
             now = set(_ssh_fingerprints((new or b"").decode("utf-8", "replace")))
             added, gone = sorted(now - before), sorted(before - now)
             sev = "critical" if added else "medium"
-        shown = redact_path(shown)  # before it is cut; the title and the data carry it too, not only the detail
             detail = (f"{len(now)} key(s) now. " + (f"New: {', '.join(added)}. " if added else "")
                       + (f"Removed: {', '.join(gone)}." if gone else "")).strip()
             title = f"SSH login keys {'gained a key' if added else 'changed'}"
@@ -458,6 +464,7 @@ class SystemLogWatcher:
         self.cursor: str | None = None
         self.available, self.why = False, "only on Linux"
         self._next = 0.0
+        self._error: str | None = None  # why the last read failed; raised until one works, so the page shows the source as stalled
         self.since = int(time.time())
         if _system() == "linux" and (runner or which("journalctl")):
             out = self.run(["-n", "1", "-o", "json", "--system", *self.MATCHES])
@@ -517,12 +524,22 @@ class SystemLogWatcher:
             self.cursor = cursor
 
     def poll(self) -> list[dict]:
-        if not self.available or time.monotonic() < self._next or not self.alerter.enabled("system_log"):
+        if not self.available or not self.alerter.enabled("system_log"):
+            return []
+        if time.monotonic() < self._next:
+            if self._error:
+                raise RuntimeError(self._error)
             return []
         self._next = time.monotonic() + self.every
         # No cursor yet: the journal held nothing of ours at the start, so everything since then is new.
         start = ["--after-cursor", self.cursor] if self.cursor else ["--since", f"@{self.since}"]
-        for rec in self._rows(self.run(["-o", "json", "--system", *start, *self.MATCHES]) or ""):
+        out = self.run(["-o", "json", "--system", *start, *self.MATCHES])
+        rows, said = self._rows(out or ""), (out or "").strip()
+        self._error = ("journalctl gave no answer" if out is None
+                       else f"journalctl: {said[:120]}" if said and not rows and not said.startswith("--") else None)
+        if self._error:
+            raise RuntimeError(self._error)
+        for rec in rows:
             self._follow(rec)
             ident = next(iter(self._texts(rec.get("SYSLOG_IDENTIFIER"))), "")
             if "MESSAGE" in rec and rec["MESSAGE"] is None:
