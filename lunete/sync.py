@@ -14,7 +14,7 @@ second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync co
 never part of what is synced.
 
 Merge rule: a setting changed here and not sent yet stays; every other one follows the newest copy (last writer wins, and
-an alert says so). When both computers changed the same one, the change made here in the last minutes wins, whatever the
+an alert says so). Only when both computers changed the same one is there a choice: the change made here in the last minutes wins, whatever the
 clocks say; one that waited longer (the folder was away) wins only over a copy written before it.
 """
 
@@ -776,11 +776,12 @@ class Syncer(SharedConfig):
                     for path in mine:
                         _put(before, path, was[path])
                     theirs = merge(before, _merge_settings(before, settings))
-                    kept = json.loads(json.dumps(theirs))
+                    kept, there = json.loads(json.dumps(theirs)), dict(_leaves(theirs))
                     for path, (at, value) in mine.items():
-                        # Just made: it is the later one, and the clocks aren't compared, as one may be behind.
+                        # Nobody changed it there: the copy is newer, but not in this setting. Or both did, and the one here
+                        # was just made: it goes out last, and the clocks aren't compared, as one may be behind.
                         # One that waited (the folder was away) may be older than theirs.
-                        if now - at <= PULL_EVERY_S or at >= header["updated"]:
+                        if there.get(path) == was[path] or now - at <= PULL_EVERY_S or at >= header["updated"]:
                             _put(kept, path, value)
                     _, restart = self.settings.update(kept)
                 self._agreed(_strip(theirs), self.fingerprint() if kept == theirs else _fp(_strip(theirs)))
