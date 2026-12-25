@@ -59,6 +59,7 @@ class Alerter:
         self.history = history
         self._seen: dict[str, tuple[float, int]] = {}
         self._lock = threading.Lock()
+        self._history_lock = threading.Lock()  # an alert added while another thread trims the file would be lost
 
     def enabled(self, source: str) -> bool:
         if self.settings is None:
@@ -93,13 +94,14 @@ class Alerter:
         if not self.history:
             return
         try:
-            fd = os.open(self.history, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            # A file name that isn't valid UTF-8 has lone surrogates in it: written as \udcff, which is JSON for the same.
-            with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
-                f.write(json.dumps({**ev, "ts": time.time()}, ensure_ascii=False) + "\n")
-            if self.history.stat().st_size > HISTORY_MAX_LINES * 1500:  # keep the newest half
-                lines = _history_lines(self.history)[-HISTORY_MAX_LINES // 2:]
-                write_private(self.history, "\n".join(lines) + "\n")
+            with self._history_lock:
+                fd = os.open(self.history, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                # A file name that isn't valid UTF-8 has lone surrogates in it: written as \udcff, which is JSON for the same.
+                with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
+                    f.write(json.dumps({**ev, "ts": time.time()}, ensure_ascii=False) + "\n")
+                if self.history.stat().st_size > HISTORY_MAX_LINES * 1500:  # keep the newest half
+                    lines = _history_lines(self.history)[-HISTORY_MAX_LINES // 2:]
+                    write_private(self.history, "\n".join(lines) + "\n")
         except OSError:
             pass
 

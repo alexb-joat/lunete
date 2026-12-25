@@ -8,6 +8,7 @@ import random
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -184,6 +185,25 @@ class Persistence(Case):
         (hooks / "broken").unlink()
         w.poll()
         self.assertEqual("Git hooks in this project: removed broken", self.out[-1]["title"])
+
+
+class History(Case):
+    def test_an_alert_raised_while_the_history_is_trimmed_is_kept(self):
+        self.alerter.history = f = self.home / "alerts.jsonl"
+        f.write_text((json.dumps({"type": "alert", "title": "old", "detail": "word " * 400}) + "\n") * 4)
+        real, others = alerts.write_private, []
+
+        def slow(path, text):  # another thread raises an alert between the reading and the writing of the trim
+            other = threading.Thread(target=self.alerter.raise_, args=("high", "x", "meanwhile"), daemon=True)
+            others.append(other)
+            other.start()
+            other.join(0.3)
+            real(path, text)
+        with mock.patch.object(alerts, "HISTORY_MAX_LINES", 4), mock.patch.object(alerts, "write_private", slow):
+            self.alerter.raise_("high", "x", "new")
+            others[0].join(5)
+        self.assertFalse(others[0].is_alive())
+        self.assertEqual(["old", "new", "meanwhile"], [e["title"] for e in alerts.read_history(f)])
 
 
 class Blind(Case):
