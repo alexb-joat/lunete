@@ -679,6 +679,9 @@ class Syncer(SharedConfig):
         """Newer than what was seen, or of the same time from another computer: Windows' clock moves in steps of
         ~16 ms, so two computers can stamp a copy alike. Each writer's copy of one time is taken once."""
         seen = float(self.cfg.get("seen_updated") or 0)
+        by, refused = self.cfg.get("refused") or (None, None)
+        if refused == header["updated"] and by != __version__:  # updated since: it may know those settings now
+            return True
         if header["updated"] != seen:
             return header["updated"] > seen
         at = self.cfg.get("seen_at") or {}  # none after an upgrade: then whose copy that was isn't known
@@ -793,6 +796,7 @@ class Syncer(SharedConfig):
             except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
                 applied = False
+        self.cfg["refused"] = None if applied else [__version__, header["updated"]]  # not to be sent over
         self._seen(header["updated"], header["id"])
         self.cfg["last_pull"] = time.time()
         return applied
@@ -855,6 +859,10 @@ class Syncer(SharedConfig):
             return 0.0  # only a time that can't be forged
         if self._base() is not None and self._is_new(header):  # without a base, what was changed here can't be told apart
             self._apply(payload, header)
+        if (self.cfg.get("refused") or [None, None])[1] == header["updated"]:
+            self._save()
+            raise SyncError("the copy holds settings this version doesn't know: a newer Lunete wrote it. Nothing is sent over "
+                            "it. Update Lunete here")
         return header["updated"]
 
     def push(self) -> None:

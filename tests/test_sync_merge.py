@@ -6,7 +6,9 @@ import base64
 import json
 import time
 import unittest
+from unittest import mock
 
+from lunete import settings as C
 from lunete import sync as S
 from lunete.settings import Settings
 from tests.test_hunt_sync_round2 import PASS, Alerts, Base
@@ -190,6 +192,46 @@ class Merge(Base):
         with self.assertRaisesRegex(S.SyncError, "newer Lunete"):
             laptop.setup("folder", PASS, path=str(self.folder))
         self.assertEqual((laptop.configured, laptop.backend, desk.backend.read()), (False, None, held))
+
+    def newer_copy(self, s, **look):
+        """A Lunete of a later version, with a view this one doesn't know, writes the copy `s` syncs with."""
+        with self.at(self.now):
+            payload = json.loads(json.dumps(s._payload()))
+        payload["settings"]["look"].update(look)
+        payload["settings"]["layout"]["hidden"] = ["a-view-of-the-future"]
+        s.backend.write(S.seal(base64.b64decode(s.cfg["key"]), base64.b64decode(s.cfg["salt"]), "new", payload,
+                               after=self.now, writer="0" * 16))
+        return s.backend.read()
+
+    def test_a_joined_computer_does_not_send_over_a_copy_from_a_newer_version(self):
+        desk, laptop = self.pair()
+        self.now += 60
+        held = self.newer_copy(desk, font_size=20)
+        self.set(desk, density="compact")
+        self.run_for(1000, desk)
+        self.assertEqual(desk.backend.read(), held)
+        self.assertIn("newer Lunete", desk.cfg["last_error"])
+        self.assertEqual(desk.alerter.titles.count("Settings from another computer couldn't be applied"), 1)
+        self.assertEqual(desk.alerter.titles.count("Sync isn't working"), 1)
+        desk = self.computer("desk", "desk", setup=False)  # still so after a restart
+        self.run_for(700, desk)
+        self.assertEqual(desk.backend.read(), held)
+
+    def test_after_its_update_that_computer_takes_the_copy_up_and_sends_its_change(self):
+        desk, laptop = self.pair()
+        self.now += 60
+        self.newer_copy(desk, font_size=20)
+        self.set(desk, density="compact")
+        self.run_for(400, desk)
+        views = (*C.VIEWS, "a-view-of-the-future")
+        with mock.patch.object(S, "__version__", "99.0"), mock.patch.object(C, "VIEWS", views):
+            desk = self.computer("desk", "desk", setup=False)
+            self.run_for(400, desk)
+            self.assertEqual(self.get(desk, "font_size", "density"), (20, "compact"))
+            self.assertEqual(desk.settings.data["layout"]["hidden"], ["a-view-of-the-future"])
+            sent = S.open_blob(base64.b64decode(desk.cfg["key"]), desk.backend.read())["settings"]
+        self.assertEqual((sent["look"]["density"], sent["layout"]["hidden"]), ("compact", ["a-view-of-the-future"]))
+        self.assertIsNone(desk.cfg["last_error"])
 
     # ----- 0.8.4 on either side
     def old_sync_json(self, s):
