@@ -110,3 +110,51 @@ class InfrastructureToolsTest(Base):
                 'ls terraform/destroy',
             ],
         )
+
+
+class DeletesThroughCloudToolsAndHttpTest(Base):
+    """Deletes through cloud tools and http."""
+
+    def test_held_and_not_held(self):
+        self.check(
+            [
+                'aws s3 rm s3://b/key',
+                'aws --region eu-west-1 lambda delete-function --function-name f',
+                'aws s3 sync . s3://b --delete',
+                'gcloud compute instances delete vm-1 --zone z',
+                'az vm delete -g g -n v --yes',
+                'gsutil rm gs://b/x',
+                'fly volumes destroy vol_1',
+                'firebase firestore:delete --all-collections',
+                'firebase hosting:disable',
+                'heroku apps:destroy -a x',
+                'gh release delete v1',
+                'kubectl delete deployment api',
+                'kubectl -n prod delete pods --all',
+                'kubectl drain node-2',
+                'helm -n x uninstall y',
+                'curl -X DELETE https://api.example.com/v1/items/1',
+                'gh api -X DELETE repos/a/b',
+                'curl https://x/graphql -d \'{"query":"mutation { volumeDelete(id: 1) }"}\'',
+            ],
+            [
+                'aws s3 sync dist s3://b',
+                'aws s3 ls',
+                'aws ec2 describe-instances',
+                'gcloud compute instances list',
+                'az group show -n x',
+                'gcloud compute instances delete-access-config vm',
+                'fly deploy',
+                'vercel --prod',
+                'heroku logs --tail',
+                'gh pr view 3',
+                'kubectl delete pod api-7f9',
+                'kubectl get pods',
+                'kubectl apply -f k.yml',
+                'helm upgrade --install x y',
+                'curl -X POST https://x',
+                "git commit -m 'kubectl delete the old job'",
+                'docker rm -f web',
+                'npm remove lodash',
+            ],
+        )
