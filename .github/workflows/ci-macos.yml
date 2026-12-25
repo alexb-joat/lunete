@@ -1,0 +1,32 @@
+# The macOS jobs of ci.yml, on their own: GitHub often has no macOS machine free and cancels them ("The job was not
+# acquired by Runner of type hosted"), which made the whole ci run count as failed. A real macOS failure shows here.
+# Keep the steps the same as the test job's in ci.yml.
+name: ci-macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:  # run by hand on any branch: gh workflow run ci-macos.yml --ref <branch>
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests (standard library only, nothing to install)
+        run: python -m unittest discover -s tests -t . -v
