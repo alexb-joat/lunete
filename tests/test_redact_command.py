@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import time
 import unittest
+from unittest import mock
 
 from lunete import gate
-from lunete.redact import MASK, redact_command
+from lunete.redact import MASK, redact, redact_command
 from tests.test_gate import ask_body, temp_home
 
 # Nothing in these is a secret, and each was shown with a command or a word of one missing.
@@ -163,6 +164,52 @@ class CommandTest(unittest.TestCase):
         start = time.perf_counter()
         redact_command(line, paths=True)
         return time.perf_counter() - start
+
+
+KEY_LINES = ["MIIEpAIBAAKCAQEA7x/" + "aB3/" * 11 + "Q", "Uv/" + "9xK+" * 15 + "Q", "2aB4cD6eF8gH0iJ=="]  # made up
+
+
+class PrivateKeyTest(unittest.TestCase):
+    def test_no_line_of_a_pasted_key_is_shown(self):
+        begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+        header = ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0A1B2C", ""]
+        for lines in ([begin, *KEY_LINES, end], [begin, *KEY_LINES[:2], end], [begin, *header, *KEY_LINES, end], [begin, *KEY_LINES]):
+            for eol in ("\n", "\r\n", "\n    ", "\\n"):
+                key = eol.join(lines)
+                for command in (f"echo '{key}' > key; echo MIDDLE", f'printf "{key}" > key; echo MIDDLE',
+                                f"cat > key <<'EOF'\n{key}{'' if end in lines else end}\nEOF\necho MIDDLE"):
+                    for paths in (True, False):
+                        with self.subTest(command, paths=paths):
+                            shown = redact_command(command, None, paths=paths)
+                            for line in KEY_LINES:
+                                self.assertNotIn(line[:12], shown)
+                            self.assertIn("echo MIDDLE", shown)
+
+    def test_no_line_of_a_cut_or_quoted_key_is_shown(self):
+        begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+        lines = [begin, *KEY_LINES, end]
+        cases = {"no start": lines[2:], "only the last line": lines[-2:], "no end": lines[:-1], "cut in the first line": [begin, KEY_LINES[0][:30]],
+                 "quoted": [f"> {x}" for x in lines], "diff": [f"+{x}" for x in [begin, "Version: 1", "", *KEY_LINES, end]],
+                 "numbered": [f"{i}\t{x}" for i, x in enumerate(lines, 1)], "trailing space": [f"{x} " for x in lines],
+                 "list": [f'  "{x}",' for x in lines]}
+        for name, case in cases.items():
+            text = "\n".join(case)
+            for way, shown in (("card", redact_command(text, None, paths=True)), ("plain", redact(text, 2000))):
+                with self.subTest(name, way=way):
+                    for line in KEY_LINES:
+                        self.assertNotIn(line[:12], shown)
+
+    def test_a_command_between_the_lines_of_a_key_is_shown(self):
+        for risky in ("sudo rm notes", "git push --force", "reboot"):
+            lines = [": -----BEGIN PRIVATE KEY-----", KEY_LINES[0], risky, "-----END PRIVATE KEY-----"]
+            with self.subTest(risky):
+                self.assertIn(risky, redact_command("\n".join(lines), None, paths=True))
+
+    def test_a_held_command_that_looks_like_a_line_of_a_key_is_shown(self):
+        script = "/srv/" + "Ab3/" * 10 + "run"
+        with mock.patch("lunete.redact.risks.classify", lambda text: [("danger", "runs it")] if script in text else []):
+            lines = [": -----BEGIN PRIVATE KEY-----", script, "-----END PRIVATE KEY-----"]
+            self.assertIn(script, redact_command("\n".join(lines), None, paths=True))
 
 
 if __name__ == "__main__":
