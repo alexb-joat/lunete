@@ -660,8 +660,8 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {"theme": "dark", "model": "x"})
         self.assertTrue(any(line.endswith("Everything else in the file is as you left it.") for line in out), out)
 
-    def test_the_held_commands_are_the_ten_danger_rules(self):
-        # "These ten kinds": risks.RULES at danger level, with the same words as the page's RISKS table (RisksTest keeps those equal)
+    def test_the_held_commands_are_the_danger_rules(self):
+        # "These 29 kinds": risks.RULES at danger level, with the same words as the page's RISKS table (RisksTest keeps those equal)
         said = self.n(find(r"These (\w+) kinds", APPROVALS, "approvals: how many kinds are held").group(1))
         danger = [text for _, _, level, text in risks.RULES if level == "danger"]
         rows = table_rows(section(APPROVALS, "What gets held"))
