@@ -172,24 +172,35 @@ class SavedSessions(Base):
 
 class TeammateClocks(Base):
     def looks(self, behind_s: float) -> list[tuple[int, list[str]]]:
-        """What this computer says every 30 s for two hours about a teammate whose clock is `behind_s` behind."""
+        """What this computer says every 30 s for two hours about a teammate whose clock is `behind_s` behind and who has
+        a permission prompt waiting: how many teammates it lists, whose clock it names, and in `self.listed` how many
+        stops it shows."""
         now, shared = 1_800_000_000.0, self.tmp / "shared"
         shared.mkdir()
         teams = []
         for name, at in (("Ana", now), ("Bo", now - behind_s)):
             (self.tmp / name).mkdir()
-            teams.append(team_view.Team(self.tmp / name))
+            waiting = [{"session": "abcd1234", "agent": "Claude Code", "at": at - 1200, "message": "x"}] if name == "Bo" else []
+            teams.append(team_view.Team(self.tmp / name, permissions=lambda waiting=waiting, **_: waiting))
             teams[-1].setup(str(shared), "long passphrase", name, now=at, new_team=True)
-        out = []
+        out, self.listed = [], []
         for i in range(240):
             teams[1].tick(now=now + i * 30 - behind_s)
             s = teams[0].status(now=now + i * 30)
             out.append((s["teammates"], s["clock_behind"]))
+            self.listed.append(len(teams[0].view(now=now + i * 30)["stops"]))
         return out
 
     def test_a_clock_nearly_half_an_hour_behind_is_said_and_does_not_come_and_go(self):
         looks = self.looks(28 * 60)
-        self.assertEqual({(n, *b) for n, b in looks[-120:]}, {(0, "Bo")})
+        self.assertEqual({(n, *b) for n, b in looks[-120:]}, {(1, "Bo")})
+
+    def test_a_prompt_waiting_at_a_teammate_whose_clock_runs_behind_stays_listed(self):
+        for minutes in (26, 28, 33):
+            with self.subTest(minutes=minutes):
+                self.setUp()
+                self.looks(minutes * 60)
+                self.assertEqual(set(self.listed[-120:]), {1})
 
     def test_a_clock_twenty_minutes_behind_is_still_shown_all_the_time(self):
         self.assertEqual({(n, *b) for n, b in self.looks(20 * 60)}, {(1,)})

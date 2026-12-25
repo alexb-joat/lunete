@@ -755,7 +755,7 @@ class GateTeam(GateHarness):
         self.assertEqual(named, [[], [], ["Mei"]])
         self.page.click("#open-settings")
         self.page.click(".set-nav button:has-text('Team')")
-        self.shows("1 teammate is left out: their file looks more than half an hour old but keeps changing, so a clock is wrong: Mei.")
+        self.shows("1 teammate's file looks about half an hour old or older but keeps changing, so a clock is wrong: Mei.")
         self.page.keyboard.press("Escape")
 
     def test_join_then_help_and_i_know_from_review(self):

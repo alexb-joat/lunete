@@ -176,7 +176,7 @@ class Team(SharedConfig):
         now = time.time() if now is None else now
         error = c.get("last_error")
         ahead: list[str] = []  # teammates left out because their file is dated in our future
-        behind: list[str] = []  # or looks old although it keeps changing
+        behind: list[str] = []  # teammates whose file looks old although it keeps changing
         try:
             teammates = len(self._others(now, ahead=ahead, behind=behind))
         except TeamError as e:  # the page may ask before the worker has looked
@@ -389,7 +389,7 @@ class Team(SharedConfig):
         """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}.
         `ahead` collects the names of members left out because their file is dated further ahead than a clock may run; only
         files the team key opens count. An old file may just be an absent teammate, so `behind` collects only those whose old
-        file keeps changing."""
+        file keeps changing; they are listed all the same."""
         folder = self._dir()
         try:
             files = sorted(folder.iterdir())
@@ -417,7 +417,8 @@ class Team(SharedConfig):
                     p = open_blob(key, text)
                     if isinstance(p, dict):
                         behind.append(_text(p.get("name"), MAX_NAME) or "a teammate")
-                continue
+                if not moving:
+                    continue  # a computer that is off; one whose file moves is on, and what waits there is still shown
             if age <= NEARLY_STALE_S:
                 self._old_files.pop(member, None)
             if now - h["updated"] < -CLOCK_SKEW_S:
