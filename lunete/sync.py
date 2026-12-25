@@ -553,6 +553,23 @@ class Syncer(SharedConfig):
                         "edit of settings.json changed them. They apply now, some only after a restart.",
                         "sync-pull", data={"reload": True})
 
+        self._finish_arrival()
+
+    def _finish_arrival(self) -> None:
+        """Lunete stopped, or the disk was full, while settings from another computer were being saved: those that are here now
+        came from there. They are no change made here, and must not go out as one."""
+        arriving = self.cfg.get("arriving")
+        if not isinstance(arriving, dict) or self.settings.trouble:
+            return
+        base = self._base()
+        if base is not None:
+            came, here = dict(_leaves(arriving)), dict(_leaves(_strip(self.settings.data)))
+            for path, value in here.items():
+                if path in came and came[path] == value:
+                    _put(base, path, value)
+            self._agreed(base, _fp(base))
+        self.cfg.pop("arriving", None)
+
     @staticmethod
     def _backend(cfg: dict):
         if cfg.get("kind") == "folder":
@@ -815,6 +832,7 @@ class Syncer(SharedConfig):
         self.cfg["sent"] = [__version__, fp]
         self._pushed_fp = self.cfg["pushed_fp"] = fp  # kept: a start with nothing changed sends nothing
         self.cfg["base"] = {"fp": fp, "settings": settings}
+        self.cfg.pop("arriving", None)
 
     def _base(self) -> dict | None:
         """The settings as last sent or taken, to tell what was changed here since; None when that isn't known (sync.json
@@ -881,6 +899,9 @@ class Syncer(SharedConfig):
                         # One that waited (the folder was away) may be older than theirs.
                         if there.get(path) == was[path] or now - at <= PULL_EVERY_S or at >= header["updated"]:
                             _put(kept, path, value)
+                    if tell and self.file.exists():  # first where they come from: a stop between the two saves then does no harm
+                        self.cfg["arriving"] = _strip(theirs)
+                        self._save()
                     self.settings.update(kept)
                     self._lost = False
                 self._agreed(_strip(theirs), self.fingerprint() if kept == theirs else _fp(_strip(theirs)))

@@ -441,6 +441,39 @@ class SyncHuntTest(unittest.TestCase):
         self.assertPrivate(a, b)
         self.assertEqual([s.settings.data["look"]["font_size"] for s in (a, b)], [18, 18])
 
+    # ----- settings saved, but not where they came from
+
+    def stopped_between(self, fail):
+        """A switches reading on, and B takes that; `fail` is how B's saves go. B starts again, and A switches it off."""
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        for on in (False, True):
+            if on:
+                b.pull()
+            a.settings.update({"sources": {"claude_code": on}})
+            a.sync_now()
+        with fail, self.assertRaises((S.SyncError, OSError)):
+            b.pull()
+        b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+        a.settings.update({"sources": {"claude_code": False}})
+        a.sync_now()
+        b.sync_now()
+        a.sync_now()
+        self.assertEqual([s.settings.data["sources"]["claude_code"] for s in (a, b)], [False, False])
+
+    def test_a_full_disk_while_settings_arrive_does_not_make_them_a_change_made_here(self):
+        self.stopped_between(mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")))
+
+    def test_a_stop_between_the_two_saves_does_not_make_what_arrived_a_change_made_here(self):
+        real, saves = S.write_private, []
+
+        def once(file, text):
+            saves.append(file)
+            if len(saves) > 1:
+                raise OSError(28, "No space left on device")
+            real(file, text)
+        self.stopped_between(mock.patch.object(S, "write_private", once))
+        self.assertEqual(len(saves), 2)
+
     # ----- a settings.json that is gone
 
     def without_its_file(self, b, forget=False):
