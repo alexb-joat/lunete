@@ -122,6 +122,12 @@ _TOKEN = re.compile(rf"""(?P<gap>{_BLANK}+)|(?P<here><<-?[ \t]*(?:'[^'\n]+'|"[^"
                     r"""|(?P<text>=>|[^\s;&|()<>`"'\\$=\#]+|[\s\S])""")
 _RUNS = re.compile(r"\$\(|`")  # a command inside a word: it runs, so it is shown
 _SHELL_READS = re.compile(r"(?:[ \t]-\w{0,5}c|\beval)[ \t]+$")  # bash -c '...': commands, also with no space in them
+_PROGRAM = re.compile(r"(?:[^\s'\"]*/)?([\w.-]+)$")  # the program's name in a word such as /bin/sh
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "su"}
+_JOINERS = {"eval", "ssh", "watch"}  # they make one command of the words after them
+_DASH_C = re.compile(r"-\w{0,5}c")
+_SHELL_INPUT = re.compile(  # ... | sh and sh <<< '...': what stands in quotes may be a command for the shell
+    r"\|&?[^\n|;&]{0,80}?(?<![\w.-])(?:(?:ba|z|da|k|mk|a|fi)?sh|ssh)\b|(?<![\w.-])(?:(?:ba|z|da|k|mk|a|fi)?sh|ssh)\b[^\n|;&]{0,80}<<<")
 _DOUBLE_ESCAPE = re.compile(r"\\([\\\"$`])")
 _ANSI_ESCAPE = re.compile(r"\\([\s\S])")
 _MAX_DEPTH = 8  # quotes in quotes in quotes; every level reads the text once more
@@ -135,27 +141,43 @@ def _part(parts: list[Span], pos: int) -> Span | None:
     return parts[i] if i >= 0 and pos < parts[i][1] else None
 
 
-def _values(text: str, words: list[Span], quotes: list[Span]) -> list[Span]:
+def _commands(text: str, words: list[Span]) -> list[Span]:
+    """The words of one simple command that a shell reads again as a command: `eval ...`, `ssh host ...`, `bash -c ...`."""
+    found: list[Span] = []
+    shell = False
+    for i, (start, end) in enumerate(words[:-1]):
+        program = _PROGRAM.match(text, start, end)
+        if program and program[1] in _JOINERS:
+            return [*found, (words[i + 1][0], words[-1][1])]
+        shell = shell or bool(program and program[1] in _SHELLS)
+        if shell and _DASH_C.fullmatch(text, start, end):
+            found.append(words[i + 1])
+    return found
+
+
+def _values(text: str, words: list[Span], quotes: list[Span], runs: bool = False) -> list[Span]:
     """The secrets of one simple command, whose words and quoted parts these are. What stands inside quotes is left out: it is
-    read apart, the way the program gets it."""
+    read apart, the way the program gets it. `runs`: `$(...)` runs in single quotes too, because this all stands in double
+    quotes or in a here-document."""
     found: list[Span] = []
 
     def add(start: int, end: int) -> None:
         for m in _RUNS.finditer(text, start, end):
             part = _part(quotes, m.start())
-            if part is None or text[part[0]] == '"':
+            if runs or part is None or text[part[0]] == '"':
                 end = m.start()
                 break
         if text[start:end] not in ("", '"'):
             found.append((start, end))
 
     first, last = words[0][0], words[-1][1]
+    named: list[Span] = []
     for asks in _ASKS:
         done = 0
         for m in asks.finditer(text, first, last):
             start = m.end()
             word, quote = _part(words, start), _part(quotes, start)
-            if start < done or not word:
+            if start < done or not word or _part(named, m.start()):  # TOKEN=--token run: the value is no option, and run runs
                 continue
             end = word[1]
             if quote and quote[1] - 1 == start:  # 'KEY='value: this quote closes, and the word goes on, up to the next one
@@ -168,9 +190,10 @@ def _values(text: str, words: list[Span], quotes: list[Span]) -> list[Span]:
                 continue
             add(start, end)
             done = max(done, found[-1][1] if found else 0)
+        named = named or list(found)
     done = 0
     for m in _QUOTED_NAME.finditer(text, first, last):
-        if m.end() <= done:
+        if m.end() <= done or not _part(words, m.start()):
             continue
         if m[5] is not None:
             if _NUMBER_NAME.search(m[2]) and not _part(quotes, m.start(5)):
@@ -217,23 +240,24 @@ def _as_passed(text: str, part: Span) -> tuple[str, list[int]]:
     return "".join(out), at
 
 
-def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
+def _secrets(text: str, depth: int = 0, split: bool = True, runs: bool = False) -> list[Span]:
     """Where the secrets of a command are. Text in quotes may be a command itself (`bash -c '...'`) or a program, JSON, a
     header: it is read again by the same rules, without its quotes. With no space in it, it is one word (not `split`), so that
-    'PASSWORD=a;b' is masked whole."""
+    'PASSWORD=a;b' is masked whole, unless a shell reads it. `runs` is as in `_values`."""
     found: list[Span] = []
     words: list[Span] = []
     quotes: list[Span] = []
-    again: list[Span] = []  # the same, but one for quotes that touch: 'it'\\''s' is one text
-    heres: list[str] = []
+    again: list[tuple[int, int, bool]] = []  # the same, but one for quotes that touch: 'it'\\''s' is one text; any "..." in it?
+    commands: list[Span] = []  # the words that a shell reads again
+    heres: list[tuple[str, bool]] = []
     lines: dict[str, list[int]] | None = None
     pos = word = 0
     open_ = touching = False
 
-    def inner(piece: str, at, commands: bool = True) -> None:
+    def inner(piece: str, at, command: bool = True, expands: bool = False) -> None:
         if depth < _MAX_DEPTH:
-            spaced = commands or any(c in piece for c in " \t\n")
-            found.extend((at[a], at[b - 1] + 1) for a, b in _secrets(piece, depth + 1, spaced))
+            spaced = command or any(c in piece for c in " \t\n")
+            found.extend((at[a], at[b - 1] + 1) for a, b in _secrets(piece, depth + 1, spaced, runs or expands))
 
     def end_word(end: int) -> None:
         nonlocal open_, touching
@@ -244,7 +268,11 @@ def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
     def end_command(end: int) -> None:
         end_word(end)
         if words:
-            found.extend(_values(text, words, quotes))
+            read = _commands(text, words) if split and depth < _MAX_DEPTH else []
+            for part in read:
+                inner(*_as_passed(text, part), expands=any(text[q] == '"' for q, _ in quotes if part[0] <= q < part[1]))
+            commands.extend(read)
+            found.extend(_values(text, [w for w in words if not _part(read, w[0])], [q for q in quotes if not _part(read, q[0])], runs))
         words.clear()
         quotes.clear()
 
@@ -262,21 +290,22 @@ def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
         elif split and kind in ("end", "here"):
             end_command(start)
             if kind == "here":
-                heres.append(m[0].lstrip("<-").strip(" \t\\'\""))
+                heres.append((m[0].lstrip("<-").strip(" \t\\'\""), not any(c in m[0] for c in "\\'\"")))
             elif m[0] == "\n" and heres:  # the lines of a here-document: text for a program, read line by line
                 if lines is None:
                     lines, begin = {}, 0
                     for line in text.split("\n"):
                         lines.setdefault(line.strip("\t\r"), []).append(begin)
                         begin += len(line) + 1
-                for name in heres:
+                for name, expands in heres:
                     ends = lines.get(name, [])
                     i = bisect_right(ends, pos - 1)
-                    if i == len(ends):  # not a here-document after all, or one without an end
+                    if i == len(ends):  # not a here-document after all, or one without an end, which bash still reads as one
+                        runs = runs or expands
                         continue
                     while pos < ends[i]:
                         end = text.index("\n", pos)
-                        inner(text[pos:end], range(pos, end))
+                        inner(text[pos:end], range(pos, end), expands=expands)
                         pos = end + 1
                     pos = min(len(text), pos + len(name))
                 heres.clear()
@@ -285,13 +314,17 @@ def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
                 open_, word = True, start
             if kind in ("quote", "ansi"):
                 quotes.append((start + (kind == "ansi"), pos))
-                again.append((again.pop()[0] if touching else start, pos))
+                before = again.pop() if touching else (start, pos, False)
+                again.append((before[0], pos, before[2] or text[start] == '"'))
                 touching = True
             elif kind != "escape":
                 touching = False
     end_command(len(text))
-    for part in again:
-        inner(*_as_passed(text, part), commands=bool(_SHELL_READS.search(text[max(0, part[0] - 12):part[0]])))
+    fed = bool(_SHELL_INPUT.search(text))
+    for start, end, double in again:
+        if not _part(commands, start):
+            inner(*_as_passed(text, (start, end)), command=fed or bool(_SHELL_READS.search(text[max(0, start - 12):start])),
+                  expands=double)
     return found
 
 

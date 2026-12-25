@@ -41,7 +41,7 @@ from pathlib import Path
 
 from .auth import write_private
 from .programs import which
-from .redact import redact
+from .redact import redact, redact_command, redact_path
 
 SEVERITIES = ("info", "medium", "high", "critical")
 REPEAT_WINDOW_S = 300
@@ -406,7 +406,8 @@ class PersistenceWatcher:
             title = f"{t.label}: {change} {Path(short).name if '/' in short or os.sep in short else short}"
         expected = self._expected(name, new)
         self.alerter.raise_("info" if expected else sev, "persistence", title,
-                            f"{short}\n{t.why}\n{detail}".strip(), fingerprint=None, expected=expected,
+                            f"{short if t.kind == 'ssh' else redact_path(short)}\n{t.why}\n{detail}".strip(), fingerprint=None,
+                            expected=expected, masked=t.kind != "ssh",
                             data={"path": short, "change": change, "what": t.label})
 
     @staticmethod
@@ -419,7 +420,7 @@ class PersistenceWatcher:
             return b.decode("utf-8", "replace").splitlines()
         diff = [ln for ln in difflib.unified_diff(lines(old), lines(new), lineterm="", n=0)
                 if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
-        shown = "\n".join(redact(ln, 300) for ln in diff[:40])
+        shown = "\n".join(ln[0] + redact_command(ln[1:], 299) for ln in diff[:40])  # a shell may read it: hide no command
         return shown + (f"\n… {len(diff) - 40} more changed lines" if len(diff) > 40 else "")
 
 
@@ -536,11 +537,12 @@ class SystemLogWatcher:
         a = self.alerter.raise_
         if ident == "sudo":
             if "incorrect password" in msg or "authentication failure" in msg or "NOT in sudoers" in msg:
-                a("high", "system_log", "sudo: failed attempt", msg)
+                a("high", "system_log", "sudo: failed attempt", redact_command(msg, 2000), masked=True)
             elif "COMMAND=" in msg:
                 user = msg.split(" :", 1)[0].strip()
                 cmd = msg.split("COMMAND=", 1)[1].strip()
-                a("medium", "system_log", f"sudo by {user}", cmd, data={"user": user, "command": redact(cmd, 300)})
+                a("medium", "system_log", f"sudo by {user}", redact_command(cmd, 2000), masked=True,
+                  data={"user": user, "command": redact_command(cmd, 300)})
         elif ident.startswith("sshd"):
             if msg.startswith("Accepted"):
                 a("high", "system_log", "SSH login", msg)
@@ -554,9 +556,9 @@ class SystemLogWatcher:
             if "session closed" in low:
                 return
             if any(f in low for f in self.FAILED):
-                a("high", "system_log", f"{ident}: failed attempt", redact(msg, 300))
+                a("high", "system_log", f"{ident}: failed attempt", redact_command(msg, 300), masked=True)
             else:
-                a("medium", "system_log", f"{ident} used", redact(msg, 300), data={"tool": ident})
+                a("medium", "system_log", f"{ident} used", redact_command(msg, 300), masked=True, data={"tool": ident})
 
 
 # ---------------------------------------------------------------- Trioditis refusals
