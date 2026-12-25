@@ -47,3 +47,35 @@ class DatabaseClientsAndAdminToolsTest(Base):
                 'tail -f psql.log | grep update',
             ],
         )
+
+
+class DatabaseResetsOfFrameworksAndMigrationToolsTest(Base):
+    """Database resets of frameworks and migration tools."""
+
+    def test_held_and_not_held(self):
+        self.check(
+            [
+                'php artisan db:wipe',
+                'bundle exec rake db:reset',
+                './bin/rails db:drop',
+                'python3 manage.py reset_db',
+                'npx prisma migrate reset --force',
+                'pnpm prisma db push --accept-data-loss',
+                'npx drizzle-kit push --force',
+                'cd api && supabase db reset',
+                'alembic downgrade base',
+                'flyway clean',
+            ],
+            [
+                'php artisan migrate --force',
+                'bin/rails db:schema:load',
+                'bin/rails db:migrate',
+                'python manage.py migrate',
+                'npx prisma migrate deploy',
+                'npx prisma db push',
+                'npm run clean',
+                'flyway migrate',
+                'alembic downgrade -1',
+                "git commit -m 'explain artisan migrate:fresh'",
+            ],
+        )
