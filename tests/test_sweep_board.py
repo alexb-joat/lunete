@@ -59,6 +59,23 @@ class CopiedTranscript(unittest.TestCase):
         shutil.copy(self.tmp / "a.jsonl", self.tmp / "b.jsonl")
         self.assertEqual(self.row()["numbers"][0]["value"], 1)
 
+    def test_a_call_id_that_repeats_is_a_new_call_each_time(self):
+        # a gateway that numbers its calls from zero: one good call, then three failures, all "call_0"
+        a = Transcript(self.tmp / "a.jsonl")
+        for ago, failed in ((600, False), (500, True), (400, True), (300, True)):
+            a.call("mcp__docs__find", T0 - ago, took=1, error=failed, tool_id="call_0")
+        shutil.copy(self.tmp / "a.jsonl", self.tmp / "b.jsonl")
+        row = self.row()
+        self.assertEqual((row["state"], row["reason"]), ("down", "its last 3 calls failed"))
+        self.assertEqual([n["value"] for n in row["numbers"][:2]], [4, 3])
+
+    def test_a_later_call_with_the_same_id_in_a_session_read_first_hides_nothing(self):
+        Transcript(self.tmp / "a.jsonl").call("Read", T0 - 60, took=1, tool_id="call_0")
+        b = Transcript(self.tmp / "b.jsonl")
+        for ago in (500, 400, 300):
+            b.call("mcp__docs__find", T0 - ago, took=1, error=True, tool_id="call_0")
+        self.assertEqual([(r["id"], r["state"]) for r in self.tools.rows(T0)], [("claude-code", "ok"), ("mcp:docs", "down")])
+
 
 class Ci(unittest.TestCase):
     setUp, outside = outside.OutsideTest.setUp, outside.OutsideTest.outside

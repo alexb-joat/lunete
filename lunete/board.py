@@ -147,7 +147,7 @@ class AgentTools:
         self._transcripts, self._clock = transcripts, clock
         self._tails: dict[Path, Tail] = {}
         self._pending: dict[str, tuple[str, str, float]] = {}  # tool_use id -> (row, tool, started)
-        self._answered: dict[str, float] = {}  # tool_use id -> when its answer came, so a copied line isn't a second call
+        self._answered: dict[tuple[str, float], float] = {}  # (tool_use id, started) -> answered: a copy isn't a second call
         self._done: list[tuple[float, str, bool, float]] = []  # (finished, row, failed, waited), sorted at each rows()
 
     @staticmethod
@@ -199,14 +199,15 @@ class AgentTools:
                 continue
             if r["type"] == "assistant" and b.get("type") == "tool_use":
                 tid, name = b.get("id"), b.get("name")
-                # a resumed or forked session's transcript holds copies of earlier lines: one id is one call
-                if (isinstance(tid, str) and tid not in self._answered and isinstance(name, str) and name
+                # a resumed or forked session's transcript holds copies of earlier lines: one id at one time is one
+                # call. Not the id alone: nothing promises that it is never used again
+                if (isinstance(tid, str) and (tid, at) not in self._answered and isinstance(name, str) and name
                         and name not in PERSON_TOOLS):
                     self._pending[tid] = (self.row_of(name), name[:80], at)
             elif r["type"] == "user" and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
                 started = self._pending.pop(b["tool_use_id"], None)
                 if started:
-                    self._answered[b["tool_use_id"]] = at
+                    self._answered[b["tool_use_id"], started[2]] = at
                     self._done.append((at, started[0], b.get("is_error") is True, max(0.0, at - started[2])))
 
     def rows(self, now: float) -> list[dict]:
@@ -215,8 +216,8 @@ class AgentTools:
         since = now - HOUR
         # calls come in file by file, not in time order: one recent call must not keep the old ones behind it
         self._done = sorted(c for c in self._done if c[0] >= since)
-        for tid in [k for k, t in self._answered.items() if t < since]:
-            del self._answered[tid]
+        for call in [k for k, t in self._answered.items() if t < since]:
+            del self._answered[call]
         for tid in [k for k, v in self._pending.items() if v[2] < since]:
             del self._pending[tid]  # a call with no answer for an hour: its session ended without one
         done: dict[str, list[tuple[float, bool, float]]] = {}
