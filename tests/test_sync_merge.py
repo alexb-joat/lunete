@@ -240,6 +240,37 @@ class Merge(Base):
         self.run_for(700, desk, laptop)
         self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((18,), (18,)))
 
+    def full_disk(self, s):
+        """Lunete can't save the settings of `s`."""
+        return mock.patch.object(C, "write_private", side_effect=OSError(28, "No space left on device"))
+
+    def test_a_copy_that_could_not_be_saved_is_taken_at_the_next_try(self):
+        desk, laptop = self.pair()
+        self.set(desk, font_size=18)
+        self.set(laptop, density="compact")
+        self.run_for(30, desk)
+        with self.full_disk(laptop):
+            self.run_for(400, laptop)
+            self.assertIn("No space left on device", laptop.status()["last_error"])
+            self.assertNotIn("newer Lunete", laptop.status()["last_error"])
+            self.assertEqual(laptop.alerter.titles.count("Sync isn't working"), 1)
+            self.assertEqual(self.in_the_copy_of(desk), (18, "comfortable"))  # nothing was sent over it
+        self.run_for(30, laptop)
+        self.assertEqual((self.get(laptop, "font_size", "density"), laptop.status()["last_error"]), ((18, "compact"), None))
+        self.assertEqual(self.in_the_copy_of(desk), (18, "compact"))
+
+    def test_joining_with_a_full_disk_says_so_and_sends_nothing(self):
+        desk = self.computer("desk", "desk")
+        held = desk.backend.read()
+        laptop = self.computer("laptop", "laptop", setup=False)
+        with self.full_disk(laptop), self.assertRaisesRegex(S.SyncError, "No space left on device"):
+            laptop.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual((laptop.configured, desk.backend.read()), (False, held))
+
+    def in_the_copy_of(self, s):
+        look = S.open_blob(base64.b64decode(s.cfg["key"]), s.backend.read())["settings"]["look"]
+        return look["font_size"], look["density"]
+
     def test_after_its_update_that_computer_takes_the_copy_up_and_sends_its_change(self):
         desk, laptop = self.pair()
         self.now += 60

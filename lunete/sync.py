@@ -627,8 +627,7 @@ class Syncer(SharedConfig):
             try:
                 if existing:
                     if not self._apply(payload, header):
-                        raise SyncError("the copy holds settings this version doesn't know: a newer Lunete wrote it. "
-                                        "Update Lunete here, then join")
+                        raise SyncError(self._refusal())
                 self.push()
                 self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
                 self._save()
@@ -682,9 +681,9 @@ class Syncer(SharedConfig):
         """Newer than what was seen, or of the same time from another computer: Windows' clock moves in steps of
         ~16 ms, so two computers can stamp a copy alike. Each writer's copy of one time is taken once."""
         seen = float(self.cfg.get("seen_updated") or 0)
-        by, refused = self.cfg.get("refused") or (None, None)
-        if refused == header["updated"] and by != __version__:  # updated since: it may know those settings now
-            return True
+        refused = self.cfg.get("refused")
+        if isinstance(refused, dict) and refused["updated"] == header["updated"] and refused["by"] != __version__:
+            return True  # updated since: it may know those settings now
         if header["updated"] != seen:
             return header["updated"] > seen
         at = self.cfg.get("seen_at") or {}  # none after an upgrade: then whose copy that was isn't known
@@ -758,12 +757,12 @@ class Syncer(SharedConfig):
 
     def _apply(self, payload: dict, header: dict) -> bool:
         """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried.
-        False when its settings couldn't be applied."""
-        applied = True
+        False when it holds a setting this version doesn't know: then none of it is taken, and nothing is sent over it. When
+        the settings can't be saved here (a full disk), a SyncError: the copy stays new, and the next look tries again."""
+        refused = None
         if not isinstance(payload, dict):
             raise SyncError("the copy is damaged")
         mine = self.cfg["device"]
-        self.cfg["devices"] = self._others(payload.get("devices"))
         carried = json.loads(json.dumps({k: v for k, v in payload.items() if k not in ("settings", "devices")}))
         settings = json.loads(json.dumps(payload.get("settings")))
         for path in LATER:  # what this version knows is applied, not carried; one inside `settings` as well is newer
@@ -771,7 +770,6 @@ class Syncer(SharedConfig):
             if found and isinstance(settings, dict):
                 inside, its_value = _take(settings, path)
                 _put(settings, path, its_value if inside else value)
-        self.cfg["carried"] = carried
         own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
         if not own and isinstance(settings, dict):
             had, now = self.fingerprint(), time.time()
@@ -796,13 +794,30 @@ class Syncer(SharedConfig):
                     self._alert("info", f"Settings arrived from '{header['device']}'",
                                 "They apply now" + (", some after a restart" if restart else "") + ".",
                                 "sync-pull", data={"reload": True})
-            except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
-                self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
-                applied = False
-        self.cfg["refused"] = None if applied else [__version__, header["updated"]]  # not to be sent over
+            except SettingsError as e:  # a copy from a newer version may hold settings this one doesn't know
+                refused = {"by": __version__, "updated": header["updated"], "device": header["device"], "why": str(e)[:300]}
+            except Exception as e:
+                why = (isinstance(e, OSError) and e.strerror) or f"{type(e).__name__}: {e}"
+                raise SyncError(f"the settings from '{header['device']}' couldn't be saved here: {why}. Nothing is sent until "
+                                "that works; Lunete keeps trying") from e
+        self.cfg["refused"] = refused
+        if refused:
+            self._alert("medium", "Settings from another computer couldn't be applied", self._refusal(), "sync-pull-bad", expected=False)
+        else:
+            self.cfg["devices"], self.cfg["carried"] = self._others(payload.get("devices")), carried
         self._seen(header["updated"], header["id"])
         self.cfg["last_pull"] = time.time()
-        return applied
+        return not refused
+
+    def _refusal(self) -> str | None:
+        """Why the last copy wasn't taken and what to do, for as long as that stands. None after an update of Lunete: it may
+        know those settings now."""
+        r = self.cfg.get("refused")
+        if not isinstance(r, dict) or r["by"] != __version__:
+            return None
+        return (f"the copy from '{r['device']}' holds a setting this version can't use ({r['why']}). None of it is taken, and "
+                f"nothing is sent over it. If a newer Lunete wrote it, update Lunete here; if not, change a setting on "
+                f"'{r['device']}', so that it sends again")
 
     def adopt_carried(self) -> None:
         """After an upgrade: take up the settings the older Lunete here carried without knowing them. Otherwise this
@@ -862,10 +877,10 @@ class Syncer(SharedConfig):
             return 0.0  # only a time that can't be forged
         if self._base() is not None and self._is_new(header):  # without a base, what was changed here can't be told apart
             self._apply(payload, header)
-        if (self.cfg.get("refused") or [None, None])[1] == header["updated"]:
+        refused = self.cfg.get("refused")
+        if isinstance(refused, dict) and refused["updated"] == header["updated"]:
             self._save()
-            raise SyncError("the copy holds settings this version doesn't know: a newer Lunete wrote it. Nothing is sent over "
-                            "it. Update Lunete here")
+            raise SyncError(self._refusal() or "the copy hasn't been taken up since the update")
         return header["updated"]
 
     def push(self) -> None:
