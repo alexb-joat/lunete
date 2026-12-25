@@ -232,6 +232,19 @@ class AnswersTest(unittest.TestCase):
         outcomes = [r["id"] for r in rows if r["event"] == "outcome"]
         self.assertEqual(len(outcomes), len(set(outcomes)))  # no request has two outcome rows
 
+    def test_an_answer_that_lost_to_another_one_is_told_so(self):
+        """25 Dec 2026: an Allow first looks at the transcripts. A Deny from another device, or the end of the wait, could
+        land in that moment; the page then said "Lunete won't stop this command", although Claude had been told no."""
+        for how in ("denied", "no answer"):
+            req = self.submit(session=how)
+
+            def look(_, req=req, how=how):
+                self.gate._finish(req, how, None, None)
+            with mock.patch.object(self.gate, "_followable", look), self.assertRaises(gate.GateError) as caught:
+                self.gate.decide(req.id, "allow")
+            self.assertEqual(caught.exception.status, 404)
+            self.assertNotEqual(req.result["decision"], "allow")
+
     def test_a_queued_request_cannot_be_answered_before_the_one_ahead(self):
         first, second = self.submit("rm -rf a"), self.submit("rm -rf b")
         with self.assertRaises(gate.GateError) as caught:
