@@ -83,8 +83,12 @@ class Away:
         self.assertIn("Lunete isn't answering", pg.inner_text("#away"))
         self.assertEqual(pg.inner_text("#world-title"), "Your project, not connected")
         self.assertFalse(pg.locator("#world-slot").is_visible())  # two boxes with nothing in them
+        pg.evaluate("showTab('alerts')")
+        self.assertNotIn("Nothing to", pg.locator("#view-alerts").text_content())  # an all-clear that nobody checked
         pg.unroute("**/api/**")
         pg.wait_for_function("() => document.querySelector('#mode').textContent === 'Live'", timeout=20000)
+        pg.wait_for_function("() => document.querySelector('#view-alerts').textContent.includes('Nothing to look at.')", timeout=10000)
+        pg.evaluate("showTab('live')")
         self.assertEqual(pg.locator("#away").count(), 0)
         self.assertEqual(pg.inner_text("#world-title"), "Your project, live")
         self.assertTrue(pg.locator("#world-slot").is_visible())

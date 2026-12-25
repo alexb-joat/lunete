@@ -855,6 +855,7 @@ function startWorld(snap, all) {
   sourceChips(snap); capNote(snap);
   events.forEach((ev, i) => { applyEvent(world, ev); if (i >= events.length - 300) worldView.add(ev); alertEvent(ev, false); });
   worldView.render(world);
+  if (currentTab === "alerts") renderAlerts();  // it held back its "nothing to look at" until something was read
 }
 function liveEvent(ev) {
   if (isGate(ev)) return gateEvent(ev);
@@ -3072,7 +3073,7 @@ function renderAlerts() {
   const listed = GATE.state === "ready" && GATE.stalls.length > 0;
   const look = unread().filter(a => !(listed && a.source === "stalls")).sort(bySeverity);
   const rest = unread().length - look.length;
-  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
+  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : !world ? "Nothing has been read yet." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
   else if (P.view === "grouped") body = h("div", { class: "alert-groups" }, ...Object.keys(SEV).map(k => {
     const items = shown.filter(a => a.severity === k); if (!items.length) return null;
     return h("section", { class: "alert-group" }, h("div", { class: "eyebrow", style: `color: var(--sev-${k})`, text: `${SEV[k].label} · ${items.length}` }), ...items.map(a => alertCard(a)));
@@ -3083,7 +3084,7 @@ function renderAlerts() {
       look.length > 1 ? h("button", { type: "button", class: "btn small", onclick: () => { ackAlerts(look.map(a => a.uid)); $("#gate-h")?.focus(); } }, `Mark all ${look.length} seen`) : null),
     ...(all10 ? look : look.slice(0, 10)).map(lookCard),
     look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
-    : h("p", { class: "muted", text: "Nothing to look at." });
+    : world ? h("p", { class: "muted", text: "Nothing to look at." }) : null;  // no all-clear before anything was read
   at.title.textContent = "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "");
   fill(at.top, top);
   fill(at.body, body);
