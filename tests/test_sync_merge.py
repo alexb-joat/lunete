@@ -143,6 +143,19 @@ class Merge(Base):
         self.run_for(700, desk)
         self.assertEqual(list(desk.status()["devices"]), [])
 
+    def test_joining_a_copy_from_a_newer_version_is_refused_and_leaves_it_alone(self):
+        desk = self.computer("desk", "desk")
+        payload = json.loads(json.dumps(desk._payload()))
+        payload["settings"]["look"]["font_size"] = 20
+        payload["settings"]["layout"]["hidden"] = ["a-view-of-the-future"]
+        desk.backend.write(S.seal(base64.b64decode(desk.cfg["key"]), base64.b64decode(desk.cfg["salt"]), "new", payload,
+                                  after=time.time() + 1, writer="0" * 16))
+        held = desk.backend.read()
+        laptop = self.computer("laptop", "laptop", setup=False)
+        with self.assertRaisesRegex(S.SyncError, "newer Lunete"):
+            laptop.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual((laptop.configured, laptop.backend, desk.backend.read()), (False, None, held))
+
     # ----- 0.8.4 on either side
     def old_sync_json(self, s):
         """sync.json as 0.8.4 leaves it: only a fingerprint of what was sent, which counted the Ninshubur address too."""

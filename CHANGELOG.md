@@ -78,6 +78,7 @@
 - Sync: after you start again with a new passphrase, a computer that still has the old one says so and leaves the new copy alone. It could overwrite it, and only the other computer showed an error.
 - Sync: the address of Ninshubur on Nodes stays on its computer. It replaced the one on your other computers.
 - Sync: a renamed computer is listed once under *Other computers*, and one where sync was switched off leaves the list.
+- Sync: joining a copy that a newer Lunete wrote, with settings this version doesn't know, is refused in words and leaves the copy alone. It said *Sync set up* and replaced the other computer's settings.
 
 **Docs**
 

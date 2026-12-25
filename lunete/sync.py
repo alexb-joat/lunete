@@ -625,7 +625,9 @@ class Syncer(SharedConfig):
             self.backend = backend
             try:
                 if existing:
-                    self._apply(payload, header)
+                    if not self._apply(payload, header):
+                        raise SyncError("the copy holds settings this version doesn't know: a newer Lunete wrote it. "
+                                        "Update Lunete here, then join")
                 self.push()
                 self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
                 self._save()
@@ -747,8 +749,10 @@ class Syncer(SharedConfig):
                 self._save()
         return changes
 
-    def _apply(self, payload: dict, header: dict) -> None:
-        """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried."""
+    def _apply(self, payload: dict, header: dict) -> bool:
+        """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried.
+        False when its settings couldn't be applied."""
+        applied = True
         if not isinstance(payload, dict):
             raise SyncError("the copy is damaged")
         mine = self.cfg["device"]
@@ -786,8 +790,10 @@ class Syncer(SharedConfig):
                                 "sync-pull", data={"reload": True})
             except Exception as e:  # a copy from a newer version may hold settings this one doesn't know
                 self._alert("medium", "Settings from another computer couldn't be applied", str(e)[:300], "sync-pull-bad", expected=False)
+                applied = False
         self._seen(header["updated"], header["id"])
         self.cfg["last_pull"] = time.time()
+        return applied
 
     def adopt_carried(self) -> None:
         """After an upgrade: take up the settings the older Lunete here carried without knowing them. Otherwise this
