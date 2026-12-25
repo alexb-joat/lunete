@@ -2973,8 +2973,19 @@ function paintLook() {
 async function ackAlerts(uids) {
   uids.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") renderDetails();
   if (mode === "demo") return store.set("demoAcks", [...AL.acks]);
-  try { await OWNER.post("/api/alerts/ack", { ids: uids }); } catch (e) { toast("Not saved: " + e.message); }
+  try { await OWNER.post("/api/alerts/ack", { ids: uids }); store.set("seenAt", Date.now()); } catch (e) { toast("Not saved: " + e.message); }
 }
+/* What was marked seen elsewhere: another tab of this browser says so through storage, at once; another browser or
+   computer is asked when you come back to this page. */
+async function readAcks() {
+  if (mode === "demo" || mode === "connecting") return;
+  let acks; try { acks = (await (await fetch("/api/alerts", { cache: "no-store" })).json()).acks || []; } catch { return; }
+  if (acks.every(u => AL.acks.has(u))) return;
+  acks.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") detailsChanged();
+}
+addEventListener("storage", e => { if (e.key === STORE + "seenAt") readAcks(); });
+addEventListener("focus", () => readAcks());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) readAcks(); });
 let audioCtx = null;
 function notifyAlert(a) {
   toast(`${SEV[a.severity].label}: ${a.title}`);

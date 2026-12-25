@@ -303,3 +303,54 @@ class FirefoxEarlierSessionsTest(EarlierSessions, Dashboard, unittest.TestCase):
 @harness
 class WebKitEarlierSessionsTest(EarlierSessions, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+UNREAD = "unread().length"
+
+
+class SeenEverywhere:
+    """Mark seen in one tab, and the others stop asking."""
+
+    def two_tabs(self, together: bool):
+        uid = "seen-together" if together else "seen-apart"  # the class's Lunete keeps what was seen
+        first = self.browser.new_context()
+        self.addCleanup(first.close)
+        second = first if together else self.browser.new_context()
+        if not together:
+            self.addCleanup(second.close)
+        tabs = []
+        for ctx in (first, second):
+            tab = ctx.new_page()
+            tab.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
+            tab.goto(self.url)
+            tab.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'")
+            tabs.append(tab)
+        self.page = tabs[0]
+        self.pair()
+        tabs[0].wait_for_function("() => OWNER.paired")
+        for tab in tabs:
+            tab.evaluate("""u => addAlert({ uid: u, ts: 1, severity: 'high', source: 'persistence',
+              title: 'Invented item', detail: 'Made up.' }, true)""", uid)
+            self.assertEqual(tab.evaluate(UNREAD), 1)
+        return tabs
+
+    def test_the_other_tab_of_this_browser_follows_at_once(self):
+        a, b = self.two_tabs(together=True)
+        a.evaluate("async () => ackAlerts(['seen-together'])")
+        b.wait_for_function("() => unread().length === 0 && document.querySelector('#alerts-n').hidden", timeout=5000)
+
+    def test_another_browser_follows_when_you_return_to_it(self):
+        a, b = self.two_tabs(together=False)
+        a.evaluate("async () => ackAlerts(['seen-apart'])")
+        b.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        b.wait_for_function("() => unread().length === 0 && document.querySelector('#alerts-n').hidden", timeout=5000)
+
+
+@harness
+class FirefoxSeenTest(SeenEverywhere, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitSeenTest(SeenEverywhere, Dashboard, unittest.TestCase):
+    engine = "webkit"
