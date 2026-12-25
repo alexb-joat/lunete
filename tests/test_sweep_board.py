@@ -17,8 +17,10 @@ from pathlib import Path
 from lunete import terminal
 from lunete.board import AgentTools
 from lunete.nodes import real_http_get
+from lunete.sources import ClaudeCodeWatcher, claude_code_project_dir
 from tests import test_board_outside as outside
 from tests.test_board_tools import T0, Transcript
+from tests.test_questions import ask, write
 
 
 class CopiedTranscript(unittest.TestCase):
@@ -162,6 +164,44 @@ class UnreadPaste(unittest.TestCase):
             seen += shell.read()
         want = subprocess.run(["cksum"], input=data, capture_output=True, check=True).stdout.split()[0]
         self.assertIn(want, seen)
+
+
+class LeftQuestion(unittest.TestCase):
+    """A question is over once the session goes on without its answer (Claude Code was killed, then resumed)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = self.tmp / "repo"
+        self.root.mkdir()
+        self.dir = claude_code_project_dir(self.root, self.tmp / "claude")
+
+    @staticmethod
+    def said(mid, **more):
+        return {"type": "assistant", "message": {"id": mid, "model": "claude-opus-5-6", "content": [{"type": "text", "text": "x"}]}, **more}
+
+    def asked(self, tid="t1", mid="m1"):
+        q = ask(tid)
+        q["message"]["id"] = mid
+        return q
+
+    def waiting(self):
+        return [q["session"] for q in ClaudeCodeWatcher(self.root, self.tmp / "claude").waiting_questions()]
+
+    def test_a_later_turn_ends_the_wait(self):
+        prompt = {"type": "user", "message": {"content": "never mind, go on"}}
+        write(self.dir / "s1.jsonl", self.asked(), prompt, self.said("m2"))
+        self.assertEqual(self.waiting(), [])
+
+    def test_the_same_turn_or_a_subagents_does_not(self):
+        write(self.dir / "s1.jsonl", self.asked(), self.said("m1"), self.said("m9", isSidechain=True))
+        self.assertEqual(self.waiting(), ["s1"])
+
+    def test_a_copy_of_the_question_in_a_forked_session_is_one_wait(self):
+        write(self.dir / "s1.jsonl", self.asked())
+        write(self.dir / "s2.jsonl", self.asked())
+        os.utime(self.dir / "s1.jsonl", (time.time() - 60,) * 2)
+        self.assertEqual(self.waiting(), ["s2"])
 
 
 if __name__ == "__main__":
