@@ -449,6 +449,46 @@ class LineEndingsTest(Base):
         self.assertTrue(self.path.read_bytes().startswith(SHAPES["CRLF"].rstrip(b"\r\n}")))
 
 
+class HalfAnInstallTest(Base):
+    """Bug hunt, 25 Dec 2026: one of the two hooks taken out by hand, and a disk that fills up between the two files."""
+
+    def test_an_approvals_hook_taken_out_by_hand_comes_back_without_a_second_other_one(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        self.assertEqual(self.install(), 0)
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        del data["hooks"]["PreToolUse"]
+        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.assertEqual(self.install(), 0)
+        after = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual({event: len(groups) for event, groups in after.items()}, {"PreToolUse": 1, "Notification": 1})
+
+    def no_space(self):
+        return mock.patch.object(gi, "_save_state", side_effect=OSError(28, "No space left on device"))
+
+    def test_an_install_whose_note_cannot_be_saved_says_what_it_wrote_and_can_be_undone(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        with self.no_space():
+            self.assertEqual(self.install(), 0)
+        said = "\n".join(self.lines)
+        self.assertIn("Installed. Backup: ", said)
+        self.assertIn("No space left on device", said)
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), json.loads(SHAPES["two spaces"]))
+
+    def test_a_remove_whose_note_cannot_be_saved_says_that_the_hooks_are_out(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        self.assertEqual(self.install(), 0)
+        with self.no_space():
+            self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
+        said = "\n".join(self.lines)
+        self.assertIn("Removed Lunete's hooks.", said)
+        self.assertIn("No space left on device", said)
+        self.assertEqual(self.install(), 0)  # the old note gets in nobody's way
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
+
+
 class RecognitionTest(unittest.TestCase):
     def test_only_lunetes_own_commands_are_taken_for_lunetes(self):
         ours = [gi.hook_command(None, 330), gi.hook_command(Path("/tmp/x"), 330)]

@@ -311,6 +311,16 @@ def _save_state(home: Path, st: dict) -> None:
     write_private(home / STATE, json.dumps(st, indent=2))
 
 
+def _try_save_state(home: Path, st: dict) -> str | None:
+    """Why Lunete's own note of the installs couldn't be saved, or None. The settings file is written by then, so this is
+    said and is no reason to fail."""
+    try:
+        _save_state(home, st)
+    except OSError as e:
+        return f"Lunete couldn't save its own note of this ({home / STATE}: {e})."
+    return None
+
+
 def _write(path: Path, data: bytes) -> None:
     """Atomically, keeping the file's permissions. A symlinked settings file (a dotfiles link) stays a link:
     the new content goes to the file it points at."""
@@ -454,8 +464,10 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                                                "existed": text is not None, "made_dir": made_dir, "at": time.time()}
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
-    _save_state(home, st)
+    unsaved = _try_save_state(home, st)
     out(f"{'Repaired' if gone or gone_notify else 'Installed'}. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
+    if unsaved:
+        out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
     out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
     return 0
 
@@ -523,9 +535,11 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         except OSError:
             pass
     st["installs"].pop(str(path.resolve()), None)
-    _save_state(home, st)
+    unsaved = _try_save_state(home, st)
     out("Removed Lunete's hooks. " + ("The file is exactly as it was before `gate install`." if untouched else
                                      "Everything else in the file is as you left it."))
+    if unsaved:
+        out(unsaved + " The hooks are out all the same.")
     return 0
 
 
