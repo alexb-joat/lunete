@@ -5,9 +5,11 @@
 The commands here are texts that are read and masked. None of them is ever run.
 """
 
+import time
+
 import pytest
 
-from lunete import gate, redact
+from lunete import gate, redact, risks
 
 SECRET = "pw-made-up-4471"
 
@@ -23,6 +25,21 @@ def no_time(monkeypatch):
 
 def body(command):
     return {"session_id": "s", "cwd": "/nowhere", "command": command}
+
+
+@pytest.mark.parametrize("start, unit", [("sudo chmod ", "a"), ("sudo chmod ", "o")])
+def test_one_long_word_after_chmod_is_checked_at_once(start, unit):
+    """Two parts of the rule could each take any of these letters, so it tried every way to share them out."""
+    command = start + unit * (risks.MAX_CHECKED - len(start))
+    began = time.perf_counter()
+    risks.classify(command)
+    assert time.perf_counter() - began < 1.0
+
+
+@pytest.mark.parametrize("mode, found", [("o+w", True), ("a=rw", True), ("ugo+w", True), ("u+w", False), ("go-w", False),
+                                         ("u=r,o=w", True), ("aaa+x", False), ("oaw", False), ("+w", False)])
+def test_the_chmod_rule_still_finds_the_same_modes(mode, found):
+    assert any("every user" in text for _, text in risks.classify(f"chmod {mode} notes.txt")) is found
 
 
 def test_a_secret_stays_masked_when_the_masks_cannot_be_checked(no_time):

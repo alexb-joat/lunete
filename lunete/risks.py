@@ -12,7 +12,7 @@ import re
 
 # (pattern as written in app.js, ignore case, level, what it means)
 RULES: list[tuple[str, bool, str, str]] = [
-    (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))", True, "danger",
+    (r"\brm\b(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))", True, "danger",
      "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
@@ -24,7 +24,7 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
     (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b", False, "danger", "Throws away every unsaved change."),
     (r"\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)", False, "danger", "Deletes files Git isn't tracking, which may include your work."),
-    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b", False, "danger",
+    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b", False, "danger",
      "Lets every user on the computer change these files."),
     (r"--privileged\b", False, "danger", "Gives a container full control of your computer."),
     (r"\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)", True, "caution",
