@@ -214,6 +214,8 @@ const RISKS = [
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
   [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
   [/--privileged\b/, "danger", "Gives a container full control of your computer."],
+  [/^(?=[\s\S]*?\b(?:psql|mysql|mariadb|sqlite3|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd)\b(?![-.\/]))(?=[\s\S]*?(?:\bdrop\s+(?:table|database|schema|keyspace|view|materialized\s+view)\b|\btruncate\s+(?!-)[\w.]|\bdelete\s+from\b|\bupdate\s+[\w.]+\s+set\b|\.(?:dropDatabase|dropCollection|drop|deleteMany|remove)\s*\())/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]+[ \t]|\bssh[ \t]+(?:-[^\s;&|]+[ \t]+)*[^\s;&|-][^\s;&|]*[ \t])[ \t]*(?:\w+=[^\s;&|]*[ \t]+)*(?:[\w.~-]*\/)*(?:dropdb\b|mysqladmin\b[^;&|\n]*[ \t]drop\b|redis-cli\b[^;&|\n]*[ \t](?:flushall|flushdb)\b)/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
   [/\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)/i, "caution", "Prints secret values on screen, where they can end up in logs or AI chats."],
   [/\bgit\s+add\s+(\.|-A|--all)(\s|$)/, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."],
   [/\b(pip3?|npm)\s+(install|i)\s+(?!-r\b)(?!-e\b)[a-z]/i, "caution", "Installs from the internet. Check the name is spelled exactly right: look-alike packages exist."],
