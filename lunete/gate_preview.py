@@ -42,6 +42,8 @@ ALWAYS_WORKS = {"echo", "true", ":", "pwd", "export"}  # what follows one of the
 RUNS_TEXT = {"eval", "source", "."}  # they can move the folder and the home, and the command doesn't show how
 SETS_VARIABLES = {"export", "declare", "typeset", "readonly", "local", "unset", "read"}
 SETS_HOME = re.compile(r"HOME(\+?=|$)")
+DELETES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|shred)(?![\w.-])|(?<!\S)-delete(?!\S)")
+ONLY_TEXT = {"echo", "printf", "grep"}  # a delete in their words is only text, unless a pipe hands it on
 FROM_HOME = "home"  # in a Word, in place of True: a character that came from `$HOME`
 
 
@@ -229,7 +231,7 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
     if any(kind == "op" and value not in KEEPS_CD for kind, value in toks) and any(_program(s) in CD_LIKE for _, s in segments):
         raise Unknown("a cd that may not reach the rm")
     here: str | None = cwd  # None: it can't be told which folder the shell is in, so only absolute names are known
-    home_known = True
+    home_known = patterns_known = True
     runs = True  # whether this command runs for sure, as far as the `&&` before it go
     maybe_moved = False  # a `cd` that may not have run: its `&&` lead on in its folder, what comes after `;` may be elsewhere
     found: list[str] = []
@@ -240,6 +242,8 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
             raise Unknown("the home folder was changed")
         if here is None and not os.path.isabs(target):
             raise Unknown("the folder can't be told")
+        if is_pattern and not patterns_known:
+            raise Unknown("shopt can make a pattern take hidden files too")
         joined = os.path.join(here or "", target)
         if _through_link(joined):
             raise Unknown("a `..` after a link")
@@ -274,6 +278,8 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
             here, home_known = None, False
         elif prog in SETS_VARIABLES and any(SETS_HOME.match(_text(a)) for a in args):
             home_known = False
+        elif prog == "shopt":
+            patterns_known = False
         elif prog == "rm":
             flags_done = False
             for a in args:
@@ -296,6 +302,21 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
                         found.append(path)
         runs = runs and prog in ALWAYS_WORKS
     return list(dict.fromkeys(found))
+
+
+def deletes_unseen(command: str) -> bool:
+    """Whether the command has a delete besides the ones `operands` reads: behind a wrapper with options, `xargs`, `find`,
+    a quoted script, or by another program than rm. The words decide, so a file called rm counts too: the card says "may"."""
+    segments = _segments(_tokens(command))
+    for n, (_, seg) in enumerate(segments):
+        prog, piped = _program(seg), n + 1 < len(segments) and segments[n + 1][0] in ("|", "|&")
+        words = [_text(w) for w in seg]
+        if prog == "rm" or (not piped and (prog in ONLY_TEXT or (prog == "git" and "commit" in words))):
+            continue
+        plain = " ".join(re.sub(r"[\\'\"]", "", w) for w in words)  # a script inside quotes can have quotes of its own
+        if DELETES.search(plain) or (prog == "git" and "clean" in words):
+            return True
+    return False
 
 
 def _shown(path: str, cwd: str) -> str:
@@ -362,7 +383,7 @@ def _preview(command: str, cwd: str, seconds: float, entries: int) -> dict | Non
         paths = operands(command, cwd, budget)
     except (Unknown, ValueError, OSError):
         return None
-    return measure(paths, cwd, budget=budget) if paths else None
+    return measure(paths, cwd, budget=budget) | {"unseen": deletes_unseen(command)} if paths else None
 
 
 def preview(command: str, cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES,

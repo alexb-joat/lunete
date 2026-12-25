@@ -131,6 +131,36 @@ class TheFolderIsNotSureTest(Tree):
         self.assertEqual(gp.operands("export HOMEBREW=1; rm -rf ~/x", str(self.cwd)), [os.path.join(os.path.expanduser("~"), "x")])
 
 
+class NotEverythingIsListedTest(Tree):
+    """Bug hunt, 25 Dec 2026: `rm -rf x && nice -n 5 rm -rf y` listed x alone, as if that were all."""
+
+    def unseen(self, command: str) -> bool:
+        out = gp.preview(command, str(self.cwd))
+        self.assertIsNotNone(out, command)
+        self.assertEqual(out["names"], ["x"], command)  # what can be measured is still measured
+        return out["unseen"]
+
+    def test_a_delete_the_card_does_not_list_is_said(self):
+        for other in ("nice -n 5 rm -rf y", "timeout 5 rm -rf y", "env -i rm -rf y", "sudo -n rm -rf y", "ls | xargs -I@ rm -rf @",
+                      "find . -name y -exec rm -rf {} +", "find . -name y -delete", "bash -c 'rm -rf y'", "sh -c \"cd sub; r''m -rf x\"",
+                      "eval 'rm -rf y'", "echo 'rm -rf y' | sh", "/usr/bin/env -i /bin/rm -rf y", "rmdir sub", "sudo unlink y", "git clean -fd",
+                      "git -C sub clean -fd", "git rm -rf y"):
+            self.assertTrue(self.unseen(f"rm -rf x && {other}"), other)
+
+    def test_a_complete_list_carries_no_warning(self):
+        for command in ("rm -rf x", "sudo rm -rf x", "rm -rf x; ls", "rm -rf x && make clean", "rm -rf x && echo 'rm is done'", "rm -rf x && grep -rn rm sub",
+                        "rm -rf x && git commit -m 'rm the old build'", "rm -rf x && docker run --rm image", "rm -rf x && cat rm.txt no-rm",
+                        "cd sub && cd .. && rm -rf x", "rm -rf x # then rm -rf y"):
+            self.assertFalse(self.unseen(command), command)
+
+    def test_a_delete_it_can_only_partly_read_names_nothing_when_nothing_was_read(self):
+        self.assertIsNone(gp.preview("nice -n 5 rm -rf y", str(self.cwd)))
+
+    def test_shopt_can_make_a_pattern_take_more(self):
+        self.assertIsNone(self.paths("shopt -s dotglob; rm -rf *"))
+        self.assertEqual(self.paths("shopt -s dotglob; rm -rf x"), ["x"])
+
+
 class GlobsTest(Tree):
     def test_a_pattern_is_expanded_in_the_folder_the_cd_led_to(self):
         self.assertEqual(self.paths("rm -rf *"), ["other", "sub", "x", "y"])

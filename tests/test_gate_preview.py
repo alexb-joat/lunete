@@ -135,6 +135,12 @@ class CardWordsTest(unittest.TestCase):
     def test_a_command_of_another_rule_says_nothing_about_deleting(self):
         self.assertEqual(self.card("sudo ls build"), "")
 
+    def test_a_list_that_may_be_incomplete_says_so(self):
+        warning = "This command may delete more than is listed here"
+        for command in ("rm -rf build && nice -n 5 rm -rf keep", "rm -rf nothing-here; bash -c 'rm -rf keep'"):
+            self.assertIn(warning, self.card(command), command)
+        self.assertNotIn(warning, self.card("rm -rf build keep"))
+
     def test_a_measured_one_names_it(self):
         said = self.card("rm -rf build")
         self.assertIn("It would delete", said)

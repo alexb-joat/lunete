@@ -3121,7 +3121,8 @@ function gatePreview(it) {
       ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
          h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
          h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
-      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
+    p.unseen ? h("div", {}, h("b", { text: "This command may delete more than is listed here" }), ": it has a part Lunete can't measure. Read it before you allow it.") : null);
 }
 function gateCard(it) {
   const ex = explainCommand(it.command), { line } = cmdLine(it.command), id = it.id;
