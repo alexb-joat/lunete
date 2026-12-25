@@ -1892,7 +1892,7 @@ const VIEWS = {
   details: { label: "Details", tip: "Everything about whatever you clicked, plus where your tokens and money go." },
   terminal: { label: "Terminal", tip: "A real shell in the project folder (off unless you switch it on)." },
 };
-let currentTab = "live";
+let currentTab = "live", tabPicked = false;  // tabPicked: somebody opened a tab, so the start of the page leaves it open
 function visibleViews() {
   const L = (PREFS || DEFAULT_PREFS).layout;
   const order = L.views.filter(v => VIEWS[v] && !L.hidden.includes(v));
@@ -1928,7 +1928,9 @@ function navKeys(e) {
   tabs[j].focus();
 }
 /* `move` false: the page opens on this tab, or something else is already moving it in. */
+/* `move` is true when somebody asked for the tab, by a click, a key, a link or an address; the page's own changes pass false. */
 function showTab(name, move = true) {
+  if (move) tabPicked = true;
   if (!VIEWS[name] || !visibleViews().includes(name)) name = visibleViews()[0];
   const from = currentTab, was = $("#tab-" + from)?.getBoundingClientRect();
   for (const v of Object.keys(VIEWS)) {
@@ -3657,7 +3659,7 @@ const startTab = startTabOf(location.hash);
 if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);
 boot().then(async () => {
   await loadPrefs(); await loadAlerts(); loadGate();
-  showTab(startTab || PREFS.layout.default_view, false);
+  showTab(tabPicked ? currentTab : startTab || PREFS.layout.default_view, false);  // drawn again either way: the settings are in now
   if (!PREFS.setup_done) openSetup();
   else if (typeof startTourOnce === "function") startTourOnce();
 });
