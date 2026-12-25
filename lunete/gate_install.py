@@ -92,7 +92,11 @@ def launcher() -> str:
     current folder from the path and adds the folder this Lunete was loaded from (last, so it matters only for a
     source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does. Nothing but the built-in `sys`
     is imported before the folder is off the path: a `types.py` in the project would be loaded in place of Python's own,
-    and a hook that ends in an error lets the command through."""
+    and a hook that ends in an error lets the command through.
+
+    The hook starts it with `-Ic`: `-I` makes Python ignore PYTHONPATH (which can name the project folder), PYTHONHOME and
+    PYTHONIOENCODING. It also leaves out the person's own site-packages, where `pip install --user` puts Lunete; the
+    folder added here covers that."""
     here = str(Path(__file__).resolve().parent.parent)
     # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
     folder = '"' + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + '"'
@@ -110,7 +114,7 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
     """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
     `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
     not work on Windows)."""
-    argv = [sys.executable, "-c", launcher(), "gate", "check"]
+    argv = [sys.executable, "-Ic", launcher(), "gate", "check"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     if limit is not None:
@@ -120,7 +124,7 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
 
 def notify_command(home: Path | None = None) -> str:
     """The permission-prompt hook's command: `gate notify`, with `--home` on the same terms as `gate check`."""
-    argv = [sys.executable, "-c", launcher(), "gate", "notify"]
+    argv = [sys.executable, "-Ic", launcher(), "gate", "notify"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
@@ -252,15 +256,17 @@ def _finds_lunete() -> bool:
 FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy; )?runpy\.run_module')
 
 
-OLD_LAUNCHER = "import sys, runpy; "  # how the launcher began before 25 Dec 2026
-OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version: a file in your project named like one of Python's own "
-                     "(types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
+ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
+OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version, or typed by hand: a file in your project named like one of "
+                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
                      "`gate install`, to renew it.")
 
 
 def old_launcher(*hooks: dict | None) -> bool:
-    """Whether one of these hooks of Lunete's still loads a module before the project folder is off Python's path."""
-    return any(h is not None and OLD_LAUNCHER in h["command"] for h in hooks)
+    """Whether one of these hooks of Lunete's starts Python without `-I`, so that a project file can still be loaded in
+    place of a module it needs: every hook written before 25 Dec 2026, and `-m lunete`."""
+    found = [(h["command"], HOOK_RE.search(h["command"]) or NOTIFY_RE.search(h["command"])) for h in hooks if h is not None]
+    return any(m is not None and not ISOLATED_RE.search(command[:m.start() + 1]) for command, m in found)
 
 
 def _argv(command: str) -> list[str]:
@@ -279,7 +285,7 @@ def missing_part(have: dict | None) -> str | None:
     both are there, and also when it can't be told (a program found relative to the project, a variable, a wrapper script).
     It only looks: the hook may come from a project's file, so nothing named in it is run."""
     argv = _argv(have["command"]) if have and isinstance(have.get("command"), str) else []
-    if len(argv) < 3 or argv[1] not in ("-c", "-m"):
+    if len(argv) < 3 or argv[1] not in ("-Ic", "-c", "-m"):  # -c: hooks from before 25 Dec 2026
         return None
     program = os.path.expanduser(argv[0])
     if "$" in program or "%" in program:
@@ -293,7 +299,7 @@ def missing_part(have: dict | None) -> str | None:
         return program
     if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
         return None if _finds_lunete() else f"the package lunete for {program}"
-    m = FOLDER_RE.search(argv[2]) if argv[1] == "-c" else None
+    m = FOLDER_RE.search(argv[2]) if argv[1] in ("-Ic", "-c") else None
     if m is None:
         return None
     try:

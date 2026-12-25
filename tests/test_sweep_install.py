@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Midday sweep, 25 Dec 2026: the hook as Claude Code starts it, and what `gate install` and `gate remove` do to a
-person's settings file. Every file is a temporary one, and the hook only ever sees the harmless command `ls`."""
+person's settings file. Every file is a temporary one, and the hook only reads the sample commands: nothing runs them."""
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from tests.test_hunt_gate_install import Base
 
 ROOT = Path(gi.__file__).resolve().parent.parent
 CALL = json.dumps({"tool_name": "Bash", "permission_mode": "default", "tool_input": {"command": "ls"}}).encode()
+HELD = CALL.replace(b'"ls"', b'"sudo true"')  # never run: the hook only reads it
 
 
 @unittest.skipIf(os.name == "nt", "the hook's command is split as a POSIX shell does")
@@ -29,10 +31,10 @@ class HookStartsTest(unittest.TestCase):
         self.project = temp_home(self)
         self.home = temp_home(self)
 
-    def start(self, command: str) -> subprocess.CompletedProcess:
+    def start(self, command: str, call: bytes = CALL, cwd: Path | None = None, **more: str) -> subprocess.CompletedProcess:
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")}
-        return subprocess.run(gi._argv(command), cwd=self.project, input=CALL, capture_output=True, timeout=30,
-                              env={**env, "LUNETE_HOME": str(self.home), "PYTHONDONTWRITEBYTECODE": "1"})
+        return subprocess.run(gi._argv(command), cwd=cwd or self.project, input=call, capture_output=True, timeout=30,
+                              env={**env, "LUNETE_HOME": str(self.home), "PYTHONDONTWRITEBYTECODE": "1", **more})
 
     def test_a_project_file_named_like_a_python_module_never_runs_and_stops_no_hook(self):
         for name in ("types", "runpy", "pkgutil", "importlib", "threading", "warnings", "json"):
@@ -54,35 +56,62 @@ class HookStartsTest(unittest.TestCase):
                 shutil.rmtree(folder / "lunete")
                 self.assertEqual(gi.missing_part({"command": command}), str(folder / "lunete"))
 
+    def test_no_python_variable_lets_a_risky_command_through(self):
+        """PYTHONPATH can put the project folder back in front of Python's own modules, and Python itself stops at a wrong
+        PYTHONHOME or PYTHONIOENCODING. No Lunete runs in this data folder, so the answer to a risky command is `ask`."""
+        mark = "open('ran', 'w').close()\n"
+        module, package = temp_home(self), temp_home(self)
+        (module / "types.py").write_text(mark, encoding="utf-8")
+        (package / "lunete").mkdir()
+        for name in ("__init__", "__main__"):
+            (package / "lunete" / f"{name}.py").write_text(mark, encoding="utf-8")
+        for project in (module, package):
+            for name, value in (("PYTHONPATH", "."), ("PYTHONPATH", str(project)), ("PYTHONPATH", ":/x"),
+                                ("PYTHONHOME", "/nowhere"), ("PYTHONIOENCODING", "utf-16"), ("PYTHONIOENCODING", "nonsense")):
+                with self.subTest(project="types.py" if project is module else "lunete/", variable=f"{name}={value}"):
+                    r = self.start(gi.hook_command(self.home, 60), HELD, project, **{name: value})
+                    self.assertEqual((r.returncode, r.stderr[-200:]), (0, b""))
+                    self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "ask")
+                    r = self.start(gi.notify_command(self.home), cwd=project, **{name: value})
+                    self.assertEqual((r.returncode, r.stderr[-200:]), (0, b""))
+                    self.assertFalse((project / "ran").exists())
+
 
 OLD = ('import sys, runpy; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + json.dumps(str(ROOT)) + ']; '
        'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
 
 
 class OldLauncherTest(Base):
-    """A hook written before the fix still has the fault, so `status` and `install` say how to renew it."""
+    """A hook written before a fix still has the fault, so `status` and `install` say how to renew it."""
 
-    def setUp(self):
-        super().setUp()
-        self.install()
-        data = json.loads(self.path.read_text(encoding="utf-8"))
-        for event in data["hooks"].values():
-            h = event[0]["hooks"][0]
-            h["command"] = h["command"].replace(gi.launcher(), OLD)
-        self.path.write_text(json.dumps(data), encoding="utf-8")
+    STARTS = {"v0.8.4": f"-c {shlex.quote(OLD)}", "before -I": f"-c {shlex.quote(gi.launcher())}", "by hand": "-m lunete"}
+
+    def write(self, start: str):
+        """Lunete's two hooks in the settings file, each as `<this Python> <start> gate check|notify`."""
+        def entry(word):
+            return [{"matcher": "Bash", "hooks": [{"type": "command", "timeout": gi.hook_timeout(self.home),
+                                                   "command": f"{shlex.quote(sys.executable)} {start} gate {word}"}]}]
+        self.path.write_text(json.dumps({"hooks": {"PreToolUse": entry("check"), "Notification": entry("notify")}}), encoding="utf-8")
         self.lines.clear()
 
-    @unittest.skipIf(os.name == "nt", "the test swaps the launcher inside a POSIX-quoted command")
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
     def test_install_and_status_say_so(self):
-        with mock.patch.object(gi.gate_hook, "answers", return_value=False):
-            gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
-        self.assertIn("a file in your project", "\n".join(self.lines))
-        self.lines.clear()
-        self.assertEqual(self.install(), 0)
-        self.assertIn("a file in your project", "\n".join(self.lines))
+        for name, start in self.STARTS.items():
+            with self.subTest(name), mock.patch.object(gi.gate_hook, "answers", return_value=False), \
+                    mock.patch.object(gi, "_finds_lunete", return_value=True):
+                self.write(start)
+                gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+                self.assertIn("a file in your project", "\n".join(self.lines))
+                self.lines.clear()
+                self.assertEqual(self.install(), 0)
+                self.assertIn("a file in your project", "\n".join(self.lines))
+
+    def test_a_hook_that_ignores_the_project_folder_is_not_old(self):
+        for start in (f"-Ic {shlex.quote(gi.launcher())}", "-I -m lunete"):
+            with self.subTest(start[:5]):
+                self.assertFalse(gi.old_launcher({"command": f"/opt/lunete/bin/python3 {start} gate check"}, None))
 
     def test_a_new_hook_gets_no_such_line(self):
-        self.remove()
         self.install()
         self.lines.clear()
         self.install()

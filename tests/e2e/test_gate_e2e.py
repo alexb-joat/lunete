@@ -651,7 +651,7 @@ class GateSettings(GateHarness):
         path = self.home / ".claude" / "settings.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         hook = data["hooks"]["PreToolUse"][0]["hooks"][0]
-        hook["command"] = "/opt/old-lunete/bin/python3" + hook["command"][hook["command"].index(" -c "):]
+        hook["command"] = "/opt/old-lunete/bin/python3" + hook["command"][hook["command"].index(" -Ic "):]
         path.write_text(json.dumps(data), encoding="utf-8")
         self.pair()
         self.open_approvals()
