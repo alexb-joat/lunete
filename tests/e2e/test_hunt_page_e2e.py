@@ -425,3 +425,28 @@ class FirefoxTimelineDaysTest(TimelineDays, Dashboard, unittest.TestCase):
 @harness
 class WebKitTimelineDaysTest(TimelineDays, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+class NodesOld:
+    """Nodes says when what it shows could not be read again."""
+
+    def test_states_that_could_not_be_read_again_are_called_old(self):
+        pg = self.page
+        pg.evaluate("showTab('nodes')")
+        pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.startsWith('services read')", timeout=15000)
+        self.expected_errors += ["503"]
+        pg.route("**/api/nodes", lambda route: route.fulfill(status=503, body=""))
+        pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't read the nodes\")", timeout=20000)
+        self.assertIn("old", pg.inner_text("#nodes-stamp"))
+        pg.unroute("**/api/nodes")
+        pg.wait_for_function("() => !document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't\")", timeout=20000)
+
+
+@harness
+class FirefoxNodesOldTest(NodesOld, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitNodesOldTest(NodesOld, Dashboard, unittest.TestCase):
+    engine = "webkit"

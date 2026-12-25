@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- Nodes says when it couldn't read the states again and that what you see is old. It kept the old ones with no word on the view.
 - The Details timeline says which day an event is from, as the Log does. An event from three days ago read as a time today.
 - The Log follows what happens while it is open: an answered or finished command appears, when an approval event arrives or you return to the page. The rows you have stay in place, and a bare time gets its day after midnight.
 - "Mark seen" reaches your other tabs at once, and another browser or computer when you return to it. They kept the red badge and the "needs you" row until a reload.
