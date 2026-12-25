@@ -70,6 +70,7 @@
 - Pairing with two Lunetes on one computer: a browser paired in one window stays paired after a restart, and one signed out in one window is not signed in again by the other.
 - Sync: a setting you just changed no longer jumps back when an older copy from another computer arrives, also after days without the shared folder. Both computers need this version for it to always hold.
 - Sync: settings that arrive are not sent straight back, which could undo the next change on the computer they came from. *Other computers* therefore says when each one *last sent something*.
+- Team view: teammates read the name of the project folder your Lunete watches, as the docs say. For a session in a worktree or a subfolder they read that folder's name, which can name a branch or a client.
 
 **Docs**
 

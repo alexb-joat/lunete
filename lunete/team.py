@@ -32,6 +32,7 @@ import threading
 import time
 from pathlib import Path
 
+from .redact import redact_path
 from .sync import SharedConfig, derive_key, open_blob, peek, read_shared, seal, write_fresh
 
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
@@ -127,6 +128,7 @@ class Team(SharedConfig):
         self.lock = threading.RLock()
         self.cfg: dict = {}
         self._window = hashlib.sha256(str(folder).encode("utf-8", "replace")).hexdigest()[:16] if folder else secrets.token_hex(8)
+        self.folder = folder
         self._written_sig: str | None = None
         self._written_at: float | None = None  # by this Lunete; last_write may be another's
         self._old_files: dict[str, tuple[float, int, float]] = {}  # member -> (its time, moves seen, when the last one was)
@@ -302,8 +304,12 @@ class Team(SharedConfig):
                         "cwd": p.get("cwd"), "since": float(p["at"]), "resets": None})
         return out
 
+    def _name(self, cwd: str) -> str | None:
+        """The watched folder's name, as the docs promise: a worktree or a subfolder can name a branch or a client."""
+        return _project(redact_path(str(self.folder), 500)) if self.folder else _project(cwd)
+
     def _payload(self, now: float, others: list[dict]) -> dict:
-        own = [{**{k: v for k, v in s.items() if k != "cwd"}, "project": _project(s["cwd"])} for s in self._own(now)]
+        own = [{**{k: v for k, v in s.items() if k != "cwd"}, "project": self._name(s["cwd"])} for s in self._own(now)]
         windows = self.cfg.get("windows") if isinstance(self.cfg.get("windows"), dict) else {}
         windows = {k: w for k, w in windows.items() if k != self._window and 0 <= now - w["at"] < WINDOW_KEPT_S}
         mine = list(own)

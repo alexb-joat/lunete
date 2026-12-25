@@ -6,7 +6,6 @@ import base64
 import json
 import time
 import unittest
-from unittest import mock
 
 from lunete import sync as S
 from lunete.settings import Settings

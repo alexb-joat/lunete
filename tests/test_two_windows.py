@@ -2,18 +2,22 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Two Lunetes on one computer (two projects, two ports): both use the same ~/.lunete. What the user switches off in one
 window is off in the other too, and nothing but the user switches it on again."""
+import inspect
 import json
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+from lunete import __main__ as main
 from lunete import sync as S
 from lunete import team as T
 from lunete.auth import Owner
 from lunete.settings import Settings
+from lunete.sources import ClaudeCodeWatcher, claude_code_project_dir
 from tests.test_team import NOW, PASS, Computer, stall
 
 
@@ -113,6 +117,31 @@ class TeamInTwoWindows(unittest.TestCase):
         again = self.window("shop", [stall("s1", cwd="/w/shop")], home=self.one.home)
         again.tick(NOW + 30)
         self.assertEqual((again.status(NOW + 30)["last_error"], self.seen(NOW + 30)), (None, ["shop"]))
+
+
+class WhichName(unittest.TestCase):
+    def test_a_teammate_reads_the_watched_folders_name_and_no_worktrees_or_subfolders(self):
+        root = Path(tempfile.mkdtemp()) / "shop"
+        claude, shared, now = root.parent / ".claude", root.parent / "shared", time.time()
+        tree, sub = root / ".claude" / "worktrees" / "fix-acme-leak", root / "clients" / "acme-merger"
+        for d in (shared, tree, sub):
+            d.mkdir(parents=True)
+        for sid, folder, cwd in (("aaaa", root, sub), ("bbbb", tree, tree)):
+            d = claude_code_project_dir(folder, claude)
+            d.mkdir(parents=True)
+            stamp = datetime.fromtimestamp(now - 700, timezone.utc).isoformat()
+            (d / f"{sid}.jsonl").write_text(json.dumps({
+                "type": "assistant", "uuid": sid, "sessionId": sid, "cwd": str(cwd), "isApiErrorMessage": True,
+                "apiError": "rate_limit", "timestamp": stamp,
+                "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "API Error"}]}}) + "\n")
+        mei = T.Team(Path(tempfile.mkdtemp()))
+        mei.setup(str(shared), PASS, "Mei", new_team=True)
+        sam = T.Team(Path(tempfile.mkdtemp()), stalls=ClaudeCodeWatcher(root, claude).waiting_stalls, folder=root)
+        sam.setup(str(shared), PASS, "Sam")
+        self.assertEqual([s["project"] for s in mei.view()["stops"]], ["shop", "shop"])
+
+    def test_lunete_tells_the_team_view_which_folder_it_watches(self):
+        self.assertRegex(inspect.getsource(main.watch), r"team_view\.Team\([^;]*?folder=root\)")
 
 
 class SyncInTwoWindows(unittest.TestCase):
