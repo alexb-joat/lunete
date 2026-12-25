@@ -226,3 +226,51 @@ class FirefoxDetailsStaysTest(DetailsStays, Dashboard, unittest.TestCase):
 @harness
 class WebKitDetailsStaysTest(DetailsStays, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+ARRIVE = """n => addAlert({ uid: 'u' + n, ts: Date.now() / 1000, severity: 'medium', source: 'refused_access',
+  title: 'Invented alert ' + n, detail: 'Made up.' }, true)"""
+BOX = "input[aria-label='Search alerts']"
+
+
+class AlertSearch:
+    """The alert filters stay where they are while the list under them changes."""
+
+    def open_alerts(self) -> None:
+        pg = self.page
+        pg.evaluate("showTab('alerts')")
+        pg.evaluate(ARRIVE, 1)
+        pg.click("details.all-alerts > summary")
+        pg.click(BOX)
+
+    def test_typing_goes_on_after_a_pause_and_when_an_alert_arrives(self):
+        pg = self.page
+        self.open_alerts()
+        pg.keyboard.type("Inv")
+        pg.wait_for_timeout(500)
+        pg.keyboard.type("ented")
+        pg.evaluate(ARRIVE, 2)
+        pg.keyboard.type(" st 3")
+        pg.wait_for_timeout(500)
+        self.assertEqual(pg.evaluate("[currentTab, document.activeElement.value, AL.filter.q]"), ["alerts", "Invented st 3", "Invented st 3"])
+
+    def test_the_list_follows_the_filters(self):
+        pg = self.page
+        self.open_alerts()
+        pg.evaluate(ARRIVE, 2)
+        pg.keyboard.type("alert 2")
+        pg.wait_for_timeout(500)
+        self.assertEqual(pg.locator("details.all-alerts .alert .t").all_inner_texts(), ["Invented alert 2"])
+        pg.select_option("select[aria-label='Lowest severity']", "high")
+        self.assertIn("Nothing matches these filters.", pg.inner_text("details.all-alerts"))
+        self.assertTrue(pg.evaluate("document.querySelector('details.all-alerts').open"))
+
+
+@harness
+class FirefoxAlertSearchTest(AlertSearch, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitAlertSearchTest(AlertSearch, Dashboard, unittest.TestCase):
+    engine = "webkit"

@@ -3012,6 +3012,22 @@ function alertCard(a, compact) {
     seen ? null : h("button", { type: "button", class: "btn small", onclick: e => { e.stopPropagation(); ackAlerts([a.uid]); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
 }
+/* The filter bar is built once and only the lists around it are refilled, so a pause in typing or an arriving alert
+   leaves the keyboard in the search box. */
+function alertsShell(slot) {
+  if (AL.shell && AL.shell.top.parentNode === slot) return AL.shell;
+  const f = AL.filter, box = () => h("div", { style: "display:contents" });
+  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
+  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
+    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
+  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
+    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
+  const s = AL.shell = { top: box(), title: h("summary"), sources: h("div", { class: "sources" }), views: box(), mark: box(), body: box() };
+  fill(slot, s.top, h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } }, s.title,
+    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
+    s.sources, h("div", { class: "filter alerts-bar" }, q, src, min, s.views, s.mark), s.body));
+  return s;
+}
 function renderAlerts() {
   const slot = $("#alerts-slot"); if (!slot) return;
   const P = PREFS.alerts, f = AL.filter;
@@ -3019,16 +3035,11 @@ function renderAlerts() {
   const shown = all.filter(a => (!f.source || a.source === f.source) && SEV[a.severity].n >= SEV[f.min].n
     && (!f.q || `${a.title} ${a.detail}`.toLowerCase().includes(f.q.toLowerCase())))
     .sort((x, y) => (SEV[y.severity].n - SEV[x.severity].n) * (P.view === "timeline" ? 0 : 1) || y.ts - x.ts);
-  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
-  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
-    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
-  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
-    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
-  const views = segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)));
+  const at = alertsShell(slot);
+  if (at.views.dataset.on !== P.view) { at.views.dataset.on = P.view; keepSwap(at.views, [segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)))]); }
   const unreadNow = shown.filter(a => !a.expected && !AL.acks.has(a.uid));
-  const bar = h("div", { class: "filter alerts-bar" }, q, src, min, views,
-    unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
-  const sources = h("div", { class: "sources" }, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
+  fill(at.mark, unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
+  fill(at.sources, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
     const on = PREFS.alerts[k] !== false, sys = k === "system_log" && AL.syslog && !AL.syslog.available;
     return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
@@ -3049,11 +3060,9 @@ function renderAlerts() {
     ...(all10 ? look : look.slice(0, 10)).map(lookCard),
     look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
     : h("p", { class: "muted", text: "Nothing to look at." });
-  const fold = h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } },
-    h("summary", { text: "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "") }),
-    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
-    sources, bar, body);
-  fill(slot, top, fold);
+  at.title.textContent = "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "");
+  fill(at.top, top);
+  fill(at.body, body);
 }
 VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
 
