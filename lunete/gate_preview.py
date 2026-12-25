@@ -419,7 +419,8 @@ def _preview(command: str, cwd: str, seconds: float, entries: int) -> dict | Non
     except (Unknown, ValueError, OSError):
         return None
     measured = measure(paths, cwd, budget=budget)
-    if not measured["names"] and not measured["missing"]:
+    # With no name to show, the card says "Nothing there": only when every path was looked at and is missing.
+    if not measured["names"] and (not measured["missing"] or measured["partial"] or measured["unseen"]):
         return None
     return measured | {"unseen": measured["unseen"] or deletes_unseen(command)}
 

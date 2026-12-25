@@ -8,6 +8,7 @@ only parsed here, never run; the folders are temporary.
 """
 from __future__ import annotations
 
+import glob
 import os
 import random
 import shutil
@@ -15,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import gate_preview as gp
 
@@ -293,6 +295,20 @@ class PatternsTest(Tree):
     def test_a_pattern_that_ends_in_a_slash_takes_only_folders(self):
         self.assertEqual(self.paths("rm -rf */"), ["other", "sub"])
 
+    def test_a_count_cut_before_the_first_match_is_not_nothing_there(self):
+        """`*/` pays for every file it passes over. Stopped before it met a folder, it has seen nothing, which is not the
+        same as nothing being there, however many other names in the command are missing."""
+        many = self.cwd / "many"
+        (many / "folder").mkdir(parents=True)
+        for n in range(20):
+            (many / f"f{n}").write_text("x")
+        found = glob.iglob  # in the order that is worst here: "folder" last
+        with mock.patch.object(gp.glob, "iglob", lambda pattern: sorted(found(pattern), key=lambda m: m.endswith("folder"))):
+            for command in ("rm -rf dist */", "rm -rf */ dist"):
+                self.assertIsNone(gp.preview(command, str(many), entries=10), command)
+                self.assertEqual(gp.preview(command, str(many))["names"], ["folder/"], command)
+        self.assertEqual(gp.preview("rm -rf dist", str(many), entries=10)["missing"], ["dist"])
+
     @unittest.skipIf(os.name == "nt", "links need a right on Windows")
     def test_a_link_with_a_slash_after_it_names_nothing(self):
         """What `link/` means to rm depends on the system: the link, the folder behind it, or an error."""
@@ -315,6 +331,13 @@ class LockedTest(Tree):
         p = gp.preview("sudo rm -rf x sub/deep", str(self.cwd))
         self.assertEqual((p["names"], p["missing"], p["unseen"]), (["x"], [], True))
         self.assertEqual(gp.preview("sudo rm -rf nothing", str(self.cwd))["missing"], ["nothing"])
+
+    def test_a_missing_name_beside_one_that_cant_be_looked_at_is_not_nothing_there(self):
+        self.lock(self.cwd / "sub")
+        for command in ("sudo rm -rf nothing sub/deep", "sudo rm -rf sub/deep nothing"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+        p = gp.preview("sudo rm -rf x nothing sub/deep", str(self.cwd))
+        self.assertEqual((p["names"], p["missing"], p["unseen"]), (["x"], ["nothing"], True))
 
     def test_a_folder_that_cant_be_opened_makes_the_count_at_least(self):
         self.lock(self.cwd / "sub" / "deep")
