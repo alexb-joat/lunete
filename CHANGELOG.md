@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- When Lunete doesn't answer as the page opens on your computer, the page says so and keeps trying. After 30 seconds it showed the made-up example, and kept it although Lunete came back.
 - Commands with Hebrew, Arabic and other right-to-left names read in the order the shell takes them. On the approval card a move could show its two names swapped.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.

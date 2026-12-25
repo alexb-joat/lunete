@@ -854,13 +854,25 @@ function liveEvent(ev) {
   if (currentTab === "details") detailsChanged();
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
-/* A Lunete that is restarting answers within seconds: wait for it instead of showing the example session. */
+/* On this computer the page is yours, so it never shows the example session: it waits for Lunete, which answers within
+   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for. */
+function sayAway(away) {
+  $("#away")?.remove();
+  if (!away) return;
+  if (!world) $("#project").textContent = "not connected";
+  $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",
+    text: "Lunete isn't answering on this computer. This page keeps trying." + (world ? " What you see here may be old." : "") }));
+}
 async function fetchState() {
-  const deadline = Date.now() + 30000; let wait = 500;
+  const since = Date.now(); let wait = 500;
   for (;;) {
-    try { const r = await fetch("/api/state", { cache: "no-store" }); if (r.ok) return await r.json(); } catch {}
-    if (!isLoopback() || Date.now() > deadline) return null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (r.ok) { const state = await r.json(); sayAway(false); return state; }
+    } catch {}
+    if (!isLoopback()) return null;
     setMode("connecting");
+    if (Date.now() - since > 30000) sayAway(true);
     await new Promise(res => setTimeout(res, wait)); wait = Math.min(wait * 2, 8000);
   }
 }

@@ -66,3 +66,30 @@ class FirefoxCommandOrderTest(CommandOrder, GateHarness, unittest.TestCase):
 @harness
 class WebKitCommandOrderTest(CommandOrder, GateHarness, unittest.TestCase):
     engine = "webkit"
+
+
+class Away:
+    """Lunete is not answering as the page loads: the page says so and keeps trying, and shows no example."""
+
+    def test_on_this_computer_it_waits_for_lunete_and_never_shows_the_example(self):
+        pg = self.page
+        pg.route("**/api/**", lambda route: route.abort())
+        self.expected_errors += ["Failed to load resource", "access control checks", "NetworkError", "Cross-Origin Request Blocked"]
+        pg.reload()
+        pg.wait_for_timeout(33000)
+        self.assertEqual(pg.locator("#mode").text_content(), "Connecting")
+        self.assertNotIn("(example)", pg.inner_text("body"))
+        self.assertIn("Lunete isn't answering", pg.inner_text("#away"))
+        pg.unroute("**/api/**")
+        pg.wait_for_function("() => document.querySelector('#mode').textContent === 'Live'", timeout=20000)
+        self.assertEqual(pg.locator("#away").count(), 0)
+
+
+@harness
+class FirefoxAwayTest(Away, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitAwayTest(Away, Dashboard, unittest.TestCase):
+    engine = "webkit"
