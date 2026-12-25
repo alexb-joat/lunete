@@ -155,6 +155,18 @@ class ChangedWhileAskingTest(Base):
 
 
 class RemoveAfterEditsTest(Base):
+    def test_with_a_hook_of_your_own_every_value_stays_and_the_docs_say_the_layout_may_not(self):
+        before = '{"permissions": {"allow": ["Bash(ls)", "Read"]}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "true"}]}]}}'
+        self.path.write_text(before, encoding="utf-8")
+        self.assertEqual(self.install(), 0)
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace('"Read"', '"Glob"'), encoding="utf-8")
+        self.assertEqual(self.remove(), 0)
+        after = self.path.read_text(encoding="utf-8")
+        self.assertEqual(json.loads(after), json.loads(before.replace('"Read"', '"Glob"')))
+        self.assertNotEqual(after, before.replace('"Read"', '"Glob"'))
+        docs = (ROOT / "docs" / "approvals.md").read_text(encoding="utf-8")
+        self.assertIn("keeps every value as you left it, but the layout", docs)
+
     def test_everything_else_keeps_its_own_formatting(self):
         for name, before in {
             "short lists": '{\n  "permissions": {"allow": ["Bash(ls)", "Read"]},\n  "limit": 1e5,\n  "note": "\\u00e9",\n  "model": "x"\n}\n',
