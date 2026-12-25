@@ -75,6 +75,7 @@
 - `lunete sync now` in a terminal: the running Lunete and its open page take up the settings it brought. They kept the old ones until the next change or restart.
 - Team view: *I'll help* stays when the teammate's computer sleeps for more than half an hour. It goes when the stop is over, or after a day without word from that computer.
 - Team view: a stop of yours no longer says *Your team sees this* while your file can't be written into the team folder.
+- Sync: after you start again with a new passphrase, a computer that still has the old one says so and leaves the new copy alone. It could overwrite it, and only the other computer showed an error.
 
 **Docs**
 

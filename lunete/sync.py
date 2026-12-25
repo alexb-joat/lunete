@@ -815,8 +815,10 @@ class Syncer(SharedConfig):
             return 0.0
         header = peek(text) if text else None
         payload = open_blob(base64.b64decode(self.cfg["key"]), text) if header else None
-        if payload is None:  # only a time that can't be forged
-            return 0.0
+        if payload is None:
+            if header and header["salt"] != base64.b64decode(self.cfg["salt"]):  # started again with another passphrase
+                raise SyncError("the copy can't be decrypted with this passphrase any more")
+            return 0.0  # only a time that can't be forged
         if self._base() is not None and self._is_new(header):  # without a base, what was changed here can't be told apart
             self._apply(payload, header)
         return header["updated"]
