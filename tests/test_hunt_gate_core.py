@@ -324,6 +324,30 @@ class LogHasEveryCommandTest(unittest.TestCase):
         first.decide(req.id, "allow")
         self.assertEqual(self.rows(first), [("rm -rf a", "allowed")])  # the person's answer, once
 
+    def test_a_log_that_cannot_be_saved_is_said_once_until_it_works_again(self):
+        said = []
+        g = gate.Gate(self.home, wait=lambda: 300, warn=lambda *a: said.append(a))
+        g.log_path.mkdir()  # a folder where the file should be
+        for _ in range(2):
+            self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "allow")["decision"], "allow")
+        self.assertEqual(len(said), 1, said)
+        severity, title, detail, _ = said[0]
+        self.assertEqual((severity, title), ("medium", "The Log can't save what you allow or deny"))
+        self.assertIn("gate.jsonl", detail)
+        g.log_path.rmdir()
+        g.submit(ask_body("rm -rf b", session="b"))  # saved again
+        g.log_path.unlink()
+        g.log_path.mkdir()
+        g.submit(ask_body("rm -rf c", session="c"))
+        self.assertEqual(len(said), 2)
+
+    def test_a_warning_that_fails_does_not_stop_the_answer(self):
+        def broken(*_):
+            raise RuntimeError("bug")
+        g = gate.Gate(self.home, wait=lambda: 300, warn=broken)
+        g.log_path.mkdir()
+        self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "deny")["decision"], "deny")
+
     def test_a_damaged_log_does_not_stop_the_start(self):
         g = gate.Gate(self.home, wait=lambda: 300)
         g.log_path.write_text('{"event": "request"}\n{"event": "request", "id": ["x"]}\nnot json\n'

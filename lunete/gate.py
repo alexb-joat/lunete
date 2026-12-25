@@ -223,7 +223,10 @@ class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
                  publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None,
                  stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None,
-                 transcripts: Path | None = None, page_away: Callable[[], float | None] | None = None, page_url: str = ""):
+                 transcripts: Path | None = None, page_away: Callable[[], float | None] | None = None, page_url: str = "",
+                 warn: Callable[[str, str, str, str], object] | None = None):
+        self._warn = warn  # raises an alert: severity, title, detail, fingerprint
+        self._log_saved = True  # whether the last line written to the log got there
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
@@ -276,8 +279,16 @@ class Gate:
             fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
                 f.write(line)
-        except OSError:
-            pass  # the answer matters more than its record; the in-memory state and the Hub event still exist
+            self._log_saved = True
+        except OSError as e:  # the answer matters more than its record; the in-memory state and the Hub event still exist
+            was, self._log_saved = self._log_saved, False
+            if was and self._warn:  # once, until a line is saved again
+                try:
+                    self._warn("medium", "The Log can't save what you allow or deny",
+                               f"Lunete couldn't write {LOG_FILE} in its data folder ({e.strerror or type(e).__name__}). Your answers still reach "
+                               "Claude Code, but the Log won't show them. Free some space or fix the file's permissions.", "gate-log")
+                except Exception:  # noqa: S110 (an alert that fails never gets in the way of an answer)
+                    pass
 
     def _head(self, req: Request) -> bool:
         return next((r for r in self.items if r.session_id == req.session_id), None) is req
