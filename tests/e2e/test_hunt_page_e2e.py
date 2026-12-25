@@ -77,14 +77,19 @@ class Away:
         pg.route("**/api/**", lambda route: route.abort())
         self.expected_errors += ["Failed to load resource", "access control checks", "NetworkError", "Cross-Origin Request Blocked"]
         pg.reload()
+        self.assertEqual(pg.inner_text("#world-title"), "Your project")  # nothing has answered yet, so not "live"
         pg.wait_for_timeout(33000)
         self.assertEqual(pg.locator("#mode").text_content(), "Connecting")
         self.assertNotIn("(example)", pg.inner_text("body"))
         self.assertIn("Lunete isn't answering", pg.inner_text("#away"))
         self.assertEqual(pg.inner_text("#world-title"), "Your project, not connected")
         self.assertFalse(pg.locator("#world-slot").is_visible())  # two boxes with nothing in them
+        pg.evaluate("showTab('alerts')")
+        self.assertNotIn("Nothing to", pg.locator("#view-alerts").text_content())  # an all-clear that nobody checked
         pg.unroute("**/api/**")
         pg.wait_for_function("() => document.querySelector('#mode').textContent === 'Live'", timeout=20000)
+        pg.wait_for_function("() => document.querySelector('#view-alerts').textContent.includes('Nothing to look at.')", timeout=10000)
+        pg.evaluate("showTab('live')")
         self.assertEqual(pg.locator("#away").count(), 0)
         self.assertEqual(pg.inner_text("#world-title"), "Your project, live")
         self.assertTrue(pg.locator("#world-slot").is_visible())
@@ -440,10 +445,13 @@ class NodesOld:
         pg = self.page
         pg.evaluate("showTab('nodes')")
         pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.startsWith('services read')", timeout=15000)
+        colour = "getComputedStyle(document.querySelector('#nodes-stamp')).color"
+        usual = pg.evaluate(colour)
         self.expected_errors += ["503"]
         pg.route("**/api/nodes", lambda route: route.fulfill(status=503, body=""))
         pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't refresh the nodes\")", timeout=20000)
         self.assertRegex(pg.inner_text("#nodes-stamp"), r"^Couldn't refresh the nodes\. What you see is from \d\d:\d\d( [AP]M)?\.$")
+        self.assertNotEqual(pg.evaluate(colour), usual)  # it reads as a warning, not as the usual grey line
         pg.unroute("**/api/nodes")
         pg.wait_for_function("() => !document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't\")", timeout=20000)
 

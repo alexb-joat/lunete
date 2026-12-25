@@ -48,12 +48,14 @@ class Stream:
         settings = Settings(Path(tmp.name) / "settings.json")
         settings.update({"alerts": {"notify": True}})
         httpd = serve(self.hub, Path(tmp.name), port, settings=settings)
-        self.connections = []
+        self.connections, self.unreachable = [], False
         accept = httpd.get_request
 
         def get_request():
             request = accept()
             self.connections.append(request[0])
+            if self.unreachable:
+                self.drop()
             return request
         httpd.get_request = get_request
         self.streams = []  # one entry per /api/events request: the id it asked to resume after
@@ -111,6 +113,21 @@ class Stream:
         self.drop()
         page.wait_for_function(MODE, arg="Reconnecting", timeout=5000)
         page.wait_for_function(MODE, arg="Live", timeout=15000)
+
+    def test_a_connection_lost_for_half_a_minute_is_said_in_words_until_it_is_back(self):
+        page = self.open()
+        title, away = "document.querySelector('#world-title').textContent", "document.querySelector('#away')?.textContent"
+        self.unreachable = True
+        self.drop()
+        page.wait_for_function(MODE, arg="Reconnecting", timeout=5000)
+        page.wait_for_timeout(5000)
+        self.assertEqual(page.evaluate(title), "Your project, live")  # a short break says nothing more than the pill
+        page.wait_for_function(f"() => {title} === 'Your project, not connected'", timeout=35000)
+        self.assertEqual(page.evaluate(away), "Lunete isn't answering on this computer. This page keeps trying. What you see here may be old.")
+        self.unreachable = False
+        page.wait_for_function(MODE, arg="Live", timeout=40000)
+        self.assertEqual(page.evaluate(title), "Your project, live")
+        self.assertIsNone(page.evaluate(away))
 
     def test_a_seventh_tab_still_loads(self):
         pages = [self.open() for _ in range(7)]

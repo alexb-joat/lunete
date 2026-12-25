@@ -740,7 +740,7 @@ function makeWorldView(slot, src, extras) {
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
 
-function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); }  // a longer one stays long enough to read
+function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); return t; }  // a longer one stays long enough to read
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It watches and never changes your project's files. Only when you switch them on, it can also start or stop a service on the Nodes tab and hold a risky Claude Code command for your Allow or Deny.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
@@ -855,6 +855,7 @@ function startWorld(snap, all) {
   sourceChips(snap); capNote(snap);
   events.forEach((ev, i) => { applyEvent(world, ev); if (i >= events.length - 300) worldView.add(ev); alertEvent(ev, false); });
   worldView.render(world);
+  if (currentTab === "alerts") renderAlerts();  // it held back its "nothing to look at" until something was read
 }
 function liveEvent(ev) {
   if (isGate(ev)) return gateEvent(ev);
@@ -865,7 +866,9 @@ function liveEvent(ev) {
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
 /* On this computer the page is yours, so it never shows the example session: it waits for Lunete, which answers within
-   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for. */
+   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for.
+   An open page that loses the connection says the same after the same 30 s. */
+const AWAY_AFTER = 30000;
 function sayAway(away) {
   $("#away")?.remove();
   $("#world-title").textContent = away ? "Your project, not connected" : "Your project, live";
@@ -873,7 +876,7 @@ function sayAway(away) {
   if (!away) return;
   if (!world) $("#project").textContent = "not connected";
   $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",
-    text: "Lunete isn't answering on this computer. This page keeps trying." + (world ? " What you see here may be old." : "") }));
+    text: `Lunete isn't answering${isLoopback() ? " on this computer" : ""}. This page keeps trying.` + (world ? " What you see here may be old." : "") }));
 }
 async function fetchState() {
   const since = Date.now(); let wait = 500;
@@ -884,7 +887,7 @@ async function fetchState() {
     } catch {}
     if (!isLoopback()) return null;
     setMode("connecting");
-    if (Date.now() - since > 30000) sayAway(true);
+    if (Date.now() - since > AWAY_AFTER) sayAway(true);
     await new Promise(res => setTimeout(res, wait)); wait = Math.min(wait * 2, 8000);
   }
 }
@@ -1002,8 +1005,11 @@ async function boot() {
     $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
+    let lost = 0;  // the timer that runs while the connection is away
+    const back = () => { clearTimeout(lost); lost = 0; if ($("#away")) sayAway(false); };
     const stop = followStream(() => last, (kind, data) => {
-      if (kind === "off") return setMode("off");
+      if (kind === "off") { lost ||= setTimeout(() => sayAway(true), AWAY_AFTER); return setMode("off"); }
+      back();
       let got = null; try { got = JSON.parse(data); } catch {}
       if (kind === "health") {  // a source that stopped answering gets a "stalled" pill
         if (!got) return;
@@ -3074,7 +3080,7 @@ function renderAlerts() {
   const listed = GATE.state === "ready" && GATE.stalls.length > 0;
   const look = unread().filter(a => !(listed && a.source === "stalls")).sort(bySeverity);
   const rest = unread().length - look.length;
-  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
+  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : !world ? "Nothing has been read yet." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
   else if (P.view === "grouped") body = h("div", { class: "alert-groups" }, ...Object.keys(SEV).map(k => {
     const items = shown.filter(a => a.severity === k); if (!items.length) return null;
     return h("section", { class: "alert-group" }, h("div", { class: "eyebrow", style: `color: var(--sev-${k})`, text: `${SEV[k].label} · ${items.length}` }), ...items.map(a => alertCard(a)));
@@ -3085,12 +3091,12 @@ function renderAlerts() {
       look.length > 1 ? h("button", { type: "button", class: "btn small", onclick: () => { ackAlerts(look.map(a => a.uid)); $("#gate-h")?.focus(); } }, `Mark all ${look.length} seen`) : null),
     ...(all10 ? look : look.slice(0, 10)).map(lookCard),
     look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
-    : h("p", { class: "muted", text: "Nothing to look at." });
+    : world ? h("p", { class: "muted", text: "Nothing to look at." }) : null;  // no all-clear before anything was read
   at.title.textContent = "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "");
   fill(at.top, top);
   fill(at.body, body);
 }
-VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
+VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); gateHush(); loadGate(); } };
 
 /* =========================================================== waiting on you */
 /* A risky command (a rule at danger level: lunete/risks.py) is held by the Claude Code hook until a person answers here.
@@ -3098,7 +3104,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
    reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
 const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null,
-  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), again: false };
+  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gatePlace = it => (it.project || gateProject(it.cwd)) + (it.worktree ? ` (worktree ${gateShort(it.worktree, 40)})` : "");
@@ -3140,27 +3146,42 @@ function gateEnded(item, action, message) {
     "no page": `No Lunete page was open to show ${what}. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused; it can be run again now."),
   }[action] || `${what} is no longer waiting.`);
 }
-/* One alert for each command that starts to wait, naming the project: a line at the bottom of the page unless Review is
-   already in front, and the computer's notification and the sound when they are switched on. The tab remembers which it told
-   (also after a reload), and the notification goes away with the wait. It never carries the command: it can show on a lock screen. */
+/* What starts to wait is told once: a line at the bottom of the page unless Review is already in front, and the computer's
+   notification and the sound when they are switched on. One command is told with its project's name, several read together as
+   one count, so that twenty don't cover the page. The tab remembers which it told (also after a reload), and the notification
+   goes away with the wait. It never carries the command: it can show on a lock screen. */
 function gateTell() {
-  for (const [id, note] of GATE.told) if (note && !GATE.items.some(x => x.id === id)) note.close();
-  for (const it of GATE.items) {
-    if (it.queued || GATE.told.has(it.id)) continue;
-    GATE.told.set(it.id, null);
-    try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
-    if (currentTab === "alerts" && !document.hidden && document.hasFocus()) continue;
-    if (currentTab !== "alerts") toast(`${gatePlace(it)}: a risky command waits for you in Review`);
-    const note = popUp(`Lunete · ${gatePlace(it)}`, "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || ""), "gate-" + it.id, "high");
-    if (!note) continue;
-    GATE.told.set(it.id, note);
-    note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${it.id}"]`)?.focus(); };
-  }
+  gateHush();
+  const fresh = GATE.items.filter(it => !it.queued && !GATE.told.has(it.id));
+  if (!fresh.length) return;
+  for (const it of fresh) GATE.told.set(it.id, null);
+  try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
+  if (currentTab === "alerts" && !document.hidden && document.hasFocus()) return;
+  if (currentTab !== "alerts") { GATE.line?.remove(); GATE.line = toast(gateLine()); }
+  const it = fresh[0], one = fresh.length === 1;
+  const note = popUp(one ? `Lunete · ${gatePlace(it)}` : "Lunete", one ? "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || "")
+    : `${fresh.length} risky commands wait for your Allow or Deny.`, "gate-" + it.id, "high");
+  if (!note) return;
+  for (const x of fresh) GATE.told.set(x.id, note);
+  note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${(fresh.find(x => GATE.items.some(y => y.id === x.id)) || it).id}"]`)?.focus(); };
+}
+/* The page's line counts everything that waits now, also what was told before. */
+function gateLine() {
+  const waits = GATE.items.filter(it => !it.queued);
+  return !waits.length ? "" : waits.length === 1 ? `${gatePlace(waits[0])}: a risky command waits for you in Review` : `${waits.length} risky commands wait for you in Review`;
+}
+/* Neither the line nor a notification outlasts what it tells of. */
+function gateHush() {
+  const open = new Set(GATE.items.map(it => GATE.told.get(it.id)));
+  for (const note of new Set(GATE.told.values())) if (note && !open.has(note)) note.close();
+  if (!GATE.line) return;
+  const text = currentTab === "alerts" ? "" : gateLine();
+  if (!text) { GATE.line.remove(); GATE.line = null; } else if (GATE.line.textContent !== text) GATE.line.textContent = text;
 }
 function gateRemove(id) {
-  GATE.told.get(id)?.close();
-  const i = GATE.items.findIndex(x => x.id === id);
-  return i < 0 ? null : GATE.items.splice(i, 1)[0];
+  const i = GATE.items.findIndex(x => x.id === id), old = i < 0 ? null : GATE.items.splice(i, 1)[0];
+  gateHush();
+  return old;
 }
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
