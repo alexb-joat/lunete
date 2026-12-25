@@ -85,11 +85,36 @@ class GitGlobalOptionsTest(unittest.TestCase):
 
     def test_an_option_whose_value_follows_after_a_space(self):
         # Alex, 25 Dec 2026: hold these too. `.git reset` was held only because the folder's name ends in "git"
-        for option in ("--git-dir", "--work-tree", "--namespace", "--exec-path"):
+        for option in ("--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source", "--shallow-file"):
             for value in (".", ".git", "OTHERNAME", '"my dir"', "'my dir'"):
                 for risky in ("reset --hard", "clean -fd", "push --force"):
                     self.assertTrue(held(f"git {option} {value} {risky}"), f"{option} {value} {risky}")
         self.assertTrue(held("git --git-dir OTHERNAME --work-tree . 'reset' --hard"))
+
+    def test_exec_path_takes_its_value_only_after_an_equals_sign(self):
+        # `git --exec-path dir push` prints a path and stops there (git 2.53), so there is nothing to hold
+        self.assertFalse(held("git --exec-path d push --force"))
+        self.assertTrue(held("git --exec-path=d push --force"))
+
+    def test_every_flag_git_takes_before_the_subcommand(self):
+        for flag in ("-p", "-P", "--paginate", "--no-pager", "--bare", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks",
+                     "--no-advice", "--literal-pathspecs", "--no-literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+                     "--icase-pathspecs"):
+            self.assertTrue(held(f"git {flag} reset --hard"), flag)
+            self.assertFalse(held(f"git {flag} status"), flag)
+
+    def test_a_value_with_an_escaped_or_partly_quoted_space(self):
+        for value in (r"my\ dir", r"a\ b\ c", '~/"my dir"', "my' 'dir", "'my 'dir", '"$HOME"/"my dir"/x', r'a\ b"c d"'):
+            for option in ("-C ", "--git-dir ", "--git-dir="):
+                self.assertTrue(held(f"git {option}{value} push --force"), option + value)
+                self.assertFalse(held(f"git {option}{value} status"), option + value)
+        self.assertTrue(held("git -c core.pager='less -R' reset --hard"))
+
+    def test_a_windows_folder_that_ends_in_a_backslash(self):
+        # PowerShell and cmd don't escape with a backslash: the value ends there
+        for cmd in ("git -C C:\\ push --force", "git -C ..\\repo\\ reset --hard", "git -C C:\\ --no-pager clean -fd",
+                    'git -C "C:\\my dir\\" push --force'):
+            self.assertTrue(held(cmd), cmd)
 
     def test_the_short_pager_options_and_no_optional_locks(self):
         for cmd in ("git -P push --force", "git -p push --force", "git --no-optional-locks reset --hard",
@@ -139,10 +164,11 @@ class LongCommandsTest(unittest.TestCase):
 
     def test_reading_gits_options_takes_time_in_step_with_the_length(self):
         """Each repeat has one reading, so ten times the options is about ten times the work, far above the limit too."""
-        for unit in ("--git-dir x ", "--git-dir=x ", '--work-tree "x" ', "--namespace --exec-path ", "-P ", "-p --no-optional-locks ",
-                     "git --git-dir ", '--git-dir "" ', "--git-dir \t "):
+        for unit in ("--git-dir x ", "--git-dir=x ", '--work-tree "x" ', "--namespace --config-env ", "-P ", "-p --no-optional-locks ",
+                     "git --git-dir ", '--git-dir "" ', "--git-dir \t ", "-C x\\ ", "-C x\\  ", "git -C x\\ ", "x", "\\ ", "\\",
+                     "git -C \"'", "git -C '\"\\'\"", "git -C '\"", 'git -C a"', "git -C \\'"):
             for tail in ("", "!", '"', "--git-dir"):
-                cmd = "git " + unit * (200_000 // len(unit)) + tail
+                cmd = "git -C " + unit * (200_000 // len(unit)) + tail
                 start = time.monotonic()
                 risks._GIT_OPTIONS.sub("git", cmd)
                 self.assertLess(time.monotonic() - start, 2, unit + tail)

@@ -584,6 +584,13 @@ class HalfAnInstallTest(Base):
 class HalfACharacterTest(Base):
     """Bug hunt, 25 Dec 2026: JSON can carry half of a surrogate pair, which no file can hold unescaped."""
 
+    def test_another_bash_hook_with_one_in_its_command_can_be_printed(self):
+        self.path.write_text('{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo \\ud800"}]}]}}\n',
+                             encoding="utf-8")
+        self.assertEqual(self.install(), 0, self.lines)
+        self.assertIn("Another hook already runs before Bash commands: echo \\ud800", "\n".join(self.lines))
+        "\n".join(self.lines).encode("utf-8")  # as a terminal needs it
+
     def test_it_stays_as_it_was_written(self):
         self.path.write_text('{\n  "hooks": {},\n  "note": "\\ud800 caf\u00e9"\n}\n', encoding="utf-8")
         self.assertEqual(self.install(), 0, self.lines)

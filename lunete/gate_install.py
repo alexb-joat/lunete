@@ -474,7 +474,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
     out(_diff(path, text, after).rstrip("\n"))
     if others:
-        out("Another hook already runs before Bash commands: " + "; ".join(others))
+        out("Another hook already runs before Bash commands: " + "; ".join(others).encode("utf-8", "backslashreplace").decode())  # half a pair
         out("Both will run, one after another; if they disagree, a deny beats an ask, and an ask beats an allow.")
     if dry_run:
         out("Dry run: nothing was written.")

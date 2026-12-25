@@ -472,8 +472,8 @@ class Gate:
             self._follow(*items)
 
     def settle(self) -> None:
-        """At a start: a request in the log with no outcome was waiting when Lunete stopped. Its hook has had its answer (see
-        `fallback`); this gives the command its row in the Log, at the time it was asked. Another Lunete on the same data
+        """At a start: a request in the log with no outcome was waiting when Lunete stopped, or its answer couldn't be saved
+        (a full disk). Which of the two isn't known, and the row in the Log says so. It has the time it was asked. Another Lunete on the same data
         may still hold it: its own outcome then takes the place of this one (`log_rows`)."""
         waiting = {}
         for rec in self._records():
@@ -566,7 +566,8 @@ class Gate:
             rules = rec.get("rules") or []
             why = "".join(str(x) for x in rules[:1])  # the rule that held it; the typed reason is its own field
             rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
-                         "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
+                         "who": {"kind": "person", "name": "You"} if person
+                         else {"kind": "store", "name": "not known" if outcome == "stopped" else "no answer"},
                          "what": visible(str(rec.get("command", ""))), "outcome": outcome, "why": why,
                          "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", ""),
                          "result": ended.get(str(rec.get("id"))) if outcome == "allowed" else None})

