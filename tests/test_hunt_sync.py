@@ -379,6 +379,68 @@ class SyncHuntTest(unittest.TestCase):
         self.assertEqual(self.brightness(b), 33)
         self.assertEqual(b.alerter.titles, ["Settings arrived from 'A'"])
 
+    def private_team(self):
+        """A is in the team and switched reading Claude Code off; B isn't in it yet and still has the defaults."""
+        a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
+        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.push()
+        return a, b
+
+    def assertPrivate(self, *computers):
+        for s in computers:
+            self.assertEqual((s.settings.data["sources"]["claude_code"], s.settings.data["approvals"]["wait_seconds"]), (False, 900))
+
+    def answer_lost(self):
+        """The next copy is saved, but this computer is told that it wasn't."""
+        write = S.FolderBackend.write
+
+        def lost(backend, text):
+            write(backend, text)
+            raise S.SyncError("the answer was lost")
+        return mock.patch.object(S.FolderBackend, "write", lost)
+
+    def test_a_join_tried_again_after_its_copy_was_written_leaves_the_teams_settings(self):
+        a, b = self.private_team()
+        with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
+            b.setup("folder", PASS, path=str(self.folder))
+        self.assertTrue(b.settings.data["sources"]["claude_code"])  # its own again: it isn't in the team
+        b.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual(b.cfg["device"], "B")  # not "B 2"
+        a.pull()
+        self.assertPrivate(a, b)
+        a.disconnect()
+        a.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual(a.cfg["device"], "A")
+
+    def test_setting_up_again_that_fails_late_leaves_the_teams_settings(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B")
+        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.push()
+        with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
+            b.setup("folder", PASS, path=str(self.folder))
+        b.pull()
+        b.settings.update({"look": {"font_size": 18}})
+        b.sync_now()
+        a.pull()
+        self.assertPrivate(a, b)
+        self.assertEqual(a.settings.data["look"]["font_size"], 18)
+
+    def test_a_change_that_arrives_while_a_computer_joins_is_kept(self):
+        a, b = self.private_team()
+        derive = S.derive_key
+
+        def meanwhile(*args):
+            a.settings.update({"look": {"font_size": 18}})
+            a.push()
+            return derive(*args)
+        with mock.patch.object(S, "derive_key", meanwhile), self.answer_lost(), self.assertRaises(S.SyncError):
+            b.setup("folder", PASS, path=str(self.folder))
+        self.assertNotEqual(b.settings.data["look"]["font_size"], 18)  # all of it is put back
+        b.setup("folder", PASS, path=str(self.folder))
+        a.pull()
+        self.assertPrivate(a, b)
+        self.assertEqual([s.settings.data["look"]["font_size"] for s in (a, b)], [18, 18])
+
     # ----- a settings.json that can't be used
 
     def broken(self, text=None, **change):

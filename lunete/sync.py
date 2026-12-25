@@ -185,6 +185,7 @@ MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("s
 # Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
 # "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
 LATER = (("sources", "codex"),)
+JOINED = "joined-"  # starts the id of a copy a joining computer wrote: the settings and the name are the last writer's
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
 TICK_S = 5
@@ -571,7 +572,7 @@ class Syncer(SharedConfig):
         me = self.writer_id()
         devices = payload.get("devices") if isinstance(payload.get("devices"), dict) else {}
         taken = {k for k, v in devices.items() if isinstance(v, dict) and v.get("id") and v["id"] != me}
-        if header["id"] and header["id"] != me:
+        if header["id"] and header["id"] != me and not str(header["id"]).startswith(JOINED):
             taken.add(header["device"])
         n, free = 2, name
         while free in taken:
@@ -639,7 +640,12 @@ class Syncer(SharedConfig):
                     if not self._apply(payload, header, tell=False):
                         raise SyncError(self._refusal())
                     taken = self.settings.data
-                self.push()
+                    header, payload = self._look_again(header, payload)
+                    taken = self.settings.data
+                if existing and not self._is_own(header):
+                    self._join_list(header, payload)
+                else:
+                    self.push()
                 self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
                 self._save()
             except BaseException:  # nothing was set up: what was there before, if anything, goes on
@@ -719,7 +725,36 @@ class Syncer(SharedConfig):
             backend.write(seal(key, header["salt"], header["device"], {**payload, "devices": others}, after=header["updated"],
                                writer=header["id"]))
 
+    def _look_again(self, header: dict, payload: dict) -> tuple[dict, dict]:
+        """While joining, just before writing: the copy as it is now, taken up if someone wrote it since the first look."""
+        text = self._read()
+        now = peek(text) if text else None
+        inside = open_blob(base64.b64decode(self.cfg["key"]), text) if now else None
+        if inside is None:
+            raise SyncError("the shared copy went away while this computer was joining; try again")
+        if not self._is_new(now):
+            return header, payload
+        if not self._apply(inside, now, tell=False):
+            raise SyncError(self._refusal())
+        return now, inside
+
+    def _join_list(self, header: dict, payload: dict) -> None:
+        """Add this computer to the copy's list of computers; the settings in it go back as they were. The copy doesn't get
+        this computer's own id: if the join fails after all, this computer gets its old settings back, and under its id the
+        team's would look like its own when it tries again. Nor the last writer's: that one may be writing at this moment."""
+        me, now = self.writer_id(), time.time()
+        devices = {**self._others(payload.get("devices")), self.cfg["device"]: {"updated": now, "id": me}}
+        text = seal(base64.b64decode(self.cfg["key"]), header["salt"], header["device"], {**payload, "devices": devices},
+                    after=header["updated"], writer=JOINED + me)
+        self.backend.write(text)
+        self._seen(peek(text)["updated"], JOINED + me)
+        self.cfg["last_push"] = now
+
     # ----- which copies were seen
+    def _is_own(self, header: dict) -> bool:
+        """Whether this computer wrote that copy. One without an id is from an older Lunete: then the name tells."""
+        return header["id"] == self.writer_id() if header["id"] else header["device"] == self.cfg["device"]
+
     def _seen(self, updated: float, writer: str | None) -> None:
         """Remember a copy taken or written here: its time and, for that time, everyone whose copy it was."""
         at = self.cfg.get("seen_at") or {}
@@ -811,7 +846,6 @@ class Syncer(SharedConfig):
         refused = None
         if not isinstance(payload, dict):
             raise SyncError("the copy is damaged")
-        mine = self.cfg["device"]
         carried = json.loads(json.dumps({k: v for k, v in payload.items() if k not in ("settings", "devices")}))
         settings = json.loads(json.dumps(payload.get("settings")))
         for path in LATER:  # what this version knows is applied, not carried; one inside `settings` as well is newer
@@ -819,8 +853,7 @@ class Syncer(SharedConfig):
             if found and isinstance(settings, dict):
                 inside, its_value = _take(settings, path)
                 _put(settings, path, its_value if inside else value)
-        own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
-        if not own and isinstance(settings, dict):
+        if not self._is_own(header) and isinstance(settings, dict):
             had, now = self.settings.data, time.time()
             try:
                 with self.settings.lock:  # a save from the page waits, so it isn't undone
