@@ -120,6 +120,39 @@ class OldLauncherTest(Base):
                 self.assertIn("a file in your project", "\n".join(self.lines))
 
     @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_install_says_so_too_when_it_only_adds_the_hook_for_permission_prompts(self):
+        for name, start in self.STARTS.items():
+            with self.subTest(name), mock.patch.object(gi, "_finds_lunete", return_value=True):
+                self.write(start)
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                del data["hooks"]["Notification"]
+                self.path.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(self.install(), 0)
+                self.assertIn("a file in your project", "\n".join(self.lines))
+
+    def test_one_wrong_entry_beside_it_leaves_the_approvals_hook_readable(self):
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["hooks"]["Notification"] = {"not": "a list"}
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(gi.state(self.path, self.home, user_settings=self.other)["hook"], "installed")
+        self.lines.clear()
+        with mock.patch.object(gi.gate_hook, "answers", return_value=False):
+            gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        said = "\n".join(self.lines)
+        self.assertIn("Hook: installed", said)
+        self.assertIn("Permission prompts: unknown", said)
+
+    def test_a_file_nested_past_what_python_reads_is_refused_in_words(self):
+        deep = '{"a":' * 200_000 + "1" + "}" * 200_000
+        self.path.write_text(deep, encoding="utf-8")
+        with mock.patch.object(gi.gate_hook, "answers", return_value=False):
+            gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        self.assertIn("Hook: unknown", "\n".join(self.lines))
+        self.assertEqual((self.install(), self.remove()), (1, 1))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), deep)
+
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
     def test_settings_says_so_in_the_same_words(self):
         for name, start in self.STARTS.items():
             with self.subTest(name), mock.patch.object(gi, "_finds_lunete", return_value=True):

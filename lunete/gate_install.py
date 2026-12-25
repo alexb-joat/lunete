@@ -66,7 +66,7 @@ def other_gate(home: Path, *files: Path) -> str | None:
     for path in files:
         try:
             plugins = json.loads(Path(path).read_text(encoding="utf-8")).get("enabledPlugins")
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
         if isinstance(plugins, dict):
             for key, on in plugins.items():
@@ -154,6 +154,8 @@ def _read(path: Path) -> tuple[str | None, dict]:
     except ValueError as e:
         raise InstallError(f"{path} isn't valid JSON ({e}); Lunete won't edit a file it can't read. "
                            "Fix it (or move it aside) and run this again") from None
+    except RecursionError:
+        raise InstallError(f"{path} is nested too deep to read; fix it (or move it aside) and run this again") from None
     if not isinstance(data, dict):
         raise InstallError(f"{path} should hold one JSON object, not {type(data).__name__}; fix it and run this again")
     return text, data
@@ -486,6 +488,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             if old_launcher(have, have_notify):
                 out(OLD_LAUNCHER_LINE)
             return 0
+        old = old_launcher(None if gone else have, None if gone_notify else have_notify)  # those that stay as they are
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
         if have is None:
@@ -513,6 +516,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
+    if old:
+        out(OLD_LAUNCHER_LINE)
     if plugin := other_gate(home, path, user_settings or user_settings_path()):
         out(other_gate_line(plugin))
     out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
@@ -675,9 +680,13 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
         hook = "broken" if gone or off else "installed" if have else "not installed"
-        old = old_launcher(None if hook == "broken" else have, installed(data, path, "Notification"))
+        have_running = None if hook == "broken" else have
     except InstallError:
-        have, hook, gone, off, old, data = None, "unknown", None, None, False, {}
+        have, hook, gone, off, have_running, data = None, "unknown", None, None, None, {}
+    try:
+        old = old_launcher(have_running, installed(data, path, "Notification"))
+    except InstallError:  # only the other hook's entry can't be read: what is known of this one stands
+        old = old_launcher(have_running)
     wait = gate_hook.configured_wait(home) if wait is None else wait  # the running Lunete's own wait, when it says it
     shown = str(path)
     if shown.startswith(str(Path.home()) + os.sep):
@@ -790,8 +799,12 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         if have and limit_of(have) is None:
             out("  Warning: this hook has no time limit of its own (it was installed before hooks had one), so a longer wait "
                 "can outlive Claude Code's timeout. Run `gate remove`, then `gate install`.")
-        notify = installed(data, path, "Notification")
-        out("Permission prompts: " + (f"not reported; {lost} is gone. `gate install` repairs the hook" if (lost := missing_part(notify))
+        try:
+            notify, unread = installed(data, path, "Notification"), None
+        except InstallError as e:
+            notify, unread = None, e
+        out("Permission prompts: " + (f"unknown. {unread}" if unread else
+                                      f"not reported; {lost} is gone. `gate install` repairs the hook" if (lost := missing_part(notify))
                                       else "reported to Lunete (Review > Waiting on you)" if notify
                                       else "not reported; `gate install` adds the hook"))
         if old_launcher(have, notify):
