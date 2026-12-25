@@ -57,6 +57,24 @@ class CopiedSessions(Base):
         kinds = [e["type"] for e in w.poll()]
         self.assertEqual((kinds.count("ai_call"), kinds.count("command")), (1, 1))
 
+    def test_a_rewritten_transcript_brings_only_its_new_turns(self):
+        old = [turn(i, time.time() - 86400 + i) for i in range(50)]
+        first = json.dumps({"type": "summary", "summary": "s" * 400}) + "\n"
+        for name, text in (("shorter", "".join(old[:-1])), ("another first line", first + "".join(old))):
+            with self.subTest(name):
+                p = self.dir / "a.jsonl"
+                p.write_text("".join(old))
+                w = self.watcher()
+                p.write_text(text)
+                self.assertEqual(w.poll(), [])
+                with p.open("a") as f:
+                    f.write(turn(98, time.time()))
+                self.assertEqual([e["type"] for e in w.poll()], ["ai_call", "command"])  # added after the rewrite
+                p.write_text("".join(old[:3]) + turn(98, time.time()) + turn(99, time.time()))
+                self.assertEqual([e["type"] for e in w.poll()], ["ai_call", "command"])  # added by the rewrite, 98 said once
+                p.write_text(first + turn(97, time.time()))
+                self.assertEqual([e["type"] for e in w.poll()], ["ai_call", "command"])
+
     def test_a_clock_set_back_does_not_hide_new_sessions(self):
         w = self.watcher()
         back = time.time() - 3600

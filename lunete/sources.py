@@ -361,6 +361,7 @@ class Tail:
     def __init__(self, path: Path | None):
         self.path = path
         self.offset = 0
+        self.restarted = False  # went back to the start, so old lines come again
         self.skipping = False  # inside a line longer than one read: drop it
         self.head = b""  # the first bytes of the file being read, as far as they were there
         if path:
@@ -380,13 +381,13 @@ class Tail:
         try:
             size = self.path.stat().st_size
             if size < self.offset:
-                self.offset, self.skipping = 0, False
+                self.offset, self.skipping, self.restarted = 0, False, True
             if size == self.offset:
                 return []
             with self.path.open("rb") as f:
                 head = f.read(self.HEAD)
                 if not head.startswith(self.head):  # another file under the same name
-                    self.offset, self.skipping = 0, False
+                    self.offset, self.skipping, self.restarted = 0, False, True
                 self.head = head
                 f.seek(self.offset)
                 data = f.read(READ_MAX)
@@ -811,7 +812,7 @@ class ClaudeCodeWatcher:
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
         at = _epoch(r.get("timestamp")) if since is not None else None
-        if at is not None and at < since:  # copied from an older session by a fork or a resume: that work isn't new
+        if at is not None and at < since:  # copied by a fork or a resume, or read again after a rewrite: that work isn't new
             return []
         msg = r.get("message") if isinstance(r.get("message"), dict) else {}
         model = msg.get("model")
@@ -1036,8 +1037,9 @@ class ClaudeCodeWatcher:
                 self._late.add(p)
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
-            since = self._since() if p in self._late else None
-            for line in self.tails[p].lines():
+            lines = self.tails[p].lines()  # first: it notices a rewritten file
+            since = self._since() if p in self._late or self.tails[p].restarted else None
+            for line in lines:
                 try:
                     events.extend(self._events(line, sub, worktree, since))
                 except (TypeError, AttributeError, ValueError):
