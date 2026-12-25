@@ -7,7 +7,6 @@ import http.server
 import json
 import os
 import shlex
-import sys
 import threading
 import time
 import unittest
@@ -52,7 +51,9 @@ class CardTest(unittest.TestCase):
 
     def test_a_command_inside_a_masked_value_is_still_held(self):
         card = self.card("PASSWORD='rm -rf build' sh -c \"$PASSWORD\"")
-        self.assertNotIn("rm -rf", card["command"])  # the mask hides it, so the rule is all that tells
+        self.assertIn("rm -rf build", card["command"])  # what is held stays readable (25 Dec 2026)
+        with mock.patch.object(gate, "redact_command", return_value=MASK):
+            self.assertTrue(self.card("rm -rf build")["rules"])  # and if a mask covered it, the rules read the raw command
 
     def test_a_folder_whose_name_is_masked_is_still_measured(self):
         folder = temp_home(self)
@@ -241,7 +242,7 @@ class InstallTest(Base):
 
     @unittest.skipIf(os.name == "nt", "a POSIX command line")
     def test_a_working_hook_counts_though_a_dead_one_stands_before_it(self):
-        dead, works = (f"{shlex.quote(p)} -m lunete gate check" for p in (str(self.dir / "gone" / "python3"), sys.executable))
+        dead, works = f"{shlex.quote(str(self.dir / 'gone' / 'python3'))} -m lunete gate check", gi.hook_command()
         self.path.write_text(json.dumps({"hooks": {"PreToolUse": [
             {"matcher": "Bash", "hooks": [{"type": "command", "command": c, "timeout": 420} for c in (dead, works)]}]}}))
         self.assertEqual(gi.state(self.path, self.home, user_settings=self.other)["hook"], "installed")

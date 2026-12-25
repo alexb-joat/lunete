@@ -114,9 +114,11 @@ class CardWordsTest(unittest.TestCase):
         app = (Path(gate.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
         found = re.search(r"^function gatePreview\(.*?^}$", app, re.M | re.S)
         self.assertIsNotNone(found, "gatePreview is in app.js")
+        order = re.findall(r"^const (?:RTL_RUN|inOrder) = .*$", app, re.M)
+        self.assertEqual(len(order), 2, "the two lines that keep names in order are in app.js")
         script = ("const h = (t, a, ...kids) => [(a || {}).text || '', ...kids.flat(9)].filter(Boolean).join('');"
-                  "const sizeText = n => n + ' B'; const clockHm = at => 'clock ' + at;"
-                  f"{found.group(0)}\nprocess.stdout.write([gatePreview({json.dumps(view)})].flat(9).filter(Boolean).join(' '));")
+                  "const sizeText = n => n + ' B'; const clockHm = at => 'clock ' + at;\n"
+                  + "\n".join([*order, found.group(0)]) + f"\nprocess.stdout.write([gatePreview({json.dumps(view)})].flat(9).filter(Boolean).join(' '));")
         out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
