@@ -9,6 +9,7 @@ Off by default, like test_e2e.py (same harness, same requirements):
 
 from __future__ import annotations
 
+import time
 import unittest
 
 from tests.e2e.test_e2e import Dashboard
@@ -59,6 +60,46 @@ class OldSettings:
         self.assertEqual(pg.evaluate(TABS), [v for v in BAR if v != "Review"])
 
 
+class TabDuringStart:
+    """A tab somebody opens while Lunete is still starting stays open. The page read its settings and alerts first, and
+    then went to the view it starts on, whatever had been opened meanwhile (25 Dec 2026, on a busy laptop)."""
+    settings_file = {"version": 1, "setup_done": True, "layout": {"default_view": "log"}}
+
+    def start_slowly(self, address: str, open_tab) -> str:
+        """Load the page with the answer about alerts held back, call `open_tab`, let the start finish; the tab that is open then."""
+        pg, held = self.page, []
+        pg.goto(self.url + "static/nodes.js")  # away from the page setUp opened, so that none of its requests is the one held
+        pg.route("**/api/alerts", held.append)
+        pg.goto(self.url + address)
+        pg.wait_for_selector("#nav [role=tab]")
+        deadline = time.time() + 15
+        while not held:
+            self.assertLess(time.time(), deadline, "the page never asked for its alerts")
+            pg.wait_for_timeout(50)
+        open_tab()
+        with pg.expect_response("**/api/alerts"):
+            for route in list(held):
+                route.continue_()
+        pg.wait_for_timeout(500)  # the page reads the answer and finishes its start
+        pg.unroute("**/api/alerts")
+        return pg.evaluate(SELECTED)
+
+    def test_the_tab_opened_during_the_start_stays_open(self):
+        pg = self.page
+
+        def click(name):
+            return lambda: pg.click(f'#nav [role="tab"][aria-label="{name}"]')
+        for address, name, how in (("", "Details", click("Details")), ("", "Activity", click("Activity")), ("#nodes", "Details", click("Details")),
+                                   ("", "Nodes", lambda: pg.evaluate("location.hash = '#nodes'"))):
+            with self.subTest(address=address, opened=name):
+                self.assertEqual(self.start_slowly(address, how), name)
+
+    def test_with_nothing_opened_the_page_starts_where_it_should(self):
+        for address, name in (("", "Log"), ("#nodes", "Nodes")):
+            with self.subTest(address=address):
+                self.assertEqual(self.start_slowly(address, lambda: None), name)
+
+
 @harness
 class FirefoxTabNamesTest(TabNames, Dashboard, unittest.TestCase):
     engine = "firefox"
@@ -76,4 +117,14 @@ class FirefoxOldSettingsTest(OldSettings, Dashboard, unittest.TestCase):
 
 @harness
 class WebKitOldSettingsTest(OldSettings, Dashboard, unittest.TestCase):
+    engine = "webkit"
+
+
+@harness
+class FirefoxTabDuringStartTest(TabDuringStart, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitTabDuringStartTest(TabDuringStart, Dashboard, unittest.TestCase):
     engine = "webkit"
