@@ -17,6 +17,15 @@ def held(cmd: str) -> bool:
     return risks.holds(risks.classify(cmd))
 
 
+class FlagsAtTheEndOfTheCommandTest(unittest.TestCase):
+    def test_rm_flags_right_before_a_semicolon_a_bracket_or_a_backtick(self):
+        for cmd in ("rm build -rf; echo ok", "rm build -rf;", "(cd x && rm -r build -f)", "x=`rm build -rf`", "rm build -rf&", "rm build -rf|cat",
+                    "rm build --recursive --force; ls"):
+            self.assertTrue(held(cmd), cmd)
+        for cmd in ("rm build -r; echo ok", "(rm -f x)", "rm -f x; ls -l;", "rm x-rf;", "rm -i build;"):
+            self.assertFalse(held(cmd), cmd)
+
+
 class SpellingsOfRmStillHeldTest(unittest.TestCase):
     """Coverage: ways to write the same forced recursive delete that the rule already catches."""
 
