@@ -874,10 +874,10 @@ class ClaudeCodeWatcher:
     def waiting_questions(self, now: float | None = None) -> list[dict]:
         """Sessions of this project (and its worktrees) that wait on a question Claude asked, newest first. Read only:
         the question is masked and cut, and a session whose transcript hasn't moved for a day isn't waiting, it was left.
-        A resumed or forked session's copy of a question is the same question: it is listed once, under the transcript
-        touched last."""
+        A resumed or forked session's copy of a question (same call id, time and text) is the same question: it is listed
+        once, under the transcript untouched the longest, because the copy was made after the session stopped to ask."""
         now = time.time() if now is None else now
-        found: dict[str, tuple[float, dict]] = {}  # question id -> when its transcript was touched, its row
+        found: dict[tuple, tuple[float, dict]] = {}  # (call id, time, text) -> when its transcript was touched, its row
         for p, worktree in self._transcripts():
             if p.parent.name == "subagents":  # a subagent can't ask a person
                 continue
@@ -886,8 +886,9 @@ class ClaudeCodeWatcher:
             except OSError:
                 continue
             q = unanswered_question(p) if now - touched <= QUESTION_MAX_AGE_S else None
-            if q and touched >= found.get(q["id"], (touched,))[0]:
-                found[q["id"]] = (touched, {"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
+            key = (q["id"], q["at"], q["question"]) if q else None  # not the id alone: nothing promises it is unique
+            if q and touched <= found.get(key, (touched,))[0]:
+                found[key] = (touched, {"session": p.stem[:100], "worktree": worktree, "cwd": (q["cwd"] or "")[:500],
                             "question": redact(q["question"], 300), "at": q["at"] or touched,
                             "title": session_title(p), "open": open_command(p.stem)})
         return sorted((r for _, r in found.values()), key=lambda r: -r["at"])[:20]

@@ -198,10 +198,20 @@ class LeftQuestion(unittest.TestCase):
         self.assertEqual(self.waiting(), ["s1"])
 
     def test_a_copy_of_the_question_in_a_forked_session_is_one_wait(self):
-        write(self.dir / "s1.jsonl", self.asked())
-        write(self.dir / "s2.jsonl", self.asked())
+        # the session that asked waits; the fork made from it afterwards only holds the copied line
+        q = self.asked()
+        write(self.dir / "s1.jsonl", q)
+        write(self.dir / "s2.jsonl", q)
         os.utime(self.dir / "s1.jsonl", (time.time() - 60,) * 2)
-        self.assertEqual(self.waiting(), ["s2"])
+        self.assertEqual(self.waiting(), ["s1"])
+
+    def test_two_questions_with_the_same_call_id_are_two_waits(self):
+        # a gateway that numbers its calls from zero gives every session a "call_0"
+        for name, text in (("s1", "First?"), ("s2", "Second?")):
+            q = self.asked("call_0")
+            q["message"]["content"][-1]["input"]["questions"][0]["question"] = text
+            write(self.dir / f"{name}.jsonl", q)
+        self.assertEqual(sorted(self.waiting()), ["s1", "s2"])
 
 
 if __name__ == "__main__":
