@@ -95,13 +95,13 @@ def launcher() -> str:
     and a hook that ends in an error lets the command through.
 
     The hook starts it with `-Ic`: `-I` makes Python ignore PYTHONPATH (which can name the project folder), PYTHONHOME and
-    PYTHONIOENCODING. It also leaves out the person's own site-packages, where `pip install --user` puts Lunete; the
-    folder added here covers that."""
+    PYTHONIOENCODING. It also leaves out the person's own site-packages, where `pip install --user` puts Lunete, so that
+    folder is added last: when the folder named here is gone, a Lunete there still holds commands."""
     here = str(Path(__file__).resolve().parent.parent)
     # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
     folder = '"' + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + '"'
     return ('import sys; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + folder + ']; '
-            'import runpy; runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+            'import runpy, site; sys.path.append(site.getusersitepackages()); runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
 
 
 def hook_limit(home: Path) -> int:
@@ -253,7 +253,7 @@ def _finds_lunete() -> bool:
 
 
 # The launcher's last folder, as `launcher` writes it: the one that Lunete was loaded from.
-FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy; )?runpy\.run_module')
+FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module')
 
 
 ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic

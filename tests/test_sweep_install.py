@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import sysconfig
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -55,6 +56,18 @@ class HookStartsTest(unittest.TestCase):
                 self.assertEqual((r.returncode, r.stderr), (0, b""))
                 shutil.rmtree(folder / "lunete")
                 self.assertEqual(gi.missing_part({"command": command}), str(folder / "lunete"))
+
+    def test_it_still_asks_when_only_the_lunete_of_pip_install_user_is_left(self):
+        """`-I` leaves out the person's own site-packages. The hook came from a folder that is gone since."""
+        base, gone = temp_home(self), temp_home(self) / "gone" / "lunete" / "gate_install.py"
+        site = Path(sysconfig.get_path("purelib", sysconfig.get_preferred_scheme("user"), vars={"userbase": str(base)}))
+        shutil.copytree(ROOT / "lunete", site / "lunete", ignore=shutil.ignore_patterns("__pycache__", "static"))
+        with mock.patch.object(gi, "__file__", str(gone)):
+            command = gi.hook_command(self.home, 60)
+        self.assertEqual(gi.missing_part({"command": command}), str(gone.parent))  # `gate status` still calls it broken
+        r = self.start(command, HELD, PYTHONUSERBASE=str(base))
+        self.assertEqual((r.returncode, r.stderr[-200:]), (0, b""))
+        self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "ask")
 
     def test_no_python_variable_lets_a_risky_command_through(self):
         """PYTHONPATH can put the project folder back in front of Python's own modules, and Python itself stops at a wrong
