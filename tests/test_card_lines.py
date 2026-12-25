@@ -47,7 +47,7 @@ class CardLinesTest(unittest.TestCase):
                    "npm run build # python3 is not used\npython3 other.py --all",
                    "python3 - <<'X'\nprint(1)\nX\nnpm run other",
                    "git status\npython3 other.py"]
-        for command, got in zip(samples, read(*samples)):
+        for command, got in zip(samples, read(*samples), strict=True):
             self.assertEqual([line.lstrip("$") for line in got["lines"]], command.split("\n"), command)
 
     def test_every_command_is_described(self):
@@ -80,7 +80,7 @@ class CardLinesTest(unittest.TestCase):
         samples = ["git commit -m \"$(cat <<'EOF'\nit's (done\nEOF\n)\" && python3 other.py",
                    "echo $'it\\'s'\npython3 other.py", "let x=1<<n\npython3 other.py", "(( x = 1<<2 ))\npython3 other.py",
                    "echo a # it's\npython3 other.py", "cd a && (python3 other.py)", "if true\nthen python3 other.py\nfi"]
-        for command, got in zip(samples, read(*samples)):
+        for command, got in zip(samples, read(*samples), strict=True):
             self.assertIn("(other.py)", got["summary"], command)
 
     def test_a_variable_set_before_a_program_names_both(self):
@@ -100,7 +100,7 @@ class CardLinesTest(unittest.TestCase):
 
     def test_the_text_is_shown_as_written(self):
         samples = ['echo "a  b"; ls', "a&&b|c", "for f in *.txt; do cat $f; done", "x(){ :; }"]
-        for command, got in zip(samples, read(*samples)):
+        for command, got in zip(samples, read(*samples), strict=True):
             self.assertEqual(got["lines"][0].replace("$", "", 1).replace(" ", ""), command.replace(" ", ""), command)
 
 

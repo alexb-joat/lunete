@@ -465,7 +465,7 @@ function cmdLine(cmd, prompt = "$") {
   rows.forEach((row, n) => {
     if (n && !row.length) { empty++; return; }
     flush();
-    const el = h("div", { class: "ln" }, n ? null : h("span", { class: "p", text: prompt }));
+    const el = h("div", { class: rows.length > 1 ? "ln" : "ln one" }, n ? null : h("span", { class: "p", text: prompt }));
     row.forEach((p, i) => {
       el.append(i ? (p.gap ? " " : "") : n ? (p.gap || "").slice(0, 40) : "");
       el.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t)));

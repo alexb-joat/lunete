@@ -245,6 +245,7 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .cmd { font: calc(var(--um) * 13)/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 5px 8px; margin-top: 6px; overflow-x: auto; white-space: nowrap; }
 .cmd .p { color: var(--muted); margin-right: 6px; }
 .cmd .ln { white-space: pre; } .cmd .ln.gone, .tok.note { color: var(--muted); }
+.cmd .ln.one { display: contents; }  /* one line: what follows it (the risk chip) stays beside it */
 .gate-card .cmd .ln, .entry.line .cmd .ln { white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch; }
 .tok { border-radius: min(2px, var(--radius-s)); padding: 1px 2px; }
 .tok:hover, .tok:focus-visible { background: color-mix(in srgb, var(--accent) 22%, transparent); }
