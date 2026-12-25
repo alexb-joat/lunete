@@ -19,6 +19,7 @@ from . import usage as u
 from .auth import write_private
 
 CHECK_EVERY_S = 60
+RETRY_S = 10  # sooner, after a check that couldn't read the spend
 WARN_AT = 0.75
 
 
@@ -28,6 +29,7 @@ class CostWatcher:
     def __init__(self, home: Path, alerter, every_s: float = CHECK_EVERY_S):
         self.home, self.alerter, self.every = home, alerter, every_s
         self._next = 0.0
+        self._error: str | None = None  # why spend couldn't be read; raised until it can, so the page shows the source as stalled
         self._file = home / "cost-alerts.json"
         try:
             state = json.loads(self._file.read_text(encoding="utf-8"))
@@ -39,12 +41,17 @@ class CostWatcher:
         self._where = "~/.trioditis"
 
     def poll(self) -> list[dict]:
-        if time.monotonic() < self._next or not self.alerter.enabled("cost"):
+        if not self.alerter.enabled("cost"):
+            return []
+        if time.monotonic() < self._next:
+            if self._error:
+                raise RuntimeError(self._error)
             return []
         self._next = time.monotonic() + self.every
         folder = u.trioditis_home(self.home)
         self._where = u.shown_path(folder)  # what the messages name: where the files really are
-        b = u.budget(folder)
+        now = time.time()  # one moment for the sums and for the day they belong to, or midnight falls between them
+        b = u.budget(folder, now)
         problem = b.get("problem")
         held = self._slot(f"held|{folder}")
         if problem != held.get("problem"):
@@ -58,12 +65,16 @@ class CostWatcher:
                                f"held-{problem}-{held.get('n', 0)}"):
                     held["problem"] = problem
         if b.get("available"):
-            self._spend(folder, b)
+            self._spend(folder, b, now)
         self._save()
+        self._error = f"metrics.db can't be read: {b['error']}" if b.get("error") else None
+        if self._error:
+            self._next = time.monotonic() + min(self.every, RETRY_S)
+            raise RuntimeError(self._error)
         return []
 
-    def _spend(self, folder: Path, b: dict) -> None:
-        day = time.strftime("%Y-%m-%d")
+    def _spend(self, folder: Path, b: dict, now: float) -> None:
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
         month = day[:7]
         # With budget.json broken the caps are unknown: that is no change of cap, so what was raised stays.
         if not str(b.get("problem")).startswith("budget.json"):
@@ -85,9 +96,12 @@ class CostWatcher:
         for fp in [fp for fp, until in limits.items() if not isinstance(until, (int, float)) or until <= time.time()]:
             del limits[fp]
         for lim in b.get("limits") or []:
+            # The refill time is not part of the name: many providers send "in 59.8 s", which moves with every call.
+            fp = f"ratelimit-{lim['provider']}-{lim['name']}"
+            if lim.get("remaining"):  # some is back: used up again is news
+                limits.pop(fp, None)
             if lim.get("remaining") == 0 and lim.get("reset_at") and lim["reset_at"] > time.time():
-                fp = f"ratelimit-{lim['provider']}-{lim['name']}-{int(lim['reset_at'])}"
-                if fp not in limits and self._raise(
+                if fp in limits or self._raise(
                         "medium", f"{lim['provider']}: {str(lim['name']).replace('_', ' ')} limit used up",
                         f"The provider reported 0 left; it refills at {time.strftime('%H:%M:%S', time.localtime(lim['reset_at']))}. "
                         "Requests until then get 429s and fall through to the next model.", fp):
