@@ -147,8 +147,10 @@ class FileWatcher:
 
     def _keep_unread(self, now: dict[str, tuple[int, int]]) -> None:
         """What the scan could not look at stays as it was: a folder that is closed for a moment is no deletion."""
-        for rel in self.state.keys() - now.keys() if self.unread else ():
-            if any(u == "." or rel == u or rel.startswith(u + "/") for u in self.unread):
+        closed = set(self.unread)
+        for rel in self.state.keys() - now.keys() if closed else ():
+            # its own path and each folder above it, so thousands of closed folders cost no more than one
+            if "." in closed or rel in closed or any(rel[:i] in closed for i, c in enumerate(rel) if c == "/"):
                 now[rel] = self.state[rel]
 
     def _remember(self, rel: str) -> tuple[bytes, int, list[str] | None] | None:

@@ -188,6 +188,21 @@ class FoldersOutOfReach(Base):
             (self.root / "sub").chmod(0o755)
         self.assertEqual(w.poll(), [])
 
+    def test_many_folders_out_of_reach_do_not_slow_the_look(self):
+        w = sources.FileWatcher(self.root)
+        old = {f"shut/d{i}/f.txt": (1, 1) for i in range(3000)}
+        w.state = {**old, "shutter/f.txt": (1, 1), "gone.txt": (1, 1)}
+        w.unread = [f"shut/d{i}" for i in range(3000)]
+        now = {}
+        start = time.process_time()
+        w._keep_unread(now)
+        self.assertLess(time.process_time() - start, 0.2)  # comparing each file with each folder took 0.4 s, this 0.01
+        self.assertEqual(now, old)
+        for unread, kept in ((["shut"], old), (["gone.txt"], {"gone.txt": (1, 1)}), (["."], w.state), ([], {})):
+            now, w.unread = {}, unread
+            w._keep_unread(now)
+            self.assertEqual(now, kept)
+
 
 class SavedSessions(Base):
     def write(self, n: int) -> Path:
