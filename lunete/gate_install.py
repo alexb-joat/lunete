@@ -89,10 +89,14 @@ def launcher() -> str:
     """The Python code the hook runs in place of `-m lunete`. `-m` puts the current folder first on sys.path, and Claude
     Code runs hooks in the project folder, so a `lunete/` package there would run instead of Lunete. This drops the
     current folder from the path and adds the folder this Lunete was loaded from (last, so it matters only for a
-    source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does."""
+    source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does. Nothing but the built-in `sys`
+    is imported before the folder is off the path: a `types.py` in the project would be loaded in place of Python's own,
+    and a hook that ends in an error lets the command through."""
     here = str(Path(__file__).resolve().parent.parent)
-    return ('import sys, runpy; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + json.dumps(here) + ']; '
-            'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+    # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
+    folder = '"' + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + '"'
+    return ('import sys; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + folder + ']; '
+            'import runpy; runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
 
 
 def hook_limit(home: Path) -> int:
@@ -244,7 +248,18 @@ def _finds_lunete() -> bool:
 
 
 # The launcher's last folder, as `launcher` writes it: the one that Lunete was loaded from.
-FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; runpy\.run_module')
+FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy; )?runpy\.run_module')
+
+
+OLD_LAUNCHER = "import sys, runpy; "  # how the launcher began before 25 Dec 2026
+OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version: a file in your project named like one of Python's own "
+                     "(types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
+                     "`gate install`, to renew it.")
+
+
+def old_launcher(*hooks: dict | None) -> bool:
+    """Whether one of these hooks of Lunete's still loads a module before the project folder is off Python's path."""
+    return any(h is not None and OLD_LAUNCHER in h["command"] for h in hooks)
 
 
 def _argv(command: str) -> list[str]:
@@ -441,6 +456,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
+            if old_launcher(have, have_notify):
+                out(OLD_LAUNCHER_LINE)
             return 0
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
@@ -744,6 +761,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         out("Permission prompts: " + (f"not reported; {lost} is gone. `gate install` repairs the hook" if (lost := missing_part(notify))
                                       else "reported to Lunete (Review > Waiting on you)" if notify
                                       else "not reported; `gate install` adds the hook"))
+        if old_launcher(have, notify):
+            out("  Warning: " + OLD_LAUNCHER_LINE)
         if have and over_limit(have, wait):
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
                 f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "
