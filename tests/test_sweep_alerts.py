@@ -159,6 +159,32 @@ class Persistence(Case):
         self.assertEqual("Login services: added job.service", self.out[0]["title"])
         self.assertTrue(self.out[0]["data"]["path"].endswith("/a-folder/job.service"))
 
+    @unittest.skipIf(os.name == "nt", "links need a right on Windows")
+    def test_a_linked_git_hook_is_watched_by_what_it_says(self):
+        hooks, scripts = self.home / ".git" / "hooks", self.home / "scripts"
+        hooks.mkdir(parents=True)
+        scripts.mkdir()
+        (scripts / "check").write_text("echo one\n")
+        (hooks / "pre-commit").symlink_to(scripts / "check")
+        (hooks / "broken").symlink_to(scripts / "gone")
+        (hooks / "folder").symlink_to(scripts, target_is_directory=True)
+        os.mkfifo(scripts / "pipe")
+        (hooks / "pipe").symlink_to(scripts / "pipe")  # reading it would wait for ever
+        (scripts / "shut").write_text("x")
+        (scripts / "shut").chmod(0)
+        (hooks / "shut").symlink_to(scripts / "shut")  # one closed file must not blind the whole folder
+        target = next(t for t in alerts.persistence_targets(self.home, self.home) if t.label == "Git hooks in this project")
+        w = self.watcher(target)
+        w.poll()
+        self.assertEqual([], self.out)
+        (scripts / "check").write_text("echo two\n")
+        w.poll()
+        self.assertEqual(["Git hooks in this project: changed pre-commit"], [o["title"] for o in self.out])
+        self.assertIn("+echo two", self.out[0]["detail"])
+        (hooks / "broken").unlink()
+        w.poll()
+        self.assertEqual("Git hooks in this project: removed broken", self.out[-1]["title"])
+
 
 class Blind(Case):
     """A watcher that can't see says so: the page's stalled mark, not silence."""

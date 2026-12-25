@@ -182,9 +182,10 @@ class Target:
     """One place where something can set itself up to run later."""
 
     def __init__(self, label: str, severity: str, why: str, path: Path | None = None, glob: str | None = None,
-                 command: list[str] | None = None, reader=None, kind: str = "text"):
+                 command: list[str] | None = None, reader=None, kind: str = "text", follow: bool = False):
+        """`follow`: in a folder, a linked file also counts by what it says, not only by where it is."""
         self.label, self.severity, self.why = label, severity, why
-        self.path, self.glob, self.command, self.reader, self.kind = path, glob, command, reader, kind
+        self.path, self.glob, self.command, self.reader, self.kind, self.follow = path, glob, command, reader, kind, follow
 
     def read(self) -> dict[str, bytes] | None:
         """name -> content, for everything this target covers right now; None when it can't be read
@@ -221,13 +222,25 @@ class Target:
             try:
                 link = b"-> " + os.fsencode(_link_target(p)) if p.is_symlink() else b""
                 # A single file kept elsewhere and linked here (dotfiles): what it says counts, not only where it is.
-                # In a folder the link alone: expected.json knows Lunete's own login link by it.
-                out[str(p)] = link if link and self.glob else (link + b"\n" if link else b"") + p.read_bytes()[:200_000]
+                # In a folder the link alone, unless `follow`: expected.json knows Lunete's own login link by it, and system
+                # folders link to files that every update changes.
+                if link and self.glob:
+                    out[str(p)] = link + (b"\n" + self._linked(p) if self.follow else b"")
+                else:
+                    out[str(p)] = (link + b"\n" if link else b"") + p.read_bytes()[:200_000]
             except PermissionError:
                 raise  # one unreadable file: the whole target counts as unreadable this round
             except OSError:
                 continue
         return out
+
+    @staticmethod
+    def _linked(p: Path) -> bytes:
+        """What a linked file says; nothing for a folder, a broken link or a closed file, which only the link stands for."""
+        try:
+            return p.read_bytes()[:200_000] if p.is_file() else b""
+        except OSError:
+            return b""
 
 
 def _windows_run_keys(hive: str = "HKCU") -> dict[str, bytes]:
@@ -291,7 +304,7 @@ def persistence_targets(root: Path, home: Path | None = None) -> list[Target]:
         Target("Git settings", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
                home / ".gitconfig", kind="gitconfig"),
         Target("Git hooks in this project", "high", "Hooks run automatically on commit, checkout, push…",
-               root / ".git" / "hooks", glob="*"),
+               root / ".git" / "hooks", glob="*", follow=True),
         Target("Git settings of this project", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
                root / ".git" / "config", kind="gitconfig"),
         Target("Git settings (XDG)", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
