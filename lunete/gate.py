@@ -209,9 +209,9 @@ class Request:
         self.earlier: dict | None = None  # how it ended when it was allowed before and didn't work
 
     def view(self, head: bool) -> dict:
-        """What a paired page may see. No token, no raw command."""
-        return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "project": self.project,
-                "worktree": self.worktree, "tool_use_id": self.tool_use_id, "command": self.command,
+        """What a paired page may see. No token, no raw command, and no name with characters that can't be seen."""
+        return {"id": self.id, "session": self.session_id, "cwd": visible(self.cwd), "project": visible(self.project),
+                "worktree": self.worktree and visible(self.worktree), "tool_use_id": self.tool_use_id, "command": self.command,
                 "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),

@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from lunete import gate
 from tests.e2e.test_e2e import ROOT, Dashboard
@@ -137,6 +139,32 @@ class GateCards(GateHarness):
         text = self.page.locator(".gate-card").inner_text()
         self.assertIn(RM + " \u27e8U+202E\u27e9# gpj.sotohp\u27e8U+202C\u27e9" + rest + "\u2022\u2022\u2022 next", text)
         self.assertIn("It has characters you can't see", text)
+        self.assertNotIn("\u202e", self.page.content())
+
+    def test_a_long_path_wraps_on_the_card_beside_the_project_and_the_worktree(self):
+        long = "/srv/customers/north-harbour/bookings/archive/2026/december/exports/for-the-accountant"
+        shop = self.tmp / "corner\u202eshop"
+        tree = shop / ".claude" / "worktrees" / ("fix-cart-" * 9 + "x")
+        tree.mkdir(parents=True)
+        (tree / ".git").write_text(f"gitdir: {shop}/.git/worktrees/x\n", encoding="utf-8")
+        self.open_review()
+        FakeHook(self, command=f"{RM} {long} \u202e && TOKEN=pw next", cwd=str(tree))
+        self.wait_cards(1)
+        card = self.page.locator(".gate-card")
+        for width in (1360, 390):
+            self.page.set_viewport_size({"width": width, "height": 844})
+            text = card.inner_text()
+            self.assertIn(f"{long} \u27e8U+202E\u27e9 && TOKEN=\u2022\u2022\u2022 next", text)
+            self.assertIn("corner\u27e8U+202E\u27e9shop", text)
+            left, right, cut, widest = card.evaluate(
+                "c => { const b = c.getBoundingClientRect(); return [b.left, b.right, c.scrollWidth - c.clientWidth,"
+                " Math.max(...[...c.querySelectorAll('*')].map(e => e.getBoundingClientRect().right))]; }")
+            self.assertGreaterEqual(left, 0)
+            self.assertLessEqual(right, width)
+            self.assertLessEqual(cut, 1)  # nothing is cut off at its side
+            self.assertLessEqual(widest, right + 1)
+            if folder := os.environ.get("LUNETE_E2E_SHOTS"):
+                card.screenshot(path=str(Path(folder) / f"{self.engine}-card-{width}.png"))
         self.assertNotIn("\u202e", self.page.content())
 
     def test_a_card_shows_the_command_in_plain_words_at_the_top_of_review(self):
@@ -455,6 +483,20 @@ class GateAlerts(GateHarness):
         FakeHook(self)
         self.wait_cards(1)
         self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [], "toasts": []})
+
+    def test_the_line_shows_in_front_of_an_open_dialog_and_no_key_answers_the_card_behind_it(self):
+        self.start("live")
+        self.page.evaluate("openSettings('pairing')")
+        FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_selector(".toast")
+        depth = "s => +getComputedStyle(document.querySelector(s)).zIndex"
+        self.assertGreater(self.page.evaluate(depth, ".toasts"), self.page.evaluate(depth, ".modal-back"))
+        self.page.evaluate("window.__notes[0].onclick()")
+        self.page.keyboard.press("a")
+        self.page.keyboard.press("d")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(len(self.api("GET", "/api/gate")[1]["pending"]), 1)
+        self.assertEqual(self.page.locator(".modal").count(), 1)
 
     def test_with_the_switch_off_only_the_line_on_the_page_shows(self):
         self.start("live")
