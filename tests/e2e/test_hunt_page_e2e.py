@@ -77,6 +77,7 @@ class Away:
         pg.route("**/api/**", lambda route: route.abort())
         self.expected_errors += ["Failed to load resource", "access control checks", "NetworkError", "Cross-Origin Request Blocked"]
         pg.reload()
+        self.assertEqual(pg.inner_text("#world-title"), "Your project")  # nothing has answered yet, so not "live"
         pg.wait_for_timeout(33000)
         self.assertEqual(pg.locator("#mode").text_content(), "Connecting")
         self.assertNotIn("(example)", pg.inner_text("body"))
