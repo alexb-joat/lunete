@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import sys
 from bisect import bisect_left, bisect_right
+from functools import lru_cache
 
 from . import risks
 
@@ -411,6 +412,49 @@ def _secrets(text: str, depth: int = 0, split: bool = True, runs: bool = False) 
 
 
 _MAX_SINGLE = 40  # so many masks are tried one by one; with more, all are lifted
+# A rule in risks.py may read the rest of the line again for each of these words, and the rest of the command for a download
+_READ_ON = re.compile(r"(?i)\b(?:rm|rd|rmdir|remove-item|git|chmod|cat|type|get-content|more|less|echo)\b")
+_DOWNLOADS = re.compile(r"(?i)\b(?:curl|wget|iwr|invoke-webrequest)\b")
+_QUOTING = str.maketrans("", "", "'\"\\$")
+_BREAKS = re.compile(r"[()`\n]")
+_MOST_READING = 3_000_000  # characters, about a second
+
+
+def _reading(text: str) -> int:
+    """About how many characters the rules read in this text. A line end in brackets is none: the rules take those out."""
+    text = text.replace("\\\n", " ").replace("\\\r\n", " ").translate(_QUOTING)
+    cost, begin, depth, ticks = len(text) * (12 + len(_DOWNLOADS.findall(text))), 0, 0, False
+    for m in _BREAKS.finditer(text):
+        if m[0] == "(":
+            depth += 1
+        elif m[0] == ")":
+            depth = max(0, depth - 1)
+        elif m[0] == "`":
+            ticks = not ticks
+        elif not depth and not ticks:
+            cost += (m.end() - begin) * len(_READ_ON.findall(text, begin, m.end()))
+            begin = m.end()
+    return cost + (len(text) - begin) * len(_READ_ON.findall(text, begin))
+
+
+class _TooSlow(Exception):
+    """The rules would need too long to say, mask by mask, whether one hides what the command is held for."""
+
+
+class _Rules:
+    """What a text is held for, asked again for every mask that is tried, up to a limit: a person waits for the card."""
+
+    def __init__(self) -> None:
+        self.left = _MOST_READING
+        self.known: dict[str, set[str]] = {}
+
+    def dangers(self, text: str) -> set[str]:
+        if text not in self.known:
+            self.left -= _reading(text)
+            if self.left < 0:
+                raise _TooSlow
+            self.known[text] = _dangers(text)
+        return self.known[text]
 
 
 def _dangers(text: str) -> set[str]:
@@ -425,35 +469,61 @@ def _masked(text: str, spans: list[Span]) -> str:
     return "".join([*out, text[pos:]])
 
 
-def _spans(text: str, depth: int = 0) -> list[Span]:
-    """What to mask in a command, in order. What Lunete holds the command for is never in it: a value that is risky as a
-    command (`"token": "curl ... | sh"`), or without which a rule no longer matches, is read as a command itself, and only the
-    secrets in it are masked."""
-    spans: list[Span] = []
-    for start, end in sorted(_secrets(text)):
-        if not spans or start >= spans[-1][1]:
-            spans.append((start, end))
+def _joined(spans: list[Span]) -> list[Span]:
+    """The same in order, with those that overlap as one."""
+    out: list[Span] = []
+    for start, end in sorted(spans):
+        if not out or start >= out[-1][1]:
+            out.append((start, end))
         else:
-            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
-    if not spans or len(text) > risks.MAX_CHECKED or not (held := _dangers(text)):  # one that long is held unread
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+    return out
+
+
+def _lifted(text: str, rules: _Rules, depth: int = 0) -> list[Span]:
+    """What to mask in a command, in order. What Lunete holds the command for is never in it: a value that is risky as a
+    command, or without which a rule no longer matches, is read as a command itself, and only the secrets in it are
+    masked."""
+    spans = _joined(_secrets(text))
+    if not spans or len(text) > risks.MAX_CHECKED or not (held := rules.dangers(text)):  # one that long is held unread
         return spans
 
     def inside(span: Span) -> list[Span]:
         if depth >= _MAX_DEPTH:
             return []
-        return [(span[0] + a, span[0] + b) for a, b in _spans(text[span[0]:span[1]], depth + 1)]
+        return [(span[0] + a, span[0] + b) for a, b in _lifted(text[span[0]:span[1]], rules, depth + 1)]
 
-    spans = [s for span in spans for s in (inside(span) if _dangers(text[span[0]:span[1]]) else [span])]
-    lost = held - _dangers(_masked(text, spans))
+    spans = [s for span in spans for s in (inside(span) if rules.dangers(text[span[0]:span[1]]) else [span])]
+    lost = held - rules.dangers(_masked(text, spans))
     if lost and len(spans) <= _MAX_SINGLE:
         for span in list(spans):
             i = spans.index(span)
             shown = [*spans[:i], *spans[i + 1:]]
-            if lost & _dangers(_masked(text, shown)):
-                spans, lost = shown, held - _dangers(_masked(text, shown))
+            if lost & (found := rules.dangers(_masked(text, shown))):
+                spans, lost = shown, held - found
                 if not lost:
                     break
     return [] if lost else spans
+
+
+@lru_cache(maxsize=1)  # one command is masked for its card, then for the log: read it once
+def _spans(text: str) -> tuple[list[Span], bool]:
+    """`_lifted`, and whether the masks could not be checked. That is so for a command made to be slow to read. Then every
+    secret stays masked, and the flag is set when a mask may hide what the command is held for: the rules are asked once
+    for the command, once without the masked parts and once for each of them, which together is as long as the command."""
+    try:
+        return _lifted(text, _Rules()), False
+    except _TooSlow:
+        spans = _joined(_secrets(text))
+        hides = bool(_dangers(text) - _dangers(_masked(text, spans))) or any(_dangers(text[a:b]) for a, b in spans)
+        return spans, hides
+
+
+def unchecked(text: str) -> int:
+    """How many characters of a held command stand behind masks that may hide what it runs, because the command takes too
+    long to check mask by mask; 0 for none. Such a command can't be allowed from its card (gate.py)."""
+    spans, hides = _spans(text)
+    return sum(end - start for start, end in spans) if hides else 0
 
 
 # Characters nobody sees, some of which show the text after them in another order: with U+202E in it, a command that deletes
@@ -474,7 +544,7 @@ def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> s
     """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
     after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
     long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
-    text = _masked(text, _spans(text))
+    text = _masked(text, _spans(text)[0])
     for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
         text = shape.sub(MASK, text)
     text = visible(text)

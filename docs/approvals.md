@@ -45,6 +45,8 @@ Only commands at the **danger** level, and only commands Claude Code runs throug
 
 The check reads a command as written and again the way the shell reads it (quotes, backslashes and line continuations taken out, and the options git takes before its subcommand, like `git -C dir`, `git --git-dir dir` or `git -P`), so `r''m -rf x` is held too. A value that comes from a command, `$(…)` or backticks, counts as one word. Known gaps: a value of such an option isn't read in full when it holds a `$(…)` with a bracket in quotes or more than five deep, an unquoted `${…}` with a space inside, an escaped quote mark together with a space, two spaces in a row after a backslash, or an escaped space right before `add`, `clean`, `push`, `reset` or a hyphen. The command is then not held. The page's risk marks (in Review and the Command decoder) read a command the same way. A command longer than 20,000 characters is held without being read, with the reason "Too long for Lunete to check": checking it would take too long, and a hook that runs out of time lets the command through.
 
+A card too long to show has the command's beginning and end, with how many characters are left out between them. Some commands are made so that the check of their masks would take minutes. Lunete doesn't wait for that: every secret stays masked, and when a mask may hide something the command runs, the card says how many characters are hidden and the command can only be denied there.
+
 Every other command runs as before, with no wait and no network. **Caution** commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held: they run, and show in [Review](guide.md#review) afterwards, as they did before approvals.
 
 ## What you see and do
