@@ -866,7 +866,9 @@ function liveEvent(ev) {
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
 /* On this computer the page is yours, so it never shows the example session: it waits for Lunete, which answers within
-   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for. */
+   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for.
+   An open page that loses the connection says the same after the same 30 s. */
+const AWAY_AFTER = 30000;
 function sayAway(away) {
   $("#away")?.remove();
   $("#world-title").textContent = away ? "Your project, not connected" : "Your project, live";
@@ -874,7 +876,7 @@ function sayAway(away) {
   if (!away) return;
   if (!world) $("#project").textContent = "not connected";
   $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",
-    text: "Lunete isn't answering on this computer. This page keeps trying." + (world ? " What you see here may be old." : "") }));
+    text: `Lunete isn't answering${isLoopback() ? " on this computer" : ""}. This page keeps trying.` + (world ? " What you see here may be old." : "") }));
 }
 async function fetchState() {
   const since = Date.now(); let wait = 500;
@@ -885,7 +887,7 @@ async function fetchState() {
     } catch {}
     if (!isLoopback()) return null;
     setMode("connecting");
-    if (Date.now() - since > 30000) sayAway(true);
+    if (Date.now() - since > AWAY_AFTER) sayAway(true);
     await new Promise(res => setTimeout(res, wait)); wait = Math.min(wait * 2, 8000);
   }
 }
@@ -1003,8 +1005,11 @@ async function boot() {
     $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
+    let lost = 0;  // the timer that runs while the connection is away
+    const back = () => { clearTimeout(lost); lost = 0; if ($("#away")) sayAway(false); };
     const stop = followStream(() => last, (kind, data) => {
-      if (kind === "off") return setMode("off");
+      if (kind === "off") { lost ||= setTimeout(() => sayAway(true), AWAY_AFTER); return setMode("off"); }
+      back();
       let got = null; try { got = JSON.parse(data); } catch {}
       if (kind === "health") {  // a source that stopped answering gets a "stalled" pill
         if (!got) return;
