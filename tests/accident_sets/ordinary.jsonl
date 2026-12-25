@@ -1,0 +1,200 @@
+{"cmd": "uv pip install --python \"${RUNNER_TEMP}/package-venv/bin/python\" dist/*.whl", "kind": "ci", "from": "home-assistant/core:.github/workflows/ci.yaml"}
+{"cmd": "cat \"$RUNNER_TEMP/bench/replay.log\" >&2", "kind": "ci", "from": "supabase/cli:.github/workflows/cli-bench-full.yml"}
+{"cmd": "CODEGEN_VERIFY=1 make gen-cue", "kind": "ci", "from": "grafana/grafana:.github/workflows/backend-code-checks.yml"}
+{"cmd": "title='Platform tests cancelled'", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-tests-all.yml"}
+{"cmd": "store=${{ matrix.store }}", "kind": "ci", "from": "docker/compose:.github/workflows/ci.yml"}
+{"cmd": ".\\make.bat black", "kind": "ci", "from": "django/django:.github/workflows/docs_win.yml"}
+{"cmd": "git push", "kind": "ci", "from": "fastapi/full-stack-fastapi-template:.github/workflows/pre-commit.yml"}
+{"cmd": "test \"${answer%% *}\" = 202", "kind": "ci", "from": "prisma/prisma:.github/workflows/check-telemetry-backend.yml"}
+{"cmd": "CURRENT_VERSION=$(grep 'module github.com/argoproj/argo-cd' go.mod | awk '{print $2}' | sed 's/.*\\/v//')", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/bump-major-version.yaml"}
+{"cmd": "echo \"### Volunteering to Work on This Issue", "kind": "ci", "from": "hashicorp/terraform-provider-aws:.github/workflows/community_note.yml"}
+{"cmd": "make build-cross VERSION=\"${{ github.ref_name }}\"", "kind": "ci", "from": "helm/helm:.github/workflows/release.yml"}
+{"cmd": "php artisan key:generate", "kind": "ci", "from": "laravel/laravel:.github/workflows/tests.yml"}
+{"cmd": "discussionId: $discussionId,", "kind": "ci", "from": "immich-app/immich:.github/workflows/close-duplicates.yml"}
+{"cmd": "sleep 1", "kind": "ci", "from": "redis/redis-py:.github/workflows/benchmarks.yaml"}
+{"cmd": "mv ./.github/workflows/data/test_postgres.py.tpl ./tests/test_postgres.py", "kind": "ci", "from": "django/django:.github/workflows/check-migrations.yml"}
+{"cmd": "vercel cache purge --type cdn --token=\"$VERCEL_TOKEN\" --yes", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-test.yml"}
+{"cmd": "cat checksums.txt | while read sum file; do", "kind": "ci", "from": "docker/compose:.github/workflows/ci.yml"}
+{"cmd": "cp .env.example .env", "kind": "ci", "from": "laravel/laravel:.github/workflows/tests.yml"}
+{"cmd": "export MCP_GATEWAY_PAYLOAD_SIZE_THRESHOLD=\"524288\"", "kind": "ci", "from": "home-assistant/core:.github/workflows/check-requirements.lock.yml"}
+{"cmd": "echo \"Processing PR #$PR\"", "kind": "ci", "from": "hashicorp/terraform-provider-aws:.github/workflows/close_stale_draft_prs.yml"}
+{"cmd": "make dist checksum VERSION=\"${{ github.ref_name }}\"", "kind": "ci", "from": "helm/helm:.github/workflows/release.yml"}
+{"cmd": "cargo build --locked --profile no-debug-nightly -Z checksum-freshness --target x86_64-apple-darwin --bin uv --bin uvx", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-dev-binaries.yml"}
+{"cmd": "bundle exec railties/exe/rails new $APP_PATH --dev", "kind": "ci", "from": "rails/rails:.github/workflows/rails-new-docker.yml"}
+{"cmd": "yarn build-storybook", "kind": "ci", "from": "mastodon/mastodon:.github/workflows/chromatic.yml"}
+{"cmd": "uv run \"$RUNNER_TEMP/crates-policies/check.py\" \"$GITHUB_WORKSPACE\"", "kind": "ci", "from": "astral-sh/uv:.github/workflows/check-crates-policies.yml"}
+{"cmd": "fnm use --install-if-missing \"$NODE_VERSION\"", "kind": "ci", "from": "vercel/next.js:.github/workflows/build_reusable.yml"}
+{"cmd": "export GH_AW_AWF_EXECUTION_COMPONENT=\"agent\"", "kind": "ci", "from": "cli/cli:.github/workflows/dependabot-triage.lock.yml"}
+{"cmd": "mariadb=$(echo \"${MARIADB_GROUP}\" | sed \"s/:/-/g\")", "kind": "ci", "from": "home-assistant/core:.github/workflows/ci.yaml"}
+{"cmd": "echo \"## ${{ matrix.name }}\"", "kind": "ci", "from": "redis/redis-py:.github/workflows/benchmarks.yaml"}
+{"cmd": "go mod edit -replace=\"github.com/prometheus/alertmanager=$REPLACE_PATH@$REPLACE_VERSION\" \"$GO_MOD\"", "kind": "ci", "from": "grafana/grafana:.github/workflows/alerting-update-module.yml"}
+{"cmd": "bun apps/cli/scripts/bench-cli.ts  --base \"$BENCH_DIR/base/supabase\"  --branch \"$BENCH_DIR/branch/supabase\"  --workloads apps/cli/bench/workloads.pr.json  --api-url \"$REPLAY_URL\"  --trace  --out \"$RUNNER_TEMP/bench/report.json\" | tee \"$RUNNER_TEMP/bench/report.txt\"", "kind": "ci", "from": "supabase/cli:.github/workflows/cli-bench-full.yml"}
+{"cmd": "security import \"$RUNNER_TEMP/cert.p12\" -k \"$RUNNER_TEMP/build.keychain\" -P \"$DEVELOPER_ID_CERT_PASSWORD\" -T /usr/bin/codesign", "kind": "ci", "from": "cli/cli:.github/workflows/deployment.yml"}
+{"cmd": "tar -xzf \"$RUNNER_TEMP/release/supabase_linux_amd64.tar.gz\" -C \"$BENCH_DIR/base\" supabase", "kind": "ci", "from": "supabase/cli:.github/workflows/cli-bench-full.yml"}
+{"cmd": "mkdir -p upload", "kind": "ci", "from": "cli/cli:.github/workflows/deployment.yml"}
+{"cmd": "cd artifacts.tmp/artifacts-nodejs-sdk", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-dev-release.yml"}
+{"cmd": "kind create cluster --name helm-e2e --wait 120s", "kind": "ci", "from": "helm/helm:.github/workflows/e2e.yml"}
+{"cmd": "mkdir -p /tmp/ai-review", "kind": "ci", "from": "supabase/cli:.github/workflows/ai-review.yml"}
+{"cmd": "twine check dist/*", "kind": "ci", "from": "redis/redis-py:.github/workflows/pypi-publish.yaml"}
+{"cmd": "echo \"Exposing env vars for reusable workflow\"", "kind": "ci", "from": "docker/compose:.github/workflows/merge.yml"}
+{"cmd": "curl -sSfL https://raw.githubusercontent.com/traefik/seo-doc/master/godownloader.sh | sh -s -- -b \"${HOME}/bin\"", "kind": "ci", "from": "traefik/traefik:.github/workflows/documentation.yaml"}
+{"cmd": "echo \"$VERSION_SET\" | yq -P '.'", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-dev-release.yml"}
+{"cmd": "gpg --yes --detach-sign --armor --default-key 7F38BBB59D064DBCB3D84D725612B36462313325 repodata/repomd.xml", "kind": "ci", "from": "cli/cli:.github/workflows/deployment.yml"}
+{"cmd": "echo '  make release'", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/codeql.yml"}
+{"cmd": "sudo chown -R runner:docker .", "kind": "ci", "from": "mastodon/mastodon:.github/workflows/crowdin-download-stable.yml"}
+{"cmd": "working-directory: ./packages/cli", "kind": "ci", "from": "immich-app/immich:.github/workflows/cli.yml"}
+{"cmd": "bundle exec rake", "kind": "ci", "from": "rails/rails:.github/workflows/rails_releaser_tests.yml"}
+{"cmd": "This comment is added to every new $ITEM_TYPE to provide quick reference to how the Terraform AWS Provider is maintained. Please review the information below, and thank you for contributing to the community that keeps the provider thriving! :rocket:", "kind": "ci", "from": "hashicorp/terraform-provider-aws:.github/workflows/community_note.yml"}
+{"cmd": "sudo apt-get install -y libsasl2-dev libldap2-dev libkrb5-dev", "kind": "ci", "from": "astral-sh/uv:.github/workflows/bench.yml"}
+{"cmd": "git config --global user.email 'aws-cdk-automation@users.noreply.github.com'", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/analytics-metadata-updater.yml"}
+{"cmd": "composer install --prefer-dist --no-interaction --no-progress", "kind": "ci", "from": "laravel/laravel:.github/workflows/tests.yml"}
+{"cmd": "cd npm && npm pack", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-build-sdks.yml"}
+{"cmd": "cp \"$f\" \"upload/${ARTIFACT_NAME}/\"", "kind": "ci", "from": "grafana/grafana:.github/workflows/build-docker-variants.yml"}
+{"cmd": "mkdir -p initramfs/{bin,bin/tests,sbin,proc,sys,tmp}", "kind": "ci", "from": "tokio-rs/tokio:.github/workflows/uring-kernel-version-test.yml"}
+{"cmd": "gh api graphql  -f prId=\"$NODE_ID\"  -f body=\"This PR has been automatically closed as the description doesn't follow [our template](https://github.com/immich-app/immich/blob/main/.github/pull_request_template.md). Please make sure every section is present and filled in. After you edit it to match the template, the PR will automatically be reopened.\"  -f query='", "kind": "ci", "from": "immich-app/immich:.github/workflows/auto-close.yml"}
+{"cmd": "We apologize for the inconvenience and look forward to your contribution!\"", "kind": "ci", "from": "traefik/traefik:.github/workflows/close-org-fork-pr.yaml"}
+{"cmd": "git config --global http.version HTTP/1.1", "kind": "ci", "from": "mastodon/mastodon:.github/workflows/crowdin-download-stable.yml"}
+{"cmd": "uv build", "kind": "ci", "from": "pallets/flask:.github/workflows/publish.yaml"}
+{"cmd": "mv $RUNNER_TEMP/checksums.txt .", "kind": "ci", "from": "docker/compose:.github/workflows/ci.yml"}
+{"cmd": "pnpm api:compat:error-codes", "kind": "ci", "from": "prisma/prisma:.github/workflows/ci.yml"}
+{"cmd": "echo \"\u2705 All commits have the required trailing period.\"", "kind": "ci", "from": "django/django:.github/workflows/check_commit_messages.yml"}
+{"cmd": "$version = '3.02'", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-release-binaries.yml"}
+{"cmd": "yarn i18n:extract --throws", "kind": "ci", "from": "mastodon/mastodon:.github/workflows/check-i18n.yml"}
+{"cmd": "uv run --locked --no-default-groups --group dev tox run", "kind": "ci", "from": "pallets/flask:.github/workflows/tests.yaml"}
+{"cmd": "pnpm install", "kind": "ci", "from": "immich-app/immich:.github/workflows/docs-build.yml"}
+{"cmd": "echo \"Verifying ${arch} image signature...\"", "kind": "ci", "from": "home-assistant/core:.github/workflows/builder.yml"}
+{"cmd": "gem exec rubygems-await pkg/*.gem", "kind": "ci", "from": "rails/rails:.github/workflows/release.yml"}
+{"cmd": "curl -fsSL https://get.docker.com -o get-docker.sh", "kind": "ci", "from": "docker/compose:.github/workflows/ci.yml"}
+{"cmd": "uv run fastapi deploy", "kind": "ci", "from": "fastapi/full-stack-fastapi-template:.github/workflows/deploy.yml"}
+{"cmd": "cargo check --workspace --exclude tokio --tests --features $TOKIO_STABLE_FEATURES", "kind": "ci", "from": "tokio-rs/tokio:.github/workflows/ci.yml"}
+{"cmd": "MCP_GATEWAY_GID=$(id -g 2>/dev/null || echo '0')", "kind": "ci", "from": "home-assistant/core:.github/workflows/check-requirements.lock.yml"}
+{"cmd": "go mod tidy -diff", "kind": "ci", "from": "helm/helm:.github/workflows/build-test.yml"}
+{"cmd": "gh release create --draft --repo ${GITHUB_REPOSITORY} ${GITHUB_REF_NAME} dist/*", "kind": "ci", "from": "pallets/flask:.github/workflows/publish.yaml"}
+{"cmd": "mkdir -p \"packages/${pkg}/bin\"", "kind": "ci", "from": "supabase/cli:.github/workflows/build-cli-artifacts.yml"}
+{"cmd": "python scripts/transform_readme.py --target pypi", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-release-binaries.yml"}
+{"cmd": "git push origin \"$PR_HEAD\"", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/analytics-metadata-updater.yml"}
+{"cmd": "rm -f Gemfile.lock", "kind": "ci", "from": "rails/rails:.github/workflows/rail_inspector.yml"}
+{"cmd": "extra=\"$extra --scenarios $SCENARIOS --rounds 8 --recheck-rounds 4 --recheck-passes 3\"", "kind": "ci", "from": "redis/redis-py:.github/workflows/benchmarks.yaml"}
+{"cmd": "export GH_AW_AWF_EXECUTION_COMPONENT=\"detection\"", "kind": "ci", "from": "home-assistant/core:.github/workflows/check-requirements.lock.yml"}
+{"cmd": "pnpm -F @sveltejs/kit generate:messages", "kind": "ci", "from": "sveltejs/kit:.github/workflows/autofix-lint.yml"}
+{"cmd": "exit 1", "kind": "ci", "from": "prisma/prisma:.github/workflows/ci.yml"}
+{"cmd": "make test-e2e", "kind": "ci", "from": "helm/helm:.github/workflows/e2e-registries.yml"}
+{"cmd": "echo \"::error::branchName must not contain '..' (got '$INPUT_BRANCHNAME')\"", "kind": "ci", "from": "vercel/next.js:.github/workflows/create_release_branch.yml"}
+{"cmd": "node ./scripts/sample-resources.js nx-build-resources.jsonl &", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/codebuild-pr-build.yml"}
+{"cmd": "tar xvf webui.tar.gz", "kind": "ci", "from": "traefik/traefik:.github/workflows/build.yaml"}
+{"cmd": "bash \"${RUNNER_TEMP}/gh-aw/actions/verify_git_credentials.sh\"", "kind": "ci", "from": "home-assistant/core:.github/workflows/check-requirements.lock.yml"}
+{"cmd": "echo \"${CHECKSUM}  actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz\" | sha256sum -c -", "kind": "ci", "from": "grafana/grafana:.github/workflows/actionlint.yml"}
+{"cmd": "chmod +x actionlint", "kind": "ci", "from": "grafana/grafana:.github/workflows/actionlint.yml"}
+{"cmd": "cp target/$TARGET/release/uv $ARCHIVE_NAME/uv", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-release-binaries.yml"}
+{"cmd": "if grep -q \"test result: FAILED\" qemu-output.log; then", "kind": "ci", "from": "tokio-rs/tokio:.github/workflows/uring-kernel-version-test.yml"}
+{"cmd": "python -m coverage xml -o tests/coverage.xml", "kind": "ci", "from": "django/django:.github/workflows/coverage_tests.yml"}
+{"cmd": "go mod tidy", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/ci-build.yaml"}
+{"cmd": "echo \"::error::${NAME} is partially configured; missing:${missing}\"", "kind": "ci", "from": "helm/helm:.github/workflows/e2e-registries.yml"}
+{"cmd": "pnpm i -g \"$CLI\" --allow-build=esbuild --allow-build=netlify-cli", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-test.yml"}
+{"cmd": "sudo cat \"${RUNNER_TEMP}/dockerd/dockerd.log\"", "kind": "ci", "from": "docker/compose:.github/workflows/nightly-build.yml"}
+{"cmd": "title='Platform tests passed'", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-tests-all.yml"}
+{"cmd": "cosign sign  -a \"repo=${GITHUB_REPOSITORY}\"  -a \"workflow=${GITHUB_WORKFLOW}\"  -a \"sha=${GITHUB_SHA}\"  -y  \"$signing_tag\"@${STEPS_IMAGE_OUTPUTS_DIGEST}", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/image-reuse.yaml"}
+{"cmd": "bin/i18n-tasks unused -l en", "kind": "ci", "from": "mastodon/mastodon:.github/workflows/check-i18n.yml"}
+{"cmd": "bundle exec railties/exe/rails new myapp_sqlite --database=\"sqlite3\" --dev --devcontainer", "kind": "ci", "from": "rails/rails:.github/workflows/devcontainer-smoke-test.yml"}
+{"cmd": "uv run python scripts/prepare_release.py release-notes > draft-release-notes.md", "kind": "ci", "from": "fastapi/full-stack-fastapi-template:.github/workflows/create-draft-release.yml"}
+{"cmd": "git diff --exit-code -- . ':!go.sum' ':!go.mod' ':!assets/swagger.json' | tee codegen.patch", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/ci-build.yaml"}
+{"cmd": "git lfs fsck --pointers", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/check-lfs.yml"}
+{"cmd": "cd packages/aws-cdk-lib && yarn test core", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/codecov-collect.yml"}
+{"cmd": "pnpm test:e2e", "kind": "ci", "from": "prisma/prisma:.github/workflows/ci.yml"}
+{"cmd": "export GH_AW_PR_HEAD_BASE_REF=\"${GH_AW_PR_HEAD_BASE_REF:-}\"", "kind": "ci", "from": "cli/cli:.github/workflows/dependabot-triage.lock.yml"}
+{"cmd": "draft=$(printf '%s' \"${pr}\" | jq -r '.draft')", "kind": "ci", "from": "traefik/traefik:.github/workflows/dispatch.yaml"}
+{"cmd": "echo \"::error title=Direct CHANGELOG Edits::Direct edits to \\`CHANGELOG.md\\` are not allowed. The file is regenerated on every PR merge and any manual edits will be overwritten. Refer to the [CHANGELOG Process](https://hashicorp.github.io/terraform-provider-aws/changelog-process/) for more information.\"", "kind": "ci", "from": "hashicorp/terraform-provider-aws:.github/workflows/changelog-entries.yml"}
+{"cmd": "npm i -g @aikidosec/safe-chain", "kind": "ci", "from": "traefik/traefik:.github/workflows/template-webui.yaml"}
+{"cmd": "if . then {Path, Version} else empty end')\"", "kind": "ci", "from": "grafana/grafana:.github/workflows/alerting-update-module.yml"}
+{"cmd": "security find-identity -v -p codesigning build.keychain", "kind": "ci", "from": "immich-app/immich:.github/workflows/build-mobile.yml"}
+{"cmd": "export BYTESIZE+=\" --measures $(cat $filename)\"", "kind": "ci", "from": "vercel/next.js:.github/workflows/build_and_deploy.yml"}
+{"cmd": "cp target/$TARGET/$PROFILE/uv $ARCHIVE_NAME/uv", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-release-binaries.yml"}
+{"cmd": "pnpm run check", "kind": "ci", "from": "sveltejs/kit:.github/workflows/ci.yml"}
+{"cmd": "podman build -t $APP_NAME  --build-arg RUBY_VERSION=$RUBY_VERSION  -v $(pwd):$(pwd)  -f ./$APP_PATH/Dockerfile  ./$APP_PATH", "kind": "ci", "from": "rails/rails:.github/workflows/rails-new-docker.yml"}
+{"cmd": "pnpm lint:doc-links", "kind": "ci", "from": "prisma/prisma:.github/workflows/ci.yml"}
+{"cmd": "echo \"\u274c PR title must start with the required prefix: $PREFIX\"", "kind": "ci", "from": "django/django:.github/workflows/check_commit_messages.yml"}
+{"cmd": "GOBIN=/opt/golangci-lint/bin go install \"github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${version}\"", "kind": "ci", "from": "cli/cli:.github/workflows/copilot-setup-steps.yml"}
+{"cmd": "mv ./artifacts.tmp/artifacts-signatures/pulumi-*.zip.sig ./artifacts", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-dev-release.yml"}
+{"cmd": "git config user.name \"github-actions[bot]\"", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/bump-major-version.yaml"}
+{"cmd": "echo 'If you are using a \"manual\" build mode for one or more of the'  'languages you are analyzing, replace this with the commands to build'  'your code, for example:'", "kind": "ci", "from": "aws/aws-cdk:.github/workflows/codeql.yml"}
+{"cmd": "echo \"ERROR: Selected Go toolchain has no executable bin/go; check actions/setup-go.\" >&2", "kind": "ci", "from": "cli/cli:.github/workflows/dependabot-triage.lock.yml"}
+{"cmd": "summary=\"One or more platform test jobs failed. See the [workflow run]($RUN_URL) for details.\"", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-tests-all.yml"}
+{"cmd": "make dist checksum VERSION=\"canary\"", "kind": "ci", "from": "helm/helm:.github/workflows/release.yml"}
+{"cmd": "echo \"::error title=CHANGELOG Entry Required::This pull request contains modifications that require a CHANGELOG entry. Please create a change fragment using \\`changie new\\`.", "kind": "ci", "from": "hashicorp/terraform-provider-aws:.github/workflows/changelog-entries.yml"}
+{"cmd": "sed -i'' -e '/\"Action\":\"output\"/d' ./test-results/*.json", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-run-test.yml"}
+{"cmd": "BODY=$(echo \"\"\"$EVENT\"\"\" | jq -r '.issue // .discussion | .body' | base64 -w 0)", "kind": "ci", "from": "immich-app/immich:.github/workflows/close-duplicates.yml"}
+{"cmd": "Endpoint =  \"https://wus3.codesigning.azure.net/\"", "kind": "ci", "from": "cli/cli:.github/workflows/deployment.yml"}
+{"cmd": "RUBY_VERSION=$(ruby -e \"print Gem.ruby_version\")", "kind": "ci", "from": "rails/rails:.github/workflows/rails-new-docker.yml"}
+{"cmd": "git config --global user.name \"Your Name\"", "kind": "ci", "from": "pulumi/pulumi:.github/workflows/ci-lint.yml"}
+{"cmd": "mkdir -p ./bin/coverage/e2e", "kind": "ci", "from": "docker/compose:.github/workflows/ci.yml"}
+{"cmd": "uv check --script \"$script\" --locked", "kind": "ci", "from": "astral-sh/uv:.github/workflows/check-lint.yml"}
+{"cmd": "Invoke-WebRequest \"https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/nasm-${version}-installer-x64.exe\" -OutFile $installer", "kind": "ci", "from": "astral-sh/uv:.github/workflows/build-release-binaries.yml"}
+{"cmd": "echo \"- test: \\`$TEST_REF\\` at $(git -C ../test rev-parse --short HEAD)\"", "kind": "ci", "from": "redis/redis-py:.github/workflows/benchmarks.yaml"}
+{"cmd": "vercel deploy --prebuilt --yes --token=\"$VERCEL_TOKEN\" > url", "kind": "ci", "from": "sveltejs/kit:.github/workflows/platform-test.yml"}
+{"cmd": "uv run --locked --no-default-groups --group dev tox run -e typing", "kind": "ci", "from": "pallets/flask:.github/workflows/tests.yaml"}
+{"cmd": "echo 'tokio-test = { path = \"../tokio-test\" }' >>Cargo.toml", "kind": "ci", "from": "tokio-rs/tokio:.github/workflows/ci.yml"}
+{"cmd": "gh pr create  --title \"chore: bump version to ${TARGET_VERSION} on ${TARGET_BRANCH} branch\"  --body \"Updating VERSION and manifests to ${TARGET_VERSION}\"  --head \"$BRANCH\"  --base \"${TARGET_BRANCH}\"  --label release", "kind": "ci", "from": "argoproj/argo-cd:.github/workflows/init-release.yaml"}
+{"cmd": "pnpm test:kit:unit", "kind": "ci", "from": "sveltejs/kit:.github/workflows/ci.yml"}
+{"cmd": "npm install -g npm@latest", "kind": "ci", "from": "rails/rails:.github/workflows/release.yml"}
+{"cmd": "gh pr comment \"$PULL_REQUEST_NUMBER\" --repo \"$GITHUB_REPOSITORY\" --body \"$body\"", "kind": "ci", "from": "astral-sh/uv:.github/workflows/check-crates-policies.yml"}
+{"cmd": "if ! podman manifest inspect docker.io/library/ruby:$RUBY_VERSION-slim > /dev/null 2>&1; then", "kind": "ci", "from": "rails/rails:.github/workflows/rails-new-docker.yml"}
+{"cmd": "mkdir cdkApp # in parent dir of aws-cdk", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "supabase --version", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "pulumi logs -f", "kind": "docs", "from": "pulumi/pulumi:README.md"}
+{"cmd": "pipx install uv", "kind": "docs", "from": "astral-sh/uv:README.md"}
+{"cmd": "../scripts/foreach.sh --up COMMAND", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "cargo insta review", "kind": "docs", "from": "astral-sh/uv:CONTRIBUTING.md"}
+{"cmd": "pnpm exec turbo run <task> --dry=json", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "cd orm", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "pulumi new serverless-aws-typescript", "kind": "docs", "from": "pulumi/pulumi:README.md"}
+{"cmd": "make lint", "kind": "docs", "from": "pulumi/pulumi:CONTRIBUTING.md"}
+{"cmd": "npm i -g pnpm", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "pnpm lint:deps                       # validate package layering and imports", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "git clone https://github.com/traefik/traefik", "kind": "docs", "from": "traefik/traefik:README.md"}
+{"cmd": "cd kit", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "git clone https://github.com/{your-account}/aws-cdk.git", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "corepack enable                      # if you haven't already", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "pnpm run fix:all", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "gem install rails", "kind": "docs", "from": "rails/rails:README.md"}
+{"cmd": "curl -fsSL https://get.pulumi.com | sh -s -- --version pr#<number>", "kind": "docs", "from": "pulumi/pulumi:CONTRIBUTING.md"}
+{"cmd": "make changelog", "kind": "docs", "from": "pulumi/pulumi:CONTRIBUTING.md"}
+{"cmd": "pnpx playwright test --workers=1 --repeat-each 1000 --max-failures 1 -g \"accepts a Request object\"", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "git commit --amend --signoff", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "supabase functions new hello-world", "kind": "docs", "from": "supabase/cli:README.md"}
+{"cmd": "curl -fsSL https://get.pulumi.com/ | sh", "kind": "docs", "from": "pulumi/pulumi:README.md"}
+{"cmd": "KIT_E2E_RETRIES=2 pnpm test:kit", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "yarn test", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "./traefik --configFile=traefik.toml", "kind": "docs", "from": "traefik/traefik:README.md"}
+{"cmd": "npx prisma orm init", "kind": "docs", "from": "prisma/prisma:README.md"}
+{"cmd": "pulumi up", "kind": "docs", "from": "pulumi/pulumi:README.md"}
+{"cmd": "uv add --script example.py requests", "kind": "docs", "from": "astral-sh/uv:README.md"}
+{"cmd": "git clone https://github.com/prisma/orm.git", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "cd myapp", "kind": "docs", "from": "rails/rails:README.md"}
+{"cmd": "rails new myapp", "kind": "docs", "from": "rails/rails:README.md"}
+{"cmd": "npx cdk init app --language typescript", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "golangci-lint fmt path/to/file.go", "kind": "docs", "from": "pulumi/pulumi:CONTRIBUTING.md"}
+{"cmd": "cd aws-cdk", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "pnpm typecheck && pnpm lint && pnpm test:packages", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "pnpm lint:manifests                  # check publishable packages declare a license", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "SUPABASE_ACCESS_TOKEN=<your-staging-token> SUPABASE_TEST_PROJECT_REF=<your-project-ref> SUPABASE_STAGING_URL=<stagingUrl> pnpm run record", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "pnpm cli-release", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "cdk bootstrap", "kind": "docs", "from": "aws/aws-cdk:README.md"}
+{"cmd": "cd <your own CDK app>", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "curl $(pulumi stack output url)", "kind": "docs", "from": "pulumi/pulumi:README.md"}
+{"cmd": "git clone git@github.com:sveltejs/kit.git", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "git config core.hookspath .githooks", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "uv pip sync requirements.txt", "kind": "docs", "from": "astral-sh/uv:README.md"}
+{"cmd": "pnpm fixtures:check                  # regenerate and diff contract fixtures", "kind": "docs", "from": "prisma/prisma:CONTRIBUTING.md"}
+{"cmd": "uv python install 3.12 3.13 3.14", "kind": "docs", "from": "astral-sh/uv:README.md"}
+{"cmd": "uvx pycowsay 'hello world!'", "kind": "docs", "from": "astral-sh/uv:README.md"}
+{"cmd": "yarn lint", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "npx prisma skills sync", "kind": "docs", "from": "prisma/prisma:README.md"}
+{"cmd": "npm publish --access=public", "kind": "docs", "from": "sveltejs/kit:CONTRIBUTING.md"}
+{"cmd": "pnpm cli-release --version 0.0.0-local.1", "kind": "docs", "from": "supabase/cli:CONTRIBUTING.md"}
+{"cmd": "php artisan boost:install", "kind": "docs", "from": "laravel/laravel:README.md"}
+{"cmd": "rustup target add x86_64-pc-windows-msvc", "kind": "docs", "from": "astral-sh/uv:CONTRIBUTING.md"}
+{"cmd": "gh at verify -R cli/cli gh_2.62.0_macOS_arm64.zip", "kind": "docs", "from": "cli/cli:README.md"}
+{"cmd": "yarn pkglint", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "<path to the AWS CDK repo>/link-all.sh", "kind": "docs", "from": "aws/aws-cdk:CONTRIBUTING.md"}
+{"cmd": "pnpm check:all", "kind": "docs", "from": "supabase/cli:README.md"}
+{"cmd": "supabase db push --remote", "kind": "docs", "from": "supabase/cli:README.md"}
