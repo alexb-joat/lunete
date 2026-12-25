@@ -271,5 +271,56 @@ class NoiseTest(Tree):
         self.assertTrue((self.cwd / "x").exists())  # nothing was removed
 
 
+class PatternsTest(Tree):
+    """25 Dec 2026: patterns that the shell and Python's glob read differently."""
+    def test_brackets_in_the_working_folders_own_name_are_not_a_pattern(self):
+        """Folders called `[id]` are ordinary in web projects; the shell expands only the words of the command."""
+        for f in ("app/[id]/old/f", "app/[id]/page", "app/i/other", "app/d/other"):
+            (self.cwd / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.cwd / f).write_text("x")
+        p = gp.preview("rm -rf *", str(self.cwd / "app" / "[id]"))
+        self.assertEqual((p["names"], p["items"], p["missing"]), (["old/", "page"], 3, []))
+
+    def test_a_set_that_starts_with_a_caret_means_every_other_character(self):
+        self.assertEqual(self.paths("rm -rf [^x]"), ["y"])
+        self.assertEqual(self.paths("rm -rf [!x]"), ["y"])
+        self.assertEqual(self.paths("rm -rf [^x]*"), ["other", "sub", "y"])
+
+    def test_a_pattern_read_differently_here_or_by_another_shell_names_nothing(self):
+        for command in ("rm -rf [[:alpha:]]", "rm -rf [[.x.]]", "rm -rf **/x", "rm -rf sub/**", "rm -rf s*/../x"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+
+    def test_a_pattern_that_ends_in_a_slash_takes_only_folders(self):
+        self.assertEqual(self.paths("rm -rf */"), ["other", "sub"])
+
+    @unittest.skipIf(os.name == "nt", "links need a right on Windows")
+    def test_a_link_with_a_slash_after_it_names_nothing(self):
+        """What `link/` means to rm depends on the system: the link, the folder behind it, or an error."""
+        (self.cwd / "link").symlink_to(self.root / "elsewhere", target_is_directory=True)
+        for command in ("rm -rf link/", "rm -rf */"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+        self.assertEqual(self.paths("rm -rf link"), ["link"])
+
+
+@unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs a folder this account can't open")
+class LockedTest(Tree):
+    """With sudo a command can delete what Lunete, without it, can't look at. That is not the same as nothing being there."""
+    def lock(self, folder: Path) -> None:
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+
+    def test_a_path_that_cant_be_looked_at_is_not_called_missing(self):
+        self.lock(self.cwd / "sub")
+        self.assertIsNone(gp.preview("sudo rm -rf sub/deep", str(self.cwd)))
+        p = gp.preview("sudo rm -rf x sub/deep", str(self.cwd))
+        self.assertEqual((p["names"], p["missing"], p["unseen"]), (["x"], [], True))
+        self.assertEqual(gp.preview("sudo rm -rf nothing", str(self.cwd))["missing"], ["nothing"])
+
+    def test_a_folder_that_cant_be_opened_makes_the_count_at_least(self):
+        self.lock(self.cwd / "sub" / "deep")
+        p = gp.preview("sudo rm -rf sub other", str(self.cwd))
+        self.assertEqual((p["names"], p["items"], p["partial"]), (["sub/", "other/"], 5, True))
+
+
 if __name__ == "__main__":
     unittest.main()
