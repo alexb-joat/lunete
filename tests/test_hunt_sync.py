@@ -667,7 +667,8 @@ class SyncHuntTest(unittest.TestCase):
             a.push()
             payload = self.sent(a)
             self.assertNotIn("codex", payload["settings"]["sources"])
-            self.assertEqual(payload["later_settings"], {"sources": {"codex": value}})
+            self.assertNotIn("single_keys", payload["settings"]["layout"])
+            self.assertEqual(payload["later_settings"], {"sources": {"codex": value}, "layout": {"single_keys": True}})
 
     def test_a_newer_setting_arrives_both_ways_also_back_to_its_default(self):
         a, b = self.computer("a", "A"), self.computer("b", "B")
@@ -721,7 +722,8 @@ class SyncHuntTest(unittest.TestCase):
         self.assertNotIn("Settings from another computer couldn't be applied", a.alerter.titles)
         self.codex(a, True)
         a.push()
-        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": True, "next_one": 7}, "another": {"thing": True}})
+        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": True, "next_one": 7}, "another": {"thing": True},
+                                                           "layout": {"single_keys": True}})
 
     def test_after_an_upgrade_from_083_what_it_carried_is_taken_up_and_not_overwritten(self):
         a = self.computer("a", "A")
@@ -731,7 +733,7 @@ class SyncHuntTest(unittest.TestCase):
         a.adopt_carried()
         self.assertIs(self.codex(a), False)
         a.push()
-        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": False}})
+        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": False}, "layout": {"single_keys": True}})
         self.codex(a, True)  # changed here: what was carried has no say any more
         a.push()
         a.adopt_carried()
