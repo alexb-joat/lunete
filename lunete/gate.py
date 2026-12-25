@@ -390,8 +390,11 @@ class Gate:
                 raise GateError("no such request: it was answered, timed out or Lunete restarted", 404)
             if not self._head(req):
                 raise GateError("this session is still waiting on an earlier request; answer that one first", 409)
-        return self._finish(req, "allowed" if decision == "allow" else "denied",
-                            redact(reason, limit=MAX_REASON) if reason else None, "person")
+        asked = "allowed" if decision == "allow" else "denied"
+        result = self._finish(req, asked, redact(reason, limit=MAX_REASON) if reason else None, "person")
+        if result["outcome"] != asked:  # another answer, or the end of the wait, came first and stands
+            raise GateError("no such request: it was answered or timed out a moment before this answer", 404)
+        return result
 
     # ----------------------------------------------------------------- after an Allow
     def _followable(self, req: Request) -> dict | None:
