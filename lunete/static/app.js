@@ -3118,7 +3118,7 @@ function gatePreview(it) {
   if (!p) return it.unmeasured ? h("div", { class: "gate-preview" }, h("b", { text: "Lunete can't tell what this would delete" }), ", if anything, without running it. Read the command before you allow it.") : null;
   return h("div", { class: "gate-preview" },
     p.names.length
-      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
+      ? [h("b", { text: "It would delete" }), ` (measured at ${clockHm(it.created * 1000)}, when it was asked; nothing was run): `,
          h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
          h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
       : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),

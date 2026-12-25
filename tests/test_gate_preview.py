@@ -141,6 +141,12 @@ class CardWordsTest(unittest.TestCase):
             self.assertIn(warning, self.card(command), command)
         self.assertNotIn(warning, self.card("rm -rf build keep"))
 
+    def test_it_says_when_it_was_measured(self):
+        view = {"created": 1000.5, "preview": {"names": ["build/"], "more": 0, "items": 1, "bytes": 0, "partial": False, "missing": []}}
+        said = self.said(view)
+        self.assertIn("measured at clock 1000500, when it was asked", said)  # the card can wait for half an hour
+        self.assertNotIn("now", said)
+
     def test_a_measured_one_names_it(self):
         said = self.card("rm -rf build")
         self.assertIn("It would delete", said)
