@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- Commands with Hebrew, Arabic and other right-to-left names read in the order the shell takes them. On the approval card a move could show its two names swapped.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
 - With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.

@@ -307,10 +307,14 @@ function explainCommand(cmd) {
   const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
   return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
 }
+/* A run of a right-to-left script (Hebrew, Arabic and others) reorders what is around it, so two names swap places on
+   screen. Each run is set apart, and words and paths stay in the order the shell takes them. */
+const RTL_RUN = /((?:[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]\p{M}*)+)/u;
+const inOrder = text => String(text).split(RTL_RUN).map((part, i) => i % 2 ? h("bdi", {}, part) : part);
 function cmdLine(cmd, prompt = "$") {
   const ex = explainCommand(cmd);
   const line = h("div", { class: "cmd" }, h("span", { class: "p", text: prompt }));
-  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, p.t)); });
+  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t))); });
   return { line, ex };
 }
 
@@ -2882,7 +2886,7 @@ function lookText(a) {
 function lookCard(a) {
   const t = lookText(a);
   const el = h("article", { class: `panel look sev-${a.severity}`, style: `--c: var(--sev-${a.severity})`, "data-uid": a.uid },
-    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", { text: gateShort(t.command, 160) }) : null),
+    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", {}, ...inOrder(gateShort(t.command, 160))) : null),
     h("span", { class: "look-when" }, a.severity === "high" ? null : SEV[a.severity].label + " · ", h("time", { "data-ts": a.ts, text: ago(a.ts) })),
     h("button", { type: "button", class: "btn small", "aria-label": "Mark seen: " + t.title, onclick: e => { e.stopPropagation(); markSeen(a, e.currentTarget); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
@@ -3124,7 +3128,7 @@ function gateCard(it) {
   const preview = !p ? null : h("div", { class: "gate-preview" },
     p.names.length
       ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
-         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
+         h("span", { class: "gate-names" }, ...inOrder(p.names.join("   ")),p.more ? `   and ${p.more} more` : ""),
          h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
       : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
   return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
@@ -3147,7 +3151,7 @@ function gateCard(it) {
 function gateGroup(items) {
   const head = items.find(x => !x.queued) || null, behind = items.filter(x => x !== head);
   return h("div", { class: "gate-group" }, head ? gateCard(head) : null, ...behind.map(q => h("div", { class: "gate-queued", "data-id": q.id },
-    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", { text: gateShort(q.command, 160) }))));
+    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", {}, ...inOrder(gateShort(q.command, 160))))));
 }
 function gateShell() {
   if (GATE.shell) return GATE.shell;
@@ -3371,7 +3375,7 @@ function gateLogRow(c) {
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
     h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: GATE_VERB[c.outcome] || "A command was held" })),
     c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
-    h("div", { class: "s" }, h("code", { class: "gate-cmd", text: c.what })),
+    h("div", { class: "s" }, h("code", { class: "gate-cmd" }, ...inOrder(c.what))),
     rule ? h("div", { class: "s" }, h("b", { text: "Held because: " }), rule) : null,
     typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
