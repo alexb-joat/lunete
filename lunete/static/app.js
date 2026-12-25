@@ -1623,9 +1623,11 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   },
 };
 
-/* Second factor: a code from the authenticator app, asked for when the server says so. */
+/* Second factor: a code from the authenticator app, asked for when the server says so. One dialog at a time: a slider
+   saves several times while it is dragged, and every save waits for the same answer. */
+let codeAsked = null;
 function askCode(why) {
-  return new Promise(res => {
+  return codeAsked || (codeAsked = new Promise(res => {
     let done = false;
     const inp = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code, or a recovery code", "aria-label": "Second-factor code" });
     const form = h("form", { class: "pwrow", onsubmit: async e => {
@@ -1637,7 +1639,7 @@ function askCode(why) {
       h("p", { class: "muted", style: "margin:0", text: why || "This needs a fresh code from your authenticator app." }), form), { onClose: () => { if (!done) res(false); } });
     const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
     inp.focus();
-  });
+  }).finally(() => { codeAsked = null; }));
 }
 async function withStepUp(fn) {  // retry once after a code when the server asks for one
   try { return await fn(); }
@@ -2896,7 +2898,7 @@ function dataPane() {
       if (!confirm("Reset every setting to its default?")) return;
       try {
         if (mode === "demo") { store.set("demoPrefs", {}); PREFS = clone(DEFAULT_PREFS); applyPrefs(); }
-        else { const r = await OWNER.post("/api/settings", { reset: true }); PREFS = deepMerge(DEFAULT_PREFS, r.settings); applyPrefs(); }
+        else { const r = await withStepUp(() => OWNER.post("/api/settings", { reset: true })); PREFS = deepMerge(DEFAULT_PREFS, r.settings); applyPrefs(); }
         toast("Reset to defaults.");
       } catch (e) { toast("Couldn't reset: " + e.message); }
     } }, "Reset to defaults")),

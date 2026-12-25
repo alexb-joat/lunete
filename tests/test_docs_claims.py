@@ -339,9 +339,15 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         self.assertEqual(sync.PULL_EVERY_S, 60 * self.n(find(r"pulls every (\w+) minutes", PAIRING, "sync: pulls every N minutes").group(1)))
         # "Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local" -- sync.py MACHINE_ONLY
         said = find(r"Machine-specific settings \(([^)]+)\) stay local", PAIRING, "sync: the settings that stay local").group(1).split(", ")
-        self.assertEqual(len(said), len(sync.MACHINE_ONLY))
-        self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),
-                                                  ("runs", "remote_repos"), ("nodes", "ninshubur_url")})
+        local = {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",), ("runs", "remote_repos"),
+                 ("nodes", "ninshubur_url")}
+        self.assertEqual(len(said), len(local))
+        # "So do the security choices: the alert switches, the session length and whether the in-page terminal is on"
+        find(r"So do the security choices: the alert switches in Settings → Watching, the session length and whether the "
+             r"in-page terminal is on\. Sync neither sends nor takes them", PAIRING, "sync: the security choices that stay local")
+        choices = {("features", "terminal"), ("security", "session_minutes")} | {
+            ("alerts", n) for n in ("ai_commands", "stalls", "refused_access", "persistence", "system_log", "cost")}
+        self.assertEqual(set(sync.MACHINE_ONLY), local | choices)
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
         # the copy holds the settings, when each computer last synced and its id, and what an older version put there (carried unread),
         # nothing else -- sync.py Syncer

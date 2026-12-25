@@ -322,6 +322,13 @@ class Settings:
             self.data, self.trouble = after, None
         return after, restart
 
+    def would_change(self, change: dict | None, paths) -> bool:
+        """Whether saving `change` (None: a reset) would alter any of these settings. Raises SettingsError as update does."""
+        with self.lock:
+            before = self._load(self.data)
+            after = defaults() if change is None else merge(before, change)
+        return any(before[a][b] != after[a][b] for a, b in paths)
+
     def refresh(self) -> bool:
         """Take up what another process saved (a second Lunete, `sync now`). True when something changed."""
         with self.lock:

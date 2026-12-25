@@ -39,7 +39,7 @@ from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
 from .nodes import NodeError, Nodes, origin_of
-from .settings import Settings, SettingsError
+from .settings import SECURITY_CHOICES, Settings, SettingsError
 from .sso import SsoError
 from .sync import SyncError
 from .terminal import Terminal, WebSocket, accept_key
@@ -925,6 +925,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                                         "would need no password at all; refused until sudo asks for one"},
                                               HTTPStatus.BAD_REQUEST)
                 try:
+                    # What is watched for, how long a browser stays paired and whether there is a shell: a fresh code too.
+                    if (settings.would_change(None if body.get("reset") is True else change, SECURITY_CHOICES)
+                            and (r := step_up_needed()) is not None):
+                        return r
                     if body.get("reset") is True:
                         return self._json({"settings": settings.reset(), "restart": True})
                     data, again = settings.update(change)
