@@ -404,3 +404,24 @@ class FirefoxOpenLogTest(OpenLog, GateHarness, unittest.TestCase):
 @harness
 class WebKitOpenLogTest(OpenLog, GateHarness, unittest.TestCase):
     engine = "webkit"
+
+
+class TimelineDays:
+    """A time from another day says which day."""
+
+    def test_an_event_from_two_days_ago_names_the_day(self):
+        pg = self.page
+        pg.evaluate("""() => { detail.item = null; liveEvent({ type: 'file_created', id: 9998, ts: Date.now() / 1000 - 2 * 86400, path: 'old.py', lines: 1 });
+          showTab('details'); }""")
+        day = pg.evaluate("new Date(Date.now() - 2 * 86400e3).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })")
+        self.assertIn(day, pg.inner_text("#details-main .trow time"))
+
+
+@harness
+class FirefoxTimelineDaysTest(TimelineDays, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitTimelineDaysTest(TimelineDays, Dashboard, unittest.TestCase):
+    engine = "webkit"

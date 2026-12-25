@@ -1242,7 +1242,7 @@ function timelinePanel(src) {
       if (needle && !`${v.title} ${v.sub} ${v.where} ${ev.cmd || ""} ${ev.model || ""}`.toLowerCase().includes(needle)) continue;
       const sel = detail.item && detail.item.kind === "event" && detail.item.ev === ev;
       if (!made.has(ev)) made.set(ev, h("button", { type: "button", class: "trow", style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
-        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
+        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: logWhen(ev.ts * 1000) })));
       made.get(ev).classList.toggle("sel", !!sel);
       rows.push(made.get(ev));
     }
