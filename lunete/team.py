@@ -468,8 +468,8 @@ class Team(SharedConfig):
                     target = f"{m['member']}:{s['id']}"
                     stops.append({**s, "member": m["member"], "name": m["name"], "helping": target in mine_helping,
                                   "helpers": [n for n in helpers.get(target, [])]})
-            known = self.cfg.get("known") or {}
-            mine = {s["id"]: {"shared": now - s["since"] >= SHARE_AFTER_S, "from": s["since"] + SHARE_AFTER_S,
+            known, works = self.cfg.get("known") or {}, not self.cfg.get("last_error")
+            mine = {s["id"]: {"shared": works and now - s["since"] >= SHARE_AFTER_S, "from": s["since"] + SHARE_AFTER_S,
                               "known": s["id"] in known, "helpers": helpers.get(f"{me}:{s['id']}", [])}
                     for s in self._own(now)}
             return {"stops": sorted(stops, key=lambda s: (s["since"], s["name"])), "mine": mine}

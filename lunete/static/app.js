@@ -3274,7 +3274,7 @@ function teamNote(x) {
   const t = x.team; if (!t) return null;
   const key = `know-${t.id}`, busy = GATE.busy.has(key);
   const when = new Date(t.from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const seen = t.shared ? "Your team sees this." : `Your team sees this from ${when} if it still waits.`;
+  const seen = t.shared ? "Your team sees this." : t.from * 1000 <= Date.now() ? "Your team may not see this: the team view isn't working. Settings → Team says why." : `Your team sees this from ${when} if it still waits.`;
   const help = t.helpers.length ? ` ${teamNames(t.helpers)} offered to help.` : "";
   return h("div", { class: "gate-teamnote" },
     h("p", { class: "muted gate-fine", text: seen + (t.known ? " You told them: I know, no help needed." : "") + help }),

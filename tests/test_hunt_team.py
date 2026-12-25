@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import sync as S
 from lunete import team as T
@@ -409,6 +410,19 @@ class NotAFile(unittest.TestCase):
         self.assertEqual(os.stat("/proc/kallsyms").st_size, 0)
         self.bad_file().symlink_to("/proc/kallsyms")
         self.assertTrue(T.Team._read(self.bad_file()) is None, "read past the limit")  # its text is 19 MB: don't print it
+
+
+class NotWritten(unittest.TestCase):
+    def test_a_stop_does_not_count_as_shared_while_this_computers_file_cannot_be_written(self):
+        a = Computer(Path(tempfile.mkdtemp()), "Ama", stalls=[stall("a1", at=NOW - 500)])
+
+        def shared(now):
+            return [m["shared"] for m in a.team.view(now)["mine"].values()]
+        with mock.patch.object(T, "write_fresh", side_effect=OSError(30, "Read-only file system")):
+            a.team.tick(NOW + 330)
+        self.assertEqual(shared(NOW + 330), [False])
+        a.team.tick(NOW + 360)
+        self.assertEqual(shared(NOW + 360), [True])
 
 
 class HelpAcrossSleep(unittest.TestCase):
