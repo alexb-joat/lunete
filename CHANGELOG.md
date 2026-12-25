@@ -45,7 +45,7 @@
 - Approvals: when the Log can't be saved (a full disk, or a file Lunete may not write), Review shows an alert. The answers went through and were missing from the Log without a word.
 - Approvals: `gate install` and `gate remove` keep Windows line endings (CRLF) in Claude Code's settings file. They turned each one into LF, and the change they showed didn't say so.
 - Approvals: when the disk fills up during `gate install` or `gate remove`, after Claude Code's settings were written, the command says what it did and where the backup is. It ended in a Python error.
-- Approvals: `gate install` works when Claude Code's settings hold half of an emoji written as an escape (`\ud800`) beside other hooks. It ended in a Python error and changed nothing.
+- Approvals: `gate install` works when Claude Code's settings hold half of an emoji written as an escape (`\ud800`) beside other hooks. It ended in a Python error and changed nothing. In the command of another Bash hook, which it prints, the escape shows instead of a `?`.
 - Approvals: the card gives the time at which it measured what a delete would take. It said *measured now*, also when it had waited for half an hour.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
