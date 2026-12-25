@@ -217,8 +217,8 @@ def budget(home: Path, now: float | None = None) -> dict:
                 out["by_client"] = [
                     {"client": name, "today": float(t), "month": float(m_), "calls_today": int(nt), "calls_month": int(n)}
                     for name, t, m_, nt, n in con.execute(
-                        "SELECT client, COALESCE(SUM(CASE WHEN ts>=? AND local=0 THEN cost END),0), "
-                        "COALESCE(SUM(CASE WHEN local=0 THEN cost END),0), SUM(CASE WHEN ts>=? THEN 1 ELSE 0 END), COUNT(*) "
+                        f"SELECT client, COALESCE(SUM(CASE WHEN ts>=? AND local=0 THEN {spent} END),0), "  # noqa: S608 (constants and a float)
+                        f"COALESCE(SUM(CASE WHEN local=0 THEN {spent} END),0), SUM(CASE WHEN ts>=? THEN 1 ELSE 0 END), COUNT(*) "
                         "FROM calls WHERE ts>=? AND client IS NOT NULL GROUP BY client "
                         "ORDER BY 3 DESC, 5 DESC, client LIMIT 12", (day, day, month))]
             try:
@@ -274,7 +274,8 @@ class ClaudeUsage:
     def _parse(self, p: Path) -> dict:
         s = {"turns": 0, "in": 0, "cached": 0, "out": 0, "peak": 0, "models": Counter(), "commands": 0,
              "first": None, "last": None, "turn_list": []}
-        seen, tools = set(), set()
+        seen: dict[str, dict] = {}  # message id -> its counts, model and time
+        tools = set()
         with p.open(encoding="utf-8", errors="replace") as f:
             for line in f:
                 if '"assistant"' not in line:
@@ -293,24 +294,28 @@ class ClaudeUsage:
                         tools.add(str(b.get("id")))
                         s["commands"] += 1
                 mid, model = msg.get("id"), msg.get("model")
-                if not isinstance(mid, str) or not mid or mid in seen or not isinstance(model, str) or model.startswith("<"):
+                if not isinstance(mid, str) or not mid or not isinstance(model, str) or model.startswith("<"):
                     continue
-                seen.add(mid)
-                tin, written, cached, tout = (_count(msg.get("usage"), k) for k in (
-                    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
-                s["turns"] += 1
-                s["in"] += tin + written + cached
-                s["cached"] += cached
-                s["out"] += tout
-                s["peak"] = max(s["peak"], tin + written + cached)
-                s["models"][model[:60]] += 1
-                ts = r.get("timestamp")
-                if isinstance(ts, str):
-                    s["first"] = s["first"] or ts
-                    s["last"] = ts
-                    epoch = _epoch(ts)
-                    if epoch:
-                        s["turn_list"].append((epoch, model[:60], tin + written + cached, cached, tout, mid))
+                counts = [_count(msg.get("usage"), k) for k in (
+                    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
+                if mid in seen:  # one answer over several lines: where their counts differ, the highest is the whole
+                    seen[mid]["counts"] = [max(pair) for pair in zip(seen[mid]["counts"], counts, strict=True)]
+                    continue
+                seen[mid] = {"counts": counts, "model": model[:60], "ts": r.get("timestamp")}
+        for mid, m in seen.items():
+            (tin, written, cached, tout), ts = m["counts"], m["ts"]
+            s["turns"] += 1
+            s["in"] += tin + written + cached
+            s["cached"] += cached
+            s["out"] += tout
+            s["peak"] = max(s["peak"], tin + written + cached)
+            s["models"][m["model"]] += 1
+            if isinstance(ts, str):
+                s["first"] = s["first"] or ts
+                s["last"] = ts
+                epoch = _epoch(ts)
+                if epoch:
+                    s["turn_list"].append((epoch, m["model"], tin + written + cached, cached, tout, mid))
         return s
 
     def _folders(self) -> list[tuple[Path, str | None]]:
@@ -355,7 +360,7 @@ class ClaudeUsage:
         by_id: dict[str, tuple] = {}
         for t in sorted(t for _, part in self._parts() for t in part["turn_list"]):
             by_id.setdefault(t[5], t)
-        turns = list(by_id.values())
+        turns = [t for t in by_id.values() if t[0] <= now]  # a stamp from a clock that ran ahead would open a window out there
         out = {"available": self.scope.is_dir(), "now": now, "scope": "all projects" if self.scope != self.dir else "this project",
                "week_anchored": week_anchor is not None}
         for key, length in (("session", session_h * 3600), ("week", week_d * 86400)):

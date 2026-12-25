@@ -29,11 +29,13 @@ import base64
 import csv
 import difflib
 import hashlib
+import hmac
 import io
 import json
 import os
 import platform
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -57,6 +59,7 @@ class Alerter:
         self.history = history
         self._seen: dict[str, tuple[float, int]] = {}
         self._lock = threading.Lock()
+        self._history_lock = threading.Lock()  # an alert added while another thread trims the file would be lost
 
     def enabled(self, source: str) -> bool:
         if self.settings is None:
@@ -72,12 +75,12 @@ class Alerter:
         now = time.time()
         with self._lock:
             last, repeats = self._seen.get(fp, (0.0, 0))
-            if now - last < REPEAT_WINDOW_S:
+            if 0 <= now - last < REPEAT_WINDOW_S:  # below 0: the clock was set back, and folding would last until it caught up
                 self._seen[fp] = (last, repeats + 1)
                 return None
             self._seen[fp] = (now, 0)
         if repeats:
-            detail = f"{detail} (and {repeats} more time{'s' if repeats != 1 else ''} in the last {REPEAT_WINDOW_S // 60} minutes)".strip()
+            detail = f"{detail} (and {repeats} more time{'s' if repeats != 1 else ''} in the {REPEAT_WINDOW_S // 60} minutes after the previous alert)".strip()
         ev = {"type": "alert", "severity": severity if severity in SEVERITIES else "medium", "source": source,
               "title": title[:200], "detail": detail[:2000] if masked else redact(detail, 2000), "fingerprint": fp, "expected": expected,
               "uid": hashlib.sha256(f"{fp}|{now}".encode()).hexdigest()[:20]}
@@ -91,13 +94,14 @@ class Alerter:
         if not self.history:
             return
         try:
-            fd = os.open(self.history, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            # A file name that isn't valid UTF-8 has lone surrogates in it: written as \udcff, which is JSON for the same.
-            with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
-                f.write(json.dumps({**ev, "ts": time.time()}, ensure_ascii=False) + "\n")
-            if self.history.stat().st_size > HISTORY_MAX_LINES * 1500:  # keep the newest half
-                lines = _history_lines(self.history)[-HISTORY_MAX_LINES // 2:]
-                write_private(self.history, "\n".join(lines) + "\n")
+            with self._history_lock:
+                fd = os.open(self.history, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                # A file name that isn't valid UTF-8 has lone surrogates in it: written as \udcff, which is JSON for the same.
+                with os.fdopen(fd, "a", encoding="utf-8", errors="backslashreplace") as f:
+                    f.write(json.dumps({**ev, "ts": time.time()}, ensure_ascii=False) + "\n")
+                if self.history.stat().st_size > HISTORY_MAX_LINES * 1500:  # keep the newest half
+                    lines = _history_lines(self.history)[-HISTORY_MAX_LINES // 2:]
+                    write_private(self.history, "\n".join(lines) + "\n")
         except OSError:
             pass
 
@@ -180,19 +184,20 @@ class Target:
     """One place where something can set itself up to run later."""
 
     def __init__(self, label: str, severity: str, why: str, path: Path | None = None, glob: str | None = None,
-                 command: list[str] | None = None, reader=None, kind: str = "text"):
+                 command: list[str] | None = None, reader=None, kind: str = "text", follow: bool = False):
+        """`follow`: in a folder, a linked file also counts by what it says, not only by where it is."""
         self.label, self.severity, self.why = label, severity, why
-        self.path, self.glob, self.command, self.reader, self.kind = path, glob, command, reader, kind
+        self.path, self.glob, self.command, self.reader, self.kind, self.follow = path, glob, command, reader, kind, follow
 
     def read(self) -> dict[str, bytes] | None:
         """name -> content, for everything this target covers right now; None when it can't be read
-        (no permission), so the watcher keeps what it knew instead of reporting every file as gone."""
+        (no permission, a command that gave no answer), so the watcher keeps what it knew instead of reporting every file as gone."""
         try:
             return self._read()
         except PermissionError:
             return None
 
-    def _read(self) -> dict[str, bytes]:
+    def _read(self) -> dict[str, bytes] | None:
         if self.reader:
             return self.reader()
         if self.command:
@@ -202,7 +207,9 @@ class Target:
             try:
                 r = subprocess.run([exe, *self.command[1:]], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
             except (OSError, subprocess.TimeoutExpired):
-                return {}
+                return None  # no answer is not "no jobs"
+            if r.returncode < 0:  # killed before it could answer
+                return None
             return {" ".join(self.command): r.stdout} if r.returncode == 0 and r.stdout.strip() else {}
         if self.path is None:
             return {}
@@ -215,12 +222,27 @@ class Target:
         out = {}
         for p in files[:500]:
             try:
-                out[str(p)] = (b"-> " + _link_target(p).encode()) if p.is_symlink() else p.read_bytes()[:200_000]
+                link = b"-> " + os.fsencode(_link_target(p)) if p.is_symlink() else b""
+                # A single file kept elsewhere and linked here (dotfiles): what it says counts, not only where it is.
+                # In a folder the link alone, unless `follow`: expected.json knows Lunete's own login link by it, and system
+                # folders link to files that every update changes.
+                if link and self.glob:
+                    out[str(p)] = link + (b"\n" + self._linked(p) if self.follow else b"")
+                else:
+                    out[str(p)] = (link + b"\n" if link else b"") + p.read_bytes()[:200_000]
             except PermissionError:
                 raise  # one unreadable file: the whole target counts as unreadable this round
             except OSError:
                 continue
         return out
+
+    @staticmethod
+    def _linked(p: Path) -> bytes:
+        """What a linked file says; nothing for a folder, a broken link or a closed file, which only the link stands for."""
+        try:
+            return p.read_bytes()[:200_000] if p.is_file() else b""
+        except OSError:
+            return b""
 
 
 def _windows_run_keys(hive: str = "HKCU") -> dict[str, bytes]:
@@ -284,7 +306,7 @@ def persistence_targets(root: Path, home: Path | None = None) -> list[Target]:
         Target("Git settings", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
                home / ".gitconfig", kind="gitconfig"),
         Target("Git hooks in this project", "high", "Hooks run automatically on commit, checkout, push…",
-               root / ".git" / "hooks", glob="*"),
+               root / ".git" / "hooks", glob="*", follow=True),
         Target("Git settings of this project", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
                root / ".git" / "config", kind="gitconfig"),
         Target("Git settings (XDG)", "medium", "Git runs hooks and helpers named here (hooksPath, fsmonitor, sshCommand).",
@@ -322,7 +344,8 @@ def persistence_targets(root: Path, home: Path | None = None) -> list[Target]:
               Target("Run keys (registry)", "high", "Programs Windows starts at sign-in.", reader=_windows_run_keys),
               Target("Run keys for every user (registry)", "high", "Programs Windows starts at every sign-in.",
                      reader=lambda: _windows_run_keys("HKLM")),
-              Target("Scheduled tasks", "high", "Programs Windows runs at logon, at boot or on a schedule.", reader=windows_tasks)]
+              Target("Scheduled tasks", "high", "Programs Windows runs at logon, at boot or on a schedule.",
+                     reader=lambda: windows_tasks() or None)]  # Windows always has tasks: none means schtasks gave no answer
     return t
 
 
@@ -344,6 +367,7 @@ class PersistenceWatcher:
         self.expected = expected  # ~/.lunete/expected.json: {path: sha256} Lunete wrote itself
         self.state = {id(t): self._snap(t) for t in self.targets}
         self._next = time.monotonic() + every_s
+        self._key = secrets.token_bytes(32)  # see _fingerprint; new at every start, like what the Alerter has seen
 
     def _snap(self, t: Target) -> dict[str, bytes] | None:
         snap = t.read()
@@ -388,7 +412,10 @@ class PersistenceWatcher:
         sev = t.severity if change != "removed" else "medium"
         home = str(Path.home())
         shown = "~" + name[len(home):] if name.startswith(home + os.sep) else name
+        # Masked before it is cut, and whole, so that a very long path keeps the file's name; the title and the data carry it too.
+        shown = redact_path(shown, 100_000)
         short = shown if len(shown) < 120 else "…" + shown[-118:]
+        diff = self._diff(old, new)
         if t.kind == "ssh":
             before = set(_ssh_fingerprints((old or b"").decode("utf-8", "replace")))
             now = set(_ssh_fingerprints((new or b"").decode("utf-8", "replace")))
@@ -398,7 +425,7 @@ class PersistenceWatcher:
                       + (f"Removed: {', '.join(gone)}." if gone else "")).strip()
             title = f"SSH login keys {'gained a key' if added else 'changed'}"
         else:
-            detail = self._diff(old, new)
+            detail = self._masked(diff)
             if t.kind == "gitconfig":
                 sev = "high" if RISKY_GIT.search(detail) else "medium"
             elif t.kind == "sshconfig":
@@ -406,20 +433,31 @@ class PersistenceWatcher:
             title = f"{t.label}: {change} {Path(short).name if '/' in short or os.sep in short else short}"
         expected = self._expected(name, new)
         self.alerter.raise_("info" if expected else sev, "persistence", title,
-                            f"{short if t.kind == 'ssh' else redact_path(short)}\n{t.why}\n{detail}".strip(), fingerprint=None,
+                            f"{short}\n{t.why}\n{detail}".strip(),
+                            fingerprint=self._fingerprint(title, detail, name, *diff),
                             expected=expected, masked=t.kind != "ssh",
                             data={"path": short, "change": change, "what": t.label})
 
+    def _fingerprint(self, *parts: str) -> str:
+        """Tells apart what only looks the same once names and keys are masked. Alerts are stored and shown, so it is made
+        with a key that never leaves this process: a plain hash would let anyone try names until one fits."""
+        text = json.dumps(parts).encode()  # as JSON, no part can run into the next, and half a character is no error
+        return hmac.new(self._key, text, hashlib.sha256).hexdigest()[:16]
+
     @staticmethod
-    def _diff(old: bytes | None, new: bytes | None) -> str:
+    def _diff(old: bytes | None, new: bytes | None) -> list[str]:
+        """The changed lines as they are: nothing here is masked yet."""
         def lines(b):
             if b is None:
                 return []
             if b"\0" in b[:4096]:
                 return [f"(binary, {len(b)} bytes, sha256 {_sha(b)[:16]})"]
             return b.decode("utf-8", "replace").splitlines()
-        diff = [ln for ln in difflib.unified_diff(lines(old), lines(new), lineterm="", n=0)
+        return [ln for ln in difflib.unified_diff(lines(old), lines(new), lineterm="", n=0)
                 if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+
+    @staticmethod
+    def _masked(diff: list[str]) -> str:
         shown = "\n".join(ln[0] + redact_command(ln[1:], 299) for ln in diff[:40])  # a shell may read it: hide no command
         return shown + (f"\n… {len(diff) - 40} more changed lines" if len(diff) > 40 else "")
 
@@ -457,6 +495,7 @@ class SystemLogWatcher:
         self.cursor: str | None = None
         self.available, self.why = False, "only on Linux"
         self._next = 0.0
+        self._error: str | None = None  # why the last read failed; raised until one works, so the page shows the source as stalled
         self.since = int(time.time())
         if _system() == "linux" and (runner or which("journalctl")):
             out = self.run(["-n", "1", "-o", "json", "--system", *self.MATCHES])
@@ -516,12 +555,22 @@ class SystemLogWatcher:
             self.cursor = cursor
 
     def poll(self) -> list[dict]:
-        if not self.available or time.monotonic() < self._next or not self.alerter.enabled("system_log"):
+        if not self.available or not self.alerter.enabled("system_log"):
+            return []
+        if time.monotonic() < self._next:
+            if self._error:
+                raise RuntimeError(self._error)
             return []
         self._next = time.monotonic() + self.every
         # No cursor yet: the journal held nothing of ours at the start, so everything since then is new.
         start = ["--after-cursor", self.cursor] if self.cursor else ["--since", f"@{self.since}"]
-        for rec in self._rows(self.run(["-o", "json", "--system", *start, *self.MATCHES]) or ""):
+        out = self.run(["-o", "json", "--system", *start, *self.MATCHES])
+        rows, said = self._rows(out or ""), (out or "").strip()
+        self._error = ("journalctl gave no answer" if out is None
+                       else f"journalctl: {said[:120]}" if said and not rows and not said.startswith("--") else None)
+        if self._error:
+            raise RuntimeError(self._error)
+        for rec in rows:
             self._follow(rec)
             ident = next(iter(self._texts(rec.get("SYSLOG_IDENTIFIER"))), "")
             if "MESSAGE" in rec and rec["MESSAGE"] is None:
