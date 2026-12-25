@@ -5,38 +5,320 @@
 from __future__ import annotations
 
 import re
+import sys
+from bisect import bisect_right
 
 MASK = "•••"
 
+# Every pattern here takes time in step with the text, also on text written to be slow (tests/test_redact_shapes.py): a
+# held command is masked before a person can see it.
+_DOUBLE = r"\"(?:[^\"\\]|\\[\s\S])*\""  # "..." with escaped quotes inside
+# Well-known key shapes. None can hold a space, a quote or a ; so these are safe on a command as they are
+_SHAPES = [re.compile(p) for p in (
+    r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}", r"\bsk-ant-[A-Za-z0-9_-]{16,}", r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+    r"\bgithub_pat_[A-Za-z0-9_]{20,}", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\bAKIA[0-9A-Z]{16}\b",
+    r"\bAIza[0-9A-Za-z_-]{30,}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
+_NAME = r"\b(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?))[A-Z0-9_]+"
+_FLAG = r"--?(?:password|passwd|token|api[-_]?key|secret)"
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # NAME=value where the name looks secret (API_KEY=..., GITHUB_TOKEN=..., DB_PASSWORD=...)
-    (re.compile(r"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?)[A-Z0-9_]*)"
-                r"(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|\S+)"), rf"\1\2{MASK}"),
+    (re.compile(rf"(?i)({_NAME}\s*[=:]\s*)({_DOUBLE}|'[^']*'|\S+)"), rf"\1{MASK}"),
     # --password value / --token=value / --api-key value
-    (re.compile(r"(?i)(--?(?:password|passwd|token|api[-_]?key|secret)(?:=|\s+))(\"[^\"]*\"|'[^']*'|\S+)"),
-     rf"\1{MASK}"),
+    (re.compile(rf"(?i)({_FLAG}(?:=|\s+))({_DOUBLE}|'[^']*'|\S+)"), rf"\1{MASK}"),
     # Authorization headers
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), rf"\1 {MASK}"),
-    # Credentials inside URLs: https://user:pass@host
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), rf"\1{MASK}@"),
-    # Well-known key shapes
-    (re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}"), MASK),
-    (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{16,}"), MASK),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), MASK),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), MASK),
-    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), MASK),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), MASK),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), MASK),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), MASK),
+    *((shape, MASK) for shape in _SHAPES),
 ]
 # Long random-looking strings (hex or base64-ish, 40+ chars)
 _LONG = re.compile(r"\b[A-Za-z0-9+/_-]{40,}={0,2}")
+_LONG_NAME = re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}")  # the same inside one name of a path
+
+
+# Credentials inside URLs: https://user:pass@host, redis://:pass@host. (A scheme is short; the bound keeps a.a.a.a… quick.)
+_URL = re.compile(r"(?i)(?<![a-z0-9])([a-z][a-z0-9+.-]{0,40}://)([^/\s]+)")
+_AUTHORITY = re.compile(r"[^?#\"'\\]*")
+_USER_PASS = re.compile(r"[^:@]*:[^@]+@")
+
+
+def _user_pass(rest: str) -> int:
+    """How much of a URL after its scheme is a name and password, 0 for none: everything up to the last @ of the authority, the
+    part before the path. A password may hold an @ itself."""
+    at = rest.rfind("@", 0, _AUTHORITY.match(rest).end())
+    if at > 0 and ":" in rest[:at]:
+        return at
+    if at < 0 and (odd := _USER_PASS.match(rest)):  # a password with a ?, # or quote in it, which should have been encoded
+        return odd.end() - 1
+    return 0
+
+
+def _url(m: re.Match[str]) -> str:
+    hidden = _user_pass(m[2])
+    return f"{m[1]}{MASK}{m[2][hidden:]}" if hidden else m[0]
+
+
+# A secret-looking name in quotes, then its value: "password": "x", {'token': 'x'}, env["API_KEY"] = "x", and the same with
+# the quotes escaped, as inside a shell string. Only text and numbers are hidden: null and true say nothing secret.
+_QUOTED_NAME = re.compile(r"""(?ix) (["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
+    ([\w.-]{1,100}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{0,2} (\\*) (["']) | (-?\d[\w.]*) )""")
+_WORD = re.compile(r"\S*")
+_NUMBER_NAME = re.compile(r"(?i)PASSWORD|PASSWD|PWD|SECRET")  # "max_tokens": 4096 is no secret
+_TO_QUOTE = {q: re.compile(rf"[^\\{q}\n]*(\\*)([{q}\n]?)") for q in "\"'"}
+
+
+def _closing(text: str, start: int, quote: str, depth: int) -> int | None:
+    """Where the string that began before `start` ends (at its closing quote, or the backslashes that belong to it). `depth`
+    is how many backslashes stood before the opening quote; a quote inside the string has more. None: not on this line."""
+    pos = start
+    while pos < len(text):
+        m = _TO_QUOTE[quote].match(text, pos)
+        slashes = len(m[1])
+        if m[2] == "\n":
+            return None
+        if m[2] and (slashes <= depth or (slashes - depth) // (depth + 1) % 2 == 0):
+            return m.end() - 1 - min(slashes, depth)
+        pos = m.end()
+    return None
+
+
+def _quoted(text: str) -> str:
+    out, pos = [], 0
+    while m := _QUOTED_NAME.search(text, pos):
+        if m[5] is not None:
+            start, end = m.span(5)
+            if not _NUMBER_NAME.search(m[2]):
+                start = end
+        else:
+            start = m.end()
+            end = _closing(text, start, m[4], len(m[3]))
+            if end is None:  # never closed: the first word, so that what follows it stays readable
+                end = _WORD.match(text, start).end()
+        out += [text[pos:start], MASK if end > start else ""]
+        pos = end
+    return "".join([*out, text[pos:]])
 
 
 def _known(text: str) -> str:
+    text = _URL.sub(_url, _quoted(text))
     for pat, repl in _PATTERNS:
         text = pat.sub(repl, text)
     return text
+
+
+# ---------------------------------------------------------------- a shell command
+# The patterns above read text, where a quote after `KEY=` starts a value. In a command it may as well end the word, and
+# `grep 'API_KEY=' f && other-command && echo 'done'` lost everything up to the next quote. A person approves a command by
+# reading it, so here the command is cut into words first, and no mask leaves the word it starts in.
+_BLANK = r"(?:[ \t]|\\\r?\n)"
+_ASKS = [re.compile(p) for p in (  # what stands before a secret; `KEY= word` is not here: that word is the command that runs
+    rf"(?i){_NAME}(?:=|{_BLANK}+==?{_BLANK}*|{_BLANK}*:{_BLANK}*)",
+    rf"(?i){_FLAG}(?:=|{_BLANK}+)",
+    rf"(?i)\b(?:bearer|basic){_BLANK}+(?=[A-Za-z0-9._~+/=-]{{8}})")]
+_TOKEN = re.compile(rf"""(?P<gap>{_BLANK}+)|(?P<here><<-?[ \t]*(?:'[^'\n]+'|"[^"\n]+"|\\?\w+))|(?P<end><<<|\$\(|[\n;&|()<>`])"""
+                    rf"""|(?P<quote>'[^']*'|{_DOUBLE})|(?P<ansi>\$'(?:[^'\\]|\\[\s\S])*')|(?P<escape>\\[\s\S])"""
+                    r"""|(?P<text>=>|[^\s;&|()<>`"'\\$=\#]+|[\s\S])""")
+_RUNS = re.compile(r"\$\(|`")  # a command inside a word: it runs, so it is shown
+_SHELL_READS = re.compile(r"(?:[ \t]-\w{0,5}c|\beval)[ \t]+$")  # bash -c '...': commands, also with no space in them
+_DOUBLE_ESCAPE = re.compile(r"\\([\\\"$`])")
+_ANSI_ESCAPE = re.compile(r"\\([\s\S])")
+_MAX_DEPTH = 8  # quotes in quotes in quotes; every level reads the text once more
+
+Span = tuple[int, int]
+
+
+def _part(parts: list[Span], pos: int) -> Span | None:
+    """The one of these parts, in order, that `pos` is in."""
+    i = bisect_right(parts, (pos, sys.maxsize)) - 1
+    return parts[i] if i >= 0 and pos < parts[i][1] else None
+
+
+def _values(text: str, words: list[Span], quotes: list[Span]) -> list[Span]:
+    """The secrets of one simple command, whose words and quoted parts these are. What stands inside quotes is left out: it is
+    read apart, the way the program gets it."""
+    found: list[Span] = []
+
+    def add(start: int, end: int) -> None:
+        for m in _RUNS.finditer(text, start, end):
+            part = _part(quotes, m.start())
+            if part is None or text[part[0]] == '"':
+                end = m.start()
+                break
+        if text[start:end] not in ("", '"'):
+            found.append((start, end))
+
+    first, last = words[0][0], words[-1][1]
+    for asks in _ASKS:
+        done = 0
+        for m in asks.finditer(text, first, last):
+            start = m.end()
+            word, quote = _part(words, start), _part(quotes, start)
+            if start < done or not word:
+                continue
+            end = word[1]
+            if quote and quote[1] - 1 == start:  # 'KEY='value: this quote closes, and the word goes on, up to the next one
+                start += 1
+                following = bisect_right(quotes, quote)
+                end = min(end, quotes[following][0]) if following < len(quotes) else end
+                if text[start:start + 1] in ("\\", "$"):
+                    continue
+            elif quote and quote[0] < start:
+                continue
+            add(start, end)
+            done = max(done, found[-1][1] if found else 0)
+    done = 0
+    for m in _QUOTED_NAME.finditer(text, first, last):
+        if m.end() <= done:
+            continue
+        if m[5] is not None:
+            if _NUMBER_NAME.search(m[2]) and not _part(quotes, m.start(5)):
+                found.append(m.span(5))
+            continue
+        start = m.end()
+        quote, word = _part(quotes, start - 1), _part(words, start)
+        if quote is None and word:  # never closed
+            add(start, word[1])
+            done = word[1]
+        elif quote and quote[0] == start - 1:  # else this quote closes, and what follows it is no value
+            add(start, quote[1] - 1)
+    for word in words:
+        for m in _URL.finditer(text, *word):
+            if (hidden := _user_pass(m[2])) and not _part(quotes, m.start()):
+                add(m.start(2), m.start(2) + hidden)
+    return found
+
+
+def _as_passed(text: str, part: Span) -> tuple[str, list[int]]:
+    """A quoted part as the program gets it, without its quotes and backslashes, and where each character stands in `text`."""
+    out, at = [], []
+
+    def keep(start: int, end: int) -> None:
+        out.append(text[start:end])
+        at.extend(range(start, end))
+
+    pos, end = part
+    while pos < end:
+        m = _TOKEN.match(text, pos, end)
+        start, pos = m.span()
+        escape = {"quote": _DOUBLE_ESCAPE if text[start] == '"' else None, "ansi": _ANSI_ESCAPE}.get(m.lastgroup)
+        if m.lastgroup == "escape":
+            keep(start + 1, pos)
+        elif m.lastgroup in ("quote", "ansi"):
+            start += 1 if m.lastgroup == "quote" else 2
+            for e in escape.finditer(text, start, pos - 1) if escape else ():
+                keep(start, e.start())
+                keep(e.start() + 1, e.end())
+                start = e.end()
+            keep(start, pos - 1)
+        else:
+            keep(start, pos)
+    return "".join(out), at
+
+
+def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
+    """Where the secrets of a command are. Text in quotes may be a command itself (`bash -c '...'`) or a program, JSON, a
+    header: it is read again by the same rules, without its quotes. With no space in it, it is one word (not `split`), so that
+    'PASSWORD=a;b' is masked whole."""
+    found: list[Span] = []
+    words: list[Span] = []
+    quotes: list[Span] = []
+    again: list[Span] = []  # the same, but one for quotes that touch: 'it'\\''s' is one text
+    heres: list[str] = []
+    lines: dict[str, list[int]] | None = None
+    pos = word = 0
+    open_ = touching = False
+
+    def inner(piece: str, at, commands: bool = True) -> None:
+        if depth < _MAX_DEPTH:
+            spaced = commands or any(c in piece for c in " \t\n")
+            found.extend((at[a], at[b - 1] + 1) for a, b in _secrets(piece, depth + 1, spaced))
+
+    def end_word(end: int) -> None:
+        nonlocal open_, touching
+        if open_:
+            words.append((word, end))
+        open_ = touching = False
+
+    def end_command(end: int) -> None:
+        end_word(end)
+        if words:
+            found.extend(_values(text, words, quotes))
+        words.clear()
+        quotes.clear()
+
+    while pos < len(text):
+        if split and not open_ and text[pos] == "#":  # a comment: its quotes are only characters, so they end with its line
+            end = text.find("\n", pos)
+            end = len(text) if end < 0 else end
+            inner(text[pos + 1:end], range(pos + 1, end))
+            pos = end
+            continue
+        m = _TOKEN.match(text, pos)
+        kind, start, pos = m.lastgroup, m.start(), m.end()
+        if split and kind == "gap":
+            end_word(start)
+        elif split and kind in ("end", "here"):
+            end_command(start)
+            if kind == "here":
+                heres.append(m[0].lstrip("<-").strip(" \t\\'\""))
+            elif m[0] == "\n" and heres:  # the lines of a here-document: text for a program, read line by line
+                if lines is None:
+                    lines, begin = {}, 0
+                    for line in text.split("\n"):
+                        lines.setdefault(line.strip("\t\r"), []).append(begin)
+                        begin += len(line) + 1
+                for name in heres:
+                    ends = lines.get(name, [])
+                    i = bisect_right(ends, pos - 1)
+                    if i == len(ends):  # not a here-document after all, or one without an end
+                        continue
+                    while pos < ends[i]:
+                        end = text.index("\n", pos)
+                        inner(text[pos:end], range(pos, end))
+                        pos = end + 1
+                    pos = min(len(text), pos + len(name))
+                heres.clear()
+        else:
+            if not open_:
+                open_, word = True, start
+            if kind in ("quote", "ansi"):
+                quotes.append((start + (kind == "ansi"), pos))
+                again.append((again.pop()[0] if touching else start, pos))
+                touching = True
+            elif kind != "escape":
+                touching = False
+    end_command(len(text))
+    for part in again:
+        inner(*_as_passed(text, part), commands=bool(_SHELL_READS.search(text[max(0, part[0] - 12):part[0]])))
+    return found
+
+
+# Characters nobody sees, some of which show the text after them in another order: with U+202E in it, a command that deletes
+# "gpj.sotohp" reads "photos.jpg". An emoji may hold a few of them, and there they stay.
+_EMOJI = "[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2190-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff][\ufe0e\ufe0f]?[\U0001f3fb-\U0001f3ff]?"
+_MARKS = re.compile(
+    f"(\U0001f3f4[\U000e0030-\U000e0039\U000e0061-\U000e007a]{{3,6}}\U000e007f|{_EMOJI}(?:\u200d{_EMOJI})*|[0-9#*]\ufe0f\u20e3)"
+    "|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e"
+    "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]|\\r(?!\\n)")
+
+
+def visible(text: str) -> str:
+    """The text with a label such as ⟨U+202E⟩ in the place of every character that can't be seen or that changes the order."""
+    return _MARKS.sub(lambda m: m[0] if m[1] else f"\u27e8U+{ord(m[0]):04X}\u27e9", text)
+
+
+def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> str:
+    """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
+    after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
+    long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
+    out, pos = [], 0
+    for start, end in sorted(_secrets(text)):
+        if start >= pos:
+            out += [text[pos:start], MASK]
+        pos = max(pos, end)
+    text = "".join([*out, text[pos:]])
+    for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
+        text = shape.sub(MASK, text)
+    text = visible(text)
+    return text if limit is None else _cut(text, limit)
 
 
 def _cut(text: str, limit: int) -> str:

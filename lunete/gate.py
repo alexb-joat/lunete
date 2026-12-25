@@ -35,7 +35,7 @@ from pathlib import Path
 from . import gate_result
 from .auth import write_private
 from .gate_preview import RM_RULE, preview
-from .redact import redact
+from .redact import redact, redact_command, visible
 from .risks import classify, holds, severity
 
 TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
@@ -160,8 +160,11 @@ class Request:
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
         self.severity = severity(self.rules)
         self.danger = any(level == "danger" for level, _ in self.rules)
-        self.command = redact(command, limit=SHOWN_COMMAND)
-        self.truncated = len(command) > SHOWN_COMMAND
+        shown = redact_command(command, limit=None, paths=True)
+        self.truncated = len(shown) > SHOWN_COMMAND
+        self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown  # for the card
+        self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
+        self.hidden = visible(command) != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
@@ -178,7 +181,7 @@ class Request:
     def view(self, head: bool) -> dict:
         """What a paired page may see. No token, no raw command."""
         return {"id": self.id, "session": self.session_id, "cwd": self.cwd, "tool_use_id": self.tool_use_id,
-                "command": self.command, "truncated": self.truncated, "mode": self.mode,
+                "command": self.command, "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "earlier": self.earlier}
@@ -256,7 +259,7 @@ class Gate:
             self.items.append(req)
             req.earlier = self._failed.get(req.key)
         self._append({"event": "request", "id": req.id, "session": req.session_id, "cwd": req.cwd,
-                      "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.command,
+                      "tool_use_id": req.tool_use_id, "mode": req.mode, "command": req.saved,
                       "rules": [t for _, t in req.rules], "severity": req.severity})
         # The Hub's stream and /api/state are readable without pairing, so an event says only which request, never what:
         # a paired page fetches the rest from GET /api/gate.
@@ -303,7 +306,7 @@ class Gate:
             head = {"id": nxt.id, "session": nxt.session_id} if nxt else None
             self.cond.notify_all()
         self._append({"event": "outcome", "id": req.id, "outcome": outcome, "by": by, "typed": reason,
-                      "command": req.command, "rules": [t for _, t in req.rules], "mode": req.mode,
+                      "command": req.saved, "rules": [t for _, t in req.rules], "mode": req.mode,
                       "session": req.session_id, "severity": req.severity})
         if follow:
             self._follow(follow)
@@ -338,7 +341,7 @@ class Gate:
             return None  # finding out how it ended never gets in the way of an answer
         if not offsets:
             return None
-        return {"id": req.id, "session": req.session_id, "tool": req.tool_use_id, "command": req.command, "key": req.key,
+        return {"id": req.id, "session": req.session_id, "tool": req.tool_use_id, "command": req.saved, "key": req.key,
                 "until": time.time() + FOLLOW_S, "offsets": offsets}
 
     def _follow(self, *items: dict) -> None:
@@ -483,7 +486,7 @@ class Gate:
             why = "".join(str(x) for x in rules[:1])  # the rule that held it; the typed reason is its own field
             rows.append({"seq": seq, "at": int(float(rec.get("ts", 0)) * 1000), "kind": "gate", "refused": False,
                          "who": {"kind": "person", "name": "You"} if person else {"kind": "store", "name": "no answer"},
-                         "what": str(rec.get("command", "")), "outcome": outcome, "why": why,
+                         "what": visible(str(rec.get("command", ""))), "outcome": outcome, "why": why,
                          "reason": str(rec["typed"]) if rec.get("typed") else "", "session": rec.get("session", ""),
                          "result": ended.get(str(rec.get("id"))) if outcome == "allowed" else None})
         rows.reverse()

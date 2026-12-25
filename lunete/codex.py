@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
-from .redact import redact
+from .redact import redact_command
 from .sources import Tail, raise_risk
 
 RESCAN_S = 5.0  # how often the sessions folder is listed for new files; known ones are read at every poll
@@ -188,7 +188,7 @@ class CodexWatcher:
         except (ValueError, OSError):
             home = str(Path.home())
             where = "~" + str(folder)[len(home):] if str(folder).startswith(home) else str(folder)
-        ev = {"type": "command", "cmd": redact(cmd, 1000), "cwd": where[:300], "actor": "ai", "agent": s.agent, "why": None,
+        ev = {"type": "command", "cmd": redact_command(cmd, 1000), "cwd": where[:300], "actor": "ai", "agent": s.agent, "why": None,
               **({"model": s.model} if s.model else {})}
         if s.worktree:
             ev["worktree"] = s.worktree

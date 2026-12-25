@@ -20,9 +20,9 @@ python3 -m lunete gate status     # is it in, does Lunete answer, is the key the
 
 - **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hooks. If the file already has Lunete's Bash hook from an earlier version, it adds only the permission-prompt one, and shows that change. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
 - **`gate remove`** takes out only Lunete's two entries. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entries and leaves everything else as you left it. `--dry-run` shows the change first.
-- **`gate status`** says whether the hooks are in the file, whether Lunete answers right now, and whether the key is there.
+- **`gate status`** says whether the hooks are in the file and can start, whether Lunete answers right now, and whether the key is there.
 
-**Before you uninstall Lunete, run `gate remove`.** Otherwise the hooks stay in the file and point to a program that is gone: they hold nothing, Claude Code goes on as if approvals were off, and `gate status` from another Lunete still says they are installed.
+**Before you uninstall Lunete, run `gate remove`.** Otherwise the hooks stay in the file and point to a program that is gone: they hold nothing, and Claude Code goes on as if approvals were off. If that happened, `gate status` from another Lunete says **Hook: broken**, names what is gone and gives the one command that repairs it, and so does Settings. That command is `gate install`, which puts a working hook in the old one's place after showing you the change. If the program is only on a drive that isn't connected, connect it instead. A hook you edited to start through a variable or a script of your own can't be judged, so it is never called broken.
 
 All three take `--settings FILE` if your Claude Code settings are somewhere else (by default `settings.json` in `$CLAUDE_CONFIG_DIR`, or `~/.claude`). Settings → Watching → Approvals in the page shows the same state and the same three commands, to copy.
 
@@ -51,7 +51,7 @@ Every other command runs as before, with no wait and no network. **Caution** com
 
 When a held command is asked about, **Review** shows it at the top, under **Waiting on you**:
 
-- the command, with secrets masked, and what it means in plain words;
+- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
 - the project it is for, and the rule that held it;
 - for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.

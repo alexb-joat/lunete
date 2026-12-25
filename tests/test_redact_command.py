@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Masking a shell command: a mask stays inside the shell word it starts in, so it never hides another command from the
+person who approves it. Every value is made up."""
+from __future__ import annotations
+
+import time
+import unittest
+
+from lunete import gate
+from lunete.redact import MASK, redact_command
+from tests.test_gate import ask_body, temp_home
+
+# Nothing in these is a secret, and each was shown with a command or a word of one missing.
+NOTHING_TO_HIDE = [
+    "grep -c '\"token\":' app.json && echo MIDDLE && echo 'done'",
+    "grep -c '\"token\": ' app.json && echo MIDDLE && echo 'done'",
+    "grep -c 'API_KEY=' .env && echo MIDDLE && echo 'done'",
+    'grep "\'token\'=" x; echo MIDDLE; echo "z"',
+    "TOKEN= echo MIDDLE",
+    "TOKEN=$(echo MIDDLE)",
+    "TOKEN=`echo MIDDLE`",
+    'TOKEN="$(echo MIDDLE; id)" run',
+    "tool --token && echo MIDDLE",
+    "tool --token; echo MIDDLE",
+    "tool --password\necho MIDDLE",
+    "tool --token | tee MIDDLE",
+    "bash -c 'grep \"API_KEY=\" f && echo MIDDLE && echo \"done\"'",
+    'bash -c "grep \\"API_KEY=\\" f && echo MIDDLE && echo \\"done\\""',
+    "bash -c 'grep '\\''API_KEY='\\'' f && echo MIDDLE && echo '\\''done'\\'''",
+    "ssh host 'TOKEN= echo MIDDLE'",
+    "python3 -c 'if \"TOKEN=\" in s: remove(\"MIDDLE\")'",
+    "cat <<'EOF'\nit's here\nEOF\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
+    "echo a # don't\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
+]
+HIDDEN = [  # (written, shown)
+    ("TOKEN=x;echo MIDDLE", f"TOKEN={MASK};echo MIDDLE"),
+    ("TOKEN=x&&echo MIDDLE", f"TOKEN={MASK}&&echo MIDDLE"),
+    ("curl http://a:1;echo${IFS}MIDDLE;echo@h", "curl http://a:1;echo${IFS}MIDDLE;echo@h"),
+    ("curl http://u:pw@h;echo MIDDLE@h", f"curl http://{MASK}@h;echo MIDDLE@h"),
+    ("grep 'API_KEY=' f; TOKEN=pw run 'x'", f"grep 'API_KEY=' f; TOKEN={MASK} run 'x'"),
+    ("bash -c 'TOKEN=pw run; echo MIDDLE'", f"bash -c 'TOKEN={MASK} run; echo MIDDLE'"),
+    ("TOKEN=pw run", f"TOKEN={MASK} run"),
+    ("env 'TOKEN='pw run", f"env 'TOKEN='{MASK} run"),
+    ("bash -c 'TOKEN=pw;other'", f"bash -c 'TOKEN={MASK};other'"),
+    ("docker run -e 'PASSWORD=a;b' image", f"docker run -e 'PASSWORD={MASK}' image"),
+    ("TOKEN=\"a$(echo MIDDLE)\" run", f"TOKEN={MASK}$(echo MIDDLE)\" run"),
+    ("bash -c 'TOKEN='pw' run; echo MIDDLE'", f"bash -c 'TOKEN='{MASK}' run; echo MIDDLE'"),
+    ('PASSWORD="a b" run', f"PASSWORD={MASK} run"),
+    (r'PASSWORD="a\"b c" run', f"PASSWORD={MASK} run"),
+    ("PASSWORD='a;b c'\\''d' run", f"PASSWORD={MASK} run"),
+    ("PASSWORD=a\\ b run", f"PASSWORD={MASK} run"),
+    ("KEY='line one\nline two' run", f"KEY={MASK} run"),
+    ("tool --password 'a b' -v", f"tool --password {MASK} -v"),
+    ("tool --token=pw -v", f"tool --token={MASK} -v"),
+    ("tool --token \\\n  pw -v", f"tool --token \\\n  {MASK} -v"),
+    ("echo password: pw", f"echo password: {MASK}"),
+    ("curl -H 'Authorization: Bearer abcdefgh1' host", f"curl -H 'Authorization: Bearer {MASK}' host"),
+    ('curl -H "X-Api-Key: pw" host', f'curl -H "X-Api-Key: {MASK}" host'),
+    ("curl https://bob:pw@host/x", f"curl https://{MASK}@host/x"),
+    ('curl "https://bob:p&w@host/x"', f'curl "https://{MASK}@host/x"'),
+    ("redis-cli -u redis://:pw@host:6379/0", f"redis-cli -u redis://{MASK}@host:6379/0"),
+    ("curl -d '{\"password\": \"a b\", \"n\": 1}' host", f"curl -d '{{\"password\": \"{MASK}\", \"n\": 1}}' host"),
+    ("curl -d '{\"password\":\"a;b\",\"user\":\"bob\"}' host", f"curl -d '{{\"password\":\"{MASK}\",\"user\":\"bob\"}}' host"),
+    ("curl -d '{\"password\": \"a; b\"}' host", f"curl -d '{{\"password\": \"{MASK}\"}}' host"),
+    ("curl -d '{\"password\": 12345}' host", f"curl -d '{{\"password\": {MASK}}}' host"),
+    (r'curl -d "{\"password\": \"a b\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
+    ("python3 - <<'EOF'\ntoken = 'a b'\nEOF\necho MIDDLE", f"python3 - <<'EOF'\ntoken = {MASK}\nEOF\necho MIDDLE"),
+    ("echo sk-abcdefghijklmnop1234", f"echo {MASK}"),
+    ("echo " + "a1" * 25, f"echo {MASK}"),
+]
+
+
+class CommandTest(unittest.TestCase):
+    def test_a_command_with_no_secret_is_shown_whole(self):
+        for command in NOTHING_TO_HIDE:
+            with self.subTest(command):
+                self.assertEqual(redact_command(command), command)
+
+    def test_a_secret_is_hidden_and_nothing_after_it(self):
+        for written, shown in HIDDEN:
+            with self.subTest(written):
+                self.assertEqual(redact_command(written), shown)
+
+    def test_masking_twice_changes_nothing_more(self):
+        for written, shown in HIDDEN:
+            with self.subTest(written):
+                self.assertEqual(redact_command(shown), shown)
+
+    def test_it_is_cut_at_the_limit(self):
+        self.assertEqual(redact_command("echo " + "ab " * 50, 20), "echo ab ab ab ab ab…")
+
+    def test_the_approval_card_shows_every_command(self):
+        command = "sudo grep -c '\"token\":' app.json && echo MIDDLE && echo 'done'"
+        self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(command)).view(True)["command"], command)
+
+    def test_the_approval_card_shows_long_paths(self):
+        for command in ("rm -rf /home/ana/projects/a-long-folder/and/another/MIDDLE",
+                        "rm -rf src/customer-portal/backend-services/generated/MIDDLE",
+                        "git push --force && rm -rf ~/work/customer-portal/backend-services/v2/MIDDLE; echo done"):
+            with self.subTest(command):
+                self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(command)).view(True)["command"], command)
+
+    def test_the_card_still_hides_secrets_in_and_beside_a_path(self):
+        key = "a1" * 25
+        for written, shown in ((f"rm -rf /srv/{key}/MIDDLE", f"rm -rf /srv/{MASK}/MIDDLE"),
+                               ("TOKEN=ab/cd rm -rf /tmp/x", f"TOKEN={MASK} rm -rf /tmp/x"),
+                               ("rm -rf /srv/sk-abcdefghijklmnop1234/x", f"rm -rf /srv/{MASK}/x"),
+                               (f"rm -rf /tmp/x {key}", f"rm -rf /tmp/x {MASK}")):
+            with self.subTest(written):
+                self.assertEqual(gate.Gate(temp_home(self)).submit(ask_body(written)).view(True)["command"], shown)
+
+    def test_what_is_saved_keeps_a_long_path_masked(self):
+        """The card has to show what it asks about; a bare key with a "/" in it, which looks like a path, isn't also kept."""
+        home = temp_home(self)
+        g = gate.Gate(home)
+        req = g.submit(ask_body("rm -rf /home/ana/projects/a-long-folder/and/another/MIDDLE"))
+        g.decide(req.id, "deny")
+        saved = (home / "gate.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(saved.count('"command"'), 2)
+        self.assertNotIn("MIDDLE", saved)
+
+    def test_a_long_hostile_command_is_quick(self):
+        n = 30_000
+        for piece in ("KEY", "a", "x://", "x://:", ":", "a:@", '"', "'", "\\", "`", "$(", "(", ")", ";", "\n", "#", " #'", "<<a\n", "<<'a' ",
+                      '"token":', '"token":"', '\\"token\\":\\"', '"token":"\\"', "\"token\":'\\'", 'KEY="\\"', "KEY='' ", "KEY=' ", "KEY= ",
+                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
+            for head in ("", "https://a:", '"token":"', "KEY=", "bash -c '", 'bash -c "', "<<E\n"):
+                line = head + piece * (n // len(piece))
+                with self.subTest(piece, head=head):
+                    took = self._time(line)
+                    self.assertLess(took if took < 0.5 else self._time(line), 0.5)  # a second look, for a busy computer
+
+    @staticmethod
+    def _time(line: str) -> float:
+        start = time.perf_counter()
+        redact_command(line, paths=True)
+        return time.perf_counter() - start
+
+
+if __name__ == "__main__":
+    unittest.main()

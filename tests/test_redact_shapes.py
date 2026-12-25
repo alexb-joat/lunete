@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Masking by the shape a secret is written in: URLs, and JSON or Python-style names in quotes. Every value is made up."""
+from __future__ import annotations
+
+import time
+import unittest
+
+from lunete.redact import MASK, redact
+
+HIDDEN = [  # (written, shown)
+    ("redis-cli -u redis://:pw@host:6379/0", f"redis-cli -u redis://{MASK}@host:6379/0"),
+    ("curl https://bob:a@b@host/x", f"curl https://{MASK}@host/x"),
+    ("curl https://bob:a@b:c@d@host", f"curl https://{MASK}@host"),
+    ("curl https://bob@corp.example:pw@host/", f"curl https://{MASK}@host/"),
+    ("psql postgres://bob:pw@db/x?to=a@b", f"psql postgres://{MASK}@db/x?to=a@b"),
+    ('["https://bob:pw@host","a@b"]', f'["https://{MASK}@host","a@b"]'),
+    ("https://bob:p#w@host/", f"https://{MASK}@host/"),
+    ('{"password": "x"}', f'{{"password": "{MASK}"}}'),
+    ('{"password":"x y","user":"bob"}', f'{{"password":"{MASK}","user":"bob"}}'),
+    ("{'db_password': 'x'}", f"{{'db_password': '{MASK}'}}"),
+    ('{"token": "x", "secret": "y", "api_key": "z"}', f'{{"token": "{MASK}", "secret": "{MASK}", "api_key": "{MASK}"}}'),
+    ('{"x-api-key": "x", "apiKey": "y"}', f'{{"x-api-key": "{MASK}", "apiKey": "{MASK}"}}'),
+    (r'{"password": "a\"b c", "n": 1}', f'{{"password": "{MASK}", "n": 1}}'),
+    (r"{'password': 'a\'b c', 'n': 1}", f"{{'password': '{MASK}', 'n': 1}}"),
+    (r'{"password": "ends in \\", "n": 1}', f'{{"password": "{MASK}", "n": 1}}'),
+    (r'curl -d "{\"password\": \"a b\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
+    (r'curl -d "{\"password\": \"a\\\"b c\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
+    ('os.environ["API_KEY"] = "x"', f'os.environ["API_KEY"] = "{MASK}"'),
+    ("{'password': b'x'}", f"{{'password': b'{MASK}'}}"),
+    ('{"password": 12345}', f'{{"password": {MASK}}}'),
+    ('{"password": "never closed', f'{{"password": "{MASK} closed'),
+    (r'PASSWORD="a\"b c" run', f"PASSWORD={MASK} run"),
+]
+READABLE = [
+    '{"password": null}', '{"password": true, "token": false}', '{"password": ""}', '{"max_tokens": 4096}', '{"key": "name"}',
+    "https://host/@bob/post", "https://host:8080/a@b", "https://host/x?mail=a@b", "git clone git@host:me/repo.git",
+    "scp file user@host:path", "redis://host:6379", "redis://host:6379/0", "ssh://git@host:22/me/repo", "https://bob@host/x",
+    'say "password" twice',
+]
+
+
+class ShapesTest(unittest.TestCase):
+    def test_hidden(self):
+        for written, shown in HIDDEN:
+            with self.subTest(written):
+                self.assertEqual(redact(written), shown)
+
+    def test_readable(self):
+        for text in READABLE:
+            with self.subTest(text):
+                self.assertEqual(redact(text), text)
+
+    def test_masking_twice_changes_nothing_more(self):
+        for written, shown in HIDDEN:
+            with self.subTest(written):
+                self.assertEqual(redact(shown), shown)
+
+    def test_a_long_hostile_line_is_quick(self):
+        n = 100_000
+        for name, piece in {
+            "key": "KEY", "a": "a", "a-": "a-", "a.": "a.", "x://": "x://", "x://:": "x://:", "colons": ":", "ats": "a:@",
+            "quotes": '"', "backslashes": "\\", "json names": '"token":', "open values": '"token":"', "escaped": '\\"token\\":\\"',
+            "escaped inside": '"token":"\\"', "both quotes": "\"token\":'\\'", "spaces after": '"token" ', "KEY=": 'KEY="\\"',
+            "bearer": "bearer ", "begin": "-----BEGIN ", "--token": "--token ", "words": "password ", "slashes": '"token":"\\\\',
+        }.items():
+            for head in ("", "https://", "https://a:", '"token"', '"token":"', "KEY"):
+                line = head + piece * (n // len(piece))
+                with self.subTest(name, head=head):
+                    took = min(self._time(line) for _ in range(2))
+                    self.assertLess(took, 0.2)
+        for name, line in {"one gap": '"token"' + " " * n, "gap after": '"token":' + " " * n, "KEY gap": "KEY" + " " * n + "x",
+                           "KEY= gap": "KEY=" + " " * n}.items():
+            with self.subTest(name):
+                self.assertLess(min(self._time(line) for _ in range(2)), 0.2)
+
+    @staticmethod
+    def _time(line: str) -> float:
+        start = time.perf_counter()
+        redact(line)
+        return time.perf_counter() - start
+
+
+if __name__ == "__main__":
+    unittest.main()
