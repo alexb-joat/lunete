@@ -12,7 +12,10 @@ import re
 
 # (pattern as written in app.js, ignore case, level, what it means)
 RULES: list[tuple[str, bool, str, str]] = [
-    (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))(?=.*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$))", True, "danger",
+    # The flags of rm: anywhere later on the line, or right before a ; & | ) or ` when no other command has begun in between
+    (r"\brm\b(?:(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))"
+     r"|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))"
+     r"(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$)))", True, "danger",
      "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))", True, "danger", "Deletes a folder and everything in it."),

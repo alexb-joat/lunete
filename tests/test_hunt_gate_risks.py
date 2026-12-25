@@ -20,9 +20,12 @@ def held(cmd: str) -> bool:
 class FlagsAtTheEndOfTheCommandTest(unittest.TestCase):
     def test_rm_flags_right_before_a_semicolon_a_bracket_or_a_backtick(self):
         for cmd in ("rm build -rf; echo ok", "rm build -rf;", "(cd x && rm -r build -f)", "x=`rm build -rf`", "rm build -rf&", "rm build -rf|cat",
-                    "rm build --recursive --force; ls"):
+                    "rm build --recursive --force; ls",
+                    "rm 'a;b' -rf; ls", "rm a 2>&1 -rf; ls", "rm a\\;b -rf; ls", "rm -r a; ls; rm b -rf; ls"):
             self.assertTrue(held(cmd), cmd)
-        for cmd in ("rm build -r; echo ok", "(rm -f x)", "rm -f x; ls -l;", "rm x-rf;", "rm -i build;"):
+        for cmd in ("rm build -r; echo ok", "(rm -f x)", "rm -f x; ls -l;", "rm x-rf;", "rm -i build;",
+                    "rm -f out.txt; ls -r; pwd", "rm -f a.txt; ls -ltr;", "(rm -f a.txt; ls -r)", "rm -f cov.xml; pytest -rf; echo $?",
+                    "rm -f a.txt && ls -r|wc", "rm -f a.txt; `ls -r`"):  # the flag belongs to another command
             self.assertFalse(held(cmd), cmd)
 
 
