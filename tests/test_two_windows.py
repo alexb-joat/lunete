@@ -156,5 +156,25 @@ class SyncInTwoWindows(unittest.TestCase):
         self.assertEqual([s.settings.data["look"]["font_size"] for s in (self.one, self.two, laptop)], [19, 19, 19])
 
 
+class BrowsersInTwoWindows(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.home = Path(t.name)
+        self.one, self.two = Owner(self.home), Owner(self.home)
+
+    def test_a_browser_paired_in_either_window_is_paired_after_a_restart(self):
+        a, b = self.one.start_session(), self.two.start_session()
+        again = Owner(self.home)
+        self.assertEqual((again.check(a), again.check(b)), (True, True))
+
+    def test_a_browser_signed_out_in_one_window_is_not_brought_back_by_the_other(self):
+        a = self.one.start_session()
+        self.two._load_sessions()  # it started, or read the file, after that pairing
+        self.one.end_session(a)
+        self.two.start_session()
+        self.assertEqual((self.two.check(a), Owner(self.home).check(a)), (False, False))
+
+
 if __name__ == "__main__":
     unittest.main()

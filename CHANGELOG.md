@@ -67,6 +67,7 @@
 - `lunete autostart enable` says when the system refused, and ends with an error code. So does `disable` on Windows; on Linux it says when the running service couldn't be stopped. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
 - Two Lunetes on one computer (two projects on two ports): *Leave the team*, *Sync off* and *hide project names* in one window now hold in the other. The other one used to write the old choice back within five minutes. Restart both after the update.
 - Team view with two Lunetes on one computer: teammates see the stops of both projects. They saw only the one that wrote last, and an *I know* from one window was dropped by the other.
+- Pairing with two Lunetes on one computer: a browser paired in one window stays paired after a restart, and one signed out in one window is not signed in again by the other.
 
 **Docs**
 
