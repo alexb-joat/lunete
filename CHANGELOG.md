@@ -42,6 +42,7 @@
 - Approvals: the card says when a command may delete more than it lists. In `rm -rf build && nice -n 5 rm -rf keep` it listed `build` alone, as if that were all. It also says so for a delete inside `find`, `xargs`, `bash -c` or `git clean`, among others.
 - Approvals: a command that was waiting when Lunete stopped shows in the Log after the next start, as *A command was waiting when Lunete stopped*. It was missing there, although Claude Code may have asked you about it in the terminal.
 - Approvals: when the Log can't be saved (a full disk, or a file Lunete may not write), Review shows an alert. The answers went through and were missing from the Log without a word.
+- Approvals: `gate install` and `gate remove` keep Windows line endings (CRLF) in Claude Code's settings file. They turned each one into LF, and the change they showed didn't say so.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
 - With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.

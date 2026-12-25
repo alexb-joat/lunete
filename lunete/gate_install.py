@@ -133,7 +133,7 @@ def _not_json(name: str):
 def _read(path: Path) -> tuple[str | None, dict]:
     """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("utf-8")  # not read_text: that turns the file's CRLF into LF
     except FileNotFoundError:
         return None, {}
     except (OSError, UnicodeDecodeError) as e:
@@ -260,8 +260,13 @@ def _indent(text: str | None) -> int | str:
     return m.group(1) if m else 2
 
 
+def _own_eol(new: str, text: str | None) -> str:
+    """New JSON (its strings hold no raw line break) with the line ending most lines of the file have."""
+    return new.replace("\n", "\r\n") if text and text.count("\r\n") * 2 > text.count("\n") else new
+
+
 def _dump(data: dict, text: str | None) -> str:
-    return json.dumps(data, indent=_indent(text), ensure_ascii=False) + ("\n" if text is None or text.endswith("\n") else "")
+    return _own_eol(json.dumps(data, indent=_indent(text), ensure_ascii=False) + ("\n" if text is None or text.endswith("\n") else ""), text)
 
 
 def _splice(text: str | None, data: dict) -> str | None:
@@ -277,7 +282,7 @@ def _splice(text: str | None, data: dict) -> str | None:
     head = body[:-1].rstrip()
     if head.endswith("{"):
         return None
-    out = head + ",\n" + member + "\n}" + text[len(body):]
+    out = head + _own_eol(",\n" + member + "\n}", text) + text[len(body):]
     try:
         return out if json.loads(out) == data else None
     except ValueError:

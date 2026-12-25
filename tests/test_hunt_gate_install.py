@@ -423,6 +423,32 @@ class BackupTest(Base):
                 self.assertEqual(self.remove(), 0)
 
 
+class LineEndingsTest(Base):
+    """Bug hunt, 25 Dec 2026: every CRLF became LF, and the diff on screen didn't show it."""
+
+    def test_install_and_remove_keep_the_files_own_line_endings(self):
+        for name, original in {"no hooks yet": SHAPES["CRLF"], "hooks of its own": SHAPES["other tools' hooks"].replace(b"\n", b"\r\n")}.items():
+            with self.subTest(name):
+                for p in self.dir.iterdir():
+                    p.unlink()
+                self.path.write_bytes(original)
+                self.assertEqual(self.install(), 0)
+                installed = self.path.read_bytes()
+                self.assertEqual(installed.count(b"\n"), installed.count(b"\r\n"))
+                self.assertGreater(installed.count(b"\r\n"), original.count(b"\r\n"))
+                self.path.write_bytes(installed.replace(b"{", b'{\r\n  "edited": true,', 1))  # so `remove` can't bring the backup back
+                self.assertEqual(self.remove(), 0)
+                left = self.path.read_bytes()
+                self.assertEqual(left.count(b"\n"), left.count(b"\r\n"))
+                self.assertTrue(json.loads(left)["edited"])
+                self.assertNotIn(b"lunete", left)
+
+    def test_the_lines_that_were_there_are_not_touched(self):
+        self.path.write_bytes(SHAPES["CRLF"])
+        self.assertEqual(self.install(), 0)
+        self.assertTrue(self.path.read_bytes().startswith(SHAPES["CRLF"].rstrip(b"\r\n}")))
+
+
 class RecognitionTest(unittest.TestCase):
     def test_only_lunetes_own_commands_are_taken_for_lunetes(self):
         ours = [gi.hook_command(None, 330), gi.hook_command(Path("/tmp/x"), 330)]
