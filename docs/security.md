@@ -30,9 +30,11 @@ server of its own and no accounts. The design assumes:
   page's own `Origin` and, when one is set up, a fresh authenticator-app code, and it leaves a line in Review, marked expected. Lunete's own unit and
   system units are locked. It reads local pages by HTTP to `127.0.0.1` and `localhost` only (one second; a redirect is not followed), and
   the page it frames is allowed by the CSP `frame-src` for the configured Ninshubur address alone.
-- **File contents never leave a module.** Only names and line counts become events. Files that look secret (`.env`,
-  keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for tokens, passwords and URLs with
-  credentials before they are shown or saved. Git runs with hooks, fsmonitor and signature checks switched off. Lunete's Git
+- **Your project's file contents are never saved or sent.** Only names and line counts become events. When a startup file, a login item,
+  the crontab, or the SSH or Git config changes while Lunete runs, the changed lines (masked) are kept in the Review alert. Files that look secret (`.env`,
+  keys, `*secret*`, `*credential*`…) are not even read. Commands are masked for common forms of tokens, passwords and URLs with
+  credentials before Lunete shows or saves them; some forms, such as `curl -u user:password`, are not caught. The shell hook's own file,
+  `commands.log`, holds your commands as typed. Git runs with hooks, fsmonitor and signature checks switched off. Lunete's Git
   commands start no program that the repository's own settings name, and never fetch what a partial clone lacks. In such
   a clone a commit whose old contents aren't here reads `+0 −0` for its lines, though lines did change, and a file
   renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too,
@@ -69,6 +71,8 @@ What Lunete does not try to do, so you can plan around it:
 
 - **A hostile local user or program running as you.** It can read `~/.lunete` like you can. Lunete is not a
   sandbox and does not claim to be.
+- **Reading needs no pairing.** Any user or program on this computer can read the activity, the alerts and the saved sessions
+  from the page's address. Pairing guards the approvals, the team view and every change.
 - **Inline styles** in the CSP (see above) and the page's `style=""` attributes.
 - **Passkeys (WebAuthn).** Verifying them needs ES256 signature checks, which the standard library lacks. The choice
   is between vendoring a verifier (with a checksum, reviewed) and staying with the password, an authenticator-app code

@@ -23,7 +23,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 | **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
 | **Dashboard** | Everything your work leans on, one row each in four lanes (programs on this computer, agents' tools, outside services, your team): whether it is ok, slow or down, up to three numbers and the last hour as a line (see [Dashboard](#dashboard)) |
 
-Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete (in a clone, open `lunete/static/index.html` in a browser) and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
+Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder.
 
 Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 
@@ -41,7 +41,7 @@ Lunete reads Trioditis's files (`prices.json`, `budget.json`, `metrics.db`, `har
 
 For costs, save [`prices.example.json`](https://github.com/alexb-joat/lunete/blob/main/prices.example.json) as `prices.json` in that folder (`~/.trioditis/prices.json` on a new install) and fill in each cloud model's price per million tokens from the provider's pricing page, or let Trioditis 0.4+ write it from a sourced price list: `python -m trioditis prices import provider-facts.json`. A model whose price rises with the prompt size carries a `long_context` tier, and Lunete prices it the way Trioditis does: above the threshold, the tier's prices apply to the whole call. With `assume_unpriced_usd` set in `budget.json`, a cloud call without a price counts at that amount in today's and this month's spend, as it does against Trioditis's caps.
 
-If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Model and token counts only, never prompt or response text. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
+If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Never your prompts or Claude's answers. Lunete does show the commands Claude ran with its one-line description of each, the session's title, and a question it is waiting on. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
 
 If you use [Codex CLI](https://github.com/openai/codex) in the folder, its AI steps and the commands it ran show up as well, read-only, from its own session logs (`~/.codex/sessions`, or under `CODEX_HOME`): the model, the token counts and the command, masked like a typed one; never a prompt, an answer or a command's output. A risky command Codex ran raises the same alert in [Review](#review) as one Claude Code ran. The log gives no price, so the cost stays unknown. Not covered for Codex: *Waiting on you*, *Stalled agents*, approvals, the Dashboard and the usage table, which read Claude Code only. Codex doesn't document this format; Lunete's reader was checked against files from Codex 0.180.0. Switch it off in Settings → Watching → Sources.
 
@@ -181,7 +181,7 @@ Each entry is checked on its own, and a bad one is dropped while the rest still 
 
 ## Your terminal commands
 
-A small hook records commands typed in the project, by you or by your AI helper in VS Code's terminal, into the activity log:
+A small hook records every command typed in that shell, in any folder, by you or by your AI helper in VS Code's terminal. The activity log shows the ones typed in the project you watch:
 
 ```bash
 python3 -m lunete hook bash >> ~/.bashrc          # macOS (zsh): hook zsh >> ~/.zshrc
@@ -194,7 +194,7 @@ if (!(Test-Path $PROFILE)) { New-Item -Force $PROFILE | Out-Null }
 py -3 -m lunete hook powershell | Add-Content $PROFILE
 ```
 
-Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
+Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). The file holds your commands as typed, secrets included. Lunete masks common forms of secrets (`API_KEY=…`, tokens, passwords in URLs) when it reads the file, before it shows them or saves them anywhere else. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
 
 ## Terminal in the page
 

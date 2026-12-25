@@ -38,7 +38,8 @@ Lunete is a page on your own computer that shows your Claude Code sessions. Its 
 
 1. **Settings → Team → Leave the team** †, and confirm. Your file is removed from the shared folder; your teammate's stays.
 2. Press **Ctrl+C** in Lunete's terminal.
-3. Remove Lunete, its settings and its saved sessions (your project and Claude Code's files stay):
+3. If you ran `gate install` or `autostart enable`, undo it with `gate remove` or `autostart disable`. If you added the shell hook, delete its lines from your shell's startup file.
+4. Remove Lunete, its settings and its saved sessions (your project and Claude Code's files stay):
    ```bash
    rm -rf ~/lunete-venv ~/.lunete
    ```

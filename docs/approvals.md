@@ -60,7 +60,7 @@ Press **A** to allow or **D** to deny the card that has your focus. **Deny** tel
 
 **Allow** means *Lunete won't stop it*. Claude Code's own checks still apply, so it may still be refused (for example its guard against deleting the folder you're working in).
 
-If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)), **Allow** asks for a fresh code; **Deny** never does. A browser that isn't paired sees no commands and no buttons: pair it first.
+If you set up an authenticator-app code ([Pairing and sync](pairing-and-sync.md)), **Allow** asks for a fresh code; **Deny** never does. A browser that isn't paired gets no waiting cards and no buttons, though it can still see commands in Activity: pair it first.
 
 The session is paused until you answer. Claude Code runs a session's hooks one after another, so a second risky command reaches Lunete only after the first is answered (the card says "Next in this session, waiting behind the one above" once it does), and the harmless commands after it wait too.
 

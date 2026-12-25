@@ -1,6 +1,6 @@
 # Pairing and sync
 
-Watching needs nothing. Changing something (settings, the terminal) needs a paired browser; sync keeps your settings the same on every computer, and the team view shows your team's stopped agents.
+Watching needs nothing, for any user or program on this computer. Changing something (settings, the terminal) needs a paired browser; sync keeps your settings the same on every computer, and the team view shows your team's stopped agents.
 
 [← Back to the README](../README.md)
 

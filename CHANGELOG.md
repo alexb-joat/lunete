@@ -50,6 +50,7 @@
 - Approvals: when the disk fills up during `gate install` or `gate remove`, after Claude Code's settings were written, the command says what it did and where the backup is. It ended in a Python error.
 - Approvals: `gate install` works when Claude Code's settings hold half of an emoji written as an escape (`\ud800`) beside other hooks. It ended in a Python error and changed nothing. In the command of another Bash hook, which it prints, the escape shows instead of a `?`.
 - Approvals: the card gives the time at which it measured what a delete would take. It said *measured now*, also when it had waited for half an hour.
+- Approvals: when the working folder's path is longer than 500 characters, the card says that it can't tell what a delete would take. It could measure another folder, with the same path up to that point.
 - Choosing a section in Settings keeps the keyboard on its button.
 - Nodes says when it couldn't read the states again and that what you see is old. It kept the old ones with no word on the view.
 - The Details timeline says which day an event is from, as the Log does. An event from three days ago read as a time today.
@@ -112,6 +113,7 @@
 **Docs**
 
 - Pairing and sync, and Approvals, say that no teammate can answer a held command for you: the team view never shows one, and only a browser paired with your own Lunete can allow or deny it. This was already so; tests now keep it so.
+- The docs say what they left out: the shell hook records commands from every folder and saves them as typed; anyone on the same computer can read the activity without pairing; changed lines of startup files are kept in alerts; Lunete shows Claude Code's commands with their descriptions, session titles and questions; some forms of passwords in commands aren't masked; and it should be started from outside the project. The demo from a clone, which didn't open, is no longer mentioned.
 
 ## 0.8.4 (2026-12-24)
 
