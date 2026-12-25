@@ -26,6 +26,15 @@ class FlagsAtTheEndOfTheCommandTest(unittest.TestCase):
             self.assertFalse(held(cmd), cmd)
 
 
+class WindowsFolderSwitchTest(unittest.TestCase):
+    def test_the_switch_that_empties_a_folder_counts_anywhere(self):
+        for cmd in ("rd /s build", "rd /s/q build", "rd /q /s build", "rd /q/s build", "rmdir build /s /q", "RMDIR /Q /S build",
+                    "cmd //c rd //s //q build", "cmd //c rd //q //s build"):
+            self.assertTrue(held(cmd), cmd)
+        for cmd in ("rd /q build", "rmdir build", "rmdir /opt/s", "rmdir build && ls /s", "rmdir a/s", "rmdir -p /opt/x/src"):
+            self.assertFalse(held(cmd), cmd)
+
+
 class SpellingsOfRmStillHeldTest(unittest.TestCase):
     """Coverage: ways to write the same forced recursive delete that the rule already catches."""
 

@@ -15,7 +15,7 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))(?=.*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$))", True, "danger",
      "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
-    (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
+    (r"\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
     (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?(([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?env\s+(-\S+\s+)*)?([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
      r"|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b"
