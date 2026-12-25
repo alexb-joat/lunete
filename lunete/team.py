@@ -322,7 +322,7 @@ class Team(SharedConfig):
         self.cfg["known"] = {k: v for k, v in (self.cfg.get("known") or {}).items() if k in ids}
         live = {f"{m['member']}:{s['id']}" for m in others for s in m["stops"]}
         heard = {m["member"] for m in others}  # who isn't may be asleep: an offer to them waits for a day
-        self.cfg["helping"] = {k: v for k, v in (self.cfg.get("helping") or {}).items()
+        self.cfg["helping"] = {k: now if k in live else v for k, v in (self.cfg.get("helping") or {}).items()
                                if k in live or (k.split(":")[0] not in heard and now - v < HELP_KEPT_S)}
         hide = bool(self.cfg.get("hide_project"))
         stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else s["project"],

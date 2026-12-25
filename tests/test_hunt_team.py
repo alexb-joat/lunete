@@ -450,6 +450,13 @@ class HelpAcrossSleep(unittest.TestCase):
         self.assertEqual(self.helpers(NOW + 2700), [["Mei"]])
         self.assertEqual([m["helpers"] for m in self.sam.team.view(NOW + 2700)["mine"].values()], [["Mei"]])
 
+    def test_the_day_counts_from_the_last_word_and_not_from_the_offer(self):
+        self.awake(300, 93600, self.sam, self.mei)  # the stop lasts 26 hours, then Sam's lid is closed for 45 minutes
+        self.awake(93600, 96300, self.mei)
+        self.sam.team.tick(NOW + 96300)
+        self.awake(96300, 96600, self.mei)
+        self.assertEqual(self.helpers(NOW + 96300), [["Mei"]])
+
     def test_an_offer_goes_when_the_stop_is_over_or_its_owner_is_away_for_a_day(self):
         self.awake(300, 90000, self.mei)
         self.assertEqual(self.mei.team.cfg["helping"], {})
