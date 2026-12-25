@@ -202,6 +202,7 @@ class Request:
                 self.preview = preview(command, self.cwd)
             except Exception:
                 self.preview = None
+        self.unmeasured = self.preview is None and any(text == RM_RULE for _, text in self.rules)  # a delete the card can't name
         self.wait_s = wait_s
         self.result: dict | None = None
         self.shown = False  # whether a page was open at some moment of the wait
@@ -215,14 +216,17 @@ class Request:
                 "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
-                "queued": not head, "preview": self.preview, "earlier": self.earlier}
+                "queued": not head, "preview": self.preview, "unmeasured": self.unmeasured, "earlier": self.earlier}
 
 
 class Gate:
     def __init__(self, home: Path, wait: Callable[[], int | float] | None = None,
                  publish: Callable[[dict], None] | None = None, questions: Callable[[], list[dict]] | None = None,
                  stalls: Callable[[], list[dict]] | None = None, permissions: Callable[[], list[dict]] | None = None,
-                 transcripts: Path | None = None, page_away: Callable[[], float | None] | None = None, page_url: str = ""):
+                 transcripts: Path | None = None, page_away: Callable[[], float | None] | None = None, page_url: str = "",
+                 warn: Callable[[str, str, str, str], object] | None = None):
+        self._warn = warn  # raises an alert: severity, title, detail, fingerprint
+        self._log_saved = True  # whether the last line written to the log got there
         self.home = Path(home)
         self.log_path = self.home / LOG_FILE
         self.cond = threading.Condition()
@@ -275,8 +279,16 @@ class Gate:
             fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8", errors="replace") as f:
                 f.write(line)
-        except OSError:
-            pass  # the answer matters more than its record; the in-memory state and the Hub event still exist
+            self._log_saved = True
+        except OSError as e:  # the answer matters more than its record; the in-memory state and the Hub event still exist
+            was, self._log_saved = self._log_saved, False
+            if was and self._warn:  # once, until a line is saved again
+                try:
+                    self._warn("medium", "The Log can't save what you allow or deny",
+                               f"Lunete couldn't write {LOG_FILE} in its data folder ({e.strerror or type(e).__name__}). Your answers still reach "
+                               "Claude Code, but the Log won't show them. Free some space or fix the file's permissions.", "gate-log")
+                except Exception:  # noqa: S110 (an alert that fails never gets in the way of an answer)
+                    pass
 
     def _head(self, req: Request) -> bool:
         return next((r for r in self.items if r.session_id == req.session_id), None) is req
@@ -459,6 +471,23 @@ class Gate:
         if items:
             self._follow(*items)
 
+    def settle(self) -> None:
+        """At a start: a request in the log with no outcome was waiting when Lunete stopped. Its hook has had its answer (see
+        `fallback`); this gives the command its row in the Log, at the time it was asked. Another Lunete on the same data
+        may still hold it: its own outcome then takes the place of this one (`log_rows`)."""
+        waiting = {}
+        for rec in self._records():
+            rid = rec.get("id")
+            if isinstance(rid, str) and rec.get("event") == "request":
+                waiting[rid] = rec
+            elif isinstance(rid, str) and rec.get("event") == "outcome":
+                waiting.pop(rid, None)
+        for rid, rec in waiting.items():
+            asked = {"ts": rec["ts"]} if isinstance(rec.get("ts"), int | float) else {}
+            rules = rec["rules"] if isinstance(rec.get("rules"), list) else []
+            self._append({**asked, "event": "outcome", "id": rid, "outcome": "stopped", "by": None, "typed": None, "rules": rules,
+                          **{k: rec[k] for k in ("command", "mode", "session", "severity") if k in rec}})
+
     def close(self) -> None:
         """Stop looking for results (the server is going away; a restart picks them up again)."""
         self._closed.set()
@@ -523,10 +552,13 @@ class Gate:
         outcomes = [r for r in records if r.get("event") == "outcome"]
         ended = {str(r.get("id")): {"state": str(r.get("state")), "code": r.get("code") if isinstance(r.get("code"), int) else None,
                                     "line": str(r.get("line") or "")} for r in records if r.get("event") == "result"}
+        answered = {str(r.get("id")) for r in outcomes if r.get("outcome") != "stopped"}
         rows = []
         for seq, rec in enumerate(outcomes, 1):
             if before is not None and seq >= before:
                 continue
+            if rec.get("outcome") == "stopped" and str(rec.get("id")) in answered:
+                continue  # another Lunete on the same data was still holding it (see settle)
             person = rec.get("by") == "person"
             if person_only and not person:
                 continue

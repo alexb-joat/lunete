@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +32,9 @@ class Base(unittest.TestCase):
 
     def remove(self, **kw) -> int:
         return gi.remove(self.path, self.home, out=self.lines.append, **kw)
+
+    def hook(self, command: str) -> dict:
+        return {"type": "command", "command": command}
 
     def leftovers(self) -> list[str]:
         """Files beside the settings file that are neither it nor a backup: temporary files of a write that didn't finish."""
@@ -124,11 +129,97 @@ class HookOfARemovedLuneteTest(Base):
         self.assertIn(f"Also broken in {self.path}", text)
 
 
+class HookThatNeverRunsTest(Base):
+    """A hook that is in the settings file and can start, and that Claude Code still never runs before a Bash command."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.install(), 0, "\n".join(self.lines))
+        self.lines.clear()
+
+    def change(self, **top) -> dict:
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if matcher := top.pop("matcher", None):
+            data["hooks"]["PreToolUse"][0]["matcher"] = matcher
+        data.update(top)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    def told(self) -> tuple[dict, str]:
+        self.lines.clear()
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        return gi.state(self.path, self.home, user_settings=self.other), "\n".join(self.lines)
+
+    def test_a_matcher_without_bash(self):
+        self.change(matcher="Write")
+        st, text = self.told()
+        self.assertEqual((st["hook"], st["missing"]), ("broken", None))
+        self.assertIn('"Write"', st["never_run"])
+        self.assertIn("gate install", st["repair"])
+        self.assertIn(f"Hook: broken in {self.path}", text)
+        self.assertNotIn("Hook: installed", text)
+
+    def test_install_gives_it_back_its_matcher_and_leaves_the_persons_own_hook_alone(self):
+        data = self.change(matcher="Write")
+        self.install()
+        self.assertIn("Repaired.", "\n".join(self.lines))
+        self.assertEqual(self.told()[0]["hook"], "installed")
+        own = self.hook("format-it")
+        data["hooks"]["PreToolUse"][0]["hooks"].insert(0, own)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.install()
+        groups = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        self.assertEqual([(g["matcher"], len(g["hooks"])) for g in groups], [("Write", 1), ("Bash", 1)])
+        self.assertEqual(groups[0]["hooks"], [own])
+        self.assertEqual(self.told()[0]["hook"], "installed")
+
+    def test_all_hooks_switched_off(self):
+        self.change(disableAllHooks=True)
+        st, text = self.told()
+        self.assertEqual((st["hook"], st["repair"]), ("broken", None))  # `gate install` can't mend this one
+        self.assertIn("disableAllHooks", st["never_run"])
+        self.assertIn("disableAllHooks", text)
+        self.lines.clear()
+        self.install()
+        self.assertIn("nothing is held until", "\n".join(self.lines))
+        self.change(disableAllHooks=False)
+        self.assertEqual(self.told()[0]["hook"], "installed")
+
+    def test_another_settings_file_is_named_too(self):
+        self.change(matcher="Write")
+        gi.status(self.other, self.home, out=self.lines.append, user_settings=self.other)
+        self.assertIn(f"Also broken in {self.path}: Its matcher", "\n".join(self.lines))
+
+    def test_a_hand_written_hook_that_cannot_find_lunete(self):
+        command = gi.hook_command(self.home).split(" -c ")[0] + " -m lunete gate check"
+        for found, want in ((False, "broken"), (True, "installed")):
+            self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(command)]}]}}))
+            with self.subTest(found), mock.patch.object(gi, "_finds_lunete", return_value=found):
+                self.assertEqual(self.told()[0]["hook"], want)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(Path(gi.__file__).parents[1])}):
+            with mock.patch.object(gi.subprocess, "run", wraps=gi.subprocess.run) as run:
+                gi._finds_lunete()
+        self.assertNotIn("PYTHONPATH", run.call_args.kwargs["env"])  # Claude Code's hooks don't get this terminal's
+
+    def test_the_repair_names_a_data_folder_of_its_own(self):
+        with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
+            self.assertIn(f" --home {gi._quote(str(self.home.resolve()))}", gi.repair_command(self.path))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LUNETE_HOME", None)
+            self.assertNotIn("--home", gi.repair_command(self.path))
+
+    def test_install_takes_that_folder(self):
+        env = {k: v for k, v in os.environ.items() if k != "LUNETE_HOME"}
+        fresh = self.dir / "fresh.json"
+        out = subprocess.run([sys.executable, "-m", "lunete", "gate", "install", "--yes", "--settings", str(fresh), "--home", str(self.home)],
+                             cwd=Path(gi.__file__).parents[1], env={**env, "HOME": str(self.dir)}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        hook = json.loads(fresh.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(gi._home_of(hook), str(self.home.resolve()))
+
+
 class WhatAHookNeedsTest(Base):
     """`missing_part`: which hooks count as broken. A wrong yes would tell a person that a working hook is dead."""
-
-    def hook(self, command: str) -> dict:
-        return {"type": "command", "command": command}
 
     def python_at(self, *parts: str) -> str:
         program = self.dir.joinpath(*parts)
@@ -156,6 +247,7 @@ class WhatAHookNeedsTest(Base):
         self.assertEqual(gi.missing_part(self.hook(command)), program)
 
     @unittest.skipIf(os.name == "nt", "a POSIX command line")
+    @mock.patch.object(gi, "_finds_lunete", lambda: True)
     def test_an_older_hook_whose_python_is_there_is_left_alone(self):
         old = f"{gi.shlex.quote(gi.sys.executable)} -m lunete gate check"
         data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(old)]}]}}
@@ -400,6 +492,105 @@ class FilesystemTest(Base):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
         self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
         self.assertFalse((self.home / gi.STATE).exists())
+
+
+class BackupTest(Base):
+    """Bug hunt, 25 Dec 2026: "env" in the settings can hold keys, and the backup stays after `gate remove`."""
+
+    def backup(self) -> Path:
+        return next(p for p in self.dir.iterdir() if ".lunete-backup-" in p.name)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no such permissions")
+    def test_the_backup_can_be_read_by_no_more_people_than_the_file(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        for mode, want in ((0o600, 0o600), (0o640, 0o640), (0o644, 0o644), (0o400, 0o600)):
+            with self.subTest(oct(mode)):
+                for p in self.dir.iterdir():
+                    p.unlink()
+                self.path.write_bytes(SHAPES["two spaces"])
+                self.path.chmod(mode)
+                self.assertEqual(self.install(), 0)
+                self.assertEqual(oct(stat.S_IMODE(self.backup().stat().st_mode)), oct(want))
+                self.assertEqual(self.backup().read_bytes(), SHAPES["two spaces"])
+                self.assertEqual(self.remove(), 0)
+
+
+class LineEndingsTest(Base):
+    """Bug hunt, 25 Dec 2026: every CRLF became LF, and the diff on screen didn't show it."""
+
+    def test_install_and_remove_keep_the_files_own_line_endings(self):
+        for name, original in {"no hooks yet": SHAPES["CRLF"], "hooks of its own": SHAPES["other tools' hooks"].replace(b"\n", b"\r\n")}.items():
+            with self.subTest(name):
+                for p in self.dir.iterdir():
+                    p.unlink()
+                self.path.write_bytes(original)
+                self.assertEqual(self.install(), 0)
+                installed = self.path.read_bytes()
+                self.assertEqual(installed.count(b"\n"), installed.count(b"\r\n"))
+                self.assertGreater(installed.count(b"\r\n"), original.count(b"\r\n"))
+                self.path.write_bytes(installed.replace(b"{", b'{\r\n  "edited": true,', 1))  # so `remove` can't bring the backup back
+                self.assertEqual(self.remove(), 0)
+                left = self.path.read_bytes()
+                self.assertEqual(left.count(b"\n"), left.count(b"\r\n"))
+                self.assertTrue(json.loads(left)["edited"])
+                self.assertNotIn(b"lunete", left)
+
+    def test_the_lines_that_were_there_are_not_touched(self):
+        self.path.write_bytes(SHAPES["CRLF"])
+        self.assertEqual(self.install(), 0)
+        self.assertTrue(self.path.read_bytes().startswith(SHAPES["CRLF"].rstrip(b"\r\n}")))
+
+
+class HalfAnInstallTest(Base):
+    """Bug hunt, 25 Dec 2026: one of the two hooks taken out by hand, and a disk that fills up between the two files."""
+
+    def test_an_approvals_hook_taken_out_by_hand_comes_back_without_a_second_other_one(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        self.assertEqual(self.install(), 0)
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        del data["hooks"]["PreToolUse"]
+        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.assertEqual(self.install(), 0)
+        after = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual({event: len(groups) for event, groups in after.items()}, {"PreToolUse": 1, "Notification": 1})
+
+    def no_space(self):
+        return mock.patch.object(gi, "_save_state", side_effect=OSError(28, "No space left on device"))
+
+    def test_an_install_whose_note_cannot_be_saved_says_what_it_wrote_and_can_be_undone(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        with self.no_space():
+            self.assertEqual(self.install(), 0)
+        said = "\n".join(self.lines)
+        self.assertIn("Installed. Backup: ", said)
+        self.assertIn("No space left on device", said)
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), json.loads(SHAPES["two spaces"]))
+
+    def test_a_remove_whose_note_cannot_be_saved_says_that_the_hooks_are_out(self):
+        self.path.write_bytes(SHAPES["two spaces"])
+        self.assertEqual(self.install(), 0)
+        with self.no_space():
+            self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
+        said = "\n".join(self.lines)
+        self.assertIn("Removed Lunete's hooks.", said)
+        self.assertIn("No space left on device", said)
+        self.assertEqual(self.install(), 0)  # the old note gets in nobody's way
+        self.assertEqual(self.remove(), 0)
+        self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
+
+
+class HalfACharacterTest(Base):
+    """Bug hunt, 25 Dec 2026: JSON can carry half of a surrogate pair, which no file can hold unescaped."""
+
+    def test_it_stays_as_it_was_written(self):
+        self.path.write_text('{\n  "hooks": {},\n  "note": "\\ud800 caf\u00e9"\n}\n', encoding="utf-8")
+        self.assertEqual(self.install(), 0, self.lines)
+        self.assertIn('"note": "\\ud800 caf\u00e9"', self.path.read_text(encoding="utf-8"))
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("caf\u00e9", "tea"), encoding="utf-8")  # edited since
+        self.assertEqual(self.remove(), 0, self.lines)
+        self.assertIn('"note": "\\ud800 tea"', self.path.read_text(encoding="utf-8"))
 
 
 class RecognitionTest(unittest.TestCase):

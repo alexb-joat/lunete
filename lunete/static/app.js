@@ -208,7 +208,7 @@ const RISKS = [
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
-  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
   [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
   [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
@@ -225,8 +225,8 @@ const RISKS = [
 const SHELL_CONTINUED = /\\\r?\n/g;
 const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
-// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
-const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--git-dir dir` or `--git-dir=dir`, `-P` and a few more
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)(?:=|[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"']\S*)|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)))+(?=[ \t])/g;
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
@@ -2636,7 +2636,7 @@ function ssoManage(render) {
 }
 function setupTwoFactor(render) {
   const box = h("div", { class: "fields" });
-  const m = openModal("Set up two-factor authentication", box);
+  let m = openModal("Set up two-factor authentication", box);
   const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
   const add = (tag, attrs) => new Promise((ok, fail) => { const el = h(tag, attrs); el.onload = ok; el.onerror = fail; document.head.append(el); });
   const alreadyOn = err => { if (err.totp) { OWNER.totp = true; closeFn(); render(); } return err.totp; };  // draws "Turn off", which the message names
@@ -2655,6 +2655,7 @@ function setupTwoFactor(render) {
         const r = await OWNER.post("/api/2fa/confirm", { code: code.value.trim() });
         OWNER.totp = true; OWNER.fresh = true;
         const text = r.recovery.join("\n");
+        if (!box.isConnected) m = openModal("Set up two-factor authentication", box);  // closed while the code was on its way: these show once
         // The window is smaller with the codes in it, so a double click's second press lands beside it: that must not close it.
         box.closest(".modal-back")?.addEventListener("mousedown", e => { if (e.target === e.currentTarget) e.stopImmediatePropagation(); }, true);
         fill(box, h("p", { text: "Two-factor authentication is on. These recovery codes each work once if the phone is lost. Save them now: they are not shown again." }),
@@ -3112,6 +3113,18 @@ function gateKey(card, decision) {
   if (it && !it.queued) gateDecide(it, decision);
 }
 
+/* What a delete would take away, as measured by the server (gate_preview.py), or that this can't be told. */
+function gatePreview(it) {
+  const p = it.preview;
+  if (!p) return it.unmeasured ? h("div", { class: "gate-preview" }, h("b", { text: "Lunete can't tell what this would delete" }), ", if anything, without running it. Read the command before you allow it.") : null;
+  return h("div", { class: "gate-preview" },
+    p.names.length
+      ? [h("b", { text: "It would delete" }), ` (measured at ${clockHm(it.created * 1000)}, when it was asked; nothing was run): `,
+         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
+         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
+    p.unseen ? h("div", {}, h("b", { text: "This command may delete more than is listed here" }), ": it has a part Lunete can't measure. Read it before you allow it.") : null);
+}
 function gateCard(it) {
   const ex = explainCommand(it.command), { line } = cmdLine(it.command), id = it.id;
   const reason = h("input", { type: "text", class: "gate-reason", maxlength: "300", "data-role": "reason", placeholder: "Reason for Claude (optional)",
@@ -3120,13 +3133,6 @@ function gateCard(it) {
     tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
   const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
     tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
-  const p = it.preview;
-  const preview = !p ? null : h("div", { class: "gate-preview" },
-    p.names.length
-      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
-         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
-         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
-      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
   return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
       h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
@@ -3138,7 +3144,7 @@ function gateCard(it) {
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: ex.summary }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
-    preview,
+    gatePreview(it),
     h("p", { class: "gate-state" }, "This session is paused until you answer."),
     h("p", { class: "gate-state muted", text: gateFallbackLine(it.mode) }),
     h("div", { class: "gate-actions" }, allow, deny, reason),
@@ -3365,7 +3371,7 @@ const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 /* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
    and the reason typed on Deny, and the AI mark for the session that asked. */
 const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn",
-  "no page": "A command came while no page was open" };
+  "no page": "A command came while no page was open", stopped: "A command was waiting when Lunete stopped" };
 function gateLogRow(c) {
   const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
@@ -3377,6 +3383,7 @@ function gateLogRow(c) {
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
     c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
+    c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before you answered, so Claude Code took over: it asked in the terminal, or refused where it can't ask. The time is when the command was asked about." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
 function logRow(c) {
@@ -3466,8 +3473,9 @@ function approvalsSection(draft, set) {
         h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "broken" ? "Hook broken" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
         h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
       st.hook === "broken" ? h("div", { "data-broken": "" },
+        !st.missing ? h("p", { class: "risk danger" }, st.never_run + " It holds nothing until then: Claude Code runs risky commands as if approvals were off." + (st.repair ? " Repair it in a terminal:" : "")) :
         h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),
-        h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair))) : null,
+        st.repair ? h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair)) : null) : null,
       kv([["Lunete waits", waitText(st.wait_seconds), "Then Claude Code takes over (it asks in the terminal, or refuses where it can't ask)."],
           ["Key", st.key ? "present" : "missing", st.key ? null : "Made by gate install, or the next time Lunete starts."]]),
       st.timeout_short ? h("p", { class: "risk caution", text: `The hook's own time limit (${st.timeout} s) is not longer than Lunete's wait. A hook that times out lets the command through. Run gate remove, then gate install.` }) : null,

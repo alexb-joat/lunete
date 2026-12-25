@@ -292,5 +292,69 @@ class StoreSurvivesOddTextTest(unittest.TestCase):
         self.assertEqual(self.gate.decide(req.id, "deny")["decision"], "deny")
 
 
+class LogHasEveryCommandTest(unittest.TestCase):
+    """Bug hunt, 25 Dec 2026: a command that was held when Lunete stopped never showed in the Log."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+
+    def rows(self, g: gate.Gate) -> list[tuple[str, str]]:
+        return [(r["what"], r["outcome"]) for r in g.log_rows()["rows"]]
+
+    def test_a_command_held_when_lunete_stopped_is_a_row_after_the_next_start(self):
+        first = gate.Gate(self.home, wait=lambda: 300)
+        first.decide(first.submit(ask_body("rm -rf a", session="a")).id, "deny")
+        asked = time.time()
+        first.submit(ask_body("rm -rf b", session="b"))
+        first.close()
+        again = gate.Gate(self.home, wait=lambda: 300)
+        again.settle()
+        self.assertEqual(self.rows(again), [("rm -rf b", "stopped"), ("rm -rf a", "denied")])
+        row = again.log_rows()["rows"][0]
+        self.assertEqual((row["who"]["name"], row["session"]), ("no answer", "b"))
+        self.assertAlmostEqual(row["at"] / 1000, asked, delta=5)  # when it was asked: when Lunete stopped isn't known
+        third = gate.Gate(self.home, wait=lambda: 300)
+        third.settle()
+        self.assertEqual(len(self.rows(third)), 2)  # said once, not at every start
+
+    def test_a_second_lunete_on_the_same_data_does_not_end_a_command_the_first_still_holds(self):
+        first = gate.Gate(self.home, wait=lambda: 300)
+        req = first.submit(ask_body("rm -rf a"))
+        gate.Gate(self.home, wait=lambda: 300).settle()
+        first.decide(req.id, "allow")
+        self.assertEqual(self.rows(first), [("rm -rf a", "allowed")])  # the person's answer, once
+
+    def test_a_log_that_cannot_be_saved_is_said_once_until_it_works_again(self):
+        said = []
+        g = gate.Gate(self.home, wait=lambda: 300, warn=lambda *a: said.append(a))
+        g.log_path.mkdir()  # a folder where the file should be
+        for _ in range(2):
+            self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "allow")["decision"], "allow")
+        self.assertEqual(len(said), 1, said)
+        severity, title, detail, _ = said[0]
+        self.assertEqual((severity, title), ("medium", "The Log can't save what you allow or deny"))
+        self.assertIn("gate.jsonl", detail)
+        g.log_path.rmdir()
+        g.submit(ask_body("rm -rf b", session="b"))  # saved again
+        g.log_path.unlink()
+        g.log_path.mkdir()
+        g.submit(ask_body("rm -rf c", session="c"))
+        self.assertEqual(len(said), 2)
+
+    def test_a_warning_that_fails_does_not_stop_the_answer(self):
+        def broken(*_):
+            raise RuntimeError("bug")
+        g = gate.Gate(self.home, wait=lambda: 300, warn=broken)
+        g.log_path.mkdir()
+        self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "deny")["decision"], "deny")
+
+    def test_a_damaged_log_does_not_stop_the_start(self):
+        g = gate.Gate(self.home, wait=lambda: 300)
+        g.log_path.write_text('{"event": "request"}\n{"event": "request", "id": ["x"]}\nnot json\n'
+                              '{"event": "request", "id": "x", "ts": "soon", "rules": 5}\n', encoding="utf-8")
+        g.settle()
+        self.assertEqual([o for _, o in self.rows(g)], ["stopped"])
+
+
 if __name__ == "__main__":
     unittest.main()

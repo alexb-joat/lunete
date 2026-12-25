@@ -22,6 +22,7 @@ from unittest import mock
 
 import lunete
 from lunete import __main__ as cli
+from lunete import gate_install
 from lunete.settings import Settings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -194,7 +195,7 @@ class GateStatus(FirstHour):
 
     def hook_in(self, file: Path) -> Path:
         file.parent.mkdir(parents=True, exist_ok=True)
-        hook = {"type": "command", "command": "python3 -m lunete gate check", "timeout": 600}
+        hook = {"type": "command", "command": gate_install.hook_command(), "timeout": 600}
         file.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}), encoding="utf-8")
         return file
 

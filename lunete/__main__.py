@@ -323,6 +323,7 @@ def watch(args, argv: list[str]) -> None:
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None,
                 page_away=hub.page_away, page_url=f"http://127.0.0.1:{args.port}/",
+                warn=lambda sev, title, detail, fp: alerter.raise_(sev, "security", title, detail, fingerprint=fp),
                 transcripts=claude_code.dir.parent if claude_code else None)  # a risky command waits for a person; then, how it ended
     from . import usage as usage_mod
     from .board import AgentTools, Board, Outside, TeamLane
@@ -344,6 +345,7 @@ def watch(args, argv: list[str]) -> None:
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)
+    gate.settle()  # after serve(): with the port taken this start ends there, and the Lunete that has it may be holding commands
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))
@@ -720,7 +722,7 @@ def main(argv: list[str] | None = None) -> None:
     gt.add_argument("action", choices=["install", "remove", "status", "check", "notify"])
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
-    gt.add_argument("--home", default=None, metavar="DIR", help="check, notify: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
+    gt.add_argument("--home", default=None, metavar="DIR", help="Lunete's data folder, as $LUNETE_HOME (install writes it into the hooks)")
     gt.add_argument("--limit", type=float, default=None, metavar="SECONDS", help="check: the longest the hook waits (install writes it)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
@@ -795,6 +797,8 @@ def main(argv: list[str] | None = None) -> None:
             permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(), raw)
         else:
             from . import gate_install as gi
+            if args.home:
+                os.environ["LUNETE_HOME"] = str(Path(args.home).expanduser().resolve())
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()
             home = data_home()
             if args.action == "install":

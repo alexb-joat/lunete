@@ -794,10 +794,11 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertEqual([r["reason"] for r in rows if r["outcome"] == "denied"], ["because"])
         verbs = find(r"const GATE_VERB = \{([^}]+)\}", js("app.js"), "app.js: the Log's words for each outcome").group(1)
         for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command came while no page was open",
-                     "A command was withdrawn"):
+                     "A command was withdrawn", "A command was waiting when Lunete stopped"):
             self.assertIn(said, verbs)
         log = section(APPROVALS, "The Log")
-        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*came while no page was open*", "*was withdrawn*"):
+        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*came while no page was open*", "*was withdrawn*",
+                     "*was waiting when Lunete stopped*"):
             self.assertIn(word, log)
         self.assertIn("Only a paired browser sees these rows", log)
         find(r"if gate is not None and owner is not None and owner\.check\(session_key\(self\.headers\)\):",

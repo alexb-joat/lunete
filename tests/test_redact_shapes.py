@@ -28,6 +28,17 @@ HIDDEN = [  # (written, shown)
     (r'curl -d "{\"password\": \"a\\\"b c\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
     ('os.environ["API_KEY"] = "x"', f'os.environ["API_KEY"] = "{MASK}"'),
     ("{'password': b'x'}", f"{{'password': b'{MASK}'}}"),
+    ("git clone https://bob:p/w@host/repo", f"git clone https://{MASK}@host/repo"),
+    ("https://bob:p/w/x@host/@me and https://b:p@h", f"https://{MASK}@host/@me and https://{MASK}@h"),
+    ('{"api_key": ["x", "y z"], "user": ["bob"]}', f'{{"api_key": ["{MASK}", "{MASK}"], "user": ["bob"]}}'),
+    ('{"secret": {"value": "x", "n": {"b": "y"}}, "user": "bob"}',
+     f'{{"secret": {{"value": "{MASK}", "n": {{"b": "{MASK}"}}}}, "user": "bob"}}'),
+    ('{"secret": {"command": "get-key", "value": "x"}}', f'{{"secret": {{"command": "get-key", "value": "{MASK}"}}}}'),
+    (r'"{\"api_key\": [\"x\"], \"user\": \"bob\"}"', rf'"{{\"api_key\": [\"{MASK}\"], \"user\": \"bob\"}}"'),
+    ('login(("password", "x"), "bob")', f'login(("password", "{MASK}"), "bob")'),
+    ('{"api_key": ["never closed', f'{{"api_key": ["{MASK} closed'),
+    ('{"token_url": "https://bob:pw@h/t"}', f'{{"token_url": "https://{MASK}@h/t"}}'),
+    ('{"file_token": "x", "url_password": "y"}', f'{{"file_token": "{MASK}", "url_password": "{MASK}"}}'),
     ('{"password": 12345}', f'{{"password": {MASK}}}'),
     ('{"password": "never closed', f'{{"password": "{MASK} closed'),
     (r'PASSWORD="a\"b c" run', f"PASSWORD={MASK} run"),
@@ -36,7 +47,10 @@ READABLE = [
     '{"password": null}', '{"password": true, "token": false}', '{"password": ""}', '{"max_tokens": 4096}', '{"key": "name"}',
     "https://host/@bob/post", "https://host:8080/a@b", "https://host/x?mail=a@b", "git clone git@host:me/repo.git",
     "scp file user@host:path", "redis://host:6379", "redis://host:6379/0", "ssh://git@host:22/me/repo", "https://bob@host/x",
-    'say "password" twice',
+    'say "password" twice', "http://h:80?x=1&to=me@x.org", "http://h:80#a@b", '["http://h:80","a@b"]', "TOKEN_URL=https://h/t",
+    '{"token_limit": "4096", "token_url": "https://h/t", "password_file": "/run/p", "tokenType": "Bearer"}',
+    "http://localhost:8080/@me", "https://host:$PORT/a@b", "http://[::1]:80/a@b", '["password", "user"]',
+    'ask("password", "user", "host")',
 ]
 
 
@@ -63,8 +77,10 @@ class ShapesTest(unittest.TestCase):
             "quotes": '"', "backslashes": "\\", "json names": '"token":', "open values": '"token":"', "escaped": '\\"token\\":\\"',
             "escaped inside": '"token":"\\"', "both quotes": "\"token\":'\\'", "spaces after": '"token" ', "KEY=": 'KEY="\\"',
             "bearer": "bearer ", "begin": "-----BEGIN ", "--token": "--token ", "words": "password ", "slashes": '"token":"\\\\',
+            "lists": '"token":[', "objects": '"token":{"a":', "open lists": '"token":["', "pairs": '("token","', "pairs with x": '("token","x"',
+            "slashed": "x://a:b/", "slash": "/", "brackets": "[", "names": '"a":',
         }.items():
-            for head in ("", "https://", "https://a:", '"token"', '"token":"', "KEY"):
+            for head in ("", "https://", "https://a:", "https://a:b/", '"token"', '"token":"', '"token":[', "KEY"):
                 line = head + piece * (n // len(piece))
                 with self.subTest(name, head=head):
                     took = min(self._time(line) for _ in range(2))

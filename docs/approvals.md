@@ -43,7 +43,7 @@ Only commands at the **danger** level, and only commands Claude Code runs throug
 | `chmod` with a mode that lets every user write: `777`, `0777`, `666`, `a+w`, `a+rwx`, `o+w`… | Lets every user on the computer change these files. |
 | `--privileged` (a container) | Gives a container full control of your computer. |
 
-The check reads a command as written and again the way the shell reads it (quotes, backslashes and line continuations taken out, and options like `git -C dir` before the subcommand), so `r''m -rf x` is held too. The page's risk marks (in Review and the Command decoder) read a command the same way. A command longer than 20,000 characters is held without being read, with the reason "Too long for Lunete to check": checking it would take too long, and a hook that runs out of time lets the command through.
+The check reads a command as written and again the way the shell reads it (quotes, backslashes and line continuations taken out, and options before the subcommand, like `git -C dir`, `git --git-dir dir` or `git -P`), so `r''m -rf x` is held too. The page's risk marks (in Review and the Command decoder) read a command the same way. A command longer than 20,000 characters is held without being read, with the reason "Too long for Lunete to check": checking it would take too long, and a hook that runs out of time lets the command through.
 
 Every other command runs as before, with no wait and no network. **Caution** commands (printing a `.env` file, `git add .`, installing a package, typing a key into a command) are not held: they run, and show in [Review](guide.md#review) afterwards, as they did before approvals.
 
@@ -53,7 +53,7 @@ When a held command is asked about, **Review** shows it at the top, under **Wait
 
 - the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
 - the project it is for, and the rule that held it;
-- for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything;
+- for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything. When that can't be told from the command (a variable, a script it loads, a `cd` that may not have run), the card says so and names nothing;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
 
 Press **A** to allow or **D** to deny the card that has your focus. **Deny** tells Claude you refused, with your reason if you wrote one.
@@ -123,7 +123,7 @@ A hook installed by a Lunete from before requests were signed is refused by a ne
 
 ## The Log
 
-Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open*, *was withdrawn* (the hook stopped waiting) and *was waiting when Lunete stopped* (that row appears at Lunete's next start). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. If the Log can't be saved (a full disk, say), your answers still count and Review shows the alert **The Log can't save what you allow or deny**. Only a paired browser sees these rows.
 
 ## Another tool that holds the same commands
 

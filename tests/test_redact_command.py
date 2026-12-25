@@ -31,6 +31,9 @@ NOTHING_TO_HIDE = [
     "ssh host 'TOKEN= echo MIDDLE'",
     "python3 -c 'if \"TOKEN=\" in s: remove(\"MIDDLE\")'",
     "cat <<'EOF'\nit's here\nEOF\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
+    "curl 'http://h:80?x=1&to=me@x.org'",
+    "docker run -e POSTGRES_PASSWORD_FILE=/run/p -e TOKEN_URL=https://h/t image",
+    "curl -d '{\"token_limit\": \"4096\", \"password_file\": \"/run/p\"}' host",
     "echo a # don't\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
 ]
 HIDDEN = [  # (written, shown)
@@ -67,6 +70,29 @@ HIDDEN = [  # (written, shown)
     (r'curl -d "{\"password\": \"a b\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
     ("python3 - <<'EOF'\ntoken = 'a b'\nEOF\necho MIDDLE", f"python3 - <<'EOF'\ntoken = {MASK}\nEOF\necho MIDDLE"),
     ("echo sk-abcdefghijklmnop1234", f"echo {MASK}"),
+    ("git clone https://bob:p/w@host/repo", f"git clone https://{MASK}@host/repo"),
+    ("curl https://bob:p/w;echo MIDDLE@host", "curl https://bob:p/w;echo MIDDLE@host"),
+    ("curl -d '{\"api_key\": [\"pw\", \"p w\"], \"user\": \"bob\"}' host",
+     f"curl -d '{{\"api_key\": [\"{MASK}\", \"{MASK}\"], \"user\": \"bob\"}}' host"),
+    ("curl -d '{\"secret\":{\"value\":\"pw\"},\"user\":\"bob\"}' host",
+     f"curl -d '{{\"secret\":{{\"value\":\"{MASK}\"}},\"user\":\"bob\"}}' host"),
+    ("python3 -c 'login((\"password\", \"pw\")); echo(\"MIDDLE\")'", f"python3 -c 'login((\"password\", \"{MASK}\")); echo(\"MIDDLE\")'"),
+    ("python3 -c 'login(\"password\",\"pw\")'", f"python3 -c 'login(\"password\",\"{MASK}\")'"),
+    # A shell reads these words again, so a ; in them ends the value
+    ("eval TOKEN='pw;echo MIDDLE'", f"eval TOKEN='{MASK};echo MIDDLE'"),
+    ("eval PWD=';echo MIDDLE'", "eval PWD=';echo MIDDLE'"),
+    ("TOKEN=--token echo MIDDLE", f"TOKEN={MASK} echo MIDDLE"),
+    ("eval tool --token pw", f"eval tool --token {MASK}"),
+    ("bash -c TOKEN='pw;echo MIDDLE'", f"bash -c TOKEN='{MASK};echo MIDDLE'"),
+    ("ssh box 'TOKEN=pw;echo MIDDLE'", f"ssh box 'TOKEN={MASK};echo MIDDLE'"),
+    ("watch 'TOKEN=pw;echo MIDDLE'", f"watch 'TOKEN={MASK};echo MIDDLE'"),
+    ("sh <<< 'TOKEN=pw;echo MIDDLE'", f"sh <<< 'TOKEN={MASK};echo MIDDLE'"),
+    ("echo 'TOKEN=pw;echo${IFS}MIDDLE' | sh", f"echo 'TOKEN={MASK};echo${{IFS}}MIDDLE' | sh"),
+    # $(...) runs in the single quotes of a here-document and of a "...", and not in others
+    ("cat > f <<EOF\nKEY='pw$(echo MIDDLE)'\nEOF", f"cat > f <<EOF\nKEY={MASK}$(echo MIDDLE)'\nEOF"),
+    ("cat > f <<EOF\nKEY='pw$(echo MIDDLE)'", f"cat > f <<EOF\nKEY={MASK}$(echo MIDDLE)'"),  # bash only warns: no end
+    ("cat > f <<'EOF'\nKEY='pw$(x)'\nEOF", f"cat > f <<'EOF'\nKEY={MASK}\nEOF"),
+    ("curl -d \"{'token': 'pw$(echo MIDDLE)'}\" host", f"curl -d \"{{'token': '{MASK}$(echo MIDDLE)'}}\" host"),
     ("echo " + "a1" * 25, f"echo {MASK}"),
 ]
 
@@ -124,7 +150,8 @@ class CommandTest(unittest.TestCase):
         n = 30_000
         for piece in ("KEY", "a", "x://", "x://:", ":", "a:@", '"', "'", "\\", "`", "$(", "(", ")", ";", "\n", "#", " #'", "<<a\n", "<<'a' ",
                       '"token":', '"token":"', '\\"token\\":\\"', '"token":"\\"', "\"token\":'\\'", 'KEY="\\"', "KEY='' ", "KEY=' ", "KEY= ",
-                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
+                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", '"token":["',
+                      '"token":{"a":', '("token","', '("token","x"', "x://a:b/", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
             for head in ("", "https://a:", '"token":"', "KEY=", "bash -c '", 'bash -c "', "<<E\n"):
                 line = head + piece * (n // len(piece))
                 with self.subTest(piece, head=head):
