@@ -16,7 +16,9 @@ import copy
 import json
 import math
 import re
+import shutil
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -305,6 +307,12 @@ class Settings:
                     self.update({})
         return True
 
+    def _keep_unusable(self) -> None:
+        """What can't be used is about to be written over: keep the file as the person left it. A copy that can't be made
+        fails the save, so nothing is lost."""
+        if self.trouble and self.path.exists():
+            shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"))
+
     def update(self, change: dict) -> tuple[dict, bool]:
         """Apply and save a change. Returns (settings, whether a restart is needed).
         The file is read again first, so a key someone edited by hand while Lunete ran (approvals.other_gates has no
@@ -312,6 +320,7 @@ class Settings:
         with self.lock:
             after = merge(self._load(self.data), change)
             restart = _restart_needed(self.data, after)
+            self._keep_unusable()
             write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
             self.data, self.trouble = after, None
         return after, restart
@@ -324,6 +333,8 @@ class Settings:
 
     def reset(self) -> dict:
         with self.lock:
+            self._load(self.data)  # says whether the file there now can be used
+            self._keep_unusable()
             self.data = defaults()
             write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
             self.trouble = None

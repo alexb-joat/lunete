@@ -367,6 +367,11 @@ def watch(args, argv: list[str]) -> None:
         print("  note: the in-browser terminal needs Linux, macOS or Windows 10 (1809+); it stays off on this system")
     from . import gate_install
     gate_install.warn_old_hook(gate_install.default_settings_path(), home, alerter)
+    if settings.trouble:  # said here too: without sync nothing else did
+        kept = "Defaults stand in for what can't be used, and a save from the page first keeps a copy of the file."
+        print(f"  note: {settings.trouble}. {kept}")
+        alerter.raise_("medium", "security", "Some of your settings can't be read", f"{settings.trouble}. {kept}",
+                       fingerprint="settings-unreadable")
     if files.truncated:
         print(f"  note: {files.total:,} files; showing the first {len(snapshot):,}. Leave folders out in Settings > Watching > Skip folders")
     if not meta["commands_hook"]:

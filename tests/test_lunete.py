@@ -771,6 +771,19 @@ class SettingsTest(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_a_file_nobody_could_read_is_kept_before_a_save_writes_over_it(self):
+        broken = {"a stray comma": '{"look": {"mode": "dark",}}', "a value it can't use": '{"look": {"mode": "purple"}}'}
+        for name, text in broken.items():
+            for save in ("update", "reset"):
+                with self.subTest(f"{name}, {save}"):
+                    path = Path(tempfile.mkdtemp()) / "settings.json"
+                    path.write_text(text, encoding="utf-8")
+                    s = Settings(path)
+                    s.update({}) if save == "update" else s.reset()
+                    s.update({})  # the file is good now: no second copy
+                    kept = [p.read_text(encoding="utf-8") for p in path.parent.glob("settings.json.unreadable-*")]
+                    self.assertEqual(kept, [text])
+
     def test_a_hand_edit_made_while_running_survives_a_save_from_the_page(self):
         # live, 5 Dec: approvals.other_gates was added to the file by hand (it has no switch on the page) while Lunete
         # ran; the next save from the page wrote the copy Lunete loaded at start and dropped it
