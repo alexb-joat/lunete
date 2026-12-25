@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- Activity and Details no longer call up to 7 days of earlier history "this session". Where the page holds events from before this Lunete started, it says "in the last 7 days".
 - The alert search box keeps the keyboard after a pause and when an alert arrives. The next letters were lost and a digit changed tabs.
 - Details no longer redraws itself under you while a session runs. The search box keeps the keyboard, an open event stays open, and only the timeline, the totals and what changed are updated.
 - Review no longer closes "What Claude Code wrote" or drops the keyboard's place every 20 seconds. A row is redrawn only when what it says has changed, and keeps what you opened.

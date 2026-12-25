@@ -492,7 +492,10 @@ function newWorld(snapshot) {
   for (const f of snapshot.files || []) files.set(f.path, { path: f.path, lines: f.lines, edits: 0, added: 0, removed: 0, created: false, gone: false, last: null });
   return { snapshot, files, ran: new Map(), stats: { edits: 0, created: 0, deleted: 0, commands: 0, commits: 0, ai: 0, local: 0, tokens: 0, cost: 0, costKnown: false, risky: 0, keptLocal: 0, secrets: 0, sub: 0 } };
 }
+/* The page also holds what earlier runs of Lunete saved, up to 7 days of it: then "this session" would not be true. */
+const span = src => src !== "replay" && mode !== "demo" && world?.earlier ? "in the last 7 days" : "this session";
 function applyEvent(w, ev) {
+  if (ev.ts < w.snapshot.ts - 1) w.earlier = true;
   const s = w.stats;
   if (ev.type.startsWith("file_")) {
     let f = w.files.get(ev.path);
@@ -569,7 +572,7 @@ function makeWorldView(slot, src, extras) {
     const s = w.stats, share = s.ai ? Math.round((s.local / s.ai) * 100) : 0;
     stats.replaceChildren(
       statBox("edits", s.edits, { title: "Edits", body: "Times an existing file changed." }),
-      statBox("new files", s.created, { title: "New files", body: "Files created this session." }),
+      statBox("new files", s.created, { title: "New files", body: `Files created ${span(src)}.` }),
       statBox("commands", s.commands, { title: "Commands", body: "Terminal commands run in this project.", warn: s.risky ? `${s.risky} needed extra care.` : null }),
       statBox("save points", s.commits, { title: "Save points", body: "Git commits. Each one is a state you can return to." }),
       statBox("AI steps", s.ai, { title: "AI steps", body: `${s.local} local (free, private), ${s.ai - s.local - s.sub} cloud (per token)${s.sub ? `, ${s.sub} on a subscription (Claude Code)` : ""}.` },
@@ -608,7 +611,7 @@ function makeWorldView(slot, src, extras) {
     const row = h("li", { class: `cfile k-${info.kind}${f.gone ? " gone" : ""}`, "aria-label": `${f.path}, ${state}`,
       tip: () => ({
         title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
-        why: f.gone ? "Deleted this session." : `${f.created ? "Created" : "Changed"} this session${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
+        why: f.gone ? `Deleted ${span(src)}.` : `${f.created ? "Created" : "Changed"} ${span(src)}${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
         where: f.path,
       }) },
       h("span", { class: "g" }, info.icon ? icon(info.icon) : info.glyph),
@@ -1345,9 +1348,9 @@ function filePanel(path, src) {
   const lines = [...own].reverse().find(e => e.lines != null)?.lines ?? world?.files.get(path)?.lines;
   return h("section", { class: "panel dpanel k-" + info.kind },
     h("header", {}, h("div", { class: "ico" }, info.icon ? icon(info.icon) : info.glyph), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
-    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
+    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], [span(src).replace(/^./, c => c.toUpperCase()), `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
       info.kind === "secret" && ["Careful", "Secret file", "Its contents are never read or shown. Keep it out of Git, chats and screenshots."]]),
-    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, "No changes this session."),
+    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, `No changes ${span(src)}.`),
     cmds.length ? h("div", { class: "eyebrow", text: "Commands that mention it" }) : null, cmds.length ? relatedList(cmds, src) : null);
 }
 function modelPanel(model, src) {

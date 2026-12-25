@@ -274,3 +274,32 @@ class FirefoxAlertSearchTest(AlertSearch, Dashboard, unittest.TestCase):
 @harness
 class WebKitAlertSearchTest(AlertSearch, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+EARLIER = """days => { const file = { type: 'file_created', id: 9999, ts: world.snapshot.ts - days * 86400, path: 'old/from_before.py', lines: 1, added: 1, removed: 0 };
+  liveEvent(file); }"""
+
+
+class EarlierSessions:
+    """History from before this Lunete started is not called this session."""
+
+    def test_what_is_from_before_is_said_to_be_from_the_last_7_days(self):
+        pg = self.page
+        tip = "[...document.querySelectorAll('.stat')].map(s => TIPS.get(s).body).join(' ')"
+        self.assertIn("Files created this session.", pg.evaluate(tip))
+        pg.evaluate(EARLIER, 3)
+        self.assertIn("Files created in the last 7 days.", pg.evaluate(tip))
+        pg.evaluate("openDetails({ kind: 'file', path: 'old/from_before.py', src: 'live' })")
+        text = pg.inner_text("#details-main").lower()
+        self.assertIn("in the last 7 days", text)
+        self.assertNotIn("this session", text)
+
+
+@harness
+class FirefoxEarlierSessionsTest(EarlierSessions, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitEarlierSessionsTest(EarlierSessions, Dashboard, unittest.TestCase):
+    engine = "webkit"
