@@ -441,6 +441,34 @@ class SyncHuntTest(unittest.TestCase):
         self.assertPrivate(a, b)
         self.assertEqual([s.settings.data["look"]["font_size"] for s in (a, b)], [18, 18])
 
+    def test_a_change_that_waited_is_not_undone_by_this_computers_own_earlier_one(self):
+        """B's first change is saved, but no answer comes. B changes it again, and can't send that for ten minutes. A, which
+        changed something else, has passed the first one on meanwhile."""
+        for first_retry_looks in (False, True):
+            for restart in (False, True):
+                with self.subTest(first_retry_looks=first_retry_looks, restart=restart):
+                    self.setUp()
+                    a, b = self.apart(0)
+                    with mock.patch.object(S.time, "time", return_value=self.T + 700):
+                        b.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 600}})
+                        with self.answer_lost(), self.assertRaises(S.SyncError):
+                            b.push()
+                        b.settings.update({"approvals": {"wait_seconds": 900}})
+                        b._note_changes()
+                        if first_retry_looks:
+                            with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("no")), self.assertRaises(S.SyncError):
+                                b.push()
+                    if restart:
+                        b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+                    with mock.patch.object(S.time, "time", return_value=self.T + 720):
+                        a.settings.update({"look": {"font_size": 18}})
+                        a.sync_now()
+                    with mock.patch.object(S.time, "time", return_value=self.T + 1400):
+                        b.sync_now()
+                        a.sync_now()
+                    self.assertPrivate(a, b)
+                    self.assertEqual(b.settings.data["look"]["font_size"], 18)
+
     # ----- settings saved, but not where they came from
 
     def stopped_between(self, fail):

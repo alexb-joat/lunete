@@ -833,6 +833,7 @@ class Syncer(SharedConfig):
         self._pushed_fp = self.cfg["pushed_fp"] = fp  # kept: a start with nothing changed sends nothing
         self.cfg["base"] = {"fp": fp, "settings": settings}
         self.cfg.pop("arriving", None)
+        self.cfg.pop("sending", None)
 
     def _base(self) -> dict | None:
         """The settings as last sent or taken, to tell what was changed here since; None when that isn't known (sync.json
@@ -893,11 +894,13 @@ class Syncer(SharedConfig):
                         _put(before, path, was[path])
                     theirs = merge(before, _merge_settings(before, settings))
                     kept, there = json.loads(json.dumps(theirs)), dict(_leaves(theirs))
+                    sending = self.cfg.get("sending")  # sent from here, but no answer came; another computer may have passed it on
+                    passed_on = dict(_leaves(sending)) if isinstance(sending, dict) else {}
                     for path, (at, value) in mine.items():
                         # Nobody changed it there: the copy is newer, but not in this setting. Or both did, and the one here
                         # was just made: it goes out last, and the clocks aren't compared, as one may be behind.
                         # One that waited (the folder was away) may be older than theirs.
-                        if there.get(path) == was[path] or now - at <= PULL_EVERY_S or at >= header["updated"]:
+                        if there.get(path) in (was[path], passed_on.get(path, was[path])) or now - at <= PULL_EVERY_S or at >= header["updated"]:
                             _put(kept, path, value)
                     if tell and self.file.exists():  # first where they come from: a stop between the two saves then does no harm
                         self.cfg["arriving"] = _strip(theirs)
@@ -913,6 +916,10 @@ class Syncer(SharedConfig):
                 why = (isinstance(e, OSError) and e.strerror) or f"{type(e).__name__}: {e}"
                 raise SyncError(f"the settings from '{header['device']}' couldn't be saved here: {why}. Nothing is sent until "
                                 "that works; Lunete keeps trying") from e
+        elif tell and isinstance(settings, dict) and self._base() is not None:  # sent from here, though no answer came
+            with contextlib.suppress(SettingsError):
+                sent = _strip(merge(self.settings.data, _merge_settings(self.settings.data, settings)))
+                self._agreed(sent, _fp(sent))
         self.cfg["refused"] = refused
         if refused:
             self._alert("medium", "Settings from another computer couldn't be applied", self._refusal(), "sync-pull-bad", expected=False)
@@ -1015,6 +1022,10 @@ class Syncer(SharedConfig):
                 after = max(after, replaced)
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
                         after=after, writer=self.writer_id())
+            if self._base() is not None and self.file.exists():  # not while joining
+                self.cfg["sending"] = sent_now
+                with contextlib.suppress(OSError):  # a full disk: it is known until the next start
+                    self._save()
             self.backend.write(text)
             self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
