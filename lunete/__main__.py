@@ -553,7 +553,7 @@ def sync_cmd(args) -> None:
     print(f"sync: {st['where']} as '{st['device']}'")
     print(f"  last push {when(st['last_push'])}, last pull {when(st['last_pull'])}" + (f", error: {st['last_error']}" if st["last_error"] else ""))
     for name, d in st["devices"].items():
-        print(f"  other computer '{name}': last synced {when(d['updated'])}")
+        print(f"  other computer '{name}': last sent something {when(d['updated'])}")
 
 
 def _answers(port: int) -> bool:

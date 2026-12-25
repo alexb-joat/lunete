@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Which change wins when two computers changed their settings (25 Dec 2026 hunt): a change made here and not sent yet is
+never replaced by an older one, and what arrives is not sent straight back."""
+import base64
+import json
+import time
+import unittest
+from unittest import mock
+
+from lunete import sync as S
+from lunete.settings import Settings
+from tests.test_hunt_sync_round2 import PASS, Alerts, Base
+
+DAY = 86400
+
+
+class Merge(Base):
+    def setUp(self):
+        super().setUp()
+        self.now = time.time()
+
+    def pair(self):
+        self.desk, self.laptop = self.computer("desk", "desk"), self.computer("laptop", "laptop")
+        self.run_for(30, self.desk, self.laptop)
+        return self.desk, self.laptop
+
+    def run_for(self, seconds, *computers):
+        for _ in range(int(seconds // S.TICK_S)):
+            self.now += S.TICK_S
+            for s in computers:
+                self.tick(s, self.now)
+
+    def set(self, s, **look):
+        s.settings.update({"look": look})
+
+    def get(self, s, *names):
+        return tuple(s.settings.data["look"][n] for n in names)
+
+    def copy(self):
+        return S.peek(self.desk.backend.read())
+
+    # ----- the same setting on both
+    def test_a_change_made_while_the_folder_was_away_wins_over_an_older_one(self):
+        desk, laptop = self.pair()
+        away = self.folder.with_name("away")
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)
+        self.folder.rename(away)
+        self.now += DAY
+        self.set(laptop, font_size=14)
+        self.run_for(30, laptop)
+        self.now += DAY
+        laptop = self.computer("laptop", "laptop", setup=False)  # and restarted meanwhile
+        self.run_for(30, laptop)
+        away.rename(self.folder)
+        self.run_for(700, laptop, desk)
+        self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((14,), (14,)))
+
+    def test_a_change_that_waited_does_not_replace_a_later_one(self):
+        desk, laptop = self.pair()
+        away = self.folder.with_name("away")
+        self.folder.rename(away)
+        self.set(laptop, font_size=14)
+        self.run_for(30, laptop)
+        self.now += DAY
+        away.rename(self.folder)
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)
+        self.now += DAY
+        self.run_for(700, laptop, desk)
+        self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((18,), (18,)))
+
+    def test_a_change_made_just_before_the_five_minute_look_stays(self):
+        desk, laptop = self.pair()
+        self.set(laptop, font_size=18)
+        self.run_for(30, laptop)
+        self.set(desk, font_size=20)
+        self.now += S.PULL_EVERY_S
+        self.run_for(700, desk, laptop)
+        self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((20,), (20,)))
+
+    def test_what_arrives_is_not_sent_straight_back(self):
+        desk, laptop = self.pair()
+        self.set(desk, font_size=18)
+        self.run_for(700, desk, laptop)
+        self.assertEqual((self.get(laptop, "font_size"), self.copy()["device"]), ((18,), "desk"))
+
+    def test_a_city_moves_as_a_whole(self):
+        desk, laptop = self.pair()
+        self.set(desk, place={"city": "Oslo", "lat": 59.9, "lon": 10.7})
+        self.run_for(30, desk)
+        self.set(laptop, place={"city": None, "lat": 45.3, "lon": 10.7})
+        self.now += S.PULL_EVERY_S
+        self.run_for(700, laptop, desk)
+        self.assertEqual(self.get(laptop, "place"), self.get(desk, "place"))
+        self.assertEqual(self.get(desk, "place")[0], {"city": None, "lat": 45.3, "lon": 10.7})
+
+    # ----- 0.8.4 on either side
+    def old_sync_json(self, s):
+        """sync.json as 0.8.4 leaves it."""
+        cfg = {k: v for k, v in json.loads(s.file.read_text()).items() if k not in ("base", "changed")}
+        s.file.write_text(json.dumps(cfg))
+
+    def test_after_an_upgrade_from_084_a_change_is_kept_too(self):
+        desk, laptop = self.pair()
+        self.old_sync_json(laptop)
+        laptop = S.Syncer(laptop.home, Settings(laptop.home / "settings.json"), Alerts(), device="laptop")
+        self.run_for(10, laptop)
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)
+        self.set(laptop, density="compact")
+        self.now += S.PULL_EVERY_S
+        self.run_for(700, laptop, desk)
+        self.assertEqual([self.get(s, "font_size", "density") for s in (desk, laptop)], [(18, "compact")] * 2)
+
+    def test_a_copy_written_by_084_is_read_and_the_change_here_stays(self):
+        desk, _ = self.pair()
+        self.set(desk, density="compact")
+        old = json.loads(json.dumps(desk._payload()))
+        old["settings"]["look"].update(font_size=18, density="comfortable")
+        text = S.seal(base64.b64decode(desk.cfg["key"]), base64.b64decode(desk.cfg["salt"]), "old", old, after=self.now, writer="0" * 16)
+        desk.backend.write(text)
+        self.now += S.PULL_EVERY_S
+        self.run_for(30, desk)
+        self.assertEqual(self.get(desk, "font_size", "density"), (18, "compact"))
+
+    def test_the_copy_keeps_the_shape_084_reads(self):
+        desk, laptop = self.pair()
+        self.set(desk, font_size=18)
+        self.run_for(700, desk, laptop)
+        self.set(laptop, density="compact")
+        self.run_for(700, desk, laptop)
+        text = desk.backend.read()
+        payload = S.open_blob(S.derive_key(PASS, S.peek(text)["salt"]), text)
+        self.assertEqual(set(payload), {"settings", "later_settings", "devices"})
+        self.assertEqual(set(json.loads(text)["aad"]), {"v", "device", "updated", "id"})
+        self.assertEqual((payload["settings"]["look"]["font_size"], payload["settings"]["look"]["density"]), (18, "compact"))
+
+
+if __name__ == "__main__":
+    unittest.main()

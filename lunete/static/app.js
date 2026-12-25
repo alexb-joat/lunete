@@ -2687,7 +2687,7 @@ function syncPane(render) {
         st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
         field("Other computers", others.length ? null : "None yet: set up sync there with the same passphrase.",
           others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }),
-            h("small", { text: `last seen ${syncWhen(d.updated)}` }))) ) : null),
+            h("small", { text: `last sent something ${syncWhen(d.updated)}` }))) ) : null),
         field("Actions", "Sync runs by itself: pushes shortly after a change, pulls every five minutes.", h("div", { class: "pwrow" },
           h("button", { type: "button", class: "btn primary", onclick: async () => { try { await OWNER.post("/api/sync/now"); toast("Synced."); render(); } catch (e) { toast("Sync failed: " + e.message); } } }, "Sync now"),
           h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Switch sync off on this computer? The copy stays where it is.")) return;

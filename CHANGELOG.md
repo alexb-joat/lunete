@@ -68,6 +68,8 @@
 - Two Lunetes on one computer (two projects on two ports): *Leave the team*, *Sync off* and *hide project names* in one window now hold in the other. The other one used to write the old choice back within five minutes. Restart both after the update.
 - Team view with two Lunetes on one computer: teammates see the stops of both projects. They saw only the one that wrote last, and an *I know* from one window was dropped by the other.
 - Pairing with two Lunetes on one computer: a browser paired in one window stays paired after a restart, and one signed out in one window is not signed in again by the other.
+- Sync: a setting you just changed no longer jumps back when an older copy from another computer arrives, also after days without the shared folder. Both computers need this version for it to always hold.
+- Sync: settings that arrive are not sent straight back, which could undo the next change on the computer they came from. *Other computers* therefore says when each one *last sent something*.
 
 **Docs**
 

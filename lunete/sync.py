@@ -13,7 +13,9 @@ second-factor secrets, sessions, alerts, sessions' activity, tokens. The sync co
 (where, the token, the derived key) stays in ~/.lunete/sync.json, readable only by you, and is
 never part of what is synced.
 
-Merge rule: settings follow the newest copy (last writer wins, and an alert says so).
+Merge rule: a setting changed here and not sent yet stays; every other one follows the newest copy (last writer wins, and
+an alert says so). When both computers changed the same one, the change made here in the last minutes wins, whatever the
+clocks say; one that waited longer (the folder was away) wins only over a copy written before it.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from urllib import error, request
 
 from . import __version__
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, merge, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -220,6 +222,23 @@ def _put(d: dict, path: tuple, value) -> None:
         if not isinstance(d, dict):
             return
     d[path[-1]] = value
+
+
+TOGETHER = (("look", "place"),)  # one choice in several keys: it changes as a whole
+
+
+def _leaves(d: dict, at: tuple = ()):
+    """Every setting in `d`: (path, value)."""
+    for k, v in d.items():
+        path = (*at, k)
+        if isinstance(v, dict) and path not in TOGETHER:
+            yield from _leaves(v, path)
+        else:
+            yield path, v
+
+
+def _fp(stripped: dict) -> str:
+    return hashlib.sha256(json.dumps({"settings": stripped}, sort_keys=True).encode()).hexdigest()
 
 
 def _merge_settings(local: dict, remote: dict) -> dict:
@@ -655,7 +674,48 @@ class Syncer(SharedConfig):
         return {**carried, "settings": settings, "later_settings": later, "devices": devices}
 
     def fingerprint(self) -> str:
-        return hashlib.sha256(json.dumps({"settings": _strip(self.settings.data)}, sort_keys=True).encode()).hexdigest()
+        return _fp(_strip(self.settings.data))
+
+    # ----- what was changed here since the last copy
+    def _agreed(self, settings: dict | None, fp: str) -> None:
+        """This is what the shared copy holds now: sent from here, or taken from there. It is no change made here."""
+        self.cfg["sent"] = [__version__, fp]
+        self._pushed_fp = self.cfg["pushed_fp"] = fp  # kept: a start with nothing changed sends nothing
+        self.cfg["base"] = {"fp": fp, "settings": settings}
+
+    def _base(self) -> dict | None:
+        """The settings as last sent or taken, to tell what was changed here since; None when that isn't known (sync.json
+        from 0.8.4, which kept only their fingerprint, until this computer next has nothing to send)."""
+        base, sent = self.cfg.get("base"), self.cfg.get("sent")
+        fp = sent[1] if isinstance(sent, list) and len(sent) == 2 else None
+        if fp and not (isinstance(base, dict) and base.get("fp") == fp and isinstance(base.get("settings"), dict)):
+            if self.fingerprint() != fp:
+                return None
+            base = self.cfg["base"] = {"fp": fp, "settings": _strip(self.settings.data)}
+        if not fp:
+            return None
+        settings = json.loads(json.dumps(base["settings"]))
+        upgrade_layout(settings.get("layout"))  # views that came or went with a version are no change made here
+        return settings
+
+    def _note_changes(self) -> dict[tuple, tuple[float, object]]:
+        """The settings changed here and not sent yet: path -> (when that was first seen, value). Kept in sync.json, so
+        that a change made while the folder is away still has its time days later."""
+        base, now = self._base(), time.time()
+        if base is None:
+            return {}
+        was, old, changes, noted = dict(_leaves(base)), self.cfg.get("changed"), {}, {}
+        old = old if isinstance(old, dict) else {}
+        for path, value in _leaves(_strip(self.settings.data)):
+            if path in was and value != was[path]:  # one that isn't there is new in this version
+                name = ".".join(path)
+                at = old[name][0] if name in old and old[name][1] == value else now
+                changes[path], noted[name] = (at, value), [at, value]
+        if noted != old:
+            self.cfg["changed"] = noted
+            with contextlib.suppress(OSError):  # a full disk: sync goes on
+                self._save()
+        return changes
 
     def _apply(self, payload: dict, header: dict) -> None:
         """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried."""
@@ -674,10 +734,23 @@ class Syncer(SharedConfig):
         self.cfg["carried"] = carried
         own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
         if not own and isinstance(settings, dict):
-            had = self.fingerprint()
+            had, now = self.fingerprint(), time.time()
             try:
-                _, restart = self.settings.update(_merge_settings(self.settings.data, settings))
-                self.cfg["sent"] = [__version__, self.fingerprint()]  # theirs, not a change made here
+                with self.settings.lock:  # a save from the page waits, so it isn't undone
+                    mine = self._note_changes()
+                    before = json.loads(json.dumps(self.settings.data))
+                    was = dict(_leaves(self._base())) if mine else {}
+                    for path in mine:
+                        _put(before, path, was[path])
+                    theirs = merge(before, _merge_settings(before, settings))
+                    kept = json.loads(json.dumps(theirs))
+                    for path, (at, value) in mine.items():
+                        # Just made: it is the later one, and the clocks aren't compared, as one may be behind.
+                        # One that waited (the folder was away) may be older than theirs.
+                        if now - at <= PULL_EVERY_S or at >= header["updated"]:
+                            _put(kept, path, value)
+                    _, restart = self.settings.update(kept)
+                self._agreed(_strip(theirs), self.fingerprint() if kept == theirs else _fp(_strip(theirs)))
                 if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
                     self._alert("info", f"Settings arrived from '{header['device']}'",
                                 "They apply now" + (", some after a restart" if restart else "") + ".",
@@ -745,7 +818,7 @@ class Syncer(SharedConfig):
         with self._turn():
             if not self.backend:
                 return
-            after, fp = float(self.cfg.get("seen_updated") or 0), self.fingerprint()
+            after, fp, sent_now = float(self.cfg.get("seen_updated") or 0), self.fingerprint(), _strip(self.settings.data)
             # A change made here is later than what it replaces, even if this computer's clock is behind the one that
             # wrote that. Not so for settings only sent again (every start does): those keep their own time. Another version
             # knows other settings, so what it noted says nothing about a change.
@@ -758,8 +831,7 @@ class Syncer(SharedConfig):
             self._seen(peek(text)["updated"], self.writer_id())
             self.cfg["last_push"] = time.time()
             self.cfg["last_error"] = None
-            self._pushed_fp = self.cfg["pushed_fp"] = fp  # kept: a start with nothing changed sends nothing
-            self.cfg["sent"] = [__version__, fp]
+            self._agreed(sent_now, fp)
             self._save()
 
     def sync_now(self) -> dict:
@@ -780,8 +852,8 @@ class Syncer(SharedConfig):
             now = time.time()
             if 0 < self._retry_at - now <= GIST_RETRY_S:  # GitHub counts requests: not one every few seconds
                 return
-            fp = self.fingerprint()
-            if fp != self._pushed_fp:
+            self._note_changes()
+            if self.fingerprint() != self._pushed_fp:
                 self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
             # Nothing known to be sent (an older Lunete's sync.json), or another version ran here before, whose settings
             # differ from these though nobody changed them: look at the copy before sending over it.
