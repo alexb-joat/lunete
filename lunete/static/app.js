@@ -3153,6 +3153,7 @@ function gateRemove(id) {
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
   const it = ev.item || {};
+  if (currentTab === "log") setTimeout(refreshLog, 300);  // an answer, or a command that ran or failed: a row of the Log
   if (GATE.state === "loading") { GATE.again = true; return; }  // the list being fetched may be from before this
   if (GATE.state !== "ready") { if (OWNER.key) loadGate(); return; }
   if (ev.action === "request" || ev.action === "next" || ev.action === "result") {
@@ -3482,6 +3483,34 @@ function gateLogRow(c) {
     c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
+/* What happened while the Log is open: the newest page is asked for again and its new rows are put in above, leaving
+   the rows you have where they are. Times are written again too: a bare 14:05 gets its day after midnight. */
+async function refreshLog() {
+  if (currentTab !== "log" || LOG.state !== "ready" || mode === "demo" || mode === "connecting") return;
+  const slot = $("#log-slot"), ask = LOG.ask;
+  slot.querySelectorAll("time[datetime]").forEach(t => { t.textContent = logWhen(Date.parse(t.getAttribute("datetime"))); });
+  let page;
+  try {
+    const r = await fetch("/api/log?" + new URLSearchParams({ limit: "50", ...(LOG.who ? { who: LOG.who } : {}) }), { cache: "no-store", headers: OWNER.key ? { "X-Lunete-Key": OWNER.key } : {} });
+    if (!r.ok) return;
+    page = await r.json();
+  } catch { return; }
+  if (ask !== LOG.ask || LOG.state !== "ready") return;
+  // A row already read can have changed too: a command you allowed has now run or failed.
+  const merged = (have, rows = []) => [...rows, ...have.filter(x => !rows.some(r => r.seq === x.seq))];
+  const was = new Map(LOG.rows.map(r => [logKey(r), JSON.stringify(r)]));
+  LOG.changes = merged(LOG.changes, page.changes); LOG.gate = merged(LOG.gate, page.gate); LOG.rows = logMerged();
+  if (LOG.rows.length === was.size && LOG.rows.every(r => was.get(logKey(r)) === JSON.stringify(r))) return;
+  const list = slot.querySelector(".log-list");
+  if (!list) return renderLog();
+  const key = el => el.dataset.gseq != null ? "g" + el.dataset.gseq : el.dataset.seq;
+  const kept = new Map([...list.children].map(el => [key(el), el]));
+  const top = list.getBoundingClientRect().top < 0 ? [...list.children].find(el => el.getBoundingClientRect().top >= 0) : null, y = top?.getBoundingClientRect().top;
+  settle(list, LOG.rows.map(r => (was.get(logKey(r)) === JSON.stringify(r) && kept.get(logKey(r))) || logRow(r)));
+  if (top?.isConnected) scrollBy(0, top.getBoundingClientRect().top - y);
+}
+addEventListener("focus", () => refreshLog());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLog(); });
 function logRow(c) {
   if (c.kind === "gate") return gateLogRow(c);
   return h("li", { class: "logrow" + (c.refused ? " refused" : ""), "data-seq": c.seq },

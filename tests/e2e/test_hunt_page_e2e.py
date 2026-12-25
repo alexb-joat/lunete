@@ -354,3 +354,53 @@ class FirefoxSeenTest(SeenEverywhere, Dashboard, unittest.TestCase):
 @harness
 class WebKitSeenTest(SeenEverywhere, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+LOG_ROWS = "document.querySelectorAll('#log-slot .gate-row').length"
+
+
+class OpenLog:
+    """The Log follows what happens while it is open."""
+
+    def open_log(self):
+        self.pair("log")
+        self.page.wait_for_function("() => LOG.state === 'ready'", timeout=15000)
+
+    def deny(self, session: str) -> None:
+        hook = FakeHook(self, session=session)
+        self.wait_until(lambda: self.api("GET", "/api/gate")[1]["pending"])
+        self.api("POST", "/api/gate/decide", {"id": self.api("GET", "/api/gate")[1]["pending"][0]["id"], "decision": "deny"})
+        hook.wait()
+
+    def wait_until(self, ready):
+        end = time.time() + 15
+        while not ready():
+            self.assertLess(time.time(), end)
+            time.sleep(0.1)
+
+    def test_an_answered_command_appears_without_leaving_the_tab(self):
+        self.open_log()
+        before = self.page.evaluate(LOG_ROWS)
+        self.deny("log-a")
+        self.page.wait_for_function(f"n => {LOG_ROWS} === n + 1", arg=before, timeout=10000)
+
+    def test_a_row_already_there_stays_and_its_day_is_named_after_midnight(self):
+        self.deny("log-b")
+        self.open_log()
+        pg = self.page
+        pg.evaluate("""() => { const t = document.querySelector('#log-slot time[datetime]'); window.first = t.closest('li');
+          t.setAttribute('datetime', new Date(Date.now() - 86400e3).toISOString()); }""")
+        self.deny("log-c")
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pg.wait_for_function("() => window.first.querySelector('time').textContent.includes(',')", timeout=10000)
+        self.assertTrue(pg.evaluate("window.first.isConnected"))
+
+
+@harness
+class FirefoxOpenLogTest(OpenLog, GateHarness, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitOpenLogTest(OpenLog, GateHarness, unittest.TestCase):
+    engine = "webkit"

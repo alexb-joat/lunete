@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- The Log follows what happens while it is open: an answered or finished command appears, when an approval event arrives or you return to the page. The rows you have stay in place, and a bare time gets its day after midnight.
 - "Mark seen" reaches your other tabs at once, and another browser or computer when you return to it. They kept the red badge and the "needs you" row until a reload.
 - Activity and Details no longer call up to 7 days of earlier history "this session". Where the page holds events from before this Lunete started, it says "in the last 7 days".
 - The alert search box keeps the keyboard after a pause and when an alert arrives. The next letters were lost and a digit changed tabs.
