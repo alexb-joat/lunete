@@ -93,3 +93,46 @@ class FirefoxAwayTest(Away, Dashboard, unittest.TestCase):
 @harness
 class WebKitAwayTest(Away, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+class Pairing:
+    """A tab that still holds an old key leaves a newer pairing alone."""
+
+    def test_an_old_tab_does_not_unpair_the_browser(self):
+        ctx = self.browser.new_context()  # two tabs of one browser share what it stores
+        self.addCleanup(ctx.close)
+        ctx.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
+        old, new = ctx.new_page(), ctx.new_page()
+        for tab in (old, new):
+            tab.goto(self.url)
+            tab.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'")
+        self.page = old
+        self.pair()
+        new.reload()
+        new.wait_for_function("() => OWNER.paired")
+        stale = old.evaluate("OWNER.key")
+        new.evaluate("OWNER.logout()")
+        self.page = new
+        self.pair()
+        fresh = new.evaluate("localStorage.getItem('lunete.session')")
+        self.assertNotIn(stale, fresh)
+        self.expected_errors += ["401"]
+        old.evaluate("OWNER.post('/api/ping').catch(() => {})")
+        self.assertEqual(new.evaluate("localStorage.getItem('lunete.session')"), fresh)
+        self.assertEqual(old.evaluate("OWNER.post('/api/ping').then(() => 'ok', e => e.message)"), "ok")
+
+    def test_a_key_that_ended_is_still_forgotten(self):
+        self.pair()
+        self.expected_errors += ["401"]
+        self.page.evaluate("async () => { const k = OWNER.key; await OWNER.post('/api/logout'); OWNER.key = k; await OWNER.post('/api/ping').catch(() => {}); }")
+        self.assertEqual(self.page.evaluate("[OWNER.key, localStorage.getItem('lunete.session')]"), [None, "null"])
+
+
+@harness
+class FirefoxPairingTest(Pairing, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitPairingTest(Pairing, Dashboard, unittest.TestCase):
+    engine = "webkit"

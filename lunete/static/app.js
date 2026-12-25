@@ -1534,15 +1534,18 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   key: store.get("session", null),
   paired: false, expires: 0, passwordSet: false, totp: false, fresh: false, system: "",
   forget() { this.key = null; this.paired = false; this.expires = 0; this.fresh = false; store.set("session", null); },
+  /* The server refused `sent`. If another tab has paired since, its key is the one stored: take it, don't wipe it. */
+  refused(sent) { const kept = store.get("session", null); if (kept && kept !== sent) this.key = kept; else this.forget(); },
   accept(r) { this.key = r.token; this.paired = true; this.passwordSet = !!r.password_set; this.expires = Date.now() + (r.expires_in || 0) * 1000; store.set("session", r.token); },
   async login(password, code) { this.accept(await this.post("/api/pair", code ? { password, code } : { password })); if (code) this.fresh = true; },
   async logout() { try { await this.post("/api/logout"); } catch {} this.forget(); },
   async post(path, body) {
+    const sent = this.key;
     const r = await fetch(path, { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", ...(this.key ? { "X-Lunete-Key": this.key } : {}) },
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
-    if (r.status === 401) this.forget();
+    if (r.status === 401) this.refused(sent);
     if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.totp = !!data.totp; err.status = r.status; throw err; }
     return data;
   },
@@ -1649,7 +1652,7 @@ function termConnect(fresh) {
       termStatus("A root-capable shell needs a fresh code from your authenticator app.");
       askCode("Root is allowed in the terminal, so a fresh code is needed to open a shell.").then(ok => { if (ok) termConnect(true); });
     }
-    else if (e.code === 1008) { OWNER.forget(); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
+    else if (e.code === 1008) { OWNER.refused(key); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
     else if (e.code === 1013) termStatus("Too many terminals open. Close another Lunete tab first.");
     else if (e.code === 1006) termStatus("Connection lost. If Lunete just restarted, press New shell.");
     else termStatus((e.reason ? `Disconnected: ${e.reason}. ` : "Disconnected. ") + "Press New shell to start another.");
