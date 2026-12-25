@@ -476,7 +476,7 @@ class TrioditisWatcher:
         attempts, reasons, sensitive = (x if isinstance(x, list) else [] for x in
                                         (r.get("failed_attempts"), r.get("reasons"), r.get("sensitive")))
         cost = None
-        if r.get("local"):
+        if r.get("local") is True:
             cost = 0.0
         elif isinstance(model, str) and model in self.prices and isinstance(tin, int) and isinstance(tout, int):
             cost = price_call(self.prices[model], tin, tout)
@@ -580,10 +580,13 @@ _TITLE_LINE = re.compile(rb'"type"\s*:\s*"(?:custom-title|ai-title)"')
 _SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
-def _epoch(v) -> float | None:
+def _epoch(v, zoned: bool = False) -> float | None:
+    """Epoch seconds of a written time, None when it isn't one. `zoned`: also None without a zone, since a guess could be
+    hours off."""
     if isinstance(v, str):
         try:
-            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+            at = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return None if zoned and at.tzinfo is None else at.timestamp()
         except (ValueError, OverflowError, OSError):  # a date no clock can hold: no time, not a failed poll
             return None
     return None
@@ -814,7 +817,7 @@ class ClaudeCodeWatcher:
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
             return []
-        at = _epoch(r.get("timestamp")) if since is not None else None
+        at = _epoch(r.get("timestamp"), zoned=True) if since is not None else None
         if at is not None and at < since:  # copied by a fork or a resume, or read again after a rewrite: that work isn't new
             return []
         msg = r.get("message") if isinstance(r.get("message"), dict) else {}

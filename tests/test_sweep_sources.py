@@ -57,6 +57,14 @@ class CopiedSessions(Base):
         kinds = [e["type"] for e in w.poll()]
         self.assertEqual((kinds.count("ai_call"), kinds.count("command")), (1, 1))
 
+    def test_a_time_without_a_zone_hides_no_new_turn(self):
+        # read as local time, a UTC stamp looks hours old east of Greenwich
+        w = self.watcher()
+        line = json.loads(turn(1, time.time()))
+        line["timestamp"] = datetime.fromtimestamp(time.time() - 5 * 3600).isoformat()
+        (self.dir / "b.jsonl").write_text(json.dumps(line) + "\n")
+        self.assertEqual([e["type"] for e in w.poll()], ["ai_call", "command"])
+
     def test_a_rewritten_transcript_brings_only_its_new_turns(self):
         old = [turn(i, time.time() - 86400 + i) for i in range(50)]
         first = json.dumps({"type": "summary", "summary": "s" * 400}) + "\n"
@@ -159,6 +167,13 @@ class OddLines(Base):
         odd, good = w.poll()
         json.dumps(odd, allow_nan=False)
         self.assertEqual((good["status"], good["latency_ms"], good["local"]), (200, 12.5, True))
+
+    def test_only_a_call_marked_local_costs_nothing(self):
+        prices = {"m": {"input": 1.0, "output": 1.0}}
+        costs = [sources.TrioditisWatcher(self.tmp / "d.jsonl", prices)._event(
+            {"model": "m", "local": local, "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0}})["cost"] for local in (True, "false")]
+        self.assertEqual(costs[0], 0.0)
+        self.assertNotEqual(costs[1], 0.0)
 
 
 class ReplacedFiles(Base):
