@@ -675,8 +675,9 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
         hook = "broken" if gone or off else "installed" if have else "not installed"
+        old = old_launcher(None if hook == "broken" else have, installed(data, path, "Notification"))
     except InstallError:
-        have, hook, gone, off, data = None, "unknown", None, None, {}
+        have, hook, gone, off, old, data = None, "unknown", None, None, False, {}
     wait = gate_hook.configured_wait(home) if wait is None else wait  # the running Lunete's own wait, when it says it
     shown = str(path)
     if shown.startswith(str(Path.home()) + os.sep):
@@ -684,6 +685,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     # "broken": it can't start (`missing`), or Claude Code never runs it (`never_run`)
     return {"hook": hook, "missing": gone, "never_run": off,
             "repair": repair_command(path) if hook == "broken" and (gone or data.get("disableAllHooks") is not True) else None,
+            "old": OLD_LAUNCHER_LINE if old else None,  # the words of `gate status`
             "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),

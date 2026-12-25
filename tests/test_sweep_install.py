@@ -106,6 +106,20 @@ class OldLauncherTest(Base):
                 self.assertEqual(self.install(), 0)
                 self.assertIn("a file in your project", "\n".join(self.lines))
 
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_settings_says_so_in_the_same_words(self):
+        for name, start in self.STARTS.items():
+            with self.subTest(name), mock.patch.object(gi, "_finds_lunete", return_value=True):
+                self.write(start)
+                st = gi.state(self.path, self.home, user_settings=self.other)
+                self.assertEqual((st["hook"], st["old"]), ("installed", gi.OLD_LAUNCHER_LINE))
+        self.path.unlink()
+        self.assertIsNone(gi.state(self.path, self.home, user_settings=self.other)["old"])
+        self.install()
+        self.assertIsNone(gi.state(self.path, self.home, user_settings=self.other)["old"])
+        page = (ROOT / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("st.old", page)  # and the page shows it
+
     def test_a_hook_that_ignores_the_project_folder_is_not_old(self):
         for start in (f"-Ic {shlex.quote(gi.launcher())}", "-I -m lunete"):
             with self.subTest(start[:5]):
