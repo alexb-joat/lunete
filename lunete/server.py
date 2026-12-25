@@ -223,6 +223,10 @@ def list_sessions(folder: Path) -> list[dict]:
     return out
 
 
+# NaN from an older version becomes None: the page can't parse it. Made once: json.loads() would build one for every line.
+_SAVED = json.JSONDecoder(parse_constant=lambda _: None)
+
+
 def read_session(folder: Path, sid: str, newest: bool = False) -> list[dict] | None:
     """A saved session's events from its start, or its last ones with `newest`, at most about MAX_EVENTS; None when there is no
     such session or its file can't be read."""
@@ -238,7 +242,7 @@ def read_session(folder: Path, sid: str, newest: bool = False) -> list[dict] | N
         with path.open(encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
-                    ev = json.loads(line, parse_constant=lambda _: None)  # NaN from an older version: the page can't parse it
+                    ev = _SAVED.decode(line)
                 except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
                     continue
                 if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
