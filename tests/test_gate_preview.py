@@ -184,6 +184,12 @@ class ShellMeaningTest(unittest.TestCase):
                     "rm -rf build 2>&1", "rm -rf build < input", "rm -rf build <<EOF", "rm -rf build 1>/dev/null 2>&1"):
             self.assertIsNone(self.names(cmd), cmd)
 
+    def test_a_setting_that_changes_where_cd_goes_or_what_a_pattern_means_gives_no_preview(self):
+        self.assertEqual(self.names("set -e; rm -rf build"), ["build/"])
+        for cmd in (f"export CDPATH={self.dir}; cd other && rm -rf x", f"CDPATH={self.dir}; cd other && rm -rf x",
+                    f"CDPATH={self.dir} cd other && rm -rf x", "set -f; rm -rf *", "set -ef; rm -rf *", "set -o noglob; rm -rf *"):
+            self.assertIsNone(self.names(cmd), cmd)
+
     def test_a_newline_gives_no_preview_because_the_shell_runs_each_line_in_turn(self):
         for cmd in (f"rm -rf build\ncd {self.dir / 'tmp'}\nrm -rf *", "rm -rf build\n", "rm -rf build\r\nls", "ls\nrm -rf build"):
             self.assertIsNone(self.names(cmd), repr(cmd))

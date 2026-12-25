@@ -43,6 +43,7 @@ ALWAYS_WORKS = {"echo", "true", ":", "pwd", "export"}  # what follows one of the
 RUNS_TEXT = {"eval", "source", "."}  # they can move the folder and the home, and the command doesn't show how
 SETS_VARIABLES = {"export", "declare", "typeset", "readonly", "local", "unset", "read"}
 SETS_HOME = re.compile(r"HOME(\+?=|$)")
+SETS_CDPATH = re.compile(r"CDPATH\+?=")  # with it, `cd name` may land in another folder than the one here
 DELETES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|shred)(?![\w.-])|(?<!\S)-delete(?!\S)")
 NESTED_SET = re.compile(r"\[[^\]]*\[")  # `[[:digit:]]` and the like, which Python's glob reads as something else
 ONLY_TEXT = {"echo", "printf", "grep"}  # a delete in their words is only text, unless a pipe hands it on
@@ -271,7 +272,7 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
         if here is None and not os.path.isabs(target):
             raise Unknown("the folder can't be told")
         if is_pattern and not patterns_known:
-            raise Unknown("shopt can make a pattern take hidden files too")
+            raise Unknown("shopt or set changes what a pattern takes")
         joined = os.path.join(here or "", target)
         if _through_link(joined):
             raise Unknown("a `..` after a link")
@@ -286,6 +287,8 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
         before = [_text(w) for w in seg[:i]]
         if any(SETS_HOME.match(w) for w in before):
             raise Unknown("HOME is changed")
+        if any(SETS_CDPATH.match(_text(w)) for w in seg):
+            raise Unknown("CDPATH is changed")
         if i >= len(seg):
             continue
         if _text(seg[i]) in RESERVED:
@@ -309,7 +312,7 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
             here, home_known = None, False
         elif prog in SETS_VARIABLES and any(SETS_HOME.match(_text(a)) for a in args):
             home_known = False
-        elif prog == "shopt":
+        elif prog == "shopt" or prog == "set" and any("noglob" in t or t.startswith("-") and "f" in t for t in map(_text, args)):
             patterns_known = False
         elif prog == "rm":
             flags_done = False
