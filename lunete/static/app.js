@@ -3370,7 +3370,7 @@ const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 /* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
    and the reason typed on Deny, and the AI mark for the session that asked. */
 const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn",
-  "no page": "A command came while no page was open" };
+  "no page": "A command came while no page was open", stopped: "A command was waiting when Lunete stopped" };
 function gateLogRow(c) {
   const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
@@ -3382,6 +3382,7 @@ function gateLogRow(c) {
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
     c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
+    c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before you answered, so Claude Code took over: it asked in the terminal, or refused where it can't ask. The time is when the command was asked about." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
 function logRow(c) {

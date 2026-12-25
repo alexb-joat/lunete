@@ -40,6 +40,7 @@
 
 - Approvals: the card of a forced delete no longer names a folder that may be the wrong one. In `test -d x && cd sub; rm -rf data` it named `sub/data`, also when the `cd` had not run and `data` was deleted. The same goes for a folder or home that `eval`, `source` or `export HOME=` can change. When Lunete can't tell what a delete would take, the card now says that; it said nothing.
 - Approvals: the card says when a command may delete more than it lists. In `rm -rf build && nice -n 5 rm -rf keep` it listed `build` alone, as if that were all. It also says so for a delete inside `find`, `xargs`, `bash -c` or `git clean`, among others.
+- Approvals: a command that was waiting when Lunete stopped shows in the Log after the next start, as *A command was waiting when Lunete stopped*. It was missing there, although Claude Code may have asked you about it in the terminal.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
 - With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.

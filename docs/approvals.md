@@ -123,7 +123,7 @@ A hook installed by a Lunete from before requests were signed is refused by a ne
 
 ## The Log
 
-Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open* and *was withdrawn* (the hook stopped waiting). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
+Every outcome is a row in the **Log**, with who decided: **You** for an Allow or Deny, **no answer** when nobody did. A row has the command (masked), the rule that held it and, for a Deny, your reason. The outcomes are *Allowed*, *Denied*, *went unanswered*, *came while no page was open*, *was withdrawn* (the hook stopped waiting) and *was waiting when Lunete stopped* (that row appears at Lunete's next start). A row also says it was asked by Claude Code, with the AI mark. For an Allow it also says how the command ended (**After your Allow**), once that is known. Only a paired browser sees these rows.
 
 ## Another tool that holds the same commands
 

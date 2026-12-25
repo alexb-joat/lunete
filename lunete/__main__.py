@@ -344,6 +344,7 @@ def watch(args, argv: list[str]) -> None:
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)
+    gate.settle()  # after serve(): with the port taken this start ends there, and the Lunete that has it may be holding commands
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))

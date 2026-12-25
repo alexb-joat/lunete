@@ -460,6 +460,23 @@ class Gate:
         if items:
             self._follow(*items)
 
+    def settle(self) -> None:
+        """At a start: a request in the log with no outcome was waiting when Lunete stopped. Its hook has had its answer (see
+        `fallback`); this gives the command its row in the Log, at the time it was asked. Another Lunete on the same data
+        may still hold it: its own outcome then takes the place of this one (`log_rows`)."""
+        waiting = {}
+        for rec in self._records():
+            rid = rec.get("id")
+            if isinstance(rid, str) and rec.get("event") == "request":
+                waiting[rid] = rec
+            elif isinstance(rid, str) and rec.get("event") == "outcome":
+                waiting.pop(rid, None)
+        for rid, rec in waiting.items():
+            asked = {"ts": rec["ts"]} if isinstance(rec.get("ts"), int | float) else {}
+            rules = rec["rules"] if isinstance(rec.get("rules"), list) else []
+            self._append({**asked, "event": "outcome", "id": rid, "outcome": "stopped", "by": None, "typed": None, "rules": rules,
+                          **{k: rec[k] for k in ("command", "mode", "session", "severity") if k in rec}})
+
     def close(self) -> None:
         """Stop looking for results (the server is going away; a restart picks them up again)."""
         self._closed.set()
@@ -524,10 +541,13 @@ class Gate:
         outcomes = [r for r in records if r.get("event") == "outcome"]
         ended = {str(r.get("id")): {"state": str(r.get("state")), "code": r.get("code") if isinstance(r.get("code"), int) else None,
                                     "line": str(r.get("line") or "")} for r in records if r.get("event") == "result"}
+        answered = {str(r.get("id")) for r in outcomes if r.get("outcome") != "stopped"}
         rows = []
         for seq, rec in enumerate(outcomes, 1):
             if before is not None and seq >= before:
                 continue
+            if rec.get("outcome") == "stopped" and str(rec.get("id")) in answered:
+                continue  # another Lunete on the same data was still holding it (see settle)
             person = rec.get("by") == "person"
             if person_only and not person:
                 continue
