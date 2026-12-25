@@ -17,7 +17,7 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
-    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
+    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
      r"|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b"
      r"|\|\s*iex\b", True, "danger",
      "Downloads a script and runs it straight away, unseen."),
@@ -47,11 +47,11 @@ TOO_LONG = "Too long for Lunete to check, so it is held. Read it before you appr
 _CONTINUED = re.compile(r"\\\r?\n")
 _DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")  # $'..' and $".." are quotes too
 _ESCAPED = re.compile(r"\\(.)", re.S)
-# Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
+# Options that come before git's subcommand: `-C dir`, `-c a=b`, `--git-dir dir` or `--git-dir=dir`, `-P` and a few more
 # An unquoted one can't start with a quote, so "x" has one reading, not two (CodeQL js/redos on the page's copy, 19 Dec)
 _ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"']\S*)"""
-_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)=" + _ARG
-                          + r"|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])")
+_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)(?:=|[ \t]+)" + _ARG
+                          + r"|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)))+(?=[ \t])")
 
 
 def _as_the_shell_reads_it(cmd: str) -> str:

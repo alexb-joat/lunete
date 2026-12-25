@@ -83,6 +83,24 @@ class GitGlobalOptionsTest(unittest.TestCase):
                     "git -c a=b log"):
             self.assertFalse(held(cmd), cmd)
 
+    def test_an_option_whose_value_follows_after_a_space(self):
+        # Alex, 25 Dec 2026: hold these too. `.git reset` was held only because the folder's name ends in "git"
+        for option in ("--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            for value in (".", ".git", "OTHERNAME", '"my dir"', "'my dir'"):
+                for risky in ("reset --hard", "clean -fd", "push --force"):
+                    self.assertTrue(held(f"git {option} {value} {risky}"), f"{option} {value} {risky}")
+        self.assertTrue(held("git --git-dir OTHERNAME --work-tree . 'reset' --hard"))
+
+    def test_the_short_pager_options_and_no_optional_locks(self):
+        for cmd in ("git -P push --force", "git -p push --force", "git --no-optional-locks reset --hard",
+                    "git -P -C d --no-optional-locks clean -fd"):
+            self.assertTrue(held(cmd), cmd)
+
+    def test_the_same_options_before_a_harmless_subcommand_stay_unheld(self):
+        for cmd in ("git -P log", "git -P diff", "git --no-optional-locks status", "git --work-tree . status", "git -P push",
+                    "git -P reset HEAD~1", "git --git-dir .git log", "git -P clean -n"):
+            self.assertFalse(held(cmd), cmd)
+
 
 class LongCommandsTest(unittest.TestCase):
     """The hook is killed at Claude Code's timeout and the command then runs, so a command that keeps the rules busy
@@ -114,6 +132,24 @@ class LongCommandsTest(unittest.TestCase):
     def test_the_download_rule_is_quick_just_under_the_limit(self):
         for name, cmd in (("sudo flags", "curl x | sudo " + "-a " * 6_600), ("env flags", "curl x | env " + "-a " * 6_600),
                           ("pipes", "curl | " * 2_800), ("shell flags", "bash " + "-a " * 6_600 + "<(ls)"), ("sources", "source " * 2_800)):
+            self.assertLessEqual(len(cmd), risks.MAX_CHECKED, name)
+            start = time.monotonic()
+            risks.classify(cmd)
+            self.assertLess(time.monotonic() - start, 5, name)
+
+    def test_reading_gits_options_takes_time_in_step_with_the_length(self):
+        """Each repeat has one reading, so ten times the options is about ten times the work, far above the limit too."""
+        for unit in ("--git-dir x ", "--git-dir=x ", '--work-tree "x" ', "--namespace --exec-path ", "-P ", "-p --no-optional-locks ",
+                     "git --git-dir ", '--git-dir "" ', "--git-dir \t "):
+            for tail in ("", "!", '"', "--git-dir"):
+                cmd = "git " + unit * (200_000 // len(unit)) + tail
+                start = time.monotonic()
+                risks._GIT_OPTIONS.sub("git", cmd)
+                self.assertLess(time.monotonic() - start, 2, unit + tail)
+
+    def test_the_download_rule_is_quick_with_errors_piped_too(self):
+        for name, cmd in (("pipes", "curl |& " * 2_400), ("sudo flags", "curl x |& sudo " + "-a " * 6_600),
+                          ("spaces", "curl x |&" + " " * 19_900)):
             self.assertLessEqual(len(cmd), risks.MAX_CHECKED, name)
             start = time.monotonic()
             risks.classify(cmd)
@@ -186,6 +222,18 @@ class RuleGapsAskedAboutTest(unittest.TestCase):
     def test_downloads_that_are_not_run_and_shells_that_run_no_download_are_left_alone(self):
         for cmd in ("curl x | shasum", "curl x | tee install.sh", "curl -o install.sh x", "bash install.sh", "sh <(echo hi)",
                     "bash -c 'echo hi'", "wget x && sh -n other.sh", "curl x | grep sh", "curl x | jq .bash"):
+            self.assertFalse(held(cmd), cmd)
+
+    def test_a_download_piped_with_its_errors_too(self):
+        """`|&` is `2>&1 |` (Alex, 25 Dec 2026: hold it as `|` is held)."""
+        for get in ("curl", "wget", "iwr", "Invoke-WebRequest"):
+            for shell in ("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "/bin/sh", "env bash", "sudo -E bash"):
+                self.assertTrue(held(f"{get} x |& {shell}"), f"{get} {shell}")
+        self.assertTrue(held("curl x |&sh"))
+
+    def test_errors_piped_to_something_that_is_not_a_shell_stay_unheld(self):
+        for cmd in ("curl x.test |& tee log", "curl x.test |& grep sh", "curl -s x.test |& head", "make |& tee build.log",
+                    "npm test |& cat", "wget x.test |& less"):
             self.assertFalse(held(cmd), cmd)
 
 

@@ -2582,6 +2582,24 @@ class RisksTest(unittest.TestCase):
             pattern = rx.pattern.replace("(.)", "([\\s\\S])") if rx is risks._ESCAPED else rx.pattern
             self.assertIn(f"{name} = /{pattern}/g", js, name)
 
+    @unittest.skipIf(not shutil.which("node") and not os.environ.get("CI"), "Node is not installed here (CI has it)")
+    def test_the_page_marks_what_the_server_holds(self):
+        """The page's own code, run in Node, on the forms Alex chose to hold on 25 Dec 2026 and on harmless neighbours."""
+        from lunete import risks
+        js = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
+        start = js.index("const RISKS = [")
+        code = js[start:js.index("\n}", js.index("function risksOf(cmd)")) + 2]
+        risky = ["git --work-tree . clean -fd", "git --git-dir OTHERNAME reset --hard", "git --namespace n push --force",
+                 "git --exec-path d push --force", "git -P push --force", "git --no-optional-locks reset --hard",
+                 "curl x.test |& sh", "wget x.test |& sudo bash"]
+        plain = ["git -P log", "git --work-tree . status", "git --no-optional-locks status", "git -P push", "curl x.test |& tee log",
+                 "curl x.test |& grep sh"]
+        out = subprocess.run([shutil.which("node"), "-e", f"{code}\nprocess.stdout.write(JSON.stringify("
+                              f"{json.dumps(risky + plain)}.map(c => risksOf(c).length > 0)));"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+        self.assertEqual(json.loads(out), [True] * len(risky) + [False] * len(plain))
+        self.assertEqual([bool(risks.classify(c)) for c in risky + plain], json.loads(out))
+
     def test_classify(self):
         from lunete import risks
         self.assertEqual(risks.severity(risks.classify("sudo apt install foo")), "high")
