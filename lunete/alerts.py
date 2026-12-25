@@ -575,7 +575,7 @@ class TrioditisSecurityWatcher:
         for ln in self.tail.lines():
             try:
                 r = json.loads(ln)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(r, dict):
                 continue

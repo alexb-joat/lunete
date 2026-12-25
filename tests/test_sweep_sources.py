@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
+from lunete import alerts, board, codex, server, sources, usage
 from lunete import permission_prompts as pp
-from lunete import server, sources
 from lunete import team as team_view
 
 DEEP = '{"a":' * 100_000 + "1" + "}" * 100_000  # nested past what the parser can hold
@@ -123,6 +123,33 @@ class OddLines(Base):
         self.assertTrue(sources.moved_on_since(p, 0))
         p.write_text('{"type":"ai-title","x":' + '{"a":' * 100_000 + "1" + "}" * 100_001 + "\n")
         self.assertIsNone(sources.session_title(p))
+
+    def test_the_other_readers_lose_only_the_line_nested_too_deep(self):
+        with self.subTest("codex"):
+            day = self.tmp / "codex/sessions/2026/12/25"
+            day.mkdir(parents=True)
+            p = day / "rollout-a.jsonl"
+            p.write_text(json.dumps({"type": "session_meta", "payload": {"cwd": str(self.root)}}) + "\n")
+            w = codex.CodexWatcher(self.root, self.tmp / "codex")
+            with p.open("a") as f:
+                f.write('{"type":"event_msg","k":"CommandExecution","payload":' + DEEP + "}\n")
+                f.write(json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "item": {
+                    "type": "CommandExecution", "id": "c1", "command": "ls", "cwd": str(self.root), "status": "completed"}}}) + "\n")
+            self.assertEqual([e["type"] for e in w.poll()], ["command"])
+        with self.subTest("refused requests"):
+            log = self.tmp / "security.jsonl"
+            log.write_text("")
+            got = Alerts()
+            r = alerts.TrioditisSecurityWatcher(log, got)
+            log.write_text(DEEP + '\n{"client":"192.0.2.7","reason":"bad key"}\n')
+            r.poll()
+            self.assertEqual(len(got.got), 1)
+        p = self.dir / "a.jsonl"
+        p.write_text('{"type":"assistant","k":"tool_use","message":' + DEEP + "}\n" + turn(1, time.time()))
+        with self.subTest("tools on the Dashboard"):
+            board.AgentTools(lambda: [p])._read(time.time())
+        with self.subTest("token use"):
+            self.assertEqual(usage.ClaudeUsage(self.dir)._parse(p)["turns"], 1)
 
     def test_numbers_that_are_not_json_never_reach_the_page(self):
         log = self.tmp / "d.jsonl"
