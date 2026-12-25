@@ -180,7 +180,7 @@ const FORCE_PUSH = "Replaces what is on GitHub with your copy. Save points that 
 const FORCE_FLAG = /^(--force(-with-lease)?(=.*)?|-[A-Za-z]*f[A-Za-z]*|\+\S+)$/;
 /* {branch} of the first force push in a command ("" when it names none), or null. */
 function forcePush(cmd) {
-  const toks = tokenize(asTheShellReadsIt(cmd));
+  const toks = tokenize(asTheShellReadsIt(cmd), true);
   for (let i = 0; i + 1 < toks.length; i++) {
     if (!/(^|[\\/])git(\.exe)?$/.test(toks[i].t) || toks[i + 1].t !== "push") continue;
     const rest = [];
@@ -242,77 +242,208 @@ function risksOf(cmd) {
   const texts = [...new Set([cmd, asTheShellReadsIt(cmd), asTheShellReadsIt(commandsAsWords(cmd))])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
 }
-function tokenize(s) {
-  const out = []; let i = 0;
+/* Where the text that $( opens ends: the index after its ")". Quotes, comments and heredocs inside are stepped over, so a
+   ")" or an apostrophe in them ends nothing. s[i] is the "(". */
+function insideEnd(s, i) {
+  let depth = 0, q = null; const docs = [];
+  for (let j = i; j < s.length; j++) {
+    const c = s[j];
+    if (c === "\\" && q !== "'") { j++; continue; }
+    if (q) { if (c === q) q = null; continue; }
+    if (c === '"' || c === "'" || c === "`") q = c;
+    else if (c === "#" && /\s/.test(s[j - 1])) { while (j + 1 < s.length && s[j + 1] !== "\n") j++; }
+    else if (c === "<" && s[j + 1] === "<") {
+      const m = HEREDOC.exec(s.slice(j));
+      if (m) { docs.push(m[3]); j += m[0].length - 1; } else j += s[j + 2] === "<" ? 2 : 1;
+    } else if (c === "\n" && docs.length) {
+      for (const word of docs.splice(0)) {
+        const end = new RegExp(`\\n\\t*${word.replace(/\./g, "\\.")}(?=\\n|\\)|$)`, "g"); end.lastIndex = j;
+        if (end.exec(s)) j = end.lastIndex - 1;
+      }
+    } else if (c === "(") depth++;
+    else if (c === ")" && !--depth) return j + 1;
+  }
+  return s.length;
+}
+const HEREDOC = /^<<(-?)[ \t]*\\?(['"]?)([A-Za-z_][\w.-]*)\2/;
+/* The words of a command as the shell splits them. A space or a tab ends a word and a new line ends a command, so both are
+   kept: `gap` is what stood before a word, `nl` a line break, `comment` and `doc` the text the shell doesn't run as words.
+   `plain` reads a text whose quotes were already taken out (asTheShellReadsIt): there a "#" or "$(" may have been quoted,
+   so nothing is read as a comment, a heredoc or a command inside. */
+function tokenize(s, plain = false) {
+  const out = [], docs = []; let i = 0, gap = "";
+  const push = (t, more) => { out.push({ t, gap, ...more }); gap = ""; };
   while (i < s.length) {
     const c = s[i];
-    if (/\s/.test(c)) { i++; continue; }
-    const two = s.slice(i, i + 2);
-    if (["&&", "||", ">>"].includes(two)) { out.push({ t: two, op: true }); i += 2; continue; }
-    if ("|><;".includes(c)) { out.push({ t: c, op: true }); i++; continue; }
-    let j = i, q = null, t = "";
+    if (c === "\n") {
+      const last = out[out.length - 1];
+      push("\n", { nl: true, op: true, cont: !!(last && last.cont) }); i++;
+      /* A heredoc's lines follow the line that names it. Without its closing line they are read as commands: never hidden. */
+      for (const doc of docs.splice(0)) {
+        const lines = s.slice(i).split("\n"), end = lines.findIndex(l => (doc.dash ? l.replace(/^\t+/, "") : l) === doc.word);
+        if (end < 0) continue;
+        lines.slice(0, end + 1).forEach((line, n) => {
+          if (n) push("\n", { nl: true, cont: true });
+          if (line) push(line, { doc: true, literal: doc.literal || n === end });
+          i += line.length + (n < end ? 1 : 0);
+        });
+      }
+      continue;
+    }
+    if (c === " " || c === "\t" || c === "\r") { gap += c; i++; continue; }
+    if (s.startsWith("\\\n", i)) { push("\\", { cont: true }); i++; continue; }
+    if (c === "#" && !plain) {
+      const end = s.indexOf("\n", i), t = s.slice(i, end < 0 ? s.length : end);
+      push(t, { comment: true }); i += t.length; continue;
+    }
+    const rest = s.slice(i);
+    const op = !/^[<>]\(/.test(rest) && !rest.startsWith("((")
+      && /^(&&|\|\||\|&|;;|&>>|&>|(\d+(?=[<>]))?(<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|\||&|;|\(|\))/.exec(rest);
+    if (op) {
+      const doc = !plain && /^\d*<</.test(op[0]) && HEREDOC.exec(rest.replace(/^\d+/, ""));
+      if (doc) docs.push({ dash: !!doc[1], literal: !!doc[2], word: doc[3] });
+      push(op[0], { op: true, redirect: /[<>]/.test(op[0]) }); i += op[0].length; continue;
+    }
+    let j = i, q = null;
+    if (rest.startsWith("((")) j = insideEnd(s, i);
     while (j < s.length) {
       const d = s[j];
-      if (q) { if (d === q) q = null; t += d; j++; continue; }
-      if (d === '"' || d === "'") { q = d; t += d; j++; continue; }
-      if (/\s/.test(d) || "|><;".includes(d) || s.slice(j, j + 2) === "&&") break;
-      t += d; j++;
+      if (d === "\\" && q !== "'") { if (!q && s[j + 1] === "\n") break; j += 2; continue; }
+      if (!plain && q !== "'" && q !== "$'") {
+        if (d === "`") { const end = s.indexOf("`", j + 1); j = end < 0 ? s.length : end + 1; continue; }
+        if (s[j + 1] === "(" && (d === "$" || (!q && (d === "<" || d === ">")))) { j = insideEnd(s, j + 1); continue; }
+      }
+      if (q) { if (d === q.slice(-1)) q = null; j++; continue; }
+      if (d === '"' || d === "'") { q = d === "'" && s[j - 1] === "$" ? "$'" : d; j++; continue; }
+      if (" \t\r\n|<>;".includes(d) || (d === "&") || (d === "(" || d === ")") && !plain) break;
+      j++;
     }
-    out.push({ t }); i = j;
+    j = Math.min(Math.max(j, i + 1), s.length);
+    push(s.slice(i, j)); i = j;
   }
   return out;
 }
-function explainCommand(cmd) {
-  const toks = tokenize(cmd), parts = [], summaries = [];
+/* The commands inside $( ), backticks and <( ): each runs although it stands inside a word of another. */
+function commandsInside(text, quoted = true) {
+  const found = []; let q = null;
+  for (let j = 0; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\" && q !== "'") { j++; continue; }
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (quoted && c === "'" && !q) { q = c; continue; }
+    if (quoted && c === '"') { q = q ? null : c; continue; }
+    if (c === "`") {
+      const end = text.indexOf("`", j + 1);
+      found.push(text.slice(j + 1, end < 0 ? text.length : end)); j = end < 0 ? text.length : end;
+    } else if (text[j + 1] === "(" && (c === "$" || (!q && (c === "<" || c === ">")))) {
+      const end = insideEnd(text, j + 1), inner = text.slice(j + 2, text[end - 1] === ")" ? end - 1 : end);
+      if (c === "$" && inner.startsWith("(")) found.push(...commandsInside(inner));  // $(( )) is arithmetic
+      else found.push(inner);
+      j = end - 1;
+    }
+  }
+  return found;
+}
+/* The shell's own words: the command follows them. */
+const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time", "esac"]);
+const LISTS = new Set(["for", "case", "select"]);  // what follows them is a list of values, not a command
+/* Programs that run what a heredoc hands them. */
+const RUNS_INPUT = /^(ba|z|da|k)?sh$|^(python[0-9.]*|py|node|perl|ruby|ssh|fish|pwsh|powershell)$/;
+const SCRIPT_RUNNERS = /^((ba|z|da|k)?sh|python[0-9.]*|py|node|perl|ruby)$/;
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+/* Every command in the text: {name, says}, the parts to show, and the names of the commands inside others. */
+function readCommand(cmd, depth = 0) {
+  const toks = tokenize(cmd), parts = [], said = [], inside = [];
   let prog = null, spec = null, sawSub = false, afterM = false, module = null, idx = 0;
+  let target = false, list = false, sets = [], script = false, fed = 0;
+  const say = text => { if (said.length) said[said.length - 1].says = text; };
+  const look = text => { if (depth > 3) return; for (const c of commandsInside(...text)) { const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside); } };
+  const end = () => {
+    if (!prog && sets.length) said.push({ name: sets.join(", "), says: `Sets ${sets.join(", ")}` });
+    prog = null; spec = null; sawSub = false; afterM = false; module = null; list = false; sets = []; script = false; target = false;
+  };
   for (const tk of toks) {
-    const t = tk.t, low = t.toLowerCase();
-    if (tk.op) { parts.push({ t, cls: "op", tip: { title: t, body: OPS[t] || "Connects commands." } }); prog = null; spec = null; sawSub = false; continue; }
+    const t = tk.t, low = t.toLowerCase(), add = (cls, tip) => parts.push({ t, gap: tk.gap, cls, tip });
+    if (tk.nl) { parts.push({ t, nl: true }); if (!tk.cont) end(); continue; }
+    if (tk.comment) { add("note", { title: "Comment", body: "The shell ignores it, up to the end of this line. The next line still runs." }); continue; }
+    if (tk.doc) {
+      add("str", { title: "Input text", body: "Handed to the command that asked for it with <<. A shell or a language runs it as code." });
+      if (!tk.literal) look([t, false]);
+      continue;
+    }
+    if (tk.cont) { add("op", { title: "\\", body: "The command goes on in the next line." }); continue; }
+    if (tk.op) {
+      add("op", { title: t, body: OPS[t] || (tk.redirect ? "Redirects input or output." : t === "&" ? "Runs what is before it in the background and goes on." : "Connects commands.") });
+      if (!tk.redirect) { end(); continue; }
+      target = true;
+      if (/<<-?$/.test(t) && !/<<<$/.test(t) && RUNS_INPUT.test(prog || "")) fed++;
+      continue;
+    }
+    look([t]);
+    if (target) { target = false; add("path", { title: t, body: "Where the input comes from or the output goes." }); continue; }
+    if (list) { add("unk", { title: t, body: "A value in the list the commands run over." }); continue; }
     if (!prog) {
-      if (low === "sudo") { parts.push({ t, cls: "prog", tip: { title: "sudo", body: COMMANDS.sudo.d, tone: "danger" } }); continue; }
+      if (KEYWORDS.has(low)) { add("op", { title: t, body: "A word of the shell itself: it decides whether or how often commands run." }); continue; }
+      if (LISTS.has(low)) { list = true; add("op", { title: t, body: "Runs the commands that follow for each value or case." }); continue; }
+      const set = /^([A-Za-z_]\w*)\+?=/.exec(t);
+      if (set) { sets.push(t); add("flag", { title: t, body: `Sets ${set[1]}. With a command after it, only that command sees it, and it can change what the command runs.` }); continue; }
+      if (low === "sudo") { add("prog", { title: "sudo", body: COMMANDS.sudo.d, tone: "danger" }); continue; }
       const p = /^(\.\/|\.\\)?\.?venv[\\/](bin|scripts)[\\/]activate(\.ps1)?$/i.test(t) ? "source"
         : low.replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
-      prog = p; spec = COMMANDS[p] || null;
+      prog = p; spec = COMMANDS[p] || null; idx = 0;
       if (/activate(\.ps1)?$/i.test(t)) {
-        parts.push({ t, cls: "prog", tip: { title: "Activate the virtual environment", body: "Switches this terminal to the project's private box of libraries. Your prompt shows (.venv) while it's on." } });
-        summaries.push("Switch on the project's virtual environment."); continue;
+        add("prog", { title: "Activate the virtual environment", body: "Switches this terminal to the project's private box of libraries. Your prompt shows (.venv) while it's on." });
+        said.push({ name: t, says: "Switch on the project's virtual environment", set: sets }); continue;
       }
-      parts.push({ t, cls: spec ? "prog" : "unk", tip: { title: t, body: spec ? spec.d : "A program or script. It isn't in the dictionary yet." } });
-      if (spec) summaries.push(spec.d.replace(/\.$/, ""));
-      idx = 0; continue;
+      add(spec ? "prog" : "unk", { title: t, body: spec ? spec.d : "A program or script. It isn't in the dictionary yet." });
+      said.push({ name: t, says: spec ? spec.d.replace(/\.$/, "") : `Runs ${t}`, set: sets }); continue;
     }
     idx++;
     if (afterM) {
-      afterM = false; module = low;
-      parts.push({ t, cls: "sub", tip: { title: `Module: ${t}`, body: MODULES[low] || "A Python module run as a program." } });
-      summaries[summaries.length - 1] = MODULES[low] ? MODULES[low].replace(/\.$/, "") : `Runs the Python module ${t}`; continue;
+      afterM = false; module = low; script = true;
+      add("sub", { title: `Module: ${t}`, body: MODULES[low] || "A Python module run as a program." });
+      say(MODULES[low] ? MODULES[low].replace(/\.$/, "") : `Runs the Python module ${t}`); continue;
     }
     if (/^-/.test(t)) {
       if ((prog === "python" || prog === "python3" || prog === "py") && t === "-m") afterM = true;
+      if (t === "-c" || t === "-e") script = true;
       const fl = spec && spec.flags && (spec.flags[t] || spec.flags[low]);
-      parts.push({ t, cls: "flag", tip: { title: `Option ${t}`, body: fl || "An option that changes how the command behaves." } });
+      add("flag", { title: `Option ${t}`, body: fl || "An option that changes how the command behaves." });
       continue;
     }
     if (module === "trioditis" && TRIODITIS_SUB[low] && !sawSub) {
-      sawSub = true; parts.push({ t, cls: "sub", tip: { title: t, body: TRIODITIS_SUB[low] } }); summaries[summaries.length - 1] = TRIODITIS_SUB[low].replace(/\.$/, ""); continue;
+      sawSub = true; add("sub", { title: t, body: TRIODITIS_SUB[low] }); say(TRIODITIS_SUB[low].replace(/\.$/, "")); continue;
     }
     if (spec && spec.sub && spec.sub[low] && !sawSub) {
       const says = prog === "git" && low === "push" && forcePush(cmd) ? FORCE_PUSH : spec.sub[low];
-      sawSub = true; parts.push({ t, cls: "sub", tip: { title: `${prog} ${t}`, body: says } });
-      summaries[summaries.length - 1] = says.replace(/\.$/, ""); continue;
+      sawSub = true; add("sub", { title: `${prog} ${t}`, body: says }); say(says.replace(/\.$/, "")); continue;
     }
-    if (/^["']/.test(t)) { parts.push({ t, cls: "str", tip: { title: "Text in quotes", body: "Passed as one piece, spaces included. Often a message or a search phrase." } }); continue; }
-    if (/^https?:\/\//.test(t)) { parts.push({ t, cls: "path", tip: { title: "Web address", body: "Where the command connects to." } }); continue; }
-    if (t === "." ) { parts.push({ t, cls: "path", tip: { title: ".", body: "This folder (everything in it)." } }); continue; }
-    if (t === "..") { parts.push({ t, cls: "path", tip: { title: "..", body: "The folder one level up." } }); continue; }
-    if (t === "~" || t.startsWith("~/")) { parts.push({ t, cls: "path", tip: { title: t, body: "~ is your home folder." } }); continue; }
-    if (/^\$/.test(t)) { parts.push({ t, cls: "flag", tip: { title: t, body: "A variable: replaced by its value when the command runs." } }); continue; }
-    if (/[\\/.]/.test(t)) { parts.push({ t, cls: "path", tip: { title: t, body: "A file or folder." } }); continue; }
-    parts.push({ t, cls: "unk", tip: { title: t, body: "A value given to the command, like a name or a number." } });
+    /* The script an interpreter is given is named: "Runs Python" alone doesn't say which program. */
+    if (!script && SCRIPT_RUNNERS.test(prog) && !/^["'$]/.test(t)) { script = true; said[said.length - 1].file = t; }
+    if (/^["']/.test(t)) { add("str", { title: "Text in quotes", body: "Passed as one piece, spaces included. Often a message or a search phrase." }); continue; }
+    if (/^https?:\/\//.test(t)) { add("path", { title: "Web address", body: "Where the command connects to." }); continue; }
+    if (t === "." ) { add("path", { title: ".", body: "This folder (everything in it)." }); continue; }
+    if (t === "..") { add("path", { title: "..", body: "The folder one level up." }); continue; }
+    if (t === "~" || t.startsWith("~/")) { add("path", { title: t, body: "~ is your home folder." }); continue; }
+    if (/^\$/.test(t)) { add("flag", { title: t, body: "A variable: replaced by its value when the command runs." }); continue; }
+    if (/[\\/.]/.test(t)) { add("path", { title: t, body: "A file or folder." }); continue; }
+    add("unk", { title: t, body: "A value given to the command, like a name or a number." });
   }
-  const risks = risksOf(cmd);
-  const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
-  return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
+  end();
+  return { parts, said, inside, fed };
+}
+/* How many commands are described in full; the rest are counted and named. */
+const DESCRIBED = 5;
+function explainCommand(cmd) {
+  const { parts, said, inside, fed } = readCommand(cmd);
+  const phrase = c => c.says.replace(/\.$/, "") + (c.file ? ` (${c.file})` : "") + (c.set && c.set.length ? `, with ${c.set.join(", ")} set for it` : "") + ".";
+  const shown = said.length > DESCRIBED ? said.slice(0, DESCRIBED - 1) : said;
+  let summary = !said.length ? "A command." : said.length === 1 ? capital(phrase(said[0]))
+    : `${said.length} commands. ` + shown.map((c, i) => `${i + 1}) ${capital(phrase(c))}`).join(" ");
+  if (shown.length < said.length) summary += ` And ${said.length - shown.length} more, not described here: ${[...new Set(said.slice(shown.length).map(c => c.name))].join(", ")}.`;
+  if (inside.length) summary += ` Contains a command inside $( ) or backticks, which runs too: ${[...new Set(inside)].join(", ")}.`;
+  if (fed) summary += " The lines after << are run as code and aren't described here.";
+  return { parts, summary, risks: risksOf(cmd) };
 }
 /* A run of a right-to-left script (Hebrew, Arabic and others) reorders what is around it, so two names swap places on
    screen. Each run is set apart, and words and paths stay in the order the shell takes them. */
@@ -320,8 +451,28 @@ const RTL_RUN = /((?:[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Scri
 const inOrder = text => String(text).split(RTL_RUN).map((part, i) => i % 2 ? h("bdi", {}, part) : part);
 function cmdLine(cmd, prompt = "$") {
   const ex = explainCommand(cmd);
-  const line = h("div", { class: "cmd" }, h("span", { class: "p", text: prompt }));
-  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t))); });
+  /* One row for each line of the command, so a wrapped row (indented) never looks like a new command. A long run of empty
+     rows is counted instead of shown: it could push the next command out of sight. */
+  const rows = [[]];
+  for (const p of ex.parts) if (p.nl) rows.push([]); else rows[rows.length - 1].push(p);
+  const line = h("div", { class: "cmd" });
+  let empty = 0;
+  const flush = () => {
+    if (empty > 2) line.append(h("div", { class: "ln gone", text: `(${empty} empty lines)` }));
+    else for (; empty; empty--) line.append(h("div", { class: "ln" }, h("br")));
+    empty = 0;
+  };
+  rows.forEach((row, n) => {
+    if (n && !row.length) { empty++; return; }
+    flush();
+    const el = h("div", { class: "ln" }, n ? null : h("span", { class: "p", text: prompt }));
+    row.forEach((p, i) => {
+      el.append(i ? (p.gap ? " " : "") : n ? (p.gap || "").slice(0, 40) : "");
+      el.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t)));
+    });
+    line.append(el);
+  });
+  flush();
   return { line, ex };
 }
 

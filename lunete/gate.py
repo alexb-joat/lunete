@@ -35,7 +35,7 @@ from pathlib import Path
 from . import gate_result
 from .auth import write_private
 from .gate_preview import RM_RULE, preview
-from .redact import redact, redact_command, visible
+from .redact import redact, redact_command, visible, visible_command
 from .risks import classify, holds, severity
 
 TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
@@ -194,7 +194,7 @@ class Request:
         self.truncated = len(shown) > SHOWN_COMMAND
         self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown  # for the card
         self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
-        self.hidden = visible(command) != command  # the command shown has labels for characters that can't be seen
+        self.hidden = visible_command(command) != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
