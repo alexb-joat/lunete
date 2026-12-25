@@ -29,11 +29,13 @@ import base64
 import csv
 import difflib
 import hashlib
+import hmac
 import io
 import json
 import os
 import platform
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -350,6 +352,7 @@ class PersistenceWatcher:
         self.expected = expected  # ~/.lunete/expected.json: {path: sha256} Lunete wrote itself
         self.state = {id(t): self._snap(t) for t in self.targets}
         self._next = time.monotonic() + every_s
+        self._key = secrets.token_bytes(32)  # see _fingerprint; new at every start, like what the Alerter has seen
 
     def _snap(self, t: Target) -> dict[str, bytes] | None:
         snap = t.read()
@@ -394,8 +397,10 @@ class PersistenceWatcher:
         sev = t.severity if change != "removed" else "medium"
         home = str(Path.home())
         shown = "~" + name[len(home):] if name.startswith(home + os.sep) else name
-        shown = redact_path(shown)  # before it is cut; the title and the data carry it too, not only the detail
+        # Masked before it is cut, and whole, so that a very long path keeps the file's name; the title and the data carry it too.
+        shown = redact_path(shown, 100_000)
         short = shown if len(shown) < 120 else "…" + shown[-118:]
+        diff = self._diff(old, new)
         if t.kind == "ssh":
             before = set(_ssh_fingerprints((old or b"").decode("utf-8", "replace")))
             now = set(_ssh_fingerprints((new or b"").decode("utf-8", "replace")))
@@ -405,7 +410,7 @@ class PersistenceWatcher:
                       + (f"Removed: {', '.join(gone)}." if gone else "")).strip()
             title = f"SSH login keys {'gained a key' if added else 'changed'}"
         else:
-            detail = self._diff(old, new)
+            detail = self._masked(diff)
             if t.kind == "gitconfig":
                 sev = "high" if RISKY_GIT.search(detail) else "medium"
             elif t.kind == "sshconfig":
@@ -413,20 +418,31 @@ class PersistenceWatcher:
             title = f"{t.label}: {change} {Path(short).name if '/' in short or os.sep in short else short}"
         expected = self._expected(name, new)
         self.alerter.raise_("info" if expected else sev, "persistence", title,
-                            f"{short}\n{t.why}\n{detail}".strip(), fingerprint=None,
+                            f"{short}\n{t.why}\n{detail}".strip(),
+                            fingerprint=self._fingerprint(title, detail, name, *diff),
                             expected=expected, masked=t.kind != "ssh",
                             data={"path": short, "change": change, "what": t.label})
 
+    def _fingerprint(self, *parts: str) -> str:
+        """Tells apart what only looks the same once names and keys are masked. Alerts are stored and shown, so it is made
+        with a key that never leaves this process: a plain hash would let anyone try names until one fits."""
+        text = json.dumps(parts).encode()  # as JSON, no part can run into the next, and half a character is no error
+        return hmac.new(self._key, text, hashlib.sha256).hexdigest()[:16]
+
     @staticmethod
-    def _diff(old: bytes | None, new: bytes | None) -> str:
+    def _diff(old: bytes | None, new: bytes | None) -> list[str]:
+        """The changed lines as they are: nothing here is masked yet."""
         def lines(b):
             if b is None:
                 return []
             if b"\0" in b[:4096]:
                 return [f"(binary, {len(b)} bytes, sha256 {_sha(b)[:16]})"]
             return b.decode("utf-8", "replace").splitlines()
-        diff = [ln for ln in difflib.unified_diff(lines(old), lines(new), lineterm="", n=0)
+        return [ln for ln in difflib.unified_diff(lines(old), lines(new), lineterm="", n=0)
                 if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+
+    @staticmethod
+    def _masked(diff: list[str]) -> str:
         shown = "\n".join(ln[0] + redact_command(ln[1:], 299) for ln in diff[:40])  # a shell may read it: hide no command
         return shown + (f"\n… {len(diff) - 40} more changed lines" if len(diff) > 40 else "")
 

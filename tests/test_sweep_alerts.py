@@ -111,6 +111,54 @@ class Persistence(Case):
         self.assertEqual(1, len(self.out))
         self.assertNotIn(key, json.dumps(self.out))
 
+    def test_two_names_masked_alike_give_two_alerts(self):
+        names = [f"backup-of-the-shared-photo-archive-every-night-{n}.service" for n in ("one", "two")]
+        w = self.watcher(alerts.Target("Login services", "high", "why", self.home, glob="*"))
+        for change in ("added", "changed", "removed"):
+            for name in names:
+                if change == "removed":
+                    (self.home / name).unlink()
+                else:
+                    (self.home / name).write_text(f"[Service] {change}\n")
+            self.out.clear()
+            w.poll()
+            self.assertEqual([change] * 2, [o["data"]["change"] for o in self.out])
+            self.assertEqual(2, len({o["uid"] for o in self.out}), "seen one by one on the page")
+
+    def test_two_contents_masked_alike_give_two_alerts_and_the_same_change_one(self):
+        f = self.home / ".profile"
+        f.write_text("")
+        w = self.watcher(alerts.Target("Startup", "high", "why", f))
+        for fill in ("Ab3", "Cd4", "Ab3"):
+            f.write_text(f"export API_KEY=sk-ant-api03-{fill * 20}\n")
+            w.poll()
+            f.write_text("")
+            w.poll()
+        self.assertEqual(4, len(self.out), "each key added and removed; the third round repeats the first")
+
+    def test_the_fingerprint_does_not_give_the_name_away(self):
+        """It is stored and sent to the page. A plain hash would let anyone who has it try names until one fits."""
+        name = "backup-of-the-shared-photo-archive-every-night.service"
+        seen = []
+        for _ in range(2):  # Lunete started twice, the same thing each time
+            self.alerter = alerts.Alerter(self.out.append)
+            w = self.watcher(alerts.Target("Login services", "high", "why", self.home, glob="*"))
+            (self.home / name).write_text("x")
+            w.poll()
+            (self.home / name).unlink()
+            seen.append(self.out[-1]["fingerprint"])
+        self.assertNotIn(name.removesuffix(".service"), json.dumps(self.out))
+        self.assertNotEqual(*seen, "the same without a secret of its own: it can be computed from a guessed name")
+
+    def test_a_very_long_path_names_the_file_not_a_folder(self):
+        folder = self.home.joinpath(*["a-folder"] * 70)
+        folder.mkdir(parents=True)
+        w = self.watcher(alerts.Target("Login services", "high", "why", folder, glob="*"))
+        (folder / "job.service").write_text("x")
+        w.poll()
+        self.assertEqual("Login services: added job.service", self.out[0]["title"])
+        self.assertTrue(self.out[0]["data"]["path"].endswith("/a-folder/job.service"))
+
 
 class Blind(Case):
     """A watcher that can't see says so: the page's stalled mark, not silence."""
