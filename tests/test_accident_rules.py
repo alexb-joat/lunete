@@ -79,3 +79,34 @@ class DatabaseResetsOfFrameworksAndMigrationToolsTest(Base):
                 "git commit -m 'explain artisan migrate:fresh'",
             ],
         )
+
+
+class InfrastructureToolsTest(Base):
+    """Infrastructure tools."""
+
+    def test_held_and_not_held(self):
+        self.check(
+            [
+                'terraform destroy',
+                'terraform -chdir=x apply -auto-approve',
+                'terragrunt run-all destroy',
+                'tofu state rm a.b',
+                'pulumi destroy',
+                'pulumi stack rm dev',
+                'npx cdk destroy Stack',
+                'vagrant destroy -f',
+                'sls remove --stage x',
+                "ansible all -m user -a 'name=bob state=absent'",
+            ],
+            [
+                'terraform plan -destroy',
+                'terraform apply plan.tfplan',
+                'terraform fmt -check',
+                'pulumi preview',
+                'cdk diff',
+                "git commit -m 'note on terraform destroy'",
+                'vagrant up',
+                'ansible-playbook site.yml',
+                'ls terraform/destroy',
+            ],
+        )
