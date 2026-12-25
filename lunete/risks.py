@@ -47,11 +47,16 @@ TOO_LONG = "Too long for Lunete to check, so it is held. Read it before you appr
 _CONTINUED = re.compile(r"\\\r?\n")
 _DOLLAR_QUOTE = re.compile(r"\$(?=['\"])")  # $'..' and $".." are quotes too
 _ESCAPED = re.compile(r"\\(.)", re.S)
-# Options that come before git's subcommand: `-C dir`, `-c a=b`, `--git-dir dir` or `--git-dir=dir`, `-P` and a few more
-# An unquoted one can't start with a quote, so "x" has one reading, not two (CodeQL js/redos on the page's copy, 19 Dec)
-_ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"']\S*)"""
-_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:-[Cc][ \t]+" + _ARG + r"|--(?:git-dir|work-tree|namespace|exec-path)(?:=|[ \t]+)" + _ARG
-                          + r"|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|no-optional-locks)))+(?=[ \t])")
+# The options git 2.53 takes before its subcommand: `-C dir`, `-c a=b`, `--git-dir dir` or `--git-dir=dir`, `-P` and so on.
+# `--exec-path` takes a value only after `=`. A value is a run of quoted parts, escaped spaces and other characters, as in
+# `~/"my dir"` or `my\ dir`. Each part starts its own way, so a value has one reading (CodeQL js/redos on the page's copy, 19 Dec).
+# In PowerShell a backslash is a plain character: in `git -C C:\ push` the value ends at the space, so an escaped space isn't
+# followed by an option or by a subcommand the rules know.
+_ARG = r"""(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+"""
+_GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:(?:-[Cc]|--shallow-file)[ \t]+" + _ARG
+                          + r"|--(?:git-dir|work-tree|namespace|config-env|attr-source)(?:=|[ \t]+)" + _ARG + r"|--exec-path=" + _ARG
+                          + r"|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice"
+                          + r"|(?:no-)?literal-pathspecs|(?:no)?glob-pathspecs|icase-pathspecs)))+(?=[ \t])")
 
 
 def _as_the_shell_reads_it(cmd: str) -> str:
