@@ -11,6 +11,7 @@ refused with a message saying which one and why, nothing is half-applied.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import math
@@ -243,18 +244,23 @@ class Settings:
     def __init__(self, path: Path):
         self.path = path
         self.lock = threading.RLock()
-        self.data = self._load()
+        self.trouble: str | None = None  # what in the file can't be used, in words; sync sends nothing while it stands
+        self.data = self._load(defaults())
 
-    def _load(self, unreadable: dict | None = None) -> dict:
-        """Saved settings over defaults. Anything invalid in the file falls back to its default; a file that can't be
-        read at all gives `unreadable` (defaults if not given)."""
-        base = defaults()
+    def _load(self, held: dict) -> dict:
+        """Saved settings over defaults. What can't be used stays as in `held`: one value, or everything when the file
+        can't be read at all. `trouble` says so."""
+        self.trouble = None
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return base if unreadable is None else unreadable
-        if not isinstance(raw, dict):
-            return base if unreadable is None else unreadable
+            if not isinstance(raw, dict):
+                raise ValueError("it isn't a JSON object")
+        except FileNotFoundError:  # nothing saved yet
+            return held
+        except (OSError, ValueError, RecursionError) as e:
+            why = "it isn't UTF-8 text" if isinstance(e, UnicodeDecodeError) else getattr(e, "strerror", None) or str(e)
+            self.trouble = f"settings.json can't be read ({why})"
+            return held
         version = raw.pop("version", 1)
         if not (isinstance(version, int) and version >= 2) and isinstance(raw.get("look"), dict):
             raw["look"].pop("brightness", None)  # before 2 it meant -40..40, not the Dawn-Dusk slider
@@ -262,41 +268,56 @@ class Settings:
         if isinstance(src, dict) and "switchboard_log" in src and "trioditis_log" not in src:
             src["trioditis_log"] = src.pop("switchboard_log")  # renamed in 0.3
         upgrade_layout(raw.get("layout"))
+        unusable = []
 
-        def keep(cur, change, schema):
+        def keep(cur, change, schema, last, where=""):
             for k, v in change.items():
                 if k not in schema:
                     continue
                 if isinstance(schema[k], dict):
                     if isinstance(v, dict):
-                        keep(cur[k], v, schema[k])
+                        keep(cur[k], v, schema[k], last[k], f"{where}{k}.")
+                    else:
+                        cur[k] = copy.deepcopy(last[k])
+                        unusable.append(where + k)
                     continue
                 try:
                     cur[k] = _leaf(schema[k], v, k)
                 except SettingsError:
-                    pass
-        keep(base, raw, SCHEMA)
+                    cur[k] = copy.deepcopy(last[k])
+                    unusable.append(where + k)
+        base = defaults()
+        keep(base, raw, SCHEMA, held)
+        if unusable:
+            self.trouble = f"settings.json holds a value that can't be used: {', '.join(unusable)}"
         return base
+
+    def stand_in(self, last: dict) -> None:
+        """At the start, when the file can't be used: `last` (the settings as last synced) instead of the defaults."""
+        with self.lock:
+            with contextlib.suppress(SettingsError):  # from another version, which knew other settings
+                self.data = self._load(merge(defaults(), last))
 
     def update(self, change: dict) -> tuple[dict, bool]:
         """Apply and save a change. Returns (settings, whether a restart is needed).
         The file is read again first, so a key someone edited by hand while Lunete ran (approvals.other_gates has no
         switch on the page) survives a save from the page. If the file can't be read, the copy in memory is used."""
         with self.lock:
-            after = merge(self._load(unreadable=self.data), change)
+            after = merge(self._load(self.data), change)
             restart = _restart_needed(self.data, after)
             write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
-            self.data = after
+            self.data, self.trouble = after, None
         return after, restart
 
     def refresh(self) -> bool:
         """Take up what another process saved (a second Lunete, `sync now`). True when something changed."""
         with self.lock:
-            before, self.data = self.data, self._load(unreadable=self.data)
+            before, self.data = self.data, self._load(self.data)
             return self.data != before
 
     def reset(self) -> dict:
         with self.lock:
             self.data = defaults()
             write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
+            self.trouble = None
         return self.data

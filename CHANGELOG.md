@@ -99,9 +99,12 @@
 - Sync: a computer with an older Lunete no longer sends its settings over a newer version's copy that it can't read in full; it asks you to update it, also in Settings → Sync. Lunete 0.8.4 and earlier still do send, so update every computer.
 - Sync: a computer that disconnects and connects again takes up the newest copy instead of sending its older settings over it. When a copy can't be saved here, for example because the disk is full, it is tried again until it works.
 - Before you update from 0.8.4 or earlier, let sync finish: a setting changed there and not sent yet can be lost at the update.
+- Sync: a computer that can't read the shared copy waits and tries again, and Settings → Sync says so. It used to send its own settings over that copy, which could undo a change made elsewhere.
+- Sync: a mistake in a hand-edited `settings.json` no longer sends the default settings to all your computers. The settings as last synced apply, and nothing is sent until the file is repaired; Settings → Sync names the place.
+- Sync: connecting a computer that then fails, for example because the folder is read-only, leaves its settings as they were. They used to be replaced by the copy's without a word.
 - Sync: settings that arrive are not sent straight back, which could undo the next change on the computer they came from. *Other computers* therefore says when each one *last sent something*.
 - Team view: teammates read the name of the project folder your Lunete watches, as the docs say. For a session in a worktree or a subfolder they read that folder's name, which can name a branch or a client.
-- Sync: two different settings changed on two computers within five minutes both stay. The later copy used to put the other one back, without a word on the computer that sent it.
+- Sync: two different settings changed on two computers within five minutes both stay when the first change has reached the shared copy the second computer reads. The later copy used to put the other one back, without a word on the computer that sent it. A program that carries the folder, such as Syncthing or Dropbox, can be slower than that: then one of the two changes is still lost.
 - `lunete sync now` in a terminal: the running Lunete and its open page take up the settings it brought. They kept the old ones until the next change or restart.
 - Team view: *I'll help* stays when the teammate's computer sleeps for more than half an hour. It goes when the stop is over, or after a day without word from that computer.
 - Team view: a stop of yours no longer says *Your team sees this* while your file can't be written into the team folder.

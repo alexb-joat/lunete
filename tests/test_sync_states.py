@@ -159,7 +159,8 @@ class World:
         first = self.computers[0].held()
         for c in self.computers:
             self.test.assertEqual(c.held(), first, f"pc{c.n} differs: {self.log}")
-            self.test.assertIsNone(c.sync.status()["last_error"], self.log)
+            with c.on():  # an older version would find a setting it can't use in settings.json
+                self.test.assertIsNone(c.sync.status()["last_error"], self.log)
             self.test.assertGreaterEqual(first[c.key], max(self.top[c.key], c.due or 0), f"a change of pc{c.n} is lost: {self.log}")
 
 

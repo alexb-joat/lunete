@@ -39,7 +39,7 @@ from urllib import error, request
 
 from . import __version__
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, merge, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, _restart_needed, merge, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -507,7 +507,16 @@ class Syncer(SharedConfig):
         self._changed_at = 0.0
         self._retry_at = 0.0
         self._looked = False  # whether the copy was looked at since this start
+        self._waited = False  # for a settings.json that couldn't be used
         self._reload()
+        base = self.cfg.get("base")
+        if settings.trouble and isinstance(base, dict) and isinstance(base.get("settings"), dict):
+            last, unsent = json.loads(json.dumps(base["settings"])), self.cfg.get("changed")
+            upgrade_layout(last.get("layout"))
+            for name, noted in (unsent.items() if isinstance(unsent, dict) else ()):
+                if isinstance(noted, list) and len(noted) == 2:  # when, and the value
+                    _put(last, tuple(name.split(".")), noted[1])
+            settings.stand_in(last)
         self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
 
     # ----- configuration
@@ -578,7 +587,7 @@ class Syncer(SharedConfig):
         c = self.cfg
         return {"configured": self.configured, "kind": c.get("kind"), "where": self.backend.where() if self.backend else None,
                 "device": c.get("device"), "default_device": self.default_device, "last_push": c.get("last_push"),
-                "last_pull": c.get("last_pull"), "last_error": c.get("last_error") or self._refusal(),
+                "last_pull": c.get("last_pull"), "last_error": (self.configured and self._unusable()) or c.get("last_error") or self._refusal(),
                 "devices": {k: {"updated": v.get("updated")} for k, v in (c.get("devices") or {}).items()}}
 
     def setup(self, kind: str, passphrase: str, device: str | None = None, path: str | None = None,
@@ -604,6 +613,7 @@ class Syncer(SharedConfig):
         else:
             raise SyncError("kind must be folder or gist")
         with self._turn():
+            self._settings_usable()
             existing = backend.read()
             header = peek(existing) if existing else None
             if existing and header is None:
@@ -618,7 +628,7 @@ class Syncer(SharedConfig):
                 raise SyncError("wrong passphrase for the existing copy")
             if isinstance(payload, dict):
                 device = self._free_name(device, payload, header)
-            before = (self.cfg, self.backend, self._pushed_fp)
+            before, own, taken = (self.cfg, self.backend, self._pushed_fp), self.settings.data, None
             self.cfg = {"kind": kind, "path": str(backend.dir) if kind == "folder" else None, "gist_id": backend.gist_id if kind == "gist" else None,
                         "token": backend.token if kind == "gist" else None, "device": device,
                         "salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
@@ -626,17 +636,56 @@ class Syncer(SharedConfig):
             self.backend = backend
             try:
                 if existing:
-                    if not self._apply(payload, header):
+                    if not self._apply(payload, header, tell=False):
                         raise SyncError(self._refusal())
+                    taken = self.settings.data
                 self.push()
                 self.cfg["gist_id"] = backend.gist_id if kind == "gist" else None
                 self._save()
             except BaseException:  # nothing was set up: what was there before, if anything, goes on
                 self.cfg, self.backend, self._pushed_fp = before
+                if taken and not self._put_back(own, taken):
+                    self._arrived(header["device"], own)
                 raise
+            if taken:
+                self._arrived(header["device"], own)
         self._alert("info", f"Sync set up: {backend.where()}",
                     f"This computer is called '{device}'. Settings travel encrypted; pairing and secrets never do.", "sync-setup")
         return self.status()
+
+    def _put_back(self, own: dict, taken: dict) -> bool:
+        """After a join that failed: the settings it took from the copy are again what they were. What was changed on the page
+        meanwhile stays. False when they can't be saved."""
+        change: dict = {}
+        with self.settings.lock:
+            was, now = dict(_leaves(taken)), dict(_leaves(self.settings.data))
+            for path, value in _leaves(own):
+                if was[path] != value and now[path] == was[path]:
+                    _put(change, path, value)
+            try:
+                self.settings.update(change)
+            except (SettingsError, OSError):
+                return False
+        return True
+
+    def _arrived(self, device: str, before: dict) -> None:
+        """Say that settings came from another computer, if any did."""
+        after = self.settings.data
+        if _fp(_strip(after)) != _fp(_strip(before)):  # a computer that only started, or sent ours back, changed nothing here
+            self._alert("info", f"Settings arrived from '{device}'",
+                        "They apply now" + (", some after a restart" if _restart_needed(before, after) else "") + ".",
+                        "sync-pull", data={"reload": True})
+
+    def _unusable(self) -> str | None:
+        """Why sync waits for settings.json. Defaults that stand in for a file nobody could read are nobody's choice: they
+        must not go out."""
+        return self.settings.trouble and (f"{self.settings.trouble}. Sync waits, and nothing is sent, until the file in Lunete's "
+                                          "own folder is repaired. Changing any setting in Lunete also ends this: it writes "
+                                          "the file anew")
+
+    def _settings_usable(self) -> None:
+        if self.settings.trouble:
+            raise SyncError(self._unusable())
 
     def disconnect(self) -> None:
         with self._turn():
@@ -755,7 +804,7 @@ class Syncer(SharedConfig):
                 self._save()
         return changes
 
-    def _apply(self, payload: dict, header: dict) -> bool:
+    def _apply(self, payload: dict, header: dict, tell: bool = True) -> bool:
         """Merge a copy from elsewhere: settings follow the newest writer; keys this version doesn't use are carried.
         False when it holds a setting this version doesn't know: then none of it is taken, and nothing is sent over it. When
         the settings can't be saved here (a full disk), a SyncError: the copy stays new, and the next look tries again."""
@@ -772,7 +821,7 @@ class Syncer(SharedConfig):
                 _put(settings, path, its_value if inside else value)
         own = header["id"] == self.writer_id() if header["id"] else header["device"] == mine  # no id: an older Lunete wrote it
         if not own and isinstance(settings, dict):
-            had, now = self.fingerprint(), time.time()
+            had, now = self.settings.data, time.time()
             try:
                 with self.settings.lock:  # a save from the page waits, so it isn't undone
                     mine = self._note_changes()
@@ -788,12 +837,10 @@ class Syncer(SharedConfig):
                         # One that waited (the folder was away) may be older than theirs.
                         if there.get(path) == was[path] or now - at <= PULL_EVERY_S or at >= header["updated"]:
                             _put(kept, path, value)
-                    _, restart = self.settings.update(kept)
+                    self.settings.update(kept)
                 self._agreed(_strip(theirs), self.fingerprint() if kept == theirs else _fp(_strip(theirs)))
-                if self.fingerprint() != had:  # a computer that only started, or sent ours back, changed nothing here
-                    self._alert("info", f"Settings arrived from '{header['device']}'",
-                                "They apply now" + (", some after a restart" if restart else "") + ".",
-                                "sync-pull", data={"reload": True})
+                if tell:
+                    self._arrived(header["device"], had)
             except SettingsError as e:  # a copy from a newer version may hold settings this one doesn't know
                 refused = {"by": __version__, "updated": header["updated"], "device": header["device"], "why": str(e)[:300]}
             except Exception as e:
@@ -826,7 +873,7 @@ class Syncer(SharedConfig):
             carried = self.cfg.get("carried")
             later = json.loads(json.dumps(carried.get("later_settings"))) if isinstance(carried, dict) else None
             change: dict = {}
-            for path in LATER:
+            for path in LATER if not self.settings.trouble else ():  # a file somebody has to repair isn't written over
                 found, value = _take(later, path)
                 if found:
                     _put(change, path, value)
@@ -841,11 +888,18 @@ class Syncer(SharedConfig):
                             expected=False)
 
     # ----- push / pull
+    def _read(self) -> str | None:
+        try:
+            return self.backend.read()
+        except SyncError as e:  # someone's change may be in it, and sending over it would undo that
+            raise SyncError(f"{e}. Nothing is sent from here until the shared copy can be read; Lunete keeps trying") from e
+
     def pull(self, force: bool = False) -> bool:
         with self._turn():
             if not self.backend:
                 return False
-            text = self.backend.read()
+            self._settings_usable()
+            text = self._read()
             header = peek(text) if text else None
             if header is None:
                 self.cfg["last_pull"] = time.time()
@@ -865,10 +919,7 @@ class Syncer(SharedConfig):
     def _look_before_push(self) -> float:
         """Take up a copy that came since the last look, so a push doesn't undo what changed elsewhere. Returns the time of
         the copy about to be replaced; 0 when there is none that this passphrase opens."""
-        try:
-            text = self.backend.read()
-        except SyncError:  # a push still goes over a copy that can't be read
-            return 0.0
+        text = self._read()
         header = peek(text) if text else None
         payload = open_blob(base64.b64decode(self.cfg["key"]), text) if header else None
         if payload is None:
@@ -887,6 +938,7 @@ class Syncer(SharedConfig):
         with self._turn():
             if not self.backend:
                 return
+            self._settings_usable()
             replaced = self._look_before_push()
             after, fp, sent_now = float(self.cfg.get("seen_updated") or 0), self.fingerprint(), _strip(self.settings.data)
             # A change made here is later than what it replaces, even if this computer's clock is behind the one that
@@ -922,6 +974,10 @@ class Syncer(SharedConfig):
             now = time.time()
             if 0 < self._retry_at - now <= GIST_RETRY_S:  # GitHub counts requests: not one every few seconds
                 return
+            self._waited = self._waited or bool(self.settings.trouble)
+            self._settings_usable()
+            if self._waited:
+                self.adopt_carried()  # the start couldn't
             self._note_changes()
             if self.fingerprint() != self._pushed_fp:
                 self._changed_at = min(self._changed_at or now, now)  # a time ahead of now: the clock was set back
@@ -929,9 +985,9 @@ class Syncer(SharedConfig):
             # differ from these though nobody changed them: look at the copy before sending over it.
             sent = self.cfg.get("sent")
             other_version = not self._looked and (self._base() is None or not (isinstance(sent, list) and sent[:1] == [__version__]))
-            if self._pushed_fp is None or other_version or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
+            if self._waited or self._pushed_fp is None or other_version or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
                 self.pull()
-                self._looked = True
+                self._looked, self._waited = True, False
                 if self.cfg.get("last_error") and self.fingerprint() == self._pushed_fp:  # reached again, and nothing left to send
                     self.cfg["last_error"] = None
                     self._save()

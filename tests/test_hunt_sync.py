@@ -319,13 +319,148 @@ class SyncHuntTest(unittest.TestCase):
         self.run_workers(((a, 0),), 700, 716)
         self.assertLess(S.peek(self.copy())["updated"], self.T + 1000)
 
-    def test_a_change_is_sent_over_a_copy_that_cannot_be_read(self):
+    def test_a_change_waits_while_the_copy_cannot_be_read(self):
+        """Someone else's change may be in it: sending over it would undo that, unseen. It goes out once reading works."""
         a, b = self.apart(0)
-        self.brightness(a, 33)
+        self.brightness(b, 44)
+        self.run_workers(((b, 0),), 700, 716)
+        before = self.copy()
+        a.settings.update({"look": {"font_size": 20}})
         with mock.patch.object(S.FolderBackend, "read", side_effect=S.SyncError("can't read")):
-            a.push()
-        self.assertTrue(b.pull())
+            self.run_workers(((a, 0),), 716, 800)
+            self.assertEqual(self.copy(), before)
+            self.assertIn("Nothing is sent from here until", a.status()["last_error"])
+            self.assertEqual(a.alerter.titles.count("Sync isn't working"), 1)
+            with self.assertRaisesRegex(S.SyncError, "Nothing is sent from here until"):
+                a.push()
+        self.run_workers(((a, 0),), 800, 830)
+        self.assertIsNone(a.status()["last_error"])
+        self.run_workers(((b, 0), (a, 0)), 830, 1200)
+        for s in (a, b):
+            self.assertEqual((self.brightness(s), s.settings.data["look"]["font_size"]), (44, 20))
+
+    # ----- a join that fails
+
+    def test_a_join_that_cannot_write_leaves_the_settings_as_they_were(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
+        a.settings.update({"look": {"font_size": 20}, "sources": {"claude_code": True}})
+        a.push()
+        b.settings.update({"look": {"font_size": 13}, "sources": {"claude_code": False, "skip_dirs": ["client-work"]}})
+        before, on_disk = b.settings.data, (b.home / "settings.json").read_text()
+
+        def no_room(backend, text):
+            b.settings.update({"look": {"density": "compact"}})  # the owner changes another setting while the join runs
+            raise S.SyncError("can't write")
+
+        with mock.patch.object(S.FolderBackend, "write", no_room), self.assertRaisesRegex(S.SyncError, "can't write"):
+            b.setup("folder", PASS, path=str(self.folder))
+        want = {**before, "look": {**before["look"], "density": "compact"}}
+        self.assertEqual(b.settings.data, want)
+        self.assertEqual(Settings(b.home / "settings.json").data, want)
+        self.assertNotEqual((b.home / "settings.json").read_text(), on_disk)
+        self.assertEqual((b.configured, b.alerter.titles), (False, []))
+        b.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual(b.settings.data["look"]["font_size"], 20)
+        self.assertIn("Settings arrived from 'A'", b.alerter.titles)
+
+    def test_a_failed_join_that_cannot_put_the_settings_back_says_that_they_changed(self):
+        a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
+        self.brightness(a, 33)
+        a.push()
+
+        def full(backend, text):
+            stop.start()
+            raise S.SyncError("can't write")
+
+        stop = mock.patch("lunete.settings.write_private", side_effect=OSError(28, "No space left on device"))
+        self.addCleanup(mock.patch.stopall)
+        with mock.patch.object(S.FolderBackend, "write", full), self.assertRaisesRegex(S.SyncError, "can't write"):
+            b.setup("folder", PASS, path=str(self.folder))
         self.assertEqual(self.brightness(b), 33)
+        self.assertEqual(b.alerter.titles, ["Settings arrived from 'A'"])
+
+    # ----- a settings.json that can't be used
+
+    def broken(self, text=None, **change):
+        """Two computers with the same settings; then B's settings.json is edited by hand, and B starts again."""
+        a, b = self.apart(0)
+        a.settings.update({"sources": {"claude_code": False, "skip_dirs": ["client-work"]}, "look": {"font_size": 20}})
+        self.run_workers(((a, 0), (b, 0)), 700, 1100)
+        file = b.home / "settings.json"
+        saved = file.read_text()
+        file.write_text(text if text is not None else self.edited(saved, change))
+        b = S.Syncer(b.home, Settings(file), Alerts(), device="B")
+        return a, b, file, saved
+
+    @staticmethod
+    def edited(saved, change):
+        data = json.loads(saved)
+        for group, values in change.items():
+            data[group].update(values)
+        return json.dumps(data)
+
+    def test_a_settings_file_that_cannot_be_read_sends_no_defaults(self):
+        for what in ('{"version": 2,, "look": {}}', "[]", ""):
+            with self.subTest(what):
+                self.setUp()
+                a, b, file, saved = self.broken(what)
+                before = self.copy()
+                self.assertIn("settings.json can't be read", b.status()["last_error"])  # `sync status`, with no Lunete running
+                self.assertEqual(b.settings.data["sources"]["skip_dirs"], ["client-work"])  # as last synced, not the defaults
+                self.assertFalse(b.settings.data["sources"]["claude_code"])
+                self.run_workers(((b, 0),), 1100, 1800)
+                self.assertEqual((self.copy(), file.read_text()), (before, what))
+                self.assertIn("settings.json can't be read", b.status()["last_error"])
+                self.assertEqual(b.alerter.titles, ["Sync isn't working"])
+                for send in (b.sync_now, b.push, b.pull):
+                    with self.assertRaisesRegex(S.SyncError, "settings.json can't be read"):
+                        send()
+                self.brightness(a, 33)
+                self.run_workers(((a, 0), (b, 0)), 1800, 2200)
+                file.write_text(saved)  # repaired by hand
+                self.run_workers(((a, 0), (b, 0)), 2200, 2230)
+                self.assertIsNone(b.status()["last_error"])
+                self.assertEqual((self.brightness(b), b.settings.data["look"]["font_size"]), (33, 20))
+                self.assertEqual((self.brightness(a), a.settings.data["look"]["font_size"]), (33, 20))
+
+    def test_one_value_that_cannot_be_used_is_not_sent_as_its_default(self):
+        a, b, file, _ = self.broken(look={"font_size": 500}, sources={"skip_dirs": "client-work"})
+        before = self.copy()
+        self.assertEqual((b.settings.data["look"]["font_size"], b.settings.data["sources"]["skip_dirs"]), (20, ["client-work"]))
+        self.run_workers(((b, 0),), 1100, 1800)
+        self.assertEqual(self.copy(), before)
+        self.assertIn("look.font_size, sources.skip_dirs", b.status()["last_error"])
+
+    def test_a_save_from_the_page_over_a_broken_file_sends_only_that_change(self):
+        a, b, file, _ = self.broken("{")
+        self.run_workers(((b, 0),), 1100, 1200)
+        self.brightness(b, 33)
+        self.run_workers(((b, 0), (a, 0)), 1200, 1900)
+        self.assertIsNone(b.status()["last_error"])
+        for s in (a, b):
+            data = s.settings.data
+            self.assertEqual((self.brightness(s), data["look"]["font_size"], data["sources"]["skip_dirs"]), (33, 20, ["client-work"]))
+
+    def test_a_change_not_sent_yet_outlives_a_broken_file(self):
+        a, b = self.apart(0)
+        self.brightness(b, 33)
+        self.tick(b, self.T + 700)  # noted, not sent
+        file = b.home / "settings.json"
+        file.write_text("{")
+        b = S.Syncer(b.home, Settings(file), Alerts(), device="B")
+        self.tick(b, self.T + 720)
+        self.assertEqual(self.brightness(b), 33)
+        b.settings.update({"look": {"font_size": 20}})
+        self.run_workers(((b, 0), (a, 0)), 720, 1200)
+        self.assertEqual((self.brightness(a), a.settings.data["look"]["font_size"]), (33, 20))
+
+    def test_a_broken_settings_file_is_not_shared_by_setting_sync_up(self):
+        b = self.computer("b", "B", setup=False)
+        (b.home / "settings.json").write_text("{")
+        b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+        with self.assertRaisesRegex(S.SyncError, "settings.json can't be read"):
+            b.setup("folder", PASS, path=str(self.folder))
+        self.assertEqual((list(self.folder.iterdir()), (b.home / "settings.json").read_text()), ([], "{"))
 
     # ----- a computer still on 0.8.3
 
