@@ -202,6 +202,7 @@ class Request:
                 self.preview = preview(command, self.cwd)
             except Exception:
                 self.preview = None
+        self.unmeasured = self.preview is None and any(text == RM_RULE for _, text in self.rules)  # a delete the card can't name
         self.wait_s = wait_s
         self.result: dict | None = None
         self.shown = False  # whether a page was open at some moment of the wait
@@ -215,7 +216,7 @@ class Request:
                 "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
-                "queued": not head, "preview": self.preview, "earlier": self.earlier}
+                "queued": not head, "preview": self.preview, "unmeasured": self.unmeasured, "earlier": self.earlier}
 
 
 class Gate:

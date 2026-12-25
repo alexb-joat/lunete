@@ -53,7 +53,7 @@ When a held command is asked about, **Review** shows it at the top, under **Wait
 
 - the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
 - the project it is for, and the rule that held it;
-- for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything;
+- for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything. When that can't be told from the command (a variable, a script it loads, a `cd` that may not have run), the card says so and names nothing;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
 
 Press **A** to allow or **D** to deny the card that has your focus. **Deny** tells Claude you refused, with your reason if you wrote one.

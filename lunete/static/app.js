@@ -3112,6 +3112,17 @@ function gateKey(card, decision) {
   if (it && !it.queued) gateDecide(it, decision);
 }
 
+/* What a delete would take away, as measured by the server (gate_preview.py), or that this can't be told. */
+function gatePreview(it) {
+  const p = it.preview;
+  if (!p) return it.unmeasured ? h("div", { class: "gate-preview" }, h("b", { text: "Lunete can't tell what this would delete" }), ", if anything, without running it. Read the command before you allow it.") : null;
+  return h("div", { class: "gate-preview" },
+    p.names.length
+      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
+         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
+         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
+}
 function gateCard(it) {
   const ex = explainCommand(it.command), { line } = cmdLine(it.command), id = it.id;
   const reason = h("input", { type: "text", class: "gate-reason", maxlength: "300", "data-role": "reason", placeholder: "Reason for Claude (optional)",
@@ -3120,13 +3131,6 @@ function gateCard(it) {
     tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
   const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
     tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
-  const p = it.preview;
-  const preview = !p ? null : h("div", { class: "gate-preview" },
-    p.names.length
-      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
-         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
-         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
-      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
   return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
       h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
@@ -3138,7 +3142,7 @@ function gateCard(it) {
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: ex.summary }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
-    preview,
+    gatePreview(it),
     h("p", { class: "gate-state" }, "This session is paused until you answer."),
     h("p", { class: "gate-state muted", text: gateFallbackLine(it.mode) }),
     h("div", { class: "gate-actions" }, allow, deny, reason),

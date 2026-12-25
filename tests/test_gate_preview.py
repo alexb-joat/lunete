@@ -2,8 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a destructive rm would delete, measured without running anything (lunete/gate_preview.py)."""
 
+import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -98,6 +101,45 @@ class PreviewTest(unittest.TestCase):
         self.assertIsNone(gate.Request({"command": "rm -rf $(cat x)", "cwd": str(self.cwd), "session_id": "s"}, 5).view(True)["preview"])
         with mock.patch.object(gate, "preview", side_effect=RuntimeError("bug")):  # a bug in the measuring never blocks the request
             self.assertIsNone(gate.Request({"command": "rm -rf build", "cwd": str(self.cwd), "session_id": "s"}, 5).view(True)["preview"])
+
+
+NODE = shutil.which("node")
+
+
+@unittest.skipIf(not NODE and not os.environ.get("CI"), "Node is not installed here, so the page's card can't run (CI has it)")
+class CardWordsTest(unittest.TestCase):
+    """`gatePreview` in app.js, cut out of the file and run in Node with a stand-in that keeps only the text."""
+
+    def said(self, view: dict) -> str:
+        app = (Path(gate.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        found = re.search(r"^function gatePreview\(.*?^}$", app, re.M | re.S)
+        self.assertIsNotNone(found, "gatePreview is in app.js")
+        script = ("const h = (t, a, ...kids) => [(a || {}).text || '', ...kids.flat(9)].filter(Boolean).join('');"
+                  "const sizeText = n => n + ' B'; const clockHm = at => 'clock ' + at;"
+                  f"{found.group(0)}\nprocess.stdout.write([gatePreview({json.dumps(view)})].flat(9).filter(Boolean).join(' '));")
+        out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def card(self, command: str) -> str:
+        folder = Path(tempfile.mkdtemp(prefix="lunete-preview-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "build").mkdir()
+        (folder / "keep").mkdir()
+        return self.said(gate.Request({"command": command, "cwd": str(folder), "session_id": "s"}, 5).view(True))
+
+    def test_a_delete_that_cant_be_measured_says_so(self):
+        for command in ("rm -rf $TARGET", "test -d nothing && cd build; rm -rf keep", "source env.sh; rm -rf build"):
+            self.assertIn("Lunete can't tell what this would delete", self.card(command), command)
+
+    def test_a_command_of_another_rule_says_nothing_about_deleting(self):
+        self.assertEqual(self.card("sudo ls build"), "")
+
+    def test_a_measured_one_names_it(self):
+        said = self.card("rm -rf build")
+        self.assertIn("It would delete", said)
+        self.assertIn("build/", said)
+        self.assertNotIn("can't", said)
 
 
 class ShellMeaningTest(unittest.TestCase):

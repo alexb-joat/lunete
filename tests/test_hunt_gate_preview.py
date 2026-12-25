@@ -96,6 +96,41 @@ class WhatTheShellPassesTest(Tree):
         self.assertEqual(gp.operands("rm -rf ~/x", str(self.cwd)), [os.path.join(home, "x")])
 
 
+class TheFolderIsNotSureTest(Tree):
+    """Bug hunt, 25 Dec 2026: the card named `sub/x` while the shell deleted `x`."""
+
+    def test_a_cd_that_may_not_have_run_names_no_folder_after_a_semicolon(self):
+        for command in ("test -d nothing && cd sub; rm -rf x", "false && cd sub ; rm -rf x", "test -d sub && cd sub && ls; rm -rf x",
+                        "cd sub && test -f nothing && cd deep; rm -rf f", "true && test -d a && cd sub; rm -rf *",
+                        "test -d a && command cd sub; rm -rf x", "sudo cd sub; rm -rf x", "command cd sub || rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
+    def test_what_runs_only_after_the_cd_is_still_named(self):
+        for command, want in (("test -d sub && cd sub && rm -rf x", ["sub/x"]), ("test -d sub && cd sub && ls && rm -rf x; ls", ["sub/x"]),
+                              ("cd sub && cd deep; rm -rf f", ["sub/deep/f"]), ("cd sub && ls; rm -rf x", ["sub/x"]),
+                              ("echo start && cd sub; rm -rf x", ["sub/x"]), ("true && cd sub; rm -rf x", ["sub/x"]),
+                              ("export A=1 && cd sub; rm -rf x", ["sub/x"]), ("test -d a; cd sub; rm -rf x", ["sub/x"]),
+                              ("command cd sub; rm -rf x", ["sub/x"])):
+            self.assertEqual(self.paths(command), want, command)
+
+    def test_an_absolute_name_needs_no_folder(self):
+        x, work = (self.root / "elsewhere" / "x").as_posix(), self.cwd.as_posix()
+        for command in (f"test -d a && cd sub; rm -rf {x}", f"source env.sh && rm -rf {x}", f"test -d a && cd sub; cd {work}; rm -rf {x}"):
+            self.assertEqual(gp.operands(command, str(self.cwd)), [os.path.normpath(x)], command)
+
+    def test_eval_and_source_can_move_the_folder_so_no_name_in_it_is_shown(self):
+        for command in ("eval 'cd sub'; rm -rf x", "source env.sh && rm -rf x", ". ./env.sh; rm -rf x", "source env.sh; rm -rf ~/x",
+                        "source env.sh; rm -rf *", "source env.sh; cd sub; rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
+    def test_a_home_the_command_changes_names_nothing_in_it(self):
+        for command in ("export HOME=$HOME/play/sub; rm -rf $HOME/data", "export HOME=/tmp; rm -rf ~/data", 'declare HOME=/tmp; rm -rf "${HOME}/data"',
+                        "unset HOME; rm -rf ~/data", "export HOME=/tmp; cd ~; rm -rf x", "read HOME; rm -rf ~", "HOME+=/x; rm -rf ~/data"):
+            self.assertIsNone(self.paths(command), command)
+        self.assertEqual(self.paths("export HOME=/tmp; rm -rf x"), ["x"])  # not in the home folder: still known
+        self.assertEqual(gp.operands("export HOMEBREW=1; rm -rf ~/x", str(self.cwd)), [os.path.join(os.path.expanduser("~"), "x")])
+
+
 class GlobsTest(Tree):
     def test_a_pattern_is_expanded_in_the_folder_the_cd_led_to(self):
         self.assertEqual(self.paths("rm -rf *"), ["other", "sub", "x", "y"])
