@@ -217,6 +217,29 @@ class Merge(Base):
         self.run_for(700, desk)
         self.assertEqual(desk.backend.read(), held)
 
+    def test_switching_sync_off_and_on_again_does_not_send_over_a_copy_from_a_newer_version(self):
+        desk, laptop = self.pair()
+        self.now += 60
+        self.newer_copy(desk, font_size=20)
+        self.run_for(400, laptop)
+        with self.at(self.now + 60):
+            laptop.disconnect()
+            with self.assertRaisesRegex(S.SyncError, "newer Lunete"):
+                laptop.setup("folder", PASS, path=str(self.folder))
+        sent = S.open_blob(base64.b64decode(desk.cfg["key"]), desk.backend.read())
+        self.assertEqual((sent["settings"]["look"]["font_size"], sent["settings"]["layout"]["hidden"]), (20, ["a-view-of-the-future"]))
+        self.assertEqual((self.copy()["device"], self.copy()["id"], list(sent["devices"])), ("new", "0" * 16, ["desk"]))
+
+    def test_switching_sync_off_and_on_again_takes_up_what_changed_since_the_last_look(self):
+        desk, laptop = self.pair()
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)
+        with self.at(self.now + 1):
+            laptop.disconnect()
+            laptop.setup("folder", PASS, path=str(self.folder))
+        self.run_for(700, desk, laptop)
+        self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((18,), (18,)))
+
     def test_after_its_update_that_computer_takes_the_copy_up_and_sends_its_change(self):
         desk, laptop = self.pair()
         self.now += 60

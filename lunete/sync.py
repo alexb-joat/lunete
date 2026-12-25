@@ -656,7 +656,9 @@ class Syncer(SharedConfig):
         self._alert("info", "Sync switched off", "The copy stays where it is." + listed, "sync-off")
 
     def _off_the_list(self, backend, cfg: dict) -> None:
-        """Take this computer out of the copy's list of computers; the rest goes back as it was."""
+        """Take this computer out of the copy's list of computers; the rest goes back as it was, still as the copy of
+        whoever wrote it: this computer may not have taken those settings up, so they mustn't look like its own when it
+        joins again."""
         key, me = base64.b64decode(cfg["key"]), self.writer_id()
         text = backend.read()
         header = peek(text) if text else None
@@ -666,7 +668,8 @@ class Syncer(SharedConfig):
             return
         others = {k: v for k, v in devices.items() if not isinstance(v, dict) or v.get("id", me if k == cfg["device"] else None) != me}
         if others != devices:
-            backend.write(seal(key, header["salt"], cfg["device"], {**payload, "devices": others}, after=header["updated"], writer=me))
+            backend.write(seal(key, header["salt"], header["device"], {**payload, "devices": others}, after=header["updated"],
+                               writer=header["id"]))
 
     # ----- which copies were seen
     def _seen(self, updated: float, writer: str | None) -> None:
