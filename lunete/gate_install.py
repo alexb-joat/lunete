@@ -266,7 +266,8 @@ def _own_eol(new: str, text: str | None) -> str:
 
 
 def _dump(data: dict, text: str | None) -> str:
-    return _own_eol(json.dumps(data, indent=_indent(text), ensure_ascii=False) + ("\n" if text is None or text.endswith("\n") else ""), text)
+    new = re.sub("[\ud800-\udfff]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(data, indent=_indent(text), ensure_ascii=False))  # half a pair: as an escape
+    return _own_eol(new + ("\n" if text is None or text.endswith("\n") else ""), text)
 
 
 def _splice(text: str | None, data: dict) -> str | None:

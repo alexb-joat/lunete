@@ -489,6 +489,18 @@ class HalfAnInstallTest(Base):
         self.assertEqual(self.path.read_bytes(), SHAPES["two spaces"])
 
 
+class HalfACharacterTest(Base):
+    """Bug hunt, 25 Dec 2026: JSON can carry half of a surrogate pair, which no file can hold unescaped."""
+
+    def test_it_stays_as_it_was_written(self):
+        self.path.write_text('{\n  "hooks": {},\n  "note": "\\ud800 caf\u00e9"\n}\n', encoding="utf-8")
+        self.assertEqual(self.install(), 0, self.lines)
+        self.assertIn('"note": "\\ud800 caf\u00e9"', self.path.read_text(encoding="utf-8"))
+        self.path.write_text(self.path.read_text(encoding="utf-8").replace("caf\u00e9", "tea"), encoding="utf-8")  # edited since
+        self.assertEqual(self.remove(), 0, self.lines)
+        self.assertIn('"note": "\\ud800 tea"', self.path.read_text(encoding="utf-8"))
+
+
 class RecognitionTest(unittest.TestCase):
     def test_only_lunetes_own_commands_are_taken_for_lunetes(self):
         ours = [gi.hook_command(None, 330), gi.hook_command(Path("/tmp/x"), 330)]
