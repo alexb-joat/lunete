@@ -13,6 +13,7 @@ from unittest import mock
 
 from lunete import permission_prompts as pp
 from lunete import server, sources
+from lunete import team as team_view
 
 DEEP = '{"a":' * 100_000 + "1" + "}" * 100_000  # nested past what the parser can hold
 
@@ -162,6 +163,31 @@ class SavedSessions(Base):
         p = self.write(3)
         p.chmod(0)
         self.assertEqual(server.load_history(p.parent), [])
+
+
+class TeammateClocks(Base):
+    def looks(self, behind_s: float) -> list[tuple[int, list[str]]]:
+        """What this computer says every 30 s for two hours about a teammate whose clock is `behind_s` behind."""
+        now, shared = 1_800_000_000.0, self.tmp / "shared"
+        shared.mkdir()
+        teams = []
+        for name, at in (("Ana", now), ("Bo", now - behind_s)):
+            (self.tmp / name).mkdir()
+            teams.append(team_view.Team(self.tmp / name))
+            teams[-1].setup(str(shared), "long passphrase", name, now=at, new_team=True)
+        out = []
+        for i in range(240):
+            teams[1].tick(now=now + i * 30 - behind_s)
+            s = teams[0].status(now=now + i * 30)
+            out.append((s["teammates"], s["clock_behind"]))
+        return out
+
+    def test_a_clock_nearly_half_an_hour_behind_is_said_and_does_not_come_and_go(self):
+        looks = self.looks(28 * 60)
+        self.assertEqual({(n, *b) for n, b in looks[-120:]}, {(0, "Bo")})
+
+    def test_a_clock_twenty_minutes_behind_is_still_shown_all_the_time(self):
+        self.assertEqual({(n, *b) for n, b in self.looks(20 * 60)}, {(1,)})
 
 
 if __name__ == "__main__":

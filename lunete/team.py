@@ -44,6 +44,7 @@ HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long st
 CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
 MOVE_S = 60  # an old-looking file has moved when its time is this much later than the last one counted
 MOVED_WITHIN_S = 900  # it counts as still moving for three heartbeats after its last move
+NEARLY_STALE_S = STALE_AFTER_S - 2 * HEARTBEAT_S  # from here a file is watched for a clock that runs behind
 TICK_S = 30
 MAX_FILE = 64 * 1024
 MAX_NAME = 40
@@ -133,6 +134,7 @@ class Team(SharedConfig):
         self._written_sig: str | None = None
         self._written_at: float | None = None  # by this Lunete; last_write may be another's
         self._old_files: dict[str, tuple[float, int, float]] = {}  # member -> (its time, moves seen, when the last one was)
+        self._behind: set[str] = set()  # members judged to have a clock that runs behind, until their file looks new again
         self._reload()
 
     # ----- configuration
@@ -403,13 +405,21 @@ class Team(SharedConfig):
             h = peek(text) if text else None
             if not h or h["device"] != m.group(1):
                 continue
-            if now - h["updated"] > STALE_AFTER_S:
-                if self._keeps_moving(m.group(1), h["updated"], now) and behind is not None:
+            age, member = now - h["updated"], m.group(1)
+            # Watched from well before the half hour: a clock 28 minutes behind goes over it and back at every heartbeat.
+            moving = age > NEARLY_STALE_S and self._keeps_moving(member, h["updated"], now)
+            if moving and age > STALE_AFTER_S:
+                self._behind.add(member)
+            elif not moving:
+                self._behind.discard(member)
+            if age > STALE_AFTER_S or member in self._behind:
+                if moving and behind is not None:
                     p = open_blob(key, text)
                     if isinstance(p, dict):
                         behind.append(_text(p.get("name"), MAX_NAME) or "a teammate")
                 continue
-            self._old_files.pop(m.group(1), None)
+            if age <= NEARLY_STALE_S:
+                self._old_files.pop(member, None)
             if now - h["updated"] < -CLOCK_SKEW_S:
                 p = open_blob(key, text) if ahead is not None else None
                 if isinstance(p, dict):
