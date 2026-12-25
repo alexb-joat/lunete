@@ -98,7 +98,7 @@ class TeamFolder(unittest.TestCase):
         def fail(*a, **k):
             raise OSError(28, "No space left on device")
 
-        for target in ((T.os, "replace"), (T, "write_private")):  # the team folder, then this computer's settings
+        for target in ((T.os, "replace"), (S, "write_private")):  # the team folder, then this computer's settings
             for team in (kofi.team, fresh):
                 with mock.patch.object(*target, fail), self.assertRaisesRegex(T.TeamError, "No space left"):
                     team.setup(str(other), PASS, "Kofi", new_team=True)

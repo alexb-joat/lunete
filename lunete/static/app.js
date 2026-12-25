@@ -2688,7 +2688,7 @@ function syncPane(render) {
         st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
         field("Other computers", others.length ? null : "None yet: set up sync there with the same passphrase.",
           others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }),
-            h("small", { text: `last seen ${syncWhen(d.updated)}` }))) ) : null),
+            h("small", { text: `last sent something ${syncWhen(d.updated)}` }))) ) : null),
         field("Actions", "Sync runs by itself: pushes shortly after a change, pulls every five minutes.", h("div", { class: "pwrow" },
           h("button", { type: "button", class: "btn primary", onclick: async () => { try { await OWNER.post("/api/sync/now"); toast("Synced."); render(); } catch (e) { toast("Sync failed: " + e.message); } } }, "Sync now"),
           h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Switch sync off on this computer? The copy stays where it is.")) return;
@@ -3280,7 +3280,7 @@ function teamNote(x) {
   const t = x.team; if (!t) return null;
   const key = `know-${t.id}`, busy = GATE.busy.has(key);
   const when = new Date(t.from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const seen = t.shared ? "Your team sees this." : `Your team sees this from ${when} if it still waits.`;
+  const seen = t.shared ? "Your team sees this." : t.from * 1000 <= Date.now() ? "Your team may not see this: the team view isn't working. Settings → Team says why." : `Your team sees this from ${when} if it still waits.`;
   const help = t.helpers.length ? ` ${teamNames(t.helpers)} offered to help.` : "";
   return h("div", { class: "gate-teamnote" },
     h("p", { class: "muted gate-fine", text: seen + (t.known ? " You told them: I know, no help needed." : "") + help }),

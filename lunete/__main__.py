@@ -313,7 +313,7 @@ def watch(args, argv: list[str]) -> None:
     start_worker(syncer)
     from . import team as team_view
     team = team_view.Team(home, stalls=claude_code.waiting_stalls if claude_code else None,
-                          permissions=claude_code.waiting_permissions if claude_code else None, alerter=alerter)
+                          permissions=claude_code.waiting_permissions if claude_code else None, alerter=alerter, folder=root)
     team_view.start_worker(team)  # your stopped agents shared with your team through a folder (opt-in)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
     from . import personal
@@ -557,7 +557,7 @@ def sync_cmd(args) -> None:
     print(f"sync: {st['where']} as '{st['device']}'")
     print(f"  last push {when(st['last_push'])}, last pull {when(st['last_pull'])}" + (f", error: {st['last_error']}" if st["last_error"] else ""))
     for name, d in st["devices"].items():
-        print(f"  other computer '{name}': last synced {when(d['updated'])}")
+        print(f"  other computer '{name}': last sent something {when(d['updated'])}")
 
 
 def _answers(port: int) -> bool:

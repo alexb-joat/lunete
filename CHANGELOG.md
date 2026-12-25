@@ -79,6 +79,23 @@
 - Nodes: switching off a service that takes more than 10 seconds says it *is stopping*, and one that ended with an error says it stopped and how it ended. Both read *systemctl couldn't stop* it, on the page and in the Log.
 - Dashboard: a program's own figure called `memory`, `CPU` or `restarts` has a trend line of its own. It shared one with Lunete's figure of that name, and the line jumped between the two.
 - `lunete autostart enable` says when the system refused, and ends with an error code. So does `disable` on Windows; on Linux it says when the running service couldn't be stopped. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
+- Two Lunetes on one computer (two projects on two ports): *Leave the team*, *Sync off* and *hide project names* in one window now hold in the other. The other one used to write the old choice back within five minutes. Restart both after the update.
+- Team view with two Lunetes on one computer: teammates see the stops of both projects. They saw only the one that wrote last, and an *I know* from one window was dropped by the other.
+- Pairing with two Lunetes on one computer: a browser paired in one window stays paired after a restart, and one signed out in one window is not signed in again by the other.
+- Sync: a setting you just changed no longer jumps back when an older copy from another computer arrives, also after days without the shared folder. Both computers need this version for it to always hold.
+- Sync: a computer with an older Lunete no longer sends its settings over a newer version's copy that it can't read in full; it asks you to update it, also in Settings → Sync. Lunete 0.8.4 and earlier still do send, so update every computer.
+- Sync: a computer that disconnects and connects again takes up the newest copy instead of sending its older settings over it. When a copy can't be saved here, for example because the disk is full, it is tried again until it works.
+- Before you update from 0.8.4 or earlier, let sync finish: a setting changed there and not sent yet can be lost at the update.
+- Sync: settings that arrive are not sent straight back, which could undo the next change on the computer they came from. *Other computers* therefore says when each one *last sent something*.
+- Team view: teammates read the name of the project folder your Lunete watches, as the docs say. For a session in a worktree or a subfolder they read that folder's name, which can name a branch or a client.
+- Sync: two different settings changed on two computers within five minutes both stay. The later copy used to put the other one back, without a word on the computer that sent it.
+- `lunete sync now` in a terminal: the running Lunete and its open page take up the settings it brought. They kept the old ones until the next change or restart.
+- Team view: *I'll help* stays when the teammate's computer sleeps for more than half an hour. It goes when the stop is over, or after a day without word from that computer.
+- Team view: a stop of yours no longer says *Your team sees this* while your file can't be written into the team folder.
+- Sync: after you start again with a new passphrase, a computer that still has the old one says so and leaves the new copy alone. It could overwrite it, and only the other computer showed an error.
+- Sync: the address of Ninshubur on Nodes stays on its computer. It replaced the one on your other computers.
+- Sync: a renamed computer is listed once under *Other computers*, and one where sync was switched off leaves the list.
+- Sync: joining a copy that a newer Lunete wrote, with settings this version doesn't know, is refused in words and leaves the copy alone. It said *Sync set up* and replaced the other computer's settings.
 
 **Docs**
 

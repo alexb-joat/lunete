@@ -152,6 +152,7 @@ class Owner:
         self._sessions: dict[str, dict] = {}
         self._sessions_key = ""  # digest of the key the sessions belong to
         self._saved = 0.0
+        self._sessions_stamp: tuple | None = None  # the file as last read or written here
         self._fails: list[float] = []
         if len(self.key) < 40:
             write_private(self.key_file, new_token())
@@ -181,7 +182,15 @@ class Owner:
         except Exception:
             return SESSION_TTL_S
 
+    def _file_stamp(self) -> tuple | None:
+        try:
+            st = self.sessions_file.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_ino, st.st_size  # as for the key: mtime alone is too coarse on Windows
+
     def _load_sessions(self) -> None:
+        self._sessions_stamp = self._file_stamp()
         try:
             data = json.loads(self.sessions_file.read_text(encoding="utf-8"))
             self._sessions = {k: v for k, v in data.get("sessions", {}).items()
@@ -194,12 +203,16 @@ class Owner:
     def _save_sessions(self) -> None:
         try:
             write_private(self.sessions_file, json.dumps({"key": self._sessions_key, "sessions": self._sessions}))
+            self._sessions_stamp = self._file_stamp()
         except OSError:
             pass
         self._saved = time.time()
 
     def _prune(self, now: float) -> None:
-        """Drop expired sessions, and every session if the key was rotated (by any process)."""
+        """Drop expired sessions, and every session if the key was rotated (by any process). A second Lunete on this
+        computer keeps its sessions in the same file: read it again when that one paired or signed out a browser."""
+        if self._file_stamp() != self._sessions_stamp:
+            self._load_sessions()
         current = _digest(self.key)[:16]
         if current != self._sessions_key:
             self._sessions, self._sessions_key = {}, current
@@ -266,6 +279,7 @@ class Owner:
         if not isinstance(given, str):
             return
         with self._lock:
+            self._prune(time.time())
             if self._sessions.pop(_digest(given), None) is not None:
                 self._save_sessions()
 
