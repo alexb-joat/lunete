@@ -106,23 +106,64 @@ class Merge(Base):
         self.assertEqual(self.get(laptop, "place"), self.get(desk, "place"))
         self.assertEqual(self.get(desk, "place")[0], {"city": None, "lat": 45.3, "lon": 10.7})
 
+    # ----- who may write over the copy, and what it says about computers
+    def test_a_computer_with_the_old_passphrase_does_not_write_over_the_new_copy(self):
+        desk, laptop = self.pair()
+        for f in self.folder.iterdir():
+            f.unlink()
+        desk.disconnect()
+        desk.setup("folder", "another passphrase", path=str(self.folder))
+        new = desk.backend.read()
+        self.set(laptop, font_size=14)
+        self.run_for(30, laptop)
+        self.assertEqual(desk.backend.read(), new)
+        self.assertIn("passphrase", laptop.status()["last_error"] or "")
+        self.assertIn("Sync isn't working", laptop.alerter.titles)
+
+    def test_the_ninshubur_address_stays_on_its_computer(self):
+        desk, laptop = self.pair()
+        desk.settings.update({"nodes": {"ninshubur_url": "http://127.0.0.1:9911/"}})
+        laptop.settings.update({"nodes": {"ninshubur_url": "http://127.0.0.1:9922/"}, "look": {"font_size": 18}})
+        self.run_for(700, laptop, desk)
+        self.assertEqual([s.settings.data["nodes"]["ninshubur_url"] for s in (desk, laptop)],
+                         ["http://127.0.0.1:9911/", "http://127.0.0.1:9922/"])
+        old = json.loads(json.dumps(desk._payload()))  # 0.8.4 still sends its own
+        old["settings"]["nodes"] = {"ninshubur_url": "http://127.0.0.1:9933/"}
+        desk.backend.write(S.seal(base64.b64decode(desk.cfg["key"]), base64.b64decode(desk.cfg["salt"]), "old", old, after=self.now + 1,
+                                  writer="0" * 16))
+        self.assertTrue(desk.pull())
+        self.assertEqual(desk.settings.data["nodes"]["ninshubur_url"], "http://127.0.0.1:9911/")
+
     # ----- 0.8.4 on either side
     def old_sync_json(self, s):
-        """sync.json as 0.8.4 leaves it."""
+        """sync.json as 0.8.4 leaves it: only a fingerprint of what was sent, which counted the Ninshubur address too."""
         cfg = {k: v for k, v in json.loads(s.file.read_text()).items() if k not in ("base", "changed")}
+        sent = S._strip(s.settings.data)
+        sent["nodes"]["ninshubur_url"] = s.settings.data["nodes"]["ninshubur_url"]
+        cfg["pushed_fp"] = S._fp(sent)
+        cfg["sent"] = [S.__version__, cfg["pushed_fp"]]
         s.file.write_text(json.dumps(cfg))
 
     def test_after_an_upgrade_from_084_a_change_is_kept_too(self):
         desk, laptop = self.pair()
         self.old_sync_json(laptop)
         laptop = S.Syncer(laptop.home, Settings(laptop.home / "settings.json"), Alerts(), device="laptop")
-        self.run_for(10, laptop)
+        self.run_for(30, laptop)
         self.set(desk, font_size=18)
         self.run_for(30, desk)
         self.set(laptop, density="compact")
         self.now += S.PULL_EVERY_S
         self.run_for(700, laptop, desk)
         self.assertEqual([self.get(s, "font_size", "density") for s in (desk, laptop)], [(18, "compact")] * 2)
+
+    def test_an_upgrade_from_084_does_not_send_over_a_newer_copy(self):
+        desk, laptop = self.pair()
+        self.old_sync_json(laptop)
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)  # the laptop hasn't looked since
+        laptop = S.Syncer(laptop.home, Settings(laptop.home / "settings.json"), Alerts(), device="laptop")
+        self.run_for(700, laptop, desk)
+        self.assertEqual([self.get(s, "font_size") for s in (desk, laptop)], [(18,)] * 2)
 
     def test_a_copy_written_by_084_is_read_and_the_change_here_stays(self):
         desk, _ = self.pair()

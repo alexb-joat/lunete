@@ -179,7 +179,8 @@ def open_blob(key: bytes, text: str) -> dict | None:
 # ---------------------------------------------------------------- what travels, and how it merges
 
 MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
-                ("runs", "remote_repos"))  # folder paths of this computer
+                ("runs", "remote_repos"),  # folder paths of this computer
+                ("nodes", "ninshubur_url"))  # an address, with a port, on this computer
 # Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
 # "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
 LATER = (("sources", "codex"),)
@@ -868,7 +869,7 @@ class Syncer(SharedConfig):
             # Nothing known to be sent (an older Lunete's sync.json), or another version ran here before, whose settings
             # differ from these though nobody changed them: look at the copy before sending over it.
             sent = self.cfg.get("sent")
-            other_version = not self._looked and not (isinstance(sent, list) and sent[:1] == [__version__])
+            other_version = not self._looked and (self._base() is None or not (isinstance(sent, list) and sent[:1] == [__version__]))
             if self._pushed_fp is None or other_version or not 0 <= now - float(self.cfg.get("last_pull") or 0) < PULL_EVERY_S:
                 self.pull()
                 self._looked = True
