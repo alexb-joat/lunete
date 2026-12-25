@@ -223,6 +223,30 @@ class Spend(Case):
             tell(0)
             self.assertEqual(2, len(self.out), "used up again after some came back")
 
+    def test_a_limit_that_refills_before_the_next_check_alerts_once(self):
+        with self.clock():
+            w = cost_alerts.CostWatcher(self.home, self.alerter, every_s=0)
+            for _ in range(60):  # an hour of calls against a limit that is used up all the time
+                self.db(limits=[("p", "requests", 100, 0, self.clock.now + 59.8, self.clock.now)])
+                w.poll()
+                self.clock.go(60)
+            self.assertEqual(1, len(self.out))
+            self.clock.go(600)
+            w.poll()
+            self.db(limits=[("p", "requests", 100, 0, self.clock.now + 59.8, self.clock.now)])
+            w.poll()
+            self.assertEqual(2, len(self.out), "used up again after a quiet time")
+
+    def test_a_long_limit_used_up_again_soon_after_its_refill_is_news(self):
+        with self.clock():
+            w = cost_alerts.CostWatcher(self.home, self.alerter, every_s=0)
+            self.db(limits=[("p", "requests", 100, 0, self.clock.now + 3600, self.clock.now)])
+            w.poll()
+            self.clock.go(3660)
+            self.db(limits=[("p", "requests", 100, 0, self.clock.now + 86400, self.clock.now)])
+            w.poll()
+            self.assertEqual(2, len(self.out))
+
     def test_yesterdays_spend_is_not_todays_when_midnight_falls_inside_a_check(self):
         midnight = time.mktime((2026, 12, 25, 0, 0, 0, 0, 0, -1))
         self.db([(midnight - 3600, "m", 0, 5.0, 200, "p", "c", 0)])

@@ -21,6 +21,7 @@ from .auth import write_private
 CHECK_EVERY_S = 60
 RETRY_S = 10  # sooner, after a check that couldn't read the spend
 WARN_AT = 0.75
+REFILL_GRACE_S = 300  # a limit that refills in under a minute can do so between two checks and be used up at each
 
 
 class CostWatcher:
@@ -93,15 +94,17 @@ class CostWatcher:
                 f"unpriced-{day}", expected=True):
             unpriced["day"] = day
         limits = self._slot(f"limits|{folder}")  # fingerprint -> when it refills
-        for fp in [fp for fp, until in limits.items() if not isinstance(until, (int, float)) or until <= time.time()]:
+        for fp in [fp for fp, until in limits.items() if not isinstance(until, (int, float)) or until + REFILL_GRACE_S <= now]:
             del limits[fp]
         for lim in b.get("limits") or []:
             # The refill time is not part of the name: many providers send "in 59.8 s", which moves with every call.
             fp = f"ratelimit-{lim['provider']}-{lim['name']}"
             if lim.get("remaining"):  # some is back: used up again is news
                 limits.pop(fp, None)
-            if lim.get("remaining") == 0 and lim.get("reset_at") and lim["reset_at"] > time.time():
-                if fp in limits or self._raise(
+            if lim.get("remaining") == 0 and lim.get("reset_at") and lim["reset_at"] > now:
+                # Past its refill time a note still counts for a limit that refills quickly; a long one used up again is news.
+                told = fp in limits and (limits[fp] > now or lim["reset_at"] - now <= REFILL_GRACE_S)
+                if told or self._raise(
                         "medium", f"{lim['provider']}: {str(lim['name']).replace('_', ' ')} limit used up",
                         f"The provider reported 0 left; it refills at {time.strftime('%H:%M:%S', time.localtime(lim['reset_at']))}. "
                         "Requests until then get 429s and fall through to the next model.", fp):
