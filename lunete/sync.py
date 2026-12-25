@@ -1023,6 +1023,7 @@ class Syncer(SharedConfig):
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
                         after=after, writer=self.writer_id())
             if self._base() is not None and self.file.exists():  # not while joining
+                self._note_changes()  # were settings.json lost now, they would be put back from this
                 self.cfg["sending"] = sent_now
                 with contextlib.suppress(OSError):  # a full disk: it is known until the next start
                     self._save()
