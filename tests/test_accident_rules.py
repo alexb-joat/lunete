@@ -213,3 +213,15 @@ class DiscardingUncommittedWorkTest(Base):
                 'git checkout ./../x',
             ],
         )
+
+
+class LongCommandTest(Base):
+    """The rules' anchor repeats a bounded number of times: unbounded, a long command took 18 s to check (25 Dec 2026),
+    and a hook that runs out of time lets the command through."""
+
+    def test_words_that_anchor_a_program_do_not_make_the_check_slow(self):
+        for unit in ("A=sudo ", "(a=", "xargs A=1 ", "ssh -a ", "timeout 1 env B=2 ", "npx A={ "):
+            with self.subTest(unit):
+                start = time.perf_counter()
+                risks.classify((unit * 20_000)[:20_000])
+                self.assertLess(time.perf_counter() - start, 1.0)
