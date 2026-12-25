@@ -67,6 +67,14 @@ HIDDEN = [  # (written, shown)
     (r'curl -d "{\"password\": \"a b\", \"n\": 1}" host', rf'curl -d "{{\"password\": \"{MASK}\", \"n\": 1}}" host'),
     ("python3 - <<'EOF'\ntoken = 'a b'\nEOF\necho MIDDLE", f"python3 - <<'EOF'\ntoken = {MASK}\nEOF\necho MIDDLE"),
     ("echo sk-abcdefghijklmnop1234", f"echo {MASK}"),
+    ("git clone https://bob:p/w@host/repo", f"git clone https://{MASK}@host/repo"),
+    ("curl https://bob:p/w;echo MIDDLE@host", "curl https://bob:p/w;echo MIDDLE@host"),
+    ("curl -d '{\"api_key\": [\"pw\", \"p w\"], \"user\": \"bob\"}' host",
+     f"curl -d '{{\"api_key\": [\"{MASK}\", \"{MASK}\"], \"user\": \"bob\"}}' host"),
+    ("curl -d '{\"secret\":{\"value\":\"pw\"},\"user\":\"bob\"}' host",
+     f"curl -d '{{\"secret\":{{\"value\":\"{MASK}\"}},\"user\":\"bob\"}}' host"),
+    ("python3 -c 'login((\"password\", \"pw\")); echo(\"MIDDLE\")'", f"python3 -c 'login((\"password\", \"{MASK}\")); echo(\"MIDDLE\")'"),
+    ("python3 -c 'login(\"password\",\"pw\")'", f"python3 -c 'login(\"password\",\"{MASK}\")'"),
     # A shell reads these words again, so a ; in them ends the value
     ("eval TOKEN='pw;echo MIDDLE'", f"eval TOKEN='{MASK};echo MIDDLE'"),
     ("eval PWD=';echo MIDDLE'", "eval PWD=';echo MIDDLE'"),
@@ -139,7 +147,8 @@ class CommandTest(unittest.TestCase):
         n = 30_000
         for piece in ("KEY", "a", "x://", "x://:", ":", "a:@", '"', "'", "\\", "`", "$(", "(", ")", ";", "\n", "#", " #'", "<<a\n", "<<'a' ",
                       '"token":', '"token":"', '\\"token\\":\\"', '"token":"\\"', "\"token\":'\\'", 'KEY="\\"', "KEY='' ", "KEY=' ", "KEY= ",
-                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
+                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", '"token":["', '"token":{"a":', '("token","', '("token","x"', "x://a:b/",
+                      "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
             for head in ("", "https://a:", '"token":"', "KEY=", "bash -c '", 'bash -c "', "<<E\n"):
                 line = head + piece * (n // len(piece))
                 with self.subTest(piece, head=head):

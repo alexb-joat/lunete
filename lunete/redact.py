@@ -42,6 +42,9 @@ _LONG_NAME = re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}")  # the same inside one n
 _URL = re.compile(r"(?i)(?<![a-z0-9])([a-z][a-z0-9+.-]{0,40}://)([^/\s]+)")
 _AUTHORITY = re.compile(r"[^?#\"'\\]*")
 _USER_PASS = re.compile(r"[^:@]*:[^@]+@")
+# The rest of a password with a / in it, which should have been encoded. What stands before it is no port: https://h:80/a@b
+_SLASHED = re.compile(r"/[^\s@\"'?#;|&$`\\]{0,200}(?=@)")
+_NO_PORT = re.compile(r"[^:@\[\]\"']*:(?!\d*$)[^@$<{\"']+$")
 
 
 def _user_pass(rest: str) -> int:
@@ -55,15 +58,34 @@ def _user_pass(rest: str) -> int:
     return 0
 
 
-def _url(m: re.Match[str]) -> str:
-    hidden = _user_pass(m[2])
-    return f"{m[1]}{MASK}{m[2][hidden:]}" if hidden else m[0]
+def _credentials(text: str, m: re.Match[str], limit: int) -> int:
+    """Where the name and password end that this URL (a match of _URL) starts with; its own start when it has none."""
+    if hidden := _user_pass(m[2]):
+        return m.start(2) + hidden
+    rest = _SLASHED.match(text, m.end(), limit + 1) if _NO_PORT.match(m[2]) else None
+    return rest.end() if rest and rest.end() < limit else m.start(2)
+
+
+def _urls(text: str) -> str:
+    out, pos = [], 0
+    for m in _URL.finditer(text):
+        end = _credentials(text, m, len(text))
+        if m.start(2) >= pos and end > m.start(2):
+            out += [text[pos:m.start(2)], MASK]
+            pos = end
+    return "".join([*out, text[pos:]])
 
 
 # A secret-looking name in quotes, then its value: "password": "x", {'token': 'x'}, env["API_KEY"] = "x", and the same with
 # the quotes escaped, as inside a shell string. Only text and numbers are hidden: null and true say nothing secret.
 _QUOTED_NAME = re.compile(rf"""(?ix) (["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
-    (?![\w.-]*{_RUNNABLE}\\*["']) ([\w.-]{{1,100}}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{{0,2}} (\\*) (["']) | (-?\d[\w.]*) )""")
+    (?![\w.-]*{_RUNNABLE}\\*["']) ([\w.-]{{1,100}}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{{0,2}} (\\*) (["']) | (-?\d[\w.]*) | ([\[{{]) )""")
+_PAIR = re.compile(rf"""(?ix) \(\s* \\*(["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
+    (?![\w.-]*{_RUNNABLE}\\*["']) [\w.-]{{1,100}} \\* \1 \s*,\s* [bru]{{0,2}} (\\*) (["'])""")  # ("password", "x")
+_PAIR_END = re.compile(r"\s*\)")
+_PIECE = re.compile(r"""(?<!\\)(\\*)(["'])|[\[\]{}]""")
+_IS_NAME = re.compile(r"\s*:")
+_RUNNABLE_NAME = re.compile(rf"(?i).*{_RUNNABLE}$")
 _WORD = re.compile(r"\S*")
 _NUMBER_NAME = re.compile(r"(?i)PASSWORD|PASSWD|PWD|SECRET")  # "max_tokens": 4096 is no secret
 _TO_QUOTE = {q: re.compile(rf"[^\\{q}\n]*(\\*)([{q}\n]?)") for q in "\"'"}
@@ -84,9 +106,52 @@ def _closing(text: str, start: int, quote: str, depth: int) -> int | None:
     return None
 
 
+def _within(text: str, pos: int, limit: int) -> tuple[list[tuple[int, int]], int]:
+    """The strings in the list or object that opens at `pos`, without the names of its own members, and where it ends."""
+    found: list[tuple[int, int]] = []
+    depth, program = 0, False
+    while m := _PIECE.search(text, pos, limit):
+        pos = m.end()
+        if m[2] is None:
+            depth += 1 if m[0] in "[{" else -1
+            if depth <= 0:
+                break
+            continue
+        end = _closing(text, pos, m[2], len(m[1]))
+        if end is None or end > limit:  # never closed: the first word, as in _quoted
+            end = min(limit, _WORD.match(text, pos).end())
+            return ([*found, (pos, end)] if end > pos else found), max(end, pos)
+        after = text.index(m[2], end) + 1
+        if _IS_NAME.match(text, after, limit):
+            program = bool(_RUNNABLE_NAME.match(text, pos, end))
+        elif end > pos and not program:
+            found.append((pos, end))
+        pos = after
+    return found, pos
+
+
+def _pairs(text: str, first: int, last: int) -> list[tuple[int, int]]:
+    found = []
+    for m in _PAIR.finditer(text, first, last):
+        end = _closing(text, m.end(), m[3], len(m[2]))
+        if end is not None and end > m.end() and _PAIR_END.match(text, text.index(m[3], end) + 1):
+            found.append((m.end(), end))
+    return found
+
+
 def _quoted(text: str) -> str:
+    for start, end in reversed(_pairs(text, 0, len(text))):
+        text = text[:start] + MASK + text[end:]
     out, pos = [], 0
     while m := _QUOTED_NAME.search(text, pos):
+        if m[6] is not None:
+            spans, stop = _within(text, m.start(6), len(text))
+            for start, end in spans:
+                out += [text[pos:start], MASK]
+                pos = end
+            out.append(text[pos:stop])
+            pos = stop
+            continue
         if m[5] is not None:
             start, end = m.span(5)
             if not _NUMBER_NAME.search(m[2]):
@@ -102,7 +167,7 @@ def _quoted(text: str) -> str:
 
 
 def _known(text: str) -> str:
-    text = _URL.sub(_url, _quoted(text))
+    text = _urls(_quoted(text))
     for pat, repl in _PATTERNS:
         text = pat.sub(repl, text)
     return text
@@ -177,7 +242,7 @@ def _values(text: str, words: list[Span], quotes: list[Span], runs: bool = False
         for m in asks.finditer(text, first, last):
             start = m.end()
             word, quote = _part(words, start), _part(quotes, start)
-            if start < done or not word or _part(named, m.start()):  # TOKEN=--token run: the value is no option, and run runs
+            if m.start() < done or not word or _part(named, m.start()):  # TOKEN=--token run: the value is no option, and run runs
                 continue
             end = word[1]
             if quote and quote[1] - 1 == start:  # 'KEY='value: this quote closes, and the word goes on, up to the next one
@@ -199,6 +264,12 @@ def _values(text: str, words: list[Span], quotes: list[Span], runs: bool = False
             if _NUMBER_NAME.search(m[2]) and not _part(quotes, m.start(5)):
                 found.append(m.span(5))
             continue
+        if m[6] is not None:
+            if not _part(quotes, m.start(6)):
+                spans, done = _within(text, m.start(6), last)
+                for span in spans:
+                    add(*span)
+            continue
         start = m.end()
         quote, word = _part(quotes, start - 1), _part(words, start)
         if quote is None and word:  # never closed
@@ -206,10 +277,13 @@ def _values(text: str, words: list[Span], quotes: list[Span], runs: bool = False
             done = word[1]
         elif quote and quote[0] == start - 1:  # else this quote closes, and what follows it is no value
             add(start, quote[1] - 1)
+    for start, end in _pairs(text, max(0, first - 1), last):  # the ( stands before the word
+        if (quote := _part(quotes, start - 1)) and quote[0] == start - 1:
+            add(start, end)
     for word in words:
         for m in _URL.finditer(text, *word):
-            if (hidden := _user_pass(m[2])) and not _part(quotes, m.start()):
-                add(m.start(2), m.start(2) + hidden)
+            if (end := _credentials(text, m, word[1])) > m.start(2) and not _part(quotes, m.start()):
+                add(m.start(2), end)
     return found
 
 
