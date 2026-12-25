@@ -2544,7 +2544,7 @@ function openSettings(section = "appearance") {
       h("button", { type: "button", class: "btn small primary", onclick: restartNow }, "Restart now")) : "");
   }
   function render() {
-    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); } }, label)));
+    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); list.querySelector('[aria-current="true"]')?.focus(); } }, label)));  // the pressed button was redrawn
     const s = sections.find(x => x[0] === section);
     const pairNote = mode !== "demo" && !OWNER.key && s[2] ? h("p", { class: "risk caution", text: "This browser isn't paired, so changes can't be saved. " + PAIR_HINT }) : null;
     fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render) : section === "team" ? teamPane(render)

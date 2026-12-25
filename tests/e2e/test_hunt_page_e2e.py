@@ -450,3 +450,29 @@ class FirefoxNodesOldTest(NodesOld, Dashboard, unittest.TestCase):
 @harness
 class WebKitNodesOldTest(NodesOld, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+HERE = "[document.activeElement.textContent, document.activeElement.getAttribute('aria-current')]"
+
+
+class SettingsFocus:
+    """Choosing a section of Settings leaves the keyboard on its button."""
+
+    def test_enter_on_a_section_keeps_the_focus_there(self):
+        pg = self.page
+        pg.evaluate("openSettings()")
+        pg.wait_for_selector(".set-nav button")
+        name = pg.locator(".set-nav button").nth(2).text_content()
+        pg.locator(".set-nav button").nth(2).focus()
+        pg.keyboard.press("Enter")
+        self.assertEqual(pg.evaluate(HERE), [name, "true"])
+
+
+@harness
+class FirefoxSettingsFocusTest(SettingsFocus, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitSettingsFocusTest(SettingsFocus, Dashboard, unittest.TestCase):
+    engine = "webkit"
