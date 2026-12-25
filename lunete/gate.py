@@ -182,7 +182,8 @@ class Request:
         command = clean(str(body.get("command") or ""))
         self.id = secrets.token_hex(8)
         self.session_id = clean(str(body.get("session_id") or ""))[:100]
-        self.cwd = clean(str(body.get("cwd") or ""))[:500]
+        cwd = clean(str(body.get("cwd") or ""))
+        self.cwd = cwd[:500]
         self.project, self.worktree = project_of(self.cwd)
         self.tool_use_id = clean(str(body.get("tool_use_id") or ""))[:100]
         self.mode = clean(body["permission_mode"]) if isinstance(body.get("permission_mode"), str) else None
@@ -199,7 +200,7 @@ class Request:
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
         if any(text == RM_RULE for _, text in self.rules):
             try:
-                self.preview = preview(command, self.cwd)
+                self.preview = preview(command, cwd) if cwd == self.cwd else None  # a folder cut short can be another one
             except Exception:
                 self.preview = None
         self.unmeasured = self.preview is None and any(text == RM_RULE for _, text in self.rules)  # a delete the card can't name

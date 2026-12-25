@@ -235,6 +235,27 @@ class MeasureTest(Tree):
             self.assertTrue(out is None or isinstance(out, dict))
 
 
+class LongFolderTest(Tree):
+    @unittest.skipIf(os.name == "nt", "a path this long needs a setting on Windows")
+    def test_a_working_folder_that_had_to_be_cut_is_not_measured(self):
+        """25 Dec 2026: Lunete keeps 500 characters of the folder. Cut at the end of a name, it can be another folder
+        that exists too, and the card measured the `build` in there."""
+        from lunete.gate import Request
+        base = self.root
+        while len(str(base)) < 380:
+            base = base / ("d" * 60)
+        short = base / ("e" * (499 - len(str(base))))
+        self.assertEqual(len(str(short)), 500)
+        real = Path(str(short) + "-real")
+        for folder, size in ((short, 99), (real, 1)):
+            (folder / "build").mkdir(parents=True)
+            (folder / "build" / "f").write_text("x" * size)
+        asked = Request({"command": "rm -rf build", "cwd": str(real)}, 60)
+        self.assertIsNone(asked.preview)
+        self.assertTrue(asked.unmeasured)  # the card says that it can't tell
+        self.assertEqual(Request({"command": "rm -rf build", "cwd": str(short)}, 60).preview["bytes"], 99)
+
+
 class NoiseTest(Tree):
     def test_seeded_noise_never_raises_and_never_runs_anything(self):
         rng = random.Random(1615)  # noqa: S311
