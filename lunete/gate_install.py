@@ -11,6 +11,7 @@ other. `remove` takes out only Lunete's hooks, so edits made since survive; when
 
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import json
@@ -338,6 +339,23 @@ def _splice(text: str | None, data: dict) -> str | None:
         return None
 
 
+def _unsplice(text: str, hooks: dict, data: dict) -> str | None:
+    """The reverse of `_splice`: the text without the "hooks" member that `install` added at the end, every other byte
+    left alone. `hooks` is what the file holds now, `data` the settings without it. None when the member isn't there as
+    `install` wrote it; the result is checked to parse to exactly `data`."""
+    if "hooks" in data:
+        return None
+    block = json.dumps({"hooks": hooks}, indent=_indent(text), ensure_ascii=False)
+    member = _own_eol(",\n" + block[block.index("\n") + 1:block.rindex("\n")], text)
+    if text.count(member) != 1:
+        return None
+    out = text.replace(member, "")
+    try:
+        return out if json.loads(out) == data else None
+    except ValueError:
+        return None
+
+
 def _diff(path: Path, before: str | None, after: str) -> str:
     return "".join(difflib.unified_diff((before or "").splitlines(True), after.splitlines(True),
                                         f"{path} (now)", f"{path} (after)", n=2))
@@ -410,6 +428,11 @@ def _quote(arg: str) -> str:
     return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
 
 
+def _home_option() -> str:
+    """` --home <folder>` when Lunete's data folder was chosen by hand: a new terminal may not have the variable."""
+    return f" --home {_quote(str(Path(own).expanduser().resolve()))}" if (own := env("HOME")) else ""
+
+
 def repair_command(path: Path) -> str:
     """The `gate install` that mends the hook in this settings file, typed anywhere. `python3` is spelled out in full when
     the one on the PATH isn't the one this Lunete runs on (the Linux app has its own)."""
@@ -420,15 +443,13 @@ def repair_command(path: Path) -> str:
         usual = path.resolve() == default_settings_path().resolve()
     except (OSError, RuntimeError):
         usual = False
-    data = f" --home {_quote(str(Path(own).expanduser().resolve()))}" if (own := env("HOME")) else ""  # a new terminal may not have it
-    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}") + data
+    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
 def _remove_command(path: Path) -> str:
     """The `gate remove` that acts on this settings file: a bare one acts on the default file only."""
-    if path.resolve() == default_settings_path().resolve():
-        return f"{me()} gate remove"
-    return f"{me()} gate remove --settings {_quote(str(path))}"
+    usual = path.resolve() == default_settings_path().resolve()
+    return f"{me()} gate remove" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
@@ -502,7 +523,10 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     backup, made_dir, wrote = None, not path.parent.exists(), False
     try:
         gate.ensure_token(home)
-        before = path.read_bytes() if text is not None else None
+        before = path.read_bytes() if path.exists() else None
+        if before != (None if text is None else text.encode("utf-8")):  # Claude Code writes this file too
+            out(f"Nothing changed. {path} was changed while this waited for your answer. Run this again to see the change to the file as it is now.")
+            return 1
         if before is not None:
             stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
             backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
@@ -555,6 +579,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             restore = None
         else:
             untouched = False
+            was = copy.deepcopy(data["hooks"])
             for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE)):  # edit out ours and nothing else
                 groups = _groups(data, path, event=event)
                 if not groups:
@@ -573,7 +598,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
                     del data["hooks"][event]
             if "hooks" in data and not data["hooks"]:
                 del data["hooks"]
-            restore = _dump(data, text).encode("utf-8")
+            restore = (_unsplice(text, was, data) or _dump(data, text)).encode("utf-8")
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
