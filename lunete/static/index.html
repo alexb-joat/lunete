@@ -296,9 +296,9 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 #tip .danger { color: var(--danger); }
 #tip .where { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font: calc(var(--um) * 12)/1.4 var(--mono); color: var(--docs); overflow-wrap: anywhere; }
 
-/* ---------- toast */
-.toasts { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; z-index: 50; }
-.toast { background: var(--accent); color: var(--on-accent); font-weight: var(--w-strong); padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow); animation: slide var(--t-large) var(--ease); }
+/* ---------- toast: in front of a dialog (60), which is often what it speaks of; behind the tour (70). Clicks go through it. */
+.toasts { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; justify-items: end; gap: 8px; z-index: 65; pointer-events: none; }
+.toast { max-width: min(440px, calc(100vw - 32px)); overflow-wrap: anywhere; background: var(--accent); color: var(--on-accent); font-weight: var(--w-strong); padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow); animation: slide var(--t-large) var(--ease); }
 
 /* ---------- replay */
 .replay-bar { padding: calc(var(--sp) * 14); display: grid; gap: 12px; margin-bottom: 14px; }

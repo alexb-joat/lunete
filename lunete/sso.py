@@ -20,12 +20,13 @@ anything else is refused and raises an alert. Tokens are used once, for that que
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from http import client
 from urllib import error, parse, request
 
-from . import env
+from . import env, me
 from .auth import new_token, write_private
 
 PROVIDERS = {
@@ -40,6 +41,7 @@ GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 FLOW_MAX_S = 900
 POLL_MIN_S = 1.0
 MAX_PENDING = 5
+KEEP_S = 60  # a sign-in is forgotten, and its place is free, this long after its code ran out, whatever its last question to the provider does
 
 
 class SsoError(Exception):
@@ -175,9 +177,14 @@ class Sso:
             raise SsoError(f"no {PROVIDERS[provider]['name']} account is linked yet")
         with self.lock:
             now = time.time()
-            self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + 60}
-            if sum(1 for f in self.flows.values() if f["status"] == "pending") >= MAX_PENDING:
-                raise SsoError("too many sign-ins in progress; wait a minute")
+            self.flows = {k: f for k, f in self.flows.items() if now < f["expires_at"] + KEEP_S}
+            # Each keeps its place until it is answered or its own thread sees that its code ran out. That thread may be waiting for
+            # a provider that hangs, so the time named here is the one when the line above frees the place without it.
+            ends = [f["expires_at"] + KEEP_S for f in self.flows.values() if f["status"] == "pending"]
+            if len(ends) >= MAX_PENDING:
+                left = max(1, math.ceil((min(ends) - now) / 60))
+                raise SsoError(f"{len(ends)} sign-ins were started here and not finished; the next one can start in {left} minute{'s' * (left > 1)}"
+                               " at the latest" + (f". To pair now, run `{me()} pair --open` in a terminal on this computer" if purpose == "pair" else ""))
             # The place is taken before the provider is asked, so sign-ins started together can't all pass the cap.
             flow = {"id": new_token(), "provider": provider, "purpose": purpose, "expires_at": now + FLOW_MAX_S,
                     "status": "pending", "identity": None, "why": None, "consumed": False}
@@ -189,7 +196,8 @@ class Sso:
                 raise SsoError(d.get("error_description") or d.get("error") or "the provider refused to start a sign-in")
             flow.update({"device_code": d["device_code"], "user_code": str(d.get("user_code", "")),
                          "uri": str(d.get("verification_uri") or d.get("verification_url") or ""),
-                         "expires_at": time.time() + min(int(d.get("expires_in", 600)), FLOW_MAX_S),
+                         # never later than it was while the provider was asked: a sign-in refused meanwhile was told so
+                         "expires_at": min(time.time() + int(d.get("expires_in", 600)), flow["expires_at"]),
                          "interval": max(POLL_MIN_S, float(d.get("interval", 5)))})
         except BaseException:
             with self.lock:

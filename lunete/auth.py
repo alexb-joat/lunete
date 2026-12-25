@@ -39,6 +39,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+from . import me
+
 PAIR_TTL_S = 600
 SESSION_TTL_S = 4 * 3600  # default; Settings (security.session_minutes) override it
 PASSWORD_MIN = 8
@@ -104,6 +106,8 @@ def check_password_hash(stored: str, password: str) -> bool:
 def totp_code(secret_b32: str, counter: int) -> str:
     """RFC 6238 / 4226: HMAC-SHA1 of the step counter, dynamically truncated to six digits."""
     key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8), casefold=True)
+    if not key:  # anyone can compute its codes, so none may count
+        raise ValueError("the secret is empty")
     mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     off = mac[-1] & 0x0F
     return f"{(int.from_bytes(mac[off:off + 4], 'big') & 0x7FFFFFFF) % 10 ** TOTP_DIGITS:0{TOTP_DIGITS}d}"
@@ -364,6 +368,19 @@ class Owner:
             return {}
         return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else {}
 
+    def totp_damage(self) -> str | None:
+        """What is wrong with totp.json and the way out, or None. For the terminal and the log of this computer only: a page
+        that isn't paired must not learn it, nor whether a password was right (see totp_verify)."""
+        d = self._totp_load()
+        if d is None:
+            return None
+        try:
+            totp_code(d["secret"], 0)
+            return None
+        except (KeyError, ValueError):
+            return (f"{self.totp_file} is damaged or can't be read, so no code from the app matches. "
+                    f"`{me()} 2fa off` switches two-factor off; then set it up again")
+
     def _totp_save(self, d: dict) -> None:
         write_private(self.totp_file, json.dumps(d))
 
@@ -413,7 +430,10 @@ class Owner:
         """A code from the app (each step counts once) or an unused recovery code (used up by this)."""
         with self._lock:  # read, compare and use up in one go: a code sent twice at the same moment counts once
             d = self._totp_load()
-            if not d or self.password_lock_s():
+            if d is None or self.password_lock_s():
+                return False
+            if not d:  # damaged: counts as a wrong code, or only a wrong password would ever lock, which tells a right one
+                self._fails.append(time.time())
                 return False
             last = d.get("last_counter")
             counter = self._code_matches(d["secret"], code, last if isinstance(last, int) else -1)
