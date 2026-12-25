@@ -20,7 +20,8 @@ server of its own and no accounts. The design assumes:
   paired browser, and on Linux starts with no-new-privileges so `sudo` cannot elevate unless you switch on
   "Root in the terminal" (which needs a password, is refused while passwordless sudo works, asks for a fresh
   two-factor code when one is set up, and raises an alert). Shells start through a small single-threaded stub, not
-  `preexec_fn`. The flag travels on the command line, never the environment.
+  `preexec_fn`. The flag travels on the command line, never the environment. A shell ends with the session it was
+  opened under: on Log out, on `pair --rotate` and when the session runs out.
 - **Pairing.** A browser pairs with a one-time link (needs your user account on this computer) or a password (salted
   hash, rate limited, optional authenticator-app code and recovery codes) or an optional GitHub/Google device-flow
   sign-in. The owner key and password are readable only by you (`0600`).

@@ -11,7 +11,9 @@ page is remote code execution by design, so every connection must pass all of th
 - the first message must carry the owner key (auth.py). Loopback ports are
   reachable by every user and process on the computer, so Origin alone is not
   enough;
-- at most MAX_SESSIONS shells at a time; each one dies with its connection.
+- at most MAX_SESSIONS shells at a time; each one dies with its connection;
+- a shell ends with the session it was opened under: on Log out, on `pair --rotate` and when the session runs
+  out. Typing in it counts as use of the session.
 
 Linux and macOS use a pty; Windows 10 1809+ uses ConPTY (conpty.py, experimental).
 
@@ -29,6 +31,7 @@ Root (sudo) in the shell, Linux only, Settings > Watching > terminal_root:
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -36,6 +39,7 @@ import platform
 import queue
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -57,6 +61,7 @@ MAX_FRAME = 1 << 20
 MAX_UNREAD = 16 << 20  # typed or pasted bytes the shell hasn't taken yet; past this the connection ends
 MAX_SESSIONS = 4
 AUTH_TIMEOUT_S = 10
+SESSION_LOOK_S = 1  # how often an open shell asks whether its session still stands
 _LINUX = platform.system() == "Linux"
 
 Plan = namedtuple("Plan", "argv root why set_nnp unit")  # how the next shell starts
@@ -244,11 +249,11 @@ class Terminal:
             plan = self.plan()
             if plan.root and not self.owner.fresh_factor(hello.get("key")):
                 return ws.close(1008, "second factor needed", drain=True)  # the page asks for a code and reconnects
-            self._bridge(ws, hello.get("size"), plan)
+            self._bridge(ws, hello.get("size"), plan, hello.get("key"))
         finally:
             self.slots.release()
 
-    def _bridge(self, ws: WebSocket, size, plan: Plan | None = None) -> None:
+    def _bridge(self, ws: WebSocket, size, plan: Plan | None = None, key: str | None = None) -> None:
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor", "LUNETE_TERMINAL": "1", "HLIDSKJALV_TERMINAL": "1", "PWD": self.root}
         plan = plan or Plan(self.shell(), None, "", False, None)
         try:
@@ -266,18 +271,37 @@ class Terminal:
                           "sudo asks for your password as usual. Switch this off in Settings > Watching.", "root-shell", True)
 
         done = threading.Event()  # not Thread.join(timeout): CPython can turn that wait into an endless one (python/cpython#161712)
+        over = threading.Event()  # the session the shell was opened under has ended: nothing more goes either way
+        left = threading.Event()  # this connection is being torn down
+
+        def end_with_session():
+            over.set()  # before the shell stops, so that pump doesn't report it as the shell's own exit
+            shell.stop()
+            with contextlib.suppress(OSError):
+                ws.close(1008, "session ended")
+
+        def watch():  # Log out, `pair --rotate` in another process, or time: looked for, as no event says so
+            while not left.wait(SESSION_LOOK_S):
+                if over.is_set() or not self.owner.check(key, use=False):
+                    end_with_session()
+                    if not left.wait(2) and ws.sock is not None:  # a tab that never answers the close frame
+                        with contextlib.suppress(OSError):
+                            ws.sock.shutdown(socket.SHUT_RDWR)
+                    return
 
         def pump():  # shell -> browser
             try:
                 try:
                     while True:
                         data = shell.read()
-                        if not data:
+                        if not data or over.is_set():
                             break
                         ws.send(OP_BIN, data)
                 except OSError:
                     pass
                 code = shell.wait()
+                if over.is_set():
+                    return
                 try:
                     ws.send(OP_TEXT, json.dumps({"exit": code}).encode())
                     ws.close(1000)
@@ -302,12 +326,18 @@ class Terminal:
 
         threading.Thread(target=pump, daemon=True).start()
         threading.Thread(target=feed, daemon=True).start()
+        if key is not None:
+            threading.Thread(target=watch, daemon=True).start()
         try:  # browser -> shell
             while True:
                 op, data = ws.recv()
                 if op == OP_CLOSE:
                     break
                 if op == OP_BIN:
+                    # Asked before anything typed reaches the shell, not only every SESSION_LOOK_S.
+                    if over.is_set() or (key is not None and not self.owner.check(key)):
+                        end_with_session()
+                        continue  # and read on, for the browser's own close frame
                     unread[0] += len(data)
                     if unread[0] - unread[1] > MAX_UNREAD:
                         break
@@ -322,6 +352,7 @@ class Terminal:
         except (ConnectionError, OSError):
             pass
         finally:
+            left.set()
             typed.put(None)
             shell.stop()
             done.wait(2)

@@ -1712,6 +1712,12 @@ function termConnect(fresh) {
       termStatus("A root-capable shell needs a fresh code from your authenticator app.");
       askCode("Root is allowed in the terminal, so a fresh code is needed to open a shell.").then(ok => { if (ok) termConnect(true); });
     }
+    else if (e.code === 1008 && e.reason === "session ended") {  // an open shell, ended with its session
+      OWNER.refused(key);
+      const why = "Your session ended, so this shell was closed.";
+      term.write(`\r\n\x1b[2m[${why}]\x1b[0m\r\n`);
+      termStatus(why + " " + (OWNER.key ? "Press New shell to start another." : PAIR_HINT));
+    }
     else if (e.code === 1008) { OWNER.refused(key); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
     else if (e.code === 1013) termStatus("Too many terminals open. Close another Lunete tab first.");
     else if (e.code === 1006) termStatus("Connection lost. If Lunete just restarted, press New shell.");
