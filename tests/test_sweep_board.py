@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""States the Dashboard got wrong: copied transcripts, several workflows on main, a pull request from a fork's own main,
+a usage-limit stop from a window that is over, a page that answers a byte at a time, and a paste no program reads."""
+
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from lunete import terminal
+from lunete.board import AgentTools
+from lunete.nodes import real_http_get
+from tests import test_board_outside as outside
+from tests.test_board_tools import T0, Transcript
+
+
+class CopiedTranscript(unittest.TestCase):
+    """A resumed or forked session's transcript starts with a copy of the earlier lines, same ids and same times."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tools = AgentTools(lambda: sorted(self.tmp.glob("*.jsonl")), clock=lambda: T0)
+
+    def row(self):
+        return self.tools.rows(T0)[0]
+
+    def test_one_failed_call_copied_twice_is_not_three_failures(self):
+        a = Transcript(self.tmp / "a.jsonl")
+        a.call("mcp__docs__find", T0 - 600, took=1)
+        a.call("mcp__docs__find", T0 - 500, took=1, error=True)
+        for name in ("b", "c"):
+            shutil.copy(self.tmp / "a.jsonl", self.tmp / f"{name}.jsonl")
+        row = self.row()
+        self.assertEqual((row["state"], row["reason"]), ("slow", "its last call failed"))
+        self.assertEqual([n["value"] for n in row["numbers"][:2]], [2, 1])
+
+    def test_a_copy_made_before_the_answer_does_not_wait_for_it(self):
+        a = Transcript(self.tmp / "a.jsonl")
+        tid = a.call("mcp__docs__find", T0 - 600)
+        shutil.copy(self.tmp / "a.jsonl", self.tmp / "b.jsonl")
+        a.result(tid, T0 - 599)
+        row = self.row()
+        self.assertEqual((row["state"], row["reason"]), ("ok", ""))
+
+    def test_a_copy_that_comes_later_changes_nothing(self):
+        a = Transcript(self.tmp / "a.jsonl")
+        a.call("mcp__docs__find", T0 - 600, took=1, error=True)
+        self.row()
+        shutil.copy(self.tmp / "a.jsonl", self.tmp / "b.jsonl")
+        self.assertEqual(self.row()["numbers"][0]["value"], 1)
+
+
+class Ci(unittest.TestCase):
+    setUp, outside = outside.OutsideTest.setUp, outside.OutsideTest.outside
+
+    def ci(self, *runs):
+        self.repos, self.gh = [str(self.tmp)], outside.FakeGh(list(runs))
+        return self.outside().rows(outside.T0)[0]
+
+    def test_a_failed_workflow_is_not_hidden_by_another_that_passed_later(self):
+        row = self.ci(outside.run(workflow="Docs", created=outside.T0 - 100, took=20),
+                      outside.run(workflow="Tests", conclusion="failure", created=outside.T0 - 110, took=60))
+        self.assertEqual((row["state"], row["reason"]), ("down", "the last run on main failed (Tests)"))
+
+    def test_a_workflow_that_failed_and_then_passed_is_ok(self):
+        row = self.ci(outside.run(workflow="Tests", created=outside.T0 - 100, took=20),
+                      outside.run(workflow="Tests", conclusion="failure", created=outside.T0 - 900))
+        self.assertEqual(row["state"], "ok")
+
+    def test_a_pull_request_from_a_forks_main_is_not_a_run_on_main(self):
+        for event in ("pull_request", "pull_request_target"):
+            row = self.ci({**outside.run(conclusion="failure", created=outside.T0 - 100, took=20), "event": event},
+                          outside.run(created=outside.T0 - 900))
+            self.assertEqual((row["state"], row["reason"]), ("ok", ""), event)
+
+
+class PlanStop(unittest.TestCase):
+    setUp, outside = outside.OutsideTest.setUp, outside.OutsideTest.outside
+
+    def plan(self, at, started):
+        self.windows = {"available": True, "session": {"active": True, "turns": 4, "started_at": started, "resets_at": started + 5 * 3600},
+                        "week": {"active": True, "turns": 90}}
+        self.stalls = [{"kind": "usage_limit_reached", "resets": "3pm", "at": at}]
+        return next(r for r in self.outside().rows(outside.T0) if r["id"] == "claude-plan")
+
+    def test_a_stop_from_a_window_that_is_over_does_not_keep_the_plan_down(self):
+        self.assertEqual(self.plan(outside.T0 - 9 * 3600, outside.T0 - 3600)["state"], "ok")
+
+    def test_a_stop_in_the_open_window_still_does(self):
+        self.assertEqual(self.plan(outside.T0 - 600, outside.T0 - 3600)["state"], "down")
+
+
+class DrippingPage(unittest.TestCase):
+    def drip(self, head: bytes) -> tuple[object, float]:
+        srv = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(srv.close)
+
+        def serve():
+            c, _ = srv.accept()
+            with c:
+                try:
+                    c.recv(4096)
+                    c.sendall(head)
+                    for _ in range(25):
+                        c.sendall(b"x")
+                        time.sleep(0.2)
+                except OSError:
+                    pass
+        threading.Thread(target=serve, daemon=True).start()
+        t = time.monotonic()
+        got = real_http_get(f"http://127.0.0.1:{srv.getsockname()[1]}/health", 0.5)
+        return got, time.monotonic() - t
+
+    def test_a_body_or_a_head_sent_a_byte_at_a_time_counts_as_no_answer(self):
+        for head in (b"HTTP/1.1 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nX-Slow: "):
+            got, took = self.drip(head)
+            self.assertIsNone(got)
+            self.assertLess(took, 2)
+
+
+@unittest.skipIf(terminal.pty is None or os.name == "nt", "pty shells are POSIX")
+class UnreadPaste(unittest.TestCase):
+    def test_closing_the_tab_ends_a_shell_whose_program_never_read_the_paste(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        t = terminal.Terminal(tempfile.gettempdir(), None)
+        plan = terminal.Plan(["/bin/sh", "-c", "stty raw -echo; echo ready; exec sleep 20"], None, "", False, None)
+        ws = terminal.WebSocket(theirs.makefile("rb"), theirs.makefile("wb"), theirs)
+        bridge = threading.Thread(target=t._bridge, args=(ws, (80, 24), plan), daemon=True)
+        bridge.start()
+        ours.settimeout(10)
+        seen = b""
+        while b"ready" not in seen:
+            seen += ours.recv(4096)
+        frame = lambda op, data: bytes([0x80 | op, 0xFF]) + struct.pack("!Q", len(data)) + b"\0" * 4 + data  # noqa: E731
+        ours.sendall(frame(terminal.OP_BIN, b"y" * 200_000))
+        ours.sendall(frame(terminal.OP_CLOSE, b""))
+        bridge.join(8)
+        self.assertFalse(bridge.is_alive())
+
+    def test_a_long_paste_reaches_a_program_that_reads_it_slowly(self):
+        shell = terminal.PosixShell(["/bin/sh", "-c", "stty raw -echo; echo ready; sleep 0.3; head -c 200000 | cksum; echo done"],
+                                    tempfile.gettempdir(), dict(os.environ), (80, 24))
+        self.addCleanup(shell.close)
+        self.addCleanup(shell.stop)
+        seen = b""
+        while b"ready" not in seen:
+            seen += shell.read()
+        data = bytes(33 + i % 90 for i in range(200_000))
+        writer = threading.Thread(target=shell.write, args=(data,), daemon=True)
+        writer.start()
+        while b"done" not in seen:
+            seen += shell.read()
+        want = subprocess.run(["cksum"], input=data, capture_output=True, check=True).stdout.split()[0]
+        self.assertIn(want, seen)
+
+
+if __name__ == "__main__":
+    unittest.main()
