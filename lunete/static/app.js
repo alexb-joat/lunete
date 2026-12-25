@@ -2636,7 +2636,7 @@ function ssoManage(render) {
 }
 function setupTwoFactor(render) {
   const box = h("div", { class: "fields" });
-  const m = openModal("Set up two-factor authentication", box);
+  let m = openModal("Set up two-factor authentication", box);
   const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
   const add = (tag, attrs) => new Promise((ok, fail) => { const el = h(tag, attrs); el.onload = ok; el.onerror = fail; document.head.append(el); });
   const alreadyOn = err => { if (err.totp) { OWNER.totp = true; closeFn(); render(); } return err.totp; };  // draws "Turn off", which the message names
@@ -2655,6 +2655,7 @@ function setupTwoFactor(render) {
         const r = await OWNER.post("/api/2fa/confirm", { code: code.value.trim() });
         OWNER.totp = true; OWNER.fresh = true;
         const text = r.recovery.join("\n");
+        if (!box.isConnected) m = openModal("Set up two-factor authentication", box);  // closed while the code was on its way: these show once
         // The window is smaller with the codes in it, so a double click's second press lands beside it: that must not close it.
         box.closest(".modal-back")?.addEventListener("mousedown", e => { if (e.target === e.currentTarget) e.stopImmediatePropagation(); }, true);
         fill(box, h("p", { text: "Two-factor authentication is on. These recovery codes each work once if the phone is lost. Save them now: they are not shown again." }),
