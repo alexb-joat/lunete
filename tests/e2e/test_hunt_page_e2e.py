@@ -440,10 +440,13 @@ class NodesOld:
         pg = self.page
         pg.evaluate("showTab('nodes')")
         pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.startsWith('services read')", timeout=15000)
+        colour = "getComputedStyle(document.querySelector('#nodes-stamp')).color"
+        usual = pg.evaluate(colour)
         self.expected_errors += ["503"]
         pg.route("**/api/nodes", lambda route: route.fulfill(status=503, body=""))
         pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't refresh the nodes\")", timeout=20000)
         self.assertRegex(pg.inner_text("#nodes-stamp"), r"^Couldn't refresh the nodes\. What you see is from \d\d:\d\d( [AP]M)?\.$")
+        self.assertNotEqual(pg.evaluate(colour), usual)  # it reads as a warning, not as the usual grey line
         pg.unroute("**/api/nodes")
         pg.wait_for_function("() => !document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't\")", timeout=20000)
 
