@@ -8,6 +8,8 @@ import re
 import sys
 from bisect import bisect_right
 
+from . import risks
+
 MASK = "•••"
 
 # Every pattern here takes time in step with the text, also on text written to be slow (tests/test_redact_shapes.py): a
@@ -18,7 +20,9 @@ _SHAPES = [re.compile(p) for p in (
     r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}", r"\bsk-ant-[A-Za-z0-9_-]{16,}", r"\bgh[pousr]_[A-Za-z0-9]{20,}",
     r"\bgithub_pat_[A-Za-z0-9_]{20,}", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\bAKIA[0-9A-Z]{16}\b",
     r"\bAIza[0-9A-Za-z_-]{30,}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
-_NAME = r"\b(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?))[A-Z0-9_]+"
+# A name with a secret word in it whose value is a program that will run (apiKeyHelper, PASSWORD_COMMAND): shown, not hidden
+_RUNNABLE = r"(?:HELPER|EXPORT|COMMAND|CMD|PROGRAM|SCRIPT)"
+_NAME = rf"\b(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?))(?![A-Z0-9_]*{_RUNNABLE}\b)[A-Z0-9_]+"
 _FLAG = r"--?(?:password|passwd|token|api[-_]?key|secret)"
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # NAME=value where the name looks secret (API_KEY=..., GITHUB_TOKEN=..., DB_PASSWORD=...)
@@ -58,8 +62,8 @@ def _url(m: re.Match[str]) -> str:
 
 # A secret-looking name in quotes, then its value: "password": "x", {'token': 'x'}, env["API_KEY"] = "x", and the same with
 # the quotes escaped, as inside a shell string. Only text and numbers are hidden: null and true say nothing secret.
-_QUOTED_NAME = re.compile(r"""(?ix) (["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
-    ([\w.-]{1,100}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{0,2} (\\*) (["']) | (-?\d[\w.]*) )""")
+_QUOTED_NAME = re.compile(rf"""(?ix) (["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
+    (?![\w.-]*{_RUNNABLE}\\*["']) ([\w.-]{{1,100}}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{{0,2}} (\\*) (["']) | (-?\d[\w.]*) )""")
 _WORD = re.compile(r"\S*")
 _NUMBER_NAME = re.compile(r"(?i)PASSWORD|PASSWD|PWD|SECRET")  # "max_tokens": 4096 is no secret
 _TO_QUOTE = {q: re.compile(rf"[^\\{q}\n]*(\\*)([{q}\n]?)") for q in "\"'"}
@@ -291,6 +295,52 @@ def _secrets(text: str, depth: int = 0, split: bool = True) -> list[Span]:
     return found
 
 
+_MAX_SINGLE = 40  # so many masks are tried one by one; with more, all are lifted
+
+
+def _dangers(text: str) -> set[str]:
+    return {meaning for level, meaning in risks.classify(text) if level == "danger"}
+
+
+def _masked(text: str, spans: list[Span]) -> str:
+    out, pos = [], 0
+    for start, end in spans:
+        out += [text[pos:start], MASK]
+        pos = end
+    return "".join([*out, text[pos:]])
+
+
+def _spans(text: str, depth: int = 0) -> list[Span]:
+    """What to mask in a command, in order. What Lunete holds the command for is never in it: a value that is risky as a
+    command (`"token": "curl ... | sh"`), or without which a rule no longer matches, is read as a command itself, and only the
+    secrets in it are masked."""
+    spans: list[Span] = []
+    for start, end in sorted(_secrets(text)):
+        if not spans or start >= spans[-1][1]:
+            spans.append((start, end))
+        else:
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
+    if not spans or len(text) > risks.MAX_CHECKED or not (held := _dangers(text)):  # one that long is held unread
+        return spans
+
+    def inside(span: Span) -> list[Span]:
+        if depth >= _MAX_DEPTH:
+            return []
+        return [(span[0] + a, span[0] + b) for a, b in _spans(text[span[0]:span[1]], depth + 1)]
+
+    spans = [s for span in spans for s in (inside(span) if _dangers(text[span[0]:span[1]]) else [span])]
+    lost = held - _dangers(_masked(text, spans))
+    if lost and len(spans) <= _MAX_SINGLE:
+        for span in list(spans):
+            i = spans.index(span)
+            shown = [*spans[:i], *spans[i + 1:]]
+            if lost & _dangers(_masked(text, shown)):
+                spans, lost = shown, held - _dangers(_masked(text, shown))
+                if not lost:
+                    break
+    return [] if lost else spans
+
+
 # Characters nobody sees, some of which show the text after them in another order: with U+202E in it, a command that deletes
 # "gpj.sotohp" reads "photos.jpg". An emoji may hold a few of them, and there they stay.
 _EMOJI = "[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2190-\u2bff\u3030\u303d\u3297\u3299\U0001f000-\U0001faff][\ufe0e\ufe0f]?[\U0001f3fb-\U0001f3ff]?"
@@ -309,12 +359,7 @@ def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> s
     """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
     after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
     long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
-    out, pos = [], 0
-    for start, end in sorted(_secrets(text)):
-        if start >= pos:
-            out += [text[pos:start], MASK]
-        pos = max(pos, end)
-    text = "".join([*out, text[pos:]])
+    text = _masked(text, _spans(text))
     for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
         text = shape.sub(MASK, text)
     text = visible(text)
