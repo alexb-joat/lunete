@@ -861,6 +861,8 @@ const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost
    seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for. */
 function sayAway(away) {
   $("#away")?.remove();
+  $("#world-title").textContent = away ? "Your project, not connected" : "Your project, live";
+  $("#world-slot").hidden = away && !world;  // nothing has come yet: no boxes with nothing in them
   if (!away) return;
   if (!world) $("#project").textContent = "not connected";
   $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",

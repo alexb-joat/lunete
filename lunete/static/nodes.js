@@ -139,8 +139,8 @@ function paintHead() {
 }
 function paintStamp() {
   const d = N.data, el = $("#nodes-stamp");
-  el.textContent = d ? `services read ${hhmm(d.read_at)}${d.stale ? " (refreshing)" : ""}` : "";
-  if (d && N.error) el.textContent += `. ${N.error}. What you see is old.`;
+  el.textContent = !d ? "" : N.error ? `Couldn't refresh the nodes. What you see is from ${hhmm(d.read_at)}.`
+    : `services read ${hhmm(d.read_at)}${d.stale ? " (refreshing)" : ""}`;
   el.classList.toggle("warn", !!(d && N.error));
 }
 $("#nodes-all").addEventListener("click", () => {

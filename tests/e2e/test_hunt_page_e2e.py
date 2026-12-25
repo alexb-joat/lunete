@@ -81,9 +81,13 @@ class Away:
         self.assertEqual(pg.locator("#mode").text_content(), "Connecting")
         self.assertNotIn("(example)", pg.inner_text("body"))
         self.assertIn("Lunete isn't answering", pg.inner_text("#away"))
+        self.assertEqual(pg.inner_text("#world-title"), "Your project, not connected")
+        self.assertFalse(pg.locator("#world-slot").is_visible())  # two boxes with nothing in them
         pg.unroute("**/api/**")
         pg.wait_for_function("() => document.querySelector('#mode').textContent === 'Live'", timeout=20000)
         self.assertEqual(pg.locator("#away").count(), 0)
+        self.assertEqual(pg.inner_text("#world-title"), "Your project, live")
+        self.assertTrue(pg.locator("#world-slot").is_visible())
 
 
 @harness
@@ -438,8 +442,8 @@ class NodesOld:
         pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.startsWith('services read')", timeout=15000)
         self.expected_errors += ["503"]
         pg.route("**/api/nodes", lambda route: route.fulfill(status=503, body=""))
-        pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't read the nodes\")", timeout=20000)
-        self.assertIn("old", pg.inner_text("#nodes-stamp"))
+        pg.wait_for_function("() => document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't refresh the nodes\")", timeout=20000)
+        self.assertRegex(pg.inner_text("#nodes-stamp"), r"^Couldn't refresh the nodes\. What you see is from \d\d:\d\d( [AP]M)?\.$")
         pg.unroute("**/api/nodes")
         pg.wait_for_function("() => !document.querySelector('#nodes-stamp').textContent.includes(\"Couldn't\")", timeout=20000)
 
