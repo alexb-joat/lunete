@@ -1163,6 +1163,7 @@ class InstallTest(unittest.TestCase):
         status_(self.path, self.home, out=self.out)
         self.assertIn("Warning: the hook's timeout is not longer than Lunete's wait", self.text())
 
+    @mock.patch.object(gi, "env", lambda name: None)  # the usual data folder: with a chosen one the hint names it too
     def test_the_undo_hint_names_the_settings_file_it_acted_on(self):
         self.install()
         self.assertIn(f"Undo it with `{me()} gate remove --settings {self.path}`", self.text())

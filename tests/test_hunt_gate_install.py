@@ -191,7 +191,7 @@ class HookThatNeverRunsTest(Base):
         self.assertIn(f"Also broken in {self.path}: Its matcher", "\n".join(self.lines))
 
     def test_a_hand_written_hook_that_cannot_find_lunete(self):
-        command = gi.hook_command(self.home).split(" -c ")[0] + " -m lunete gate check"
+        command = gi.hook_command(self.home).split(" -Ic ")[0] + " -m lunete gate check"
         for found, want in ((False, "broken"), (True, "installed")):
             self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(command)]}]}}))
             with self.subTest(found), mock.patch.object(gi, "_finds_lunete", return_value=found):

@@ -11,6 +11,7 @@ other. `remove` takes out only Lunete's hooks, so edits made since survive; when
 
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import json
@@ -89,10 +90,18 @@ def launcher() -> str:
     """The Python code the hook runs in place of `-m lunete`. `-m` puts the current folder first on sys.path, and Claude
     Code runs hooks in the project folder, so a `lunete/` package there would run instead of Lunete. This drops the
     current folder from the path and adds the folder this Lunete was loaded from (last, so it matters only for a
-    source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does."""
+    source checkout that isn't installed), then runs Lunete exactly as `-m lunete` does. Nothing but the built-in `sys`
+    is imported before the folder is off the path: a `types.py` in the project would be loaded in place of Python's own,
+    and a hook that ends in an error lets the command through.
+
+    The hook starts it with `-Ic`: `-I` makes Python ignore PYTHONPATH (which can name the project folder), PYTHONHOME and
+    PYTHONIOENCODING. It also leaves out the person's own site-packages, where `pip install --user` puts Lunete, so that
+    folder is added last: when the folder named here is gone, a Lunete there still holds commands."""
     here = str(Path(__file__).resolve().parent.parent)
-    return ('import sys, runpy; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + json.dumps(here) + ']; '
-            'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+    # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
+    folder = '"' + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + '"'
+    return ('import sys; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + folder + ']; '
+            'import runpy, site; sys.path.append(site.getusersitepackages()); runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
 
 
 def hook_limit(home: Path) -> int:
@@ -105,7 +114,7 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
     """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
     `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
     not work on Windows)."""
-    argv = [sys.executable, "-c", launcher(), "gate", "check"]
+    argv = [sys.executable, "-Ic", launcher(), "gate", "check"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     if limit is not None:
@@ -115,7 +124,7 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
 
 def notify_command(home: Path | None = None) -> str:
     """The permission-prompt hook's command: `gate notify`, with `--home` on the same terms as `gate check`."""
-    argv = [sys.executable, "-c", launcher(), "gate", "notify"]
+    argv = [sys.executable, "-Ic", launcher(), "gate", "notify"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
@@ -244,7 +253,20 @@ def _finds_lunete() -> bool:
 
 
 # The launcher's last folder, as `launcher` writes it: the one that Lunete was loaded from.
-FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; runpy\.run_module')
+FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module')
+
+
+ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
+OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version, or typed by hand: a file in your project named like one of "
+                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
+                     "`gate install`, to renew it.")
+
+
+def old_launcher(*hooks: dict | None) -> bool:
+    """Whether one of these hooks of Lunete's starts Python without `-I`, so that a project file can still be loaded in
+    place of a module it needs: every hook written before 25 Dec 2026, and `-m lunete`."""
+    found = [(h["command"], HOOK_RE.search(h["command"]) or NOTIFY_RE.search(h["command"])) for h in hooks if h is not None]
+    return any(m is not None and not ISOLATED_RE.search(command[:m.start() + 1]) for command, m in found)
 
 
 def _argv(command: str) -> list[str]:
@@ -263,7 +285,7 @@ def missing_part(have: dict | None) -> str | None:
     both are there, and also when it can't be told (a program found relative to the project, a variable, a wrapper script).
     It only looks: the hook may come from a project's file, so nothing named in it is run."""
     argv = _argv(have["command"]) if have and isinstance(have.get("command"), str) else []
-    if len(argv) < 3 or argv[1] not in ("-c", "-m"):
+    if len(argv) < 3 or argv[1] not in ("-Ic", "-c", "-m"):  # -c: hooks from before 25 Dec 2026
         return None
     program = os.path.expanduser(argv[0])
     if "$" in program or "%" in program:
@@ -277,7 +299,7 @@ def missing_part(have: dict | None) -> str | None:
         return program
     if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
         return None if _finds_lunete() else f"the package lunete for {program}"
-    m = FOLDER_RE.search(argv[2]) if argv[1] == "-c" else None
+    m = FOLDER_RE.search(argv[2]) if argv[1] in ("-Ic", "-c") else None
     if m is None:
         return None
     try:
@@ -317,6 +339,23 @@ def _splice(text: str | None, data: dict) -> str | None:
     if head.endswith("{"):
         return None
     out = head + _own_eol(",\n" + member + "\n}", text) + text[len(body):]
+    try:
+        return out if json.loads(out) == data else None
+    except ValueError:
+        return None
+
+
+def _unsplice(text: str, hooks: dict, data: dict) -> str | None:
+    """The reverse of `_splice`: the text without the "hooks" member that `install` added at the end, every other byte
+    left alone. `hooks` is what the file holds now, `data` the settings without it. None when the member isn't there as
+    `install` wrote it; the result is checked to parse to exactly `data`."""
+    if "hooks" in data:
+        return None
+    block = json.dumps({"hooks": hooks}, indent=_indent(text), ensure_ascii=False)
+    member = _own_eol(",\n" + block[block.index("\n") + 1:block.rindex("\n")], text)
+    if text.count(member) != 1:
+        return None
+    out = text.replace(member, "")
     try:
         return out if json.loads(out) == data else None
     except ValueError:
@@ -395,6 +434,11 @@ def _quote(arg: str) -> str:
     return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
 
 
+def _home_option() -> str:
+    """` --home <folder>` when Lunete's data folder was chosen by hand: a new terminal may not have the variable."""
+    return f" --home {_quote(str(Path(own).expanduser().resolve()))}" if (own := env("HOME")) else ""
+
+
 def repair_command(path: Path) -> str:
     """The `gate install` that mends the hook in this settings file, typed anywhere. `python3` is spelled out in full when
     the one on the PATH isn't the one this Lunete runs on (the Linux app has its own)."""
@@ -405,15 +449,13 @@ def repair_command(path: Path) -> str:
         usual = path.resolve() == default_settings_path().resolve()
     except (OSError, RuntimeError):
         usual = False
-    data = f" --home {_quote(str(Path(own).expanduser().resolve()))}" if (own := env("HOME")) else ""  # a new terminal may not have it
-    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}") + data
+    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
 def _remove_command(path: Path) -> str:
     """The `gate remove` that acts on this settings file: a bare one acts on the default file only."""
-    if path.resolve() == default_settings_path().resolve():
-        return f"{me()} gate remove"
-    return f"{me()} gate remove --settings {_quote(str(path))}"
+    usual = path.resolve() == default_settings_path().resolve()
+    return f"{me()} gate remove" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
@@ -441,6 +483,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
+            if old_launcher(have, have_notify):
+                out(OLD_LAUNCHER_LINE)
             return 0
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
@@ -485,7 +529,10 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     backup, made_dir, wrote = None, not path.parent.exists(), False
     try:
         gate.ensure_token(home)
-        before = path.read_bytes() if text is not None else None
+        before = path.read_bytes() if path.exists() else None
+        if before != (None if text is None else text.encode("utf-8")):  # Claude Code writes this file too
+            out(f"Nothing changed. {path} was changed while this waited for your answer. Run this again to see the change to the file as it is now.")
+            return 1
         if before is not None:
             stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
             backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
@@ -538,6 +585,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             restore = None
         else:
             untouched = False
+            was = copy.deepcopy(data["hooks"])
             for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE)):  # edit out ours and nothing else
                 groups = _groups(data, path, event=event)
                 if not groups:
@@ -556,7 +604,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
                     del data["hooks"][event]
             if "hooks" in data and not data["hooks"]:
                 del data["hooks"]
-            restore = _dump(data, text).encode("utf-8")
+            restore = (_unsplice(text, was, data) or _dump(data, text)).encode("utf-8")
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
@@ -627,8 +675,9 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
         hook = "broken" if gone or off else "installed" if have else "not installed"
+        old = old_launcher(None if hook == "broken" else have, installed(data, path, "Notification"))
     except InstallError:
-        have, hook, gone, off, data = None, "unknown", None, None, {}
+        have, hook, gone, off, old, data = None, "unknown", None, None, False, {}
     wait = gate_hook.configured_wait(home) if wait is None else wait  # the running Lunete's own wait, when it says it
     shown = str(path)
     if shown.startswith(str(Path.home()) + os.sep):
@@ -636,6 +685,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     # "broken": it can't start (`missing`), or Claude Code never runs it (`never_run`)
     return {"hook": hook, "missing": gone, "never_run": off,
             "repair": repair_command(path) if hook == "broken" and (gone or data.get("disableAllHooks") is not True) else None,
+            "old": OLD_LAUNCHER_LINE if old else None,  # the words of `gate status`
             "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
@@ -744,6 +794,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         out("Permission prompts: " + (f"not reported; {lost} is gone. `gate install` repairs the hook" if (lost := missing_part(notify))
                                       else "reported to Lunete (Review > Waiting on you)" if notify
                                       else "not reported; `gate install` adds the hook"))
+        if old_launcher(have, notify):
+            out("  Warning: " + OLD_LAUNCHER_LINE)
         if have and over_limit(have, wait):
             out(f"  Warning: Lunete's wait ({int(wait)} s) is longer than the limit this hook was installed with "
                 f"({limit_of(have)} s). The hook gives up at its limit, and Claude Code takes over before you can answer. "
