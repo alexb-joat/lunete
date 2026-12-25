@@ -39,6 +39,7 @@ SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
 WINDOW_S = 660  # another Lunete here writes its stops at least every HEARTBEAT_S: after two it is taken for closed
 WINDOW_KEPT_S = 86400  # but its "I know" marks are kept for a day: the computer may have slept
+HELP_KEPT_S = 86400
 HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
 CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
 MOVE_S = 60  # an old-looking file has moved when its time is this much later than the last one counted
@@ -320,7 +321,9 @@ class Team(SharedConfig):
         self.cfg["windows"] = {**windows, self._window: {"at": now, "stops": mine}}
         self.cfg["known"] = {k: v for k, v in (self.cfg.get("known") or {}).items() if k in ids}
         live = {f"{m['member']}:{s['id']}" for m in others for s in m["stops"]}
-        self.cfg["helping"] = {k: v for k, v in (self.cfg.get("helping") or {}).items() if k in live}
+        heard = {m["member"] for m in others}  # who isn't may be asleep: an offer to them waits for a day
+        self.cfg["helping"] = {k: v for k, v in (self.cfg.get("helping") or {}).items()
+                               if k in live or (k.split(":")[0] not in heard and now - v < HELP_KEPT_S)}
         hide = bool(self.cfg.get("hide_project"))
         stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else s["project"],
                   "since": s["since"], "resets": s["resets"], "known": s["id"] in self.cfg["known"]}

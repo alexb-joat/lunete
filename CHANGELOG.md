@@ -73,6 +73,7 @@
 - Team view: teammates read the name of the project folder your Lunete watches, as the docs say. For a session in a worktree or a subfolder they read that folder's name, which can name a branch or a client.
 - Sync: two different settings changed on two computers within five minutes both stay. The later copy used to put the other one back, without a word on the computer that sent it.
 - `lunete sync now` in a terminal: the running Lunete and its open page take up the settings it brought. They kept the old ones until the next change or restart.
+- Team view: *I'll help* stays when the teammate's computer sleeps for more than half an hour. It goes when the stop is over, or after a day without word from that computer.
 
 **Docs**
 

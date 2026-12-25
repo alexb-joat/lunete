@@ -411,5 +411,41 @@ class NotAFile(unittest.TestCase):
         self.assertTrue(T.Team._read(self.bad_file()) is None, "read past the limit")  # its text is 19 MB: don't print it
 
 
+class HelpAcrossSleep(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.sam = Computer(self.folder, "Sam", stalls=[stall("s1", at=NOW - 1500)])
+        self.mei, self.kim = Computer(self.folder, "Mei"), Computer(self.folder, "Kim")
+        self.sam.team.tick(NOW)
+        self.stop = self.mei.team.view(NOW)["stops"][0]
+        self.mei.team.help(self.stop["member"], self.stop["id"], True, now=NOW)
+
+    def helpers(self, now):
+        return [s["helpers"] for s in self.kim.team.view(now)["stops"]]
+
+    def awake(self, start, end, *computers):
+        for t in range(start, end, 300):
+            for c in computers:
+                c.team.tick(NOW + t)
+
+    def test_an_offer_is_still_there_when_the_teammates_computer_wakes_up(self):
+        self.awake(300, 2700, self.mei, self.kim)  # Sam's lid is closed for 45 minutes
+        self.assertEqual(self.helpers(NOW + 2400), [])
+        self.sam.team.tick(NOW + 2700)
+        self.awake(2700, 3000, self.mei)
+        self.assertEqual(self.helpers(NOW + 2700), [["Mei"]])
+        self.assertEqual([m["helpers"] for m in self.sam.team.view(NOW + 2700)["mine"].values()], [["Mei"]])
+
+    def test_an_offer_goes_when_the_stop_is_over_or_its_owner_is_away_for_a_day(self):
+        self.awake(300, 90000, self.mei)
+        self.assertEqual(self.mei.team.cfg["helping"], {})
+        self.sam.team.tick(NOW + 90000)
+        self.mei.team.help(self.stop["member"], self.stop["id"], True, now=NOW + 90000)
+        self.sam.stalls.clear()
+        self.sam.team.tick(NOW + 90030)
+        self.mei.team.tick(NOW + 90030)
+        self.assertEqual(self.mei.team.cfg["helping"], {})
+
+
 if __name__ == "__main__":
     unittest.main()
