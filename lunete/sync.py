@@ -578,7 +578,7 @@ class Syncer(SharedConfig):
         c = self.cfg
         return {"configured": self.configured, "kind": c.get("kind"), "where": self.backend.where() if self.backend else None,
                 "device": c.get("device"), "default_device": self.default_device, "last_push": c.get("last_push"),
-                "last_pull": c.get("last_pull"), "last_error": c.get("last_error"),
+                "last_pull": c.get("last_pull"), "last_error": c.get("last_error") or self._refusal(),
                 "devices": {k: {"updated": v.get("updated")} for k, v in (c.get("devices") or {}).items()}}
 
     def setup(self, kind: str, passphrase: str, device: str | None = None, path: str | None = None,
@@ -812,7 +812,7 @@ class Syncer(SharedConfig):
     def _refusal(self) -> str | None:
         """Why the last copy wasn't taken and what to do, for as long as that stands. None after an update of Lunete: it may
         know those settings now."""
-        r = self.cfg.get("refused")
+        r = self.cfg.get("refused")  # the Sync pane, `sync status` and a failed push all say this
         if not isinstance(r, dict) or r["by"] != __version__:
             return None
         return (f"the copy from '{r['device']}' holds a setting this version can't use ({r['why']}). None of it is taken, and "

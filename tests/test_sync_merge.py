@@ -240,6 +240,17 @@ class Merge(Base):
         self.run_for(700, desk, laptop)
         self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((18,), (18,)))
 
+    def test_the_sync_pane_says_that_a_copy_is_refused_and_what_to_do(self):
+        desk, laptop = self.pair()
+        self.now += 60
+        self.newer_copy(desk, font_size=20)
+        self.run_for(700, laptop)  # nothing was changed here, so nothing is sent and no push fails
+        said = laptop.status()["last_error"]
+        self.assertIn("hidden", said)
+        self.assertIn("update Lunete here", said)
+        laptop.disconnect()
+        self.assertIsNone(laptop.status()["last_error"])
+
     def full_disk(self, s):
         """Lunete can't save the settings of `s`."""
         return mock.patch.object(C, "write_private", side_effect=OSError(28, "No space left on device"))
