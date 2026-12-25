@@ -30,6 +30,7 @@ import math
 import platform
 import re
 import secrets
+import socket
 import subprocess
 import threading
 import time
@@ -198,18 +199,38 @@ def real_systemctl(args: list[str]) -> tuple[int, str]:
 
 
 def real_http_get(url: str, timeout: float = PROBE_TIMEOUT_S) -> tuple[int, bytes] | None:
-    """GET a loopback URL: (status, body up to 64 KB), or None when nothing answers with an HTTP reply."""
+    """GET a loopback URL: (status, body up to 64 KB), or None when nothing answers with an HTTP reply.
+    The whole reply has `timeout` seconds: a socket's own timeout starts again at every byte, so a page that sends one
+    now and then would hold the read, and with it the Dashboard, for as long as it likes."""
     u = urlsplit(url)
     if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost") or u.port is None:
         return None
     try:
         conn = http.client.HTTPConnection(u.hostname, u.port, timeout=timeout)
+        late = threading.Event()
+        cut = None
         try:
+            conn.connect()
+            sock = conn.sock
+
+            def hang_up():
+                late.set()
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)  # wakes the read below
+                except OSError:
+                    pass  # it ended by itself just now
+
+            cut = threading.Timer(timeout, hang_up)
+            cut.daemon = True
+            cut.start()
             conn.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""),
                          headers={"Accept": "application/json", "User-Agent": "lunete-nodes"})
             r = conn.getresponse()
-            return r.status, r.read(MAX_BODY)
+            body = r.read(MAX_BODY)
+            return None if late.is_set() else (r.status, body)
         finally:
+            if cut:
+                cut.cancel()
             conn.close()
     except (OSError, http.client.HTTPException):
         return None

@@ -33,6 +33,8 @@ import hashlib
 import json
 import os
 import platform
+import queue
+import select
 import signal
 import struct
 import subprocess
@@ -52,6 +54,7 @@ except ImportError:  # Windows
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_FRAME = 1 << 20
+MAX_UNREAD = 16 << 20  # typed or pasted bytes the shell hasn't taken yet; past this the connection ends
 MAX_SESSIONS = 4
 AUTH_TIMEOUT_S = 10
 _LINUX = platform.system() == "Linux"
@@ -283,14 +286,32 @@ class Terminal:
             finally:
                 done.set()
 
+        typed: queue.SimpleQueue = queue.SimpleQueue()
+        fed = threading.Event()
+        unread = [0, 0]  # bytes queued, bytes the shell took: one writer each
+
+        def feed():  # typed bytes -> shell, on its own thread: a program that doesn't read its input holds the write,
+            try:     # and the loop below must still see the tab close, or the shell and its slot would stay
+                while (data := typed.get()) is not None:
+                    shell.write(data)
+                    unread[1] += len(data)
+            except OSError:
+                pass  # the shell is gone; pump says so
+            finally:
+                fed.set()
+
         threading.Thread(target=pump, daemon=True).start()
+        threading.Thread(target=feed, daemon=True).start()
         try:  # browser -> shell
             while True:
                 op, data = ws.recv()
                 if op == OP_CLOSE:
                     break
                 if op == OP_BIN:
-                    shell.write(data)
+                    unread[0] += len(data)
+                    if unread[0] - unread[1] > MAX_UNREAD:
+                        break
+                    typed.put(data)
                 elif op == OP_TEXT:
                     try:
                         msg = json.loads(data)
@@ -301,8 +322,10 @@ class Terminal:
         except (ConnectionError, OSError):
             pass
         finally:
+            typed.put(None)
             shell.stop()
             done.wait(2)
+            fed.wait(2)  # a pty closed under a write still in it could take the bytes to whatever file gets its number
             shell.close()
             ws.closed = True
 
@@ -328,12 +351,30 @@ class PosixShell:
         finally:
             os.close(slave)
         self.fd = master
+        # Never blocked inside the kernel: a write to a pty nobody reads isn't woken even by the shell's death.
+        os.set_blocking(master, False)
+        self.ended = threading.Event()
 
     def read(self) -> bytes:
-        return os.read(self.fd, 65536)
+        """The shell's next output; empty once it was stopped and has nothing more to say."""
+        while True:
+            if select.select([self.fd], [], [], 0.5)[0]:
+                try:
+                    return os.read(self.fd, 65536)
+                except BlockingIOError:
+                    continue
+            elif self.ended.is_set():
+                return b""
 
     def write(self, data: bytes) -> None:
-        os.write(self.fd, data)
+        """Gives the shell all of `data`, waiting while its program doesn't read, until stop()."""
+        left, pause = memoryview(data), 0.005
+        while left and not self.ended.is_set():
+            try:
+                left, pause = left[os.write(self.fd, left):], 0.005
+            except BlockingIOError:
+                self.ended.wait(pause)
+                pause = min(pause * 2, 0.25)
 
     def resize(self, size) -> None:
         _resize(self.fd, size)
@@ -342,6 +383,7 @@ class PosixShell:
         return self.proc.wait()
 
     def stop(self) -> None:
+        self.ended.set()
         _stop(self.proc)
         if self.unit:  # belt and braces: the hangup above normally ends the transient unit already
             ctl = which("systemctl")
