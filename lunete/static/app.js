@@ -227,12 +227,19 @@ const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
 // The options git takes before its subcommand; how a value is read is explained in risks.py
 const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:(?:-[Cc]|--shallow-file)[ \t]+(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--(?:git-dir|work-tree|namespace|config-env|attr-source)(?:=|[ \t]+)(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--exec-path=(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|(?:no-)?literal-pathspecs|(?:no)?glob-pathspecs|icase-pathspecs)))+(?=[ \t])/g;
+const SHELL_COMMAND_INSIDE = /`[^`]*`|\$?\([^()]*\)/g;  // $(…) or backticks: part of one word, whatever spaces it holds
+function commandsAsWords(cmd) {
+  for (let turn = 0, before = null; turn < 5 && cmd !== before; turn++) {
+    before = cmd; cmd = cmd.replace(SHELL_COMMAND_INSIDE, "_");
+  }
+  return cmd;
+}
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
 }
 function risksOf(cmd) {
-  const plain = asTheShellReadsIt(cmd), texts = plain === cmd ? [cmd] : [cmd, plain];
+  const texts = [...new Set([cmd, asTheShellReadsIt(cmd), asTheShellReadsIt(commandsAsWords(cmd))])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
 }
 function tokenize(s) {

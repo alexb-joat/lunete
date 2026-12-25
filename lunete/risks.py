@@ -58,6 +58,20 @@ _GIT_OPTIONS = re.compile(r"\bgit(?:[ \t]+(?:(?:-[Cc]|--shallow-file)[ \t]+" + _
                           + r"|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice"
                           + r"|(?:no-)?literal-pathspecs|(?:no)?glob-pathspecs|icase-pathspecs)))+(?=[ \t])")
 
+# What a command puts into a word, `$(…)` or backticks, is part of that word, whatever spaces the command holds. Such a command
+# without another one inside; those around it follow in the next turns.
+_COMMAND_INSIDE = re.compile(r"`[^`]*`|\$?\([^()]*\)")
+_DEEPEST = 5
+
+
+def _commands_as_words(cmd: str) -> str:
+    for _ in range(_DEEPEST):
+        shorter = _COMMAND_INSIDE.sub("_", cmd)
+        if shorter == cmd:
+            break
+        cmd = shorter
+    return cmd
+
 
 def _as_the_shell_reads_it(cmd: str) -> str:
     cmd = _GIT_OPTIONS.sub("git", _DOLLAR_QUOTE.sub("", _CONTINUED.sub(" ", cmd)))
@@ -66,15 +80,13 @@ def _as_the_shell_reads_it(cmd: str) -> str:
 
 
 def classify(cmd: str) -> list[tuple[str, str]]:
-    """[(level, meaning)] for every rule the command matches, in table order, on the command as written and as the
-    shell reads it. A command longer than MAX_CHECKED is not read: some rules take time that grows with the square
-    of the length, and a hook that runs out of time lets the command through. It is held instead."""
+    """[(level, meaning)] for every rule the command matches, in table order, on the command as written, as the shell
+    reads it, and the same with each command inside it read as one word. A command longer than MAX_CHECKED is not
+    read: some rules take time that grows with the square of the length, and a hook that runs out of time lets the
+    command through. It is held instead."""
     if len(cmd) > MAX_CHECKED:
         return [("danger", TOO_LONG)]
-    texts = [cmd]
-    plain = _as_the_shell_reads_it(cmd)
-    if plain != cmd:
-        texts.append(plain)
+    texts = {cmd, _as_the_shell_reads_it(cmd), _as_the_shell_reads_it(_commands_as_words(cmd))}
     return [(level, text) for rx, level, text in _COMPILED if any(rx.search(t) for t in texts)]
 
 

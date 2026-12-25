@@ -110,6 +110,20 @@ class GitGlobalOptionsTest(unittest.TestCase):
                 self.assertFalse(held(f"git {option}{value} status"), option + value)
         self.assertTrue(held("git -c core.pager='less -R' reset --hard"))
 
+    def test_a_value_that_comes_from_a_command_with_spaces(self):
+        for value in ("$(dirname x)", "`dirname x`", "$(dirname x)/sub", 'a/$(basename "$f" .git)', "$(dirname $(realpath x))",
+                      '"$(dirname "$(realpath x)")"', "$( (cd x && pwd) )", "$(cd x; pwd)", "$(cd x &&\n pwd)", "$(a b)$(c d)",
+                      "$(a `b c` d)", "$(a $(b $(c $(d $(e f)))))"):  # five deep, as the docs say
+            for option in ("-C ", "--git-dir ", "--git-dir=", "-c a="):
+                self.assertTrue(held(f"git {option}{value} push --force"), option + value)
+                self.assertFalse(held(f"git {option}{value} status"), option + value)
+        self.assertTrue(held("git -C $(dirname x) -P --work-tree `pwd -P` reset --hard"))
+
+    def test_a_risky_command_inside_such_a_value_is_still_seen(self):
+        for inside in ("rm -rf x", "git push --force", "git -C a push --force", "echo r''m -rf x"):
+            for value in (f"$({inside})", f"`{inside}`", f"$(echo $({inside}))"):
+                self.assertTrue(held(f"git -C {value} status"), value)
+
     def test_a_windows_folder_that_ends_in_a_backslash(self):
         # PowerShell and cmd don't escape with a backslash: the value ends there
         for cmd in ("git -C C:\\ push --force", "git -C ..\\repo\\ reset --hard", "git -C C:\\ --no-pager clean -fd",
@@ -172,6 +186,16 @@ class LongCommandsTest(unittest.TestCase):
                 start = time.monotonic()
                 risks._GIT_OPTIONS.sub("git", cmd)
                 self.assertLess(time.monotonic() - start, 2, unit + tail)
+
+    def test_reading_commands_inside_values_takes_time_in_step_with_the_length(self):
+        for unit in ("$(", "(", "$(a ", "`", "` ", "git -C $(", "git -C `", "git -C $(a) ", "$()", "$(a)$(", ")", "$(a (b) "):
+            for tail in ("", ")", "`", ")" * 50_000):
+                start = time.monotonic()
+                risks._commands_as_words(unit * (200_000 // len(unit)) + tail)
+                self.assertLess(time.monotonic() - start, 2, unit + tail[:3])
+            start = time.monotonic()
+            risks.classify(unit * (risks.MAX_CHECKED // len(unit)))
+            self.assertLess(time.monotonic() - start, 5, unit)
 
     def test_the_download_rule_is_quick_with_errors_piped_too(self):
         for name, cmd in (("pipes", "curl |& " * 2_400), ("sudo flags", "curl x |& sudo " + "-a " * 6_600),

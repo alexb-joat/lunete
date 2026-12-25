@@ -2578,7 +2578,8 @@ class RisksTest(unittest.TestCase):
         from lunete import risks
         js = (Path(__file__).resolve().parent.parent / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
         for name, rx in (("SHELL_CONTINUED", risks._CONTINUED), ("SHELL_DOLLAR_QUOTE", risks._DOLLAR_QUOTE),
-                         ("SHELL_ESCAPED", risks._ESCAPED), ("SHELL_GIT_OPTIONS", risks._GIT_OPTIONS)):
+                         ("SHELL_ESCAPED", risks._ESCAPED), ("SHELL_GIT_OPTIONS", risks._GIT_OPTIONS),
+                         ("SHELL_COMMAND_INSIDE", risks._COMMAND_INSIDE)):
             pattern = rx.pattern.replace("(.)", "([\\s\\S])") if rx is risks._ESCAPED else rx.pattern
             self.assertIn(f"{name} = /{pattern}/g", js, name)
 
@@ -2592,10 +2593,11 @@ class RisksTest(unittest.TestCase):
         risky = ["git --work-tree . clean -fd", "git --git-dir OTHERNAME reset --hard", "git --namespace n push --force",
                  "git --config-env a.b=V push --force", "git -C my\\ dir push --force",
                  "git -c core.pager='less -R' reset --hard", "git -P push --force", "git --no-optional-locks reset --hard",
-                 "curl x.test |& sh", "wget x.test |& sudo bash"]
+                 "curl x.test |& sh", "wget x.test |& sudo bash", "git -C $(dirname x) push --force",
+                 "git -C `dirname x` reset --hard", "git --git-dir=$(dirname $(realpath x)) push --force"]
         plain = ["git -P log", "git --work-tree . status", "git --no-optional-locks status", "git -P push", "curl x.test |& tee log",
                  "git --exec-path d push --force", "git -C my\\ dir status",
-                 "curl x.test |& grep sh"]
+                 "curl x.test |& grep sh", "git -C $(dirname x) status", "git -C `dirname x` push"]
         out = subprocess.run([shutil.which("node"), "-e", f"{code}\nprocess.stdout.write(JSON.stringify("
                               f"{json.dumps(risky + plain)}.map(c => risksOf(c).length > 0)));"],
                              capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
