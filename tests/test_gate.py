@@ -116,6 +116,42 @@ class FallbackTest(unittest.TestCase):
         self.assertTrue(gate.fallback("auto", "token")["hookSpecificOutput"]["permissionDecisionReason"].startswith("Lunete didn't accept"))
 
 
+class ProjectNameTest(unittest.TestCase):
+    """What an alert calls the project a command is for: the repo's folder, and the worktree when it is one."""
+
+    def test_the_repo_not_the_folder_inside_it_and_the_worktree_by_name(self):
+        tmp = temp_home(self)
+        shop = tmp / "shop"
+        (shop / ".git" / "worktrees" / "cart").mkdir(parents=True)
+        (shop / "src" / "api").mkdir(parents=True)
+        inside = shop / ".claude" / "worktrees" / "fix-cart"
+        inside.mkdir(parents=True)
+        (inside / ".git").write_text(f"gitdir: {(shop / '.git' / 'worktrees' / 'fix-cart').as_posix()}\n")
+        beside = tmp / "elsewhere"
+        (beside / "deep").mkdir(parents=True)
+        (beside / ".git").write_text(f"gitdir: {(shop / '.git' / 'worktrees' / 'cart').as_posix()}\n")
+        loose = tmp / "loose"
+        loose.mkdir()
+        for cwd, want in ((shop, ("shop", None)), (shop / "src" / "api", ("shop", None)), (inside, ("shop", "fix-cart")),
+                          (beside / "deep", ("shop", "cart")), (loose, ("loose", None)), (tmp / "gone" / "app", ("app", None))):
+            self.assertEqual(gate.project_of(str(cwd)), want, cwd)
+
+    def test_odd_folders_give_a_name_and_never_an_error(self):
+        tmp = temp_home(self)
+        (tmp / "sub").mkdir()
+        (tmp / "sub" / ".git").write_bytes(b"\xff\xfe not a git file")
+        self.assertEqual(gate.project_of(str(tmp / "sub")), ("sub", None))
+        for cwd in ("", "relative/dir", "/", "a\0b", "\udcff", "/x" * 400):
+            name, worktree = gate.project_of(cwd)
+            self.assertIsInstance(name, str)
+            self.assertIsNone(worktree)
+
+    def test_the_page_gets_both_names(self):
+        g = gate.Gate(temp_home(self))
+        g.submit(ask_body(RM))
+        self.assertEqual([(p["project"], p["worktree"]) for p in g.pending()], [gate.project_of(ask_body(RM)["cwd"])])
+
+
 class StoreTest(unittest.TestCase):
     def setUp(self):
         self.home = temp_home(self)
