@@ -402,6 +402,27 @@ class FilesystemTest(Base):
         self.assertFalse((self.home / gi.STATE).exists())
 
 
+class BackupTest(Base):
+    """Bug hunt, 25 Dec 2026: "env" in the settings can hold keys, and the backup stays after `gate remove`."""
+
+    def backup(self) -> Path:
+        return next(p for p in self.dir.iterdir() if ".lunete-backup-" in p.name)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no such permissions")
+    def test_the_backup_can_be_read_by_no_more_people_than_the_file(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        for mode, want in ((0o600, 0o600), (0o640, 0o640), (0o644, 0o644), (0o400, 0o600)):
+            with self.subTest(oct(mode)):
+                for p in self.dir.iterdir():
+                    p.unlink()
+                self.path.write_bytes(SHAPES["two spaces"])
+                self.path.chmod(mode)
+                self.assertEqual(self.install(), 0)
+                self.assertEqual(oct(stat.S_IMODE(self.backup().stat().st_mode)), oct(want))
+                self.assertEqual(self.backup().read_bytes(), SHAPES["two spaces"])
+                self.assertEqual(self.remove(), 0)
+
+
 class RecognitionTest(unittest.TestCase):
     def test_only_lunetes_own_commands_are_taken_for_lunetes(self):
         ours = [gi.hook_command(None, 330), gi.hook_command(Path("/tmp/x"), 330)]

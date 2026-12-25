@@ -429,7 +429,9 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             backup = path.with_name(f"{path.name}.lunete-backup-{stamp}")
             while backup.exists():  # never over an earlier backup (one `remove` may still restore from)
                 backup, n = path.with_name(f"{path.name}.lunete-backup-{stamp}-{n}"), n + 1
-            backup.write_bytes(before)
+            with os.fdopen(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+                f.write(before)
+            os.chmod(backup, path.stat().st_mode & 0o777 | 0o600)  # "env" can hold keys: open to nobody the file isn't open to
         _write(path, after.encode("utf-8"))
         wrote = True
     except OSError as e:  # a folder or file that refuses the write: say so, and leave no backup of a change that wasn't made
