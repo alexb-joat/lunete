@@ -386,9 +386,94 @@ class GistBackend:
                 raise SyncError("GitHub created no gist")
 
 
+# ---------------------------------------------------------------- one configuration, two running Lunetes
+
+@contextlib.contextmanager
+def file_turn(path: Path, wait_s: float = 30.0):
+    """One process at a time. Goes on without the lock where the disk has none, or when another holds it for too long."""
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        yield
+        return
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, PermissionError):  # held by another process
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.02)
+            except OSError:  # a disk without locks
+                break
+        yield
+    finally:
+        os.close(fd)  # which gives the lock back
+
+
+class SharedConfig:
+    """A configuration file in ~/.lunete that every Lunete on this computer uses (two projects, two ports). Each takes
+    a turn: it reads the file again when another changed it, acts, and writes. What was switched off in one window is
+    off in all of them, and a file another window removed is never written back.
+    A class using it has `file`, `lock` (an RLock) and `cfg`, and `_load(text)`, which fills cfg; None is no file."""
+
+    _text: str | None = None  # the file as last read or written here
+    _in_turn = False
+
+    @contextlib.contextmanager
+    def _turn(self):
+        with self.lock:
+            if self._in_turn:
+                yield
+                return
+            with file_turn(self.file.with_suffix(".lock")):
+                self._reload()
+                self._in_turn = True
+                try:
+                    yield
+                finally:
+                    self._in_turn = False
+
+    def _reload(self) -> None:
+        try:
+            text = self.file.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = None
+        except (OSError, ValueError):
+            text = ""  # there, but it can't be read: treated as damaged
+        if text != self._text:
+            self._text = text
+            self._load(text)
+
+    def _glance(self) -> None:
+        """For what the page shows: reads the file again, unless this Lunete is busy with it."""
+        if self.lock.acquire(blocking=False):
+            try:
+                if not self._in_turn:
+                    self._reload()
+            finally:
+                self.lock.release()
+
+    def _save(self) -> None:
+        if self._text is not None and not self.file.exists():  # removed since this turn began: it stays removed
+            self._text = None
+            self._load(None)
+            return
+        text = json.dumps(self.cfg)
+        write_private(self.file, text)
+        self._text = text
+
+
 # ---------------------------------------------------------------- the syncer
 
-class Syncer:
+class Syncer(SharedConfig):
     """Holds the configuration (sync.json), pushes and pulls, merges. `settings` is the Settings store."""
 
     def __init__(self, home: Path, settings, alerter=None, device: str | None = None):
@@ -401,8 +486,16 @@ class Syncer:
         self._changed_at = 0.0
         self._retry_at = 0.0
         self._looked = False  # whether the copy was looked at since this start
+        self._reload()
+        self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
+
+    # ----- configuration
+    def _load(self, text: str | None) -> None:
+        self.cfg, self.backend, self._pushed_fp = {}, None, None
+        if text is None:
+            return
         try:
-            cfg = json.loads(self.file.read_text(encoding="utf-8"))
+            cfg = json.loads(text)
             if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), str) and cfg[k] for k in ("device", "key", "salt")):
                 raise ValueError("not a sync configuration")
             if len(base64.b64decode(cfg["key"], validate=True)) != 32 or not base64.b64decode(cfg["salt"], validate=True):
@@ -410,16 +503,16 @@ class Syncer:
             self.backend = self._backend(cfg)
             self.cfg = cfg
             self._pushed_fp = cfg.get("pushed_fp")  # so that a restart with nothing changed sends nothing
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError, KeyError, TypeError, RecursionError, SyncError):
+        except (ValueError, KeyError, TypeError, RecursionError, SyncError):
             self._alert("medium", "Sync is off: its configuration can't be read",
                         "The file sync.json in Lunete's own folder is damaged or unreadable. Set sync up again in Settings; the "
                         "copy itself is untouched.",
                         "sync-config", expected=False)
-        self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
 
-    # ----- configuration
+    def _reload(self) -> None:
+        super()._reload()
+        self.settings.refresh()  # changed by another Lunete here: what this one still holds must not go out over it
+
     @staticmethod
     def _backend(cfg: dict):
         if cfg.get("kind") == "folder":
@@ -431,9 +524,6 @@ class Syncer:
     @property
     def configured(self) -> bool:
         return self.backend is not None
-
-    def _save(self) -> None:
-        write_private(self.file, json.dumps(self.cfg))
 
     def writer_id(self) -> str:
         """Tells this computer's copies from those of another with the same name. The same after sync is set up again."""
@@ -460,6 +550,7 @@ class Syncer:
             self.alerter.raise_(severity, "sync", title, detail, fingerprint=fp, expected=expected, data=data)
 
     def status(self) -> dict:
+        self._glance()
         c = self.cfg
         return {"configured": self.configured, "kind": c.get("kind"), "where": self.backend.where() if self.backend else None,
                 "device": c.get("device"), "default_device": self.default_device, "last_push": c.get("last_push"),
@@ -488,7 +579,7 @@ class Syncer:
             backend = GistBackend(token.strip(), (gist_id or "").strip() or None)
         else:
             raise SyncError("kind must be folder or gist")
-        with self.lock:
+        with self._turn():
             existing = backend.read()
             header = peek(existing) if existing else None
             if existing and header is None:
@@ -523,7 +614,7 @@ class Syncer:
         return self.status()
 
     def disconnect(self) -> None:
-        with self.lock:
+        with self._turn():
             self.cfg, self.backend = {}, None
             try:
                 self.file.unlink()
@@ -599,7 +690,7 @@ class Syncer:
     def adopt_carried(self) -> None:
         """After an upgrade: take up the settings the older Lunete here carried without knowing them. Otherwise this
         computer's defaults would go out over them. Called before anything reads the settings."""
-        with self.lock:
+        with self._turn():
             carried = self.cfg.get("carried")
             later = json.loads(json.dumps(carried.get("later_settings"))) if isinstance(carried, dict) else None
             change: dict = {}
@@ -619,7 +710,7 @@ class Syncer:
 
     # ----- push / pull
     def pull(self, force: bool = False) -> bool:
-        with self.lock:
+        with self._turn():
             if not self.backend:
                 return False
             text = self.backend.read()
@@ -651,7 +742,7 @@ class Syncer:
         return header["updated"]
 
     def push(self) -> None:
-        with self.lock:
+        with self._turn():
             if not self.backend:
                 return
             after, fp = float(self.cfg.get("seen_updated") or 0), self.fingerprint()
@@ -672,14 +763,19 @@ class Syncer:
             self._save()
 
     def sync_now(self) -> dict:
-        self.pull()
-        self.push()
+        with self._turn():
+            self.pull()
+            self.push()
         return self.status()
 
     def tick(self) -> None:
         """Called every few seconds by the worker: pull on schedule, push after local changes settle."""
-        if not self.configured:
-            return
+        if self.configured or self.file.exists():  # set up here, or by another Lunete on this computer
+            with self._turn():
+                if self.configured:
+                    self._tick()
+
+    def _tick(self) -> None:
         try:
             now = time.time()
             if 0 < self._retry_at - now <= GIST_RETRY_S:  # GitHub counts requests: not one every few seconds

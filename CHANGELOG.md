@@ -65,6 +65,8 @@
 - Nodes: switching off a service that takes more than 10 seconds says it *is stopping*, and one that ended with an error says it stopped and how it ended. Both read *systemctl couldn't stop* it, on the page and in the Log.
 - Dashboard: a program's own figure called `memory`, `CPU` or `restarts` has a trend line of its own. It shared one with Lunete's figure of that name, and the line jumped between the two.
 - `lunete autostart enable` says when the system refused, and ends with an error code. So does `disable` on Windows; on Linux it says when the running service couldn't be stopped. Without systemd, `enable` left its file behind and went on to *Pair a browser*, and `disable` said *off* when Windows had refused to remove the task.
+- Two Lunetes on one computer (two projects on two ports): *Leave the team*, *Sync off* and *hide project names* in one window now hold in the other. The other one used to write the old choice back within five minutes. Restart both after the update.
+- Team view with two Lunetes on one computer: teammates see the stops of both projects. They saw only the one that wrote last, and an *I know* from one window was dropped by the other.
 
 **Docs**
 

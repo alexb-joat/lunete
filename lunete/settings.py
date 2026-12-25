@@ -15,6 +15,7 @@ import copy
 import json
 import math
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -241,6 +242,7 @@ def _restart_needed(before: dict, after: dict) -> bool:
 class Settings:
     def __init__(self, path: Path):
         self.path = path
+        self.lock = threading.RLock()
         self.data = self._load()
 
     def _load(self, unreadable: dict | None = None) -> dict:
@@ -280,13 +282,21 @@ class Settings:
         """Apply and save a change. Returns (settings, whether a restart is needed).
         The file is read again first, so a key someone edited by hand while Lunete ran (approvals.other_gates has no
         switch on the page) survives a save from the page. If the file can't be read, the copy in memory is used."""
-        after = merge(self._load(unreadable=self.data), change)
-        restart = _restart_needed(self.data, after)
-        write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
-        self.data = after
+        with self.lock:
+            after = merge(self._load(unreadable=self.data), change)
+            restart = _restart_needed(self.data, after)
+            write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
+            self.data = after
         return after, restart
 
+    def refresh(self) -> bool:
+        """Take up what another process saved (a second Lunete, `sync now`). True when something changed."""
+        with self.lock:
+            before, self.data = self.data, self._load(unreadable=self.data)
+            return self.data != before
+
     def reset(self) -> dict:
-        self.data = defaults()
-        write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
+        with self.lock:
+            self.data = defaults()
+            write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
         return self.data
