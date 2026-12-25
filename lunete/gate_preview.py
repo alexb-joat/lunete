@@ -266,6 +266,9 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
         if prog in CD_LIKE:
             if prog != "cd" or len(args) != 1 or _text(args[0]) == "-" or any(w in WRAPPERS - RUNS_HERE for w in before):
                 raise Unknown("cd")
+            if here is None and not os.path.isabs(_resolve(args[0])[0]):
+                runs = False
+                continue  # from an unknown folder to an unknown folder: only a later name in it can't be told
             joined, is_pattern = place(args[0])
             if is_pattern:
                 raise Unknown("cd to a pattern")

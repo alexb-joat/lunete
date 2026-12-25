@@ -118,6 +118,12 @@ class TheFolderIsNotSureTest(Tree):
         for command in (f"test -d a && cd sub; rm -rf {x}", f"source env.sh && rm -rf {x}", f"test -d a && cd sub; cd {work}; rm -rf {x}"):
             self.assertEqual(gp.operands(command, str(self.cwd)), [os.path.normpath(x)], command)
 
+    def test_a_cd_after_the_delete_takes_no_name_away(self):
+        for command in ("rm -rf x; source env.sh && cd ..", "rm -rf x; test -d sub && cd sub; cd ..", "rm -rf x; ls && cd sub; cd deep && ls"):
+            self.assertEqual(self.paths(command), ["x"], command)
+        for command in ("rm -rf x; source env.sh && cd ..; rm -rf y", "test -d sub && cd sub; cd ..; rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
     def test_eval_and_source_can_move_the_folder_so_no_name_in_it_is_shown(self):
         for command in ("eval 'cd sub'; rm -rf x", "source env.sh && rm -rf x", ". ./env.sh; rm -rf x", "source env.sh; rm -rf ~/x",
                         "source env.sh; rm -rf *", "source env.sh; cd sub; rm -rf x"):
