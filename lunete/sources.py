@@ -95,6 +95,7 @@ class FileWatcher:
         self.cache: OrderedDict[str, list[str]] = OrderedDict()
         self.truncated = False
         self.raw: dict[str, str] = {}  # shown name -> real name, for the few names that aren't valid UTF-8
+        self.unread: list[str] = []  # folders and files the last scan could not look at, though they are there
         self.total = 0  # files seen by the last full count (the snapshot), cap or not
 
     def _scan(self, count: bool = False) -> dict[str, tuple[int, int]]:
@@ -103,8 +104,9 @@ class FileWatcher:
         found: dict[str, tuple[int, int]] = {}
         total = 0
         self.truncated = False
+        self.unread = []
         worktrees_parent = os.path.join(self.root, ".claude")
-        for dirpath, dirnames, filenames in os.walk(self.root):  # never follows symlinks
+        for dirpath, dirnames, filenames in os.walk(self.root, onerror=self._out_of_reach):  # never follows symlinks
             dirnames[:] = sorted(d for d in dirnames if d not in self.skip_dirs)
             if dirpath == worktrees_parent and "worktrees" in dirnames:
                 # <root>/.claude/worktrees holds full copies of the project (Claude Code's git
@@ -125,7 +127,8 @@ class FileWatcher:
                     continue
                 try:
                     st = os.stat(full)
-                except OSError:
+                except OSError as e:
+                    self._out_of_reach(e)
                     continue
                 rel = Path(full).relative_to(self.root).as_posix()
                 shown = _shown(rel)
@@ -137,6 +140,16 @@ class FileWatcher:
         if count:
             self.total = total
         return found
+
+    def _out_of_reach(self, e: OSError) -> None:
+        if not isinstance(e, (FileNotFoundError, NotADirectoryError)) and e.filename:
+            self.unread.append(_shown(Path(e.filename).relative_to(self.root).as_posix()))
+
+    def _keep_unread(self, now: dict[str, tuple[int, int]]) -> None:
+        """What the scan could not look at stays as it was: a folder that is closed for a moment is no deletion."""
+        for rel in self.state.keys() - now.keys() if self.unread else ():
+            if any(u == "." or rel == u or rel.startswith(u + "/") for u in self.unread):
+                now[rel] = self.state[rel]
 
     def _remember(self, rel: str) -> tuple[bytes, int, list[str] | None] | None:
         """Read a file, record its digest and line count, cache its lines if small."""
@@ -175,6 +188,7 @@ class FileWatcher:
 
     def poll(self) -> list[dict]:
         now = self._scan()
+        self._keep_unread(now)
         events = []
         for rel, sig in now.items():
             old = self.state.get(rel)
@@ -339,15 +353,22 @@ class GitWatcher:
 
 
 class Tail:
-    """Reads lines appended to a file since it was opened (survives truncation/rotation)."""
+    """Reads lines appended to a file since it was opened (survives truncation/rotation). A file replaced by another
+    is told by its first bytes: the new one may already be longer than the old one was."""
+
+    HEAD = 256
 
     def __init__(self, path: Path | None):
         self.path = path
         self.offset = 0
         self.skipping = False  # inside a line longer than one read: drop it
+        self.head = b""  # the first bytes of the file being read, as far as they were there
         if path:
             try:
                 self.offset = path.stat().st_size  # only new lines
+                if self.offset and path.is_file():
+                    with path.open("rb") as f:
+                        self.head = f.read(min(self.offset, self.HEAD))
             except OSError:
                 pass  # no file yet, or it went away just now: read from the start when it comes
 
@@ -363,6 +384,10 @@ class Tail:
             if size == self.offset:
                 return []
             with self.path.open("rb") as f:
+                head = f.read(self.HEAD)
+                if not head.startswith(self.head):  # another file under the same name
+                    self.offset, self.skipping = 0, False
+                self.head = head
                 f.seek(self.offset)
                 data = f.read(READ_MAX)
         except OSError:
@@ -431,7 +456,7 @@ class TrioditisWatcher:
         for line in self.tail.lines():
             try:
                 r = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 continue
             if not isinstance(r, dict):
                 continue
@@ -456,9 +481,9 @@ class TrioditisWatcher:
             "type": "ai_call",
             "route": str(r.get("route") or "?")[:40],
             "model": str(model or "none")[:60],
-            "local": r.get("local"),
-            "status": r.get("status"),
-            "latency_ms": r.get("latency_ms"),
+            "local": r.get("local") if isinstance(r.get("local"), bool) else None,
+            "status": _finite(r.get("status")),
+            "latency_ms": _finite(r.get("latency_ms")),
             "tokens_in": tin if isinstance(tin, int) else None,
             "tokens_out": tout if isinstance(tout, int) else None,
             "cost": cost,
@@ -476,6 +501,11 @@ _CLIENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 # Why a call failed, as Trioditis writes it: no model answered (rate_limited, budget_exceeded, upstream_error), the
 # answer broke off halfway (stream_broken, 0.9.0+), or the router refused before asking a model (refused, after 0.9.2).
 _ERRORS = {"rate_limited", "budget_exceeded", "upstream_error", "stream_broken", "refused"}
+
+
+def _finite(v) -> int | float | None:
+    """A number the page can parse, else None: NaN and Infinity aren't JSON."""
+    return v if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v)) else None
 
 
 def price_call(p: dict, tin: int, tout: int) -> float | None:
@@ -586,7 +616,7 @@ def session_title(path: Path) -> str | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict):
             continue
@@ -618,7 +648,7 @@ def stopped_turn(path: Path) -> dict | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict) or r.get("type") not in ("user", "assistant"):
             continue
@@ -645,7 +675,7 @@ def moved_on_since(path: Path, at: float) -> bool:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(r, dict) and r.get("type") in ("user", "assistant"):
             t = _epoch(r.get("timestamp"))
@@ -670,7 +700,7 @@ def unanswered_question(path: Path) -> dict | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict):
             continue
@@ -733,6 +763,8 @@ class ClaudeCodeWatcher:
         self.dir = claude_code_project_dir(root, claude_home)
         self.worktrees_dir = root / ".claude" / "worktrees"
         self.tails: dict[Path, Tail] = {}
+        self._started = time.time(), time.monotonic()
+        self._late: set[Path] = set()  # transcripts that appeared after the start, read from their first line
         self.seen: dict[str, None] = {}  # insertion-ordered, so trimming drops the oldest
         self.alerter = None  # set by watch(): risky commands the AI runs become alerts (risks.py)
         self.prompts_file: Path | None = None  # set by watch(): permission prompts the `gate notify` hook wrote down
@@ -740,6 +772,11 @@ class ClaudeCodeWatcher:
         self._untimed: dict[tuple[Path, str], float] = {}  # stops whose line has no readable time -> when first seen
         for p, _ in self._transcripts():
             self.tails[p] = Tail(p)  # skip transcript history predating this watch
+
+    def _since(self) -> float:
+        """When this watch began, on the wall clock as it is now: one set back since then must not make new lines look old."""
+        wall, mono = self._started
+        return min(wall, time.time() - (time.monotonic() - mono)) - 1
 
     def available(self) -> bool:
         return self.dir.is_dir() or any(d.is_dir() for d in self.worktrees().values())
@@ -764,14 +801,17 @@ class ClaudeCodeWatcher:
         """The transcript files this watcher tails, for the Dashboard's Agents' tools lane (board.AgentTools)."""
         return [p for p, _ in self._transcripts()]
 
-    def _events(self, line: str, subagent: bool, worktree: str | None = None) -> list[dict]:
+    def _events(self, line: str, subagent: bool, worktree: str | None = None, since: float | None = None) -> list[dict]:
         if '"assistant"' not in line:  # cheap pre-filter: most lines are tool results
             return []
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
+            return []
+        at = _epoch(r.get("timestamp")) if since is not None else None
+        if at is not None and at < since:  # copied from an older session by a fork or a resume: that work isn't new
             return []
         msg = r.get("message") if isinstance(r.get("message"), dict) else {}
         model = msg.get("model")
@@ -944,10 +984,12 @@ class ClaudeCodeWatcher:
         for line in self._prompts_tail.lines():
             try:
                 r = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 continue
             if not isinstance(r, dict) or not isinstance(r.get("transcript"), str):
                 continue
+            if isinstance(r.get("at"), (int, float)) and r["at"] < self._since():
+                continue  # from before this watch: the file was trimmed, so the tail began again at its start
             mine, worktree = self._owner(r["transcript"])
             key = f"perm-{r.get('session')}-{r.get('at')}"[:120]
             if not mine or key in self.seen:
@@ -985,16 +1027,19 @@ class ClaudeCodeWatcher:
         current = self._transcripts()
         live = {p for p, _ in current}
         for gone in [p for p in self.tails if p not in live]:
+            self._late.discard(gone)
             del self.tails[gone]  # its worktree was removed (or the file deleted): stop tailing it
         for p, worktree in current:
             if p not in self.tails:
                 t = Tail(p)
-                t.offset = 0  # a transcript that started after we began watching: read it all
+                t.offset = 0  # a transcript that started after we began watching: read it all (but see _events)
+                self._late.add(p)
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
+            since = self._since() if p in self._late else None
             for line in self.tails[p].lines():
                 try:
-                    events.extend(self._events(line, sub, worktree))
+                    events.extend(self._events(line, sub, worktree, since))
                 except (TypeError, AttributeError, ValueError):
                     continue  # a line of the wrong shape: skip it, keep the turns after it
         return events

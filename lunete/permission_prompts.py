@@ -108,7 +108,7 @@ def read(path: Path | None) -> list[dict]:
     for raw in lines:
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if (isinstance(r, dict) and isinstance(r.get("at"), int | float) and isinstance(r.get("transcript"), str)
                 and r["transcript"]):

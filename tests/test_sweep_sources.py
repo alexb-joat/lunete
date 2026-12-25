@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Sources that change under the reader: copied sessions, trimmed and replaced files, odd lines, folders out of reach."""
+
+import json
+import os
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+from lunete import permission_prompts as pp
+from lunete import server, sources
+
+DEEP = '{"a":' * 100_000 + "1" + "}" * 100_000  # nested past what the parser can hold
+
+
+def turn(i: int, at: float) -> str:
+    when = datetime.fromtimestamp(at, timezone.utc).isoformat().replace("+00:00", "Z")
+    return json.dumps({"type": "assistant", "uuid": f"u{i}", "timestamp": when, "message": {
+        "id": f"m{i}", "model": "claude-x", "usage": {"input_tokens": 5, "output_tokens": 7},
+        "content": [{"type": "tool_use", "name": "Bash", "id": f"t{i}", "input": {"command": "ls"}}]}}) + "\n"
+
+
+class Alerts:
+    def __init__(self):
+        self.got = []
+
+    def raise_(self, *a, **kw):
+        self.got.append(kw.get("fingerprint"))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.root = self.tmp / "project"
+        self.root.mkdir()
+        self.dir = sources.claude_code_project_dir(self.root, self.tmp / "claude")
+        self.dir.mkdir(parents=True)
+
+    def watcher(self):
+        return sources.ClaudeCodeWatcher(self.root, self.tmp / "claude")
+
+
+class CopiedSessions(Base):
+    def test_a_fork_of_an_old_session_brings_only_its_new_turns(self):
+        now = time.time()
+        old = "".join(turn(i, now - 86400 + i) for i in range(50))
+        (self.dir / "a.jsonl").write_text(old)
+        w = self.watcher()
+        (self.dir / "b.jsonl").write_text(old + turn(99, time.time() + 1))
+        kinds = [e["type"] for e in w.poll()]
+        self.assertEqual((kinds.count("ai_call"), kinds.count("command")), (1, 1))
+
+    def test_a_clock_set_back_does_not_hide_new_sessions(self):
+        w = self.watcher()
+        back = time.time() - 3600
+        (self.dir / "b.jsonl").write_text(turn(1, back))
+        with mock.patch.object(sources.time, "time", return_value=back):
+            self.assertEqual([e["type"] for e in w.poll()], ["ai_call", "command"])
+
+
+class TrimmedPrompts(Base):
+    def test_prompts_from_before_the_watch_raise_no_alert_when_the_file_is_trimmed(self):
+        now = time.time()
+
+        def prompt(i, at):
+            pp.record(self.tmp, json.dumps({"notification_type": "permission_prompt", "session_id": f"s{i}", "message": "m" * 280,
+                                            "transcript_path": str(self.dir / f"s{i}.jsonl"), "cwd": str(self.root)}), at)
+        f, n = self.tmp / pp.FILE, 0
+        while n == 0 or f.stat().st_size < pp.MAX_BYTES - 300:
+            prompt(n, now - 7200 + n)
+            n += 1
+        w = self.watcher()
+        w.alerter, w.prompts_file = Alerts(), f
+        w.poll()
+        before = f.stat().st_size
+        for i in range(n, n + 3):
+            prompt(i, time.time() + 1)
+        self.assertLess(f.stat().st_size, before)  # it was trimmed
+        w.poll()
+        self.assertEqual(len(w.alerter.got), 3)
+
+
+class OddLines(Base):
+    def test_a_line_nested_too_deep_costs_only_itself(self):
+        log = self.tmp / "d.jsonl"
+        log.write_text("")
+        w = sources.TrioditisWatcher(log, {})
+        log.write_text(DEEP + '\n{"model":"m"}\n')
+        self.assertEqual(len(w.poll()), 1)
+        c = self.watcher()
+        (self.dir / "a.jsonl").write_text('{"type":"assistant","x":' + DEEP + "}\n" + turn(1, time.time() + 1))
+        self.assertEqual(len(c.poll()), 2)
+
+    def test_the_waiting_lists_survive_a_line_nested_too_deep(self):
+        p = self.dir / "a.jsonl"
+        p.write_text('{"type":"user","x":' + '{"a":' * 100_000 + "1" + "}" * 100_001 + "\n" + turn(1, 1000.0))
+        self.assertEqual(self.watcher().waiting_stalls(), [])
+        self.assertTrue(sources.moved_on_since(p, 0))
+        p.write_text('{"type":"ai-title","x":' + '{"a":' * 100_000 + "1" + "}" * 100_001 + "\n")
+        self.assertIsNone(sources.session_title(p))
+
+    def test_numbers_that_are_not_json_never_reach_the_page(self):
+        log = self.tmp / "d.jsonl"
+        log.write_text("")
+        w = sources.TrioditisWatcher(log, {})
+        log.write_text('{"model":"m","status":Infinity,"latency_ms":NaN,"local":NaN}\n{"model":"m","status":200,"latency_ms":12.5,"local":true}\n')
+        odd, good = w.poll()
+        json.dumps(odd, allow_nan=False)
+        self.assertEqual((good["status"], good["latency_ms"], good["local"]), (200, 12.5, True))
+
+
+class ReplacedFiles(Base):
+    def test_a_log_replaced_by_a_longer_one_is_read_from_its_start(self):
+        log = self.tmp / "log"
+        log.write_text("old1\nold2\n")
+        t = sources.Tail(log)
+        (self.tmp / "new").write_text("new1\nnew2\nnew3\n")
+        os.replace(self.tmp / "new", log)
+        self.assertEqual(t.lines(), ["new1", "new2", "new3"])
+
+
+class FoldersOutOfReach(Base):
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs folder permissions that hold")
+    def test_a_folder_that_cannot_be_read_for_a_moment_is_not_a_deletion(self):
+        sub = self.root / "sub" / "deep"
+        sub.mkdir(parents=True)
+        (sub / "a.txt").write_text("a\n")
+        (self.root / "b.txt").write_text("b\n")
+        w = sources.FileWatcher(self.root)
+        w.snapshot()
+        (self.root / "sub").chmod(0)
+        try:
+            (self.root / "b.txt").unlink()
+            self.assertEqual([(e["type"], e["path"]) for e in w.poll()], [("file_deleted", "b.txt")])
+        finally:
+            (self.root / "sub").chmod(0o755)
+        self.assertEqual(w.poll(), [])
+
+
+class SavedSessions(Base):
+    def write(self, n: int) -> Path:
+        f = self.tmp / "sessions"
+        f.mkdir()
+        now = time.time()
+        p = f / "20261225-010101-p.jsonl"
+        p.write_text("".join(json.dumps({"id": i + 1, "ts": now - n + i, "type": "command"}) + "\n" for i in range(n)))
+        return p
+
+    def test_a_restart_after_a_long_session_shows_its_newest_events(self):
+        n = server.MAX_EVENTS + 5000
+        h = server.load_history(self.write(n).parent)
+        self.assertEqual((len(h), h[-1]["id"]), (server.HISTORY_EVENTS, n))
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs file permissions that hold")
+    def test_a_saved_session_that_cannot_be_read_does_not_stop_the_start(self):
+        p = self.write(3)
+        p.chmod(0)
+        self.assertEqual(server.load_history(p.parent), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from lunete.alerts import Alerter
@@ -76,7 +77,8 @@ class StallAlerts(unittest.TestCase):
     def test_a_subagent_stop_says_it_was_a_subagent(self):
         sub = self.dir / "sess-1" / "subagents"
         sub.mkdir(parents=True)
-        (sub / "agent-1.jsonl").write_text(stop_line("s1", "API Error: Can't reach the API server", "connection_failed"))
+        (sub / "agent-1.jsonl").write_text(stop_line("s1", "API Error: Can't reach the API server", "connection_failed",
+                                                     when=datetime.now(timezone.utc).isoformat()))
         self.w.poll()
         alerts = [e for e in self.got if e.get("type") == "alert"]
         self.assertEqual(alerts[0]["title"], "Claude Code (subagent) stopped: it couldn't reach the API")
