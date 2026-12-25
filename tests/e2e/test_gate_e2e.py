@@ -748,7 +748,8 @@ class GateTeam(GateHarness):
         mei.setup(str(folder), PASS, "Mei")
         named = []
         for age in (4000, 3700, 3400):  # three heartbeats from a computer whose clock is about an hour behind this one
-            with mock.patch.object(S, "time", SimpleNamespace(time=lambda: 0.0)):  # seal() stamps the time given, not ours
+            stopped = SimpleNamespace(time=lambda: 0.0, monotonic=time.monotonic, sleep=time.sleep)
+            with mock.patch.object(S, "time", stopped):  # seal() stamps the time given, not ours
                 mei.write(now=time.time() - age)
             named.append(self.api("GET", "/api/team")[1]["clock_behind"])
         self.assertEqual(named, [[], [], ["Mei"]])

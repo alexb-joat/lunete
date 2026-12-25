@@ -125,7 +125,8 @@ class Pairing:
     def test_a_key_that_ended_is_still_forgotten(self):
         self.pair()
         self.expected_errors += ["401"]
-        self.page.evaluate("async () => { const k = OWNER.key; await OWNER.post('/api/logout'); OWNER.key = k; await OWNER.post('/api/ping').catch(() => {}); }")
+        self.page.evaluate("async () => { const k = OWNER.key; await OWNER.post('/api/logout'); OWNER.key = k; "
+                           "await OWNER.post('/api/ping').catch(() => {}); }")
         self.assertEqual(self.page.evaluate("[OWNER.key, localStorage.getItem('lunete.session')]"), [None, "null"])
 
 
@@ -276,7 +277,8 @@ class WebKitAlertSearchTest(AlertSearch, Dashboard, unittest.TestCase):
     engine = "webkit"
 
 
-EARLIER = """days => { const file = { type: 'file_created', id: 9999, ts: world.snapshot.ts - days * 86400, path: 'old/from_before.py', lines: 1, added: 1, removed: 0 };
+EARLIER = """days => {
+  const file = { type: 'file_created', id: 9999, ts: world.snapshot.ts - days * 86400, path: 'old/from_before.py', lines: 1, added: 1, removed: 0 };
   liveEvent(file); }"""
 
 
