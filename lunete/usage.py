@@ -281,7 +281,7 @@ class ClaudeUsage:
                     continue
                 try:
                     r = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if not isinstance(r, dict) or r.get("type") != "assistant":
                     continue

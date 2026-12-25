@@ -2805,7 +2805,7 @@ function clockNote(names) {  // teammates whose file is dated ahead of this comp
 }
 function behindNote(names) {  // their files look old here but keep changing: the computers are on, so a clock is wrong
   const one = names.length === 1;
-  return `${names.length} ${one ? "teammate is" : "teammates are"} left out: ${one ? "their file looks" : "their files look"} more than half an hour old but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. Set the date and time to automatic on this computer and on ${one ? "that one" : "those"}.`;
+  return `${names.length} ${one ? "teammate's file looks" : "teammates' files look"} about half an hour old or older but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. They are still listed, with wrong times. Set the date and time to automatic on this computer and on theirs.`;
 }
 function teamPane(render) {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));

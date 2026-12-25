@@ -182,7 +182,7 @@ class AgentTools:
             return
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return
         if not isinstance(r, dict) or r.get("type") not in ("assistant", "user"):  # api-request copies repeat both
             return

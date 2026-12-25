@@ -135,7 +135,7 @@ class CodexWatcher:
                 try:
                     r = json.loads(line)
                     ev = self._event(s, r.get("type"), _dict(r.get("payload"))) if isinstance(r, dict) else None
-                except (ValueError, TypeError, AttributeError, OSError):
+                except (ValueError, RecursionError, TypeError, AttributeError, OSError):
                     continue  # a line of the wrong shape costs only itself
                 if ev:
                     out.append({**ev, "worktree": s.worktree} if s.worktree else ev)

@@ -133,8 +133,8 @@ class Waiting(unittest.TestCase):
         t = self.transcript("s1", turn("assistant", self.now - 30))
         elsewhere = self.transcript("o1", folder=self.claude_home / "projects" / "-other")
         self.assertEqual(self.alerts(), [])
-        self.asked(t, self.now - 24)
-        self.asked(elsewhere, self.now - 24, session="o1")
+        self.asked(t, time.time())
+        self.asked(elsewhere, time.time(), session="o1")
         alerts = self.alerts()
         self.assertEqual(len(self.alerts()), 1)  # polling again never repeats it
         self.assertEqual([(a["severity"], a["source"]) for a in alerts], [("medium", "stalls")])

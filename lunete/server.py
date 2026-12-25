@@ -133,7 +133,7 @@ def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_
     for s in list_sessions(folder):
         if len(out) >= limit:
             break
-        evs = [e for e in (read_session(folder, s["id"]) or [])
+        evs = [e for e in (read_session(folder, s["id"], newest=True) or [])
                if e.get("type") != "snapshot"
                and isinstance(e.get("ts", 0), (int, float)) and e.get("ts", 0) >= oldest]
         out = evs[-(limit - len(out)):] + out if evs else out
@@ -223,7 +223,13 @@ def list_sessions(folder: Path) -> list[dict]:
     return out
 
 
-def read_session(folder: Path, sid: str) -> list[dict] | None:
+# NaN from an older version becomes None: the page can't parse it. Made once: json.loads() would build one for every line.
+_SAVED = json.JSONDecoder(parse_constant=lambda _: None)
+
+
+def read_session(folder: Path, sid: str, newest: bool = False) -> list[dict] | None:
+    """A saved session's events from its start, or its last ones with `newest`, at most about MAX_EVENTS; None when there is no
+    such session or its file can't be read."""
     if not SESSION_NAME.match(sid):
         return None
     # The file is picked from the folder's own listing by exact name, never built from the request,
@@ -231,19 +237,22 @@ def read_session(folder: Path, sid: str) -> list[dict] | None:
     path = next((p for p in folder.iterdir() if p.name == sid and p.is_file()), None) if folder.is_dir() else None
     if path is None:
         return None
-    events = []
-    with path.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                ev = json.loads(line)
-            except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
-                continue
-            if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
-                continue
-            events.append(ev)
-            if len(events) > MAX_EVENTS:
-                break
-    return events
+    events: deque = deque(maxlen=MAX_EVENTS if newest else None)
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    ev = _SAVED.decode(line)
+                except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
+                    continue
+                if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
+                    continue
+                events.append(ev)
+                if not newest and len(events) > MAX_EVENTS:
+                    break
+    except OSError:  # not ours to read, or gone since the listing: one bad file must not stop the start
+        return None
+    return list(events)
 
 
 class UsageContext:
