@@ -171,6 +171,17 @@ class OldLauncherTest(Base):
             with self.subTest(start[:5]):
                 self.assertFalse(gi.old_launcher({"command": f"/opt/lunete/bin/python3 {start} gate check"}, None))
 
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_a_repaired_hook_is_not_called_old(self):
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            self.install()
+            text = self.path.read_text(encoding="utf-8").replace(sys.executable, "/nowhere/python3")
+            self.path.write_text(text, encoding="utf-8")
+            self.lines.clear()
+            self.assertEqual(self.install(), 0)
+        self.assertIn("can't start", "\n".join(self.lines))
+        self.assertNotIn("a file in your project", "\n".join(self.lines))
+
     def test_a_new_hook_gets_no_such_line(self):
         self.install()
         self.lines.clear()

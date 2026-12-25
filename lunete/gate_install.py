@@ -498,9 +498,9 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         elif gone:
             out(f"The approvals hook in {path} can't start: {gone} is gone, so it holds nothing. This puts a working one in "
                 "its place. If that is on a drive that isn't connected now, you can connect it instead.")
-            old, new = have["command"], hook_command(home, hook_limit(home))
-            if _home_of(old) != _home_of(new):
-                out(f"The old hook used Lunete's data in {_home_of(old) or 'the usual folder'}; the new one uses "
+            was, new = have["command"], hook_command(home, hook_limit(home))
+            if _home_of(was) != _home_of(new):
+                out(f"The old hook used Lunete's data in {_home_of(was) or 'the usual folder'}; the new one uses "
                     f"{_home_of(new) or 'the usual folder'}.")
             have.update(command=new, timeout=hook_timeout(home))
         elif have_notify is None and not matcher:
