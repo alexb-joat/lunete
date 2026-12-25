@@ -498,6 +498,40 @@ class GateAlerts(GateHarness):
         self.assertEqual(len(self.api("GET", "/api/gate")[1]["pending"]), 1)
         self.assertEqual(self.page.locator(".modal").count(), 1)
 
+    def test_several_waiting_commands_share_one_line_and_it_goes_away_in_review(self):
+        self.start("live")
+        hooks = [FakeHook(self, cwd=f"/work/shop-{i}", session=f"many-{i}") for i in range(4)]
+        self.page.wait_for_function("() => GATE.items.length === 4", timeout=15000)
+        self.page.wait_for_function("() => [...document.querySelectorAll('.toast')].at(-1)?.textContent === '4 risky commands wait for you in Review'",
+                                    timeout=5000)
+        self.assertEqual(self.page.locator(".toast").count(), 1)
+        one = next(p for p in self.api("GET", "/api/gate")[1]["pending"] if p["session"] == "many-0")
+        self.api("POST", "/api/gate/decide", {"id": one["id"], "decision": "deny"})
+        hooks[0].wait()
+        self.page.wait_for_function("() => GATE.items.length === 3", timeout=15000)
+        self.assertEqual(self.page.locator(".toast").all_inner_texts(), ["3 risky commands wait for you in Review"])
+        self.page.evaluate("showTab('alerts')")
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
+    def test_the_line_ends_with_its_command(self):
+        self.start("live")
+        hook = FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_selector(".toast")
+        self.api("POST", "/api/gate/decide", {"id": self.api("GET", "/api/gate")[1]["pending"][0]["id"], "decision": "deny"})
+        hook.wait()
+        self.page.wait_for_function("() => GATE.items.length === 0", timeout=15000)
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
+    def test_commands_read_together_share_one_notification_until_the_last_one_ends(self):
+        self.start("live")
+        self.page.evaluate("""() => { GATE.items = [0, 1, 2].map(i => ({ id: "made-up-" + i, session: "s" + i, cwd: "/work/shop-" + i, project: "shop-" + i,
+          command: "made up", mode: "default", rules: [], severity: "high", queued: false })); gateTell(); }""")
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [["Lunete", "3 risky commands wait for your Allow or Deny.", False]],
+                                                         "toasts": ["3 risky commands wait for you in Review"]})
+        closed = "id => { gateRemove(id); return window.__notes[0].closed; }"
+        self.assertEqual([self.page.evaluate(closed, f"made-up-{i}") for i in range(3)], [False, False, True])
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
     def test_with_the_switch_off_only_the_line_on_the_page_shows(self):
         self.start("live")
         self.page.evaluate("PREFS.alerts.notify = false")

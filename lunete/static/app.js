@@ -740,7 +740,7 @@ function makeWorldView(slot, src, extras) {
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
 
-function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); }  // a longer one stays long enough to read
+function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); return t; }  // a longer one stays long enough to read
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It watches and never changes your project's files. Only when you switch them on, it can also start or stop a service on the Nodes tab and hold a risky Claude Code command for your Allow or Deny.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
@@ -3088,7 +3088,7 @@ function renderAlerts() {
   fill(at.top, top);
   fill(at.body, body);
 }
-VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
+VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); gateHush(); loadGate(); } };
 
 /* =========================================================== waiting on you */
 /* A risky command (a rule at danger level: lunete/risks.py) is held by the Claude Code hook until a person answers here.
@@ -3096,7 +3096,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
    reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
 const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null,
-  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), again: false };
+  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gatePlace = it => (it.project || gateProject(it.cwd)) + (it.worktree ? ` (worktree ${gateShort(it.worktree, 40)})` : "");
@@ -3138,27 +3138,42 @@ function gateEnded(item, action, message) {
     "no page": `No Lunete page was open to show ${what}. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused; it can be run again now."),
   }[action] || `${what} is no longer waiting.`);
 }
-/* One alert for each command that starts to wait, naming the project: a line at the bottom of the page unless Review is
-   already in front, and the computer's notification and the sound when they are switched on. The tab remembers which it told
-   (also after a reload), and the notification goes away with the wait. It never carries the command: it can show on a lock screen. */
+/* What starts to wait is told once: a line at the bottom of the page unless Review is already in front, and the computer's
+   notification and the sound when they are switched on. One command is told with its project's name, several read together as
+   one count, so that twenty don't cover the page. The tab remembers which it told (also after a reload), and the notification
+   goes away with the wait. It never carries the command: it can show on a lock screen. */
 function gateTell() {
-  for (const [id, note] of GATE.told) if (note && !GATE.items.some(x => x.id === id)) note.close();
-  for (const it of GATE.items) {
-    if (it.queued || GATE.told.has(it.id)) continue;
-    GATE.told.set(it.id, null);
-    try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
-    if (currentTab === "alerts" && !document.hidden && document.hasFocus()) continue;
-    if (currentTab !== "alerts") toast(`${gatePlace(it)}: a risky command waits for you in Review`);
-    const note = popUp(`Lunete · ${gatePlace(it)}`, "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || ""), "gate-" + it.id, "high");
-    if (!note) continue;
-    GATE.told.set(it.id, note);
-    note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${it.id}"]`)?.focus(); };
-  }
+  gateHush();
+  const fresh = GATE.items.filter(it => !it.queued && !GATE.told.has(it.id));
+  if (!fresh.length) return;
+  for (const it of fresh) GATE.told.set(it.id, null);
+  try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
+  if (currentTab === "alerts" && !document.hidden && document.hasFocus()) return;
+  if (currentTab !== "alerts") { GATE.line?.remove(); GATE.line = toast(gateLine()); }
+  const it = fresh[0], one = fresh.length === 1;
+  const note = popUp(one ? `Lunete · ${gatePlace(it)}` : "Lunete", one ? "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || "")
+    : `${fresh.length} risky commands wait for your Allow or Deny.`, "gate-" + it.id, "high");
+  if (!note) return;
+  for (const x of fresh) GATE.told.set(x.id, note);
+  note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${(fresh.find(x => GATE.items.some(y => y.id === x.id)) || it).id}"]`)?.focus(); };
+}
+/* The page's line counts everything that waits now, also what was told before. */
+function gateLine() {
+  const waits = GATE.items.filter(it => !it.queued);
+  return !waits.length ? "" : waits.length === 1 ? `${gatePlace(waits[0])}: a risky command waits for you in Review` : `${waits.length} risky commands wait for you in Review`;
+}
+/* Neither the line nor a notification outlasts what it tells of. */
+function gateHush() {
+  const open = new Set(GATE.items.map(it => GATE.told.get(it.id)));
+  for (const note of new Set(GATE.told.values())) if (note && !open.has(note)) note.close();
+  if (!GATE.line) return;
+  const text = currentTab === "alerts" ? "" : gateLine();
+  if (!text) { GATE.line.remove(); GATE.line = null; } else if (GATE.line.textContent !== text) GATE.line.textContent = text;
 }
 function gateRemove(id) {
-  GATE.told.get(id)?.close();
-  const i = GATE.items.findIndex(x => x.id === id);
-  return i < 0 ? null : GATE.items.splice(i, 1)[0];
+  const i = GATE.items.findIndex(x => x.id === id), old = i < 0 ? null : GATE.items.splice(i, 1)[0];
+  gateHush();
+  return old;
 }
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
