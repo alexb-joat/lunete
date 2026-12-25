@@ -6,6 +6,7 @@ teammates, stop this computer's own write, or put a value on the page that the p
 
 import base64
 import contextlib
+import errno
 import json
 import os
 import random
@@ -297,6 +298,18 @@ class Folder(unittest.TestCase):
         self.assertIn("not a folder", self.ama.team.status(NOW)["last_error"])
         self.folder.unlink()
         self.assertEqual(self.ama.team.view(NOW + 1) if False else None, None)  # view on a missing folder is the page's caller's job
+
+    def test_a_disk_too_full_to_note_the_error_does_not_end_the_worker(self):
+        """The team file can't be written and team.json can't either: tick() raising would end the worker's thread."""
+        self.ama.stalls[0]["at"] = NOW - 1400
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(T, "write_fresh", side_effect=full), mock.patch("lunete.sync.write_private", side_effect=full):
+            for i in range(3):
+                self.ama.team.tick(NOW + 31 * i)
+        self.assertEqual(len([a for a in self.alerts if a[2] == "Team view isn't working"]), 1)
+        self.assertIn("No space left on device", self.ama.team.status(NOW)["last_error"])
+        self.ama.team.tick(NOW + 200)
+        self.assertIsNone(self.ama.team.status(NOW + 200)["last_error"])
 
     def test_view_on_a_missing_folder_says_so_instead_of_a_traceback(self):
         import shutil

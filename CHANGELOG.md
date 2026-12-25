@@ -83,7 +83,7 @@
 - Terminal: closing a tab whose shell left a program running in a session of its own could, rarely, keep that terminal's place taken for as long as the program ran, and only so many terminals can be open. It comes from the same Python bug ([python/cpython#161712](https://github.com/python/cpython/issues/161712)) as the one fixed for approvals in 0.8.4.
 - Sync: a change made on a computer whose clock is behind is no longer ignored by the others when it replaces a copy that computer hadn't pulled yet.
 - Sync: a restart with nothing changed sends nothing, so it can't replace a newer change from another computer, and the first start of a new version looks at the copy before it sends.
-- Sync goes on after the computer's clock is set back. A refused or unreachable Gist is asked again after a minute, not every few seconds. A full disk no longer stops syncing for good, and a damaged sync key switches sync off with an alert.
+- Sync goes on after the computer's clock is set back. A refused or unreachable Gist is asked again after a minute, not every few seconds. A full disk no longer stops syncing or the team view for good, and a damaged sync key switches sync off with an alert.
 - Sync setup, sign-in setup and pairing answer in words when given odd input, or when GitHub's or Google's answer is cut off, instead of failing.
 - Pairing works, and Lunete starts, when the file of paired sessions is damaged. A password too long to pair with is refused when you set it. A damaged `sso.json` means sign-in is not set up.
 - A provider sign-in ends with an error instead of waiting for ever when saving it fails, and too many started at once are refused.

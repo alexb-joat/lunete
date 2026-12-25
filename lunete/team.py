@@ -534,7 +534,8 @@ class Team(SharedConfig):
             except TeamError as e:
                 if self.cfg.get("last_error") != str(e):
                     self.cfg["last_error"] = str(e)
-                    self._save()
+                    with contextlib.suppress(OSError):  # a full disk: the error is still shown, and the worker lives
+                        self._save()
                     self._alert("medium", "Team view isn't working", f"{e}. Your team doesn't see your stops until it works again.",
                                 "team-error", expected=False)
             except Exception as e:  # never let the worker die
