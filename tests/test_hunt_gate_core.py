@@ -11,6 +11,7 @@ import random
 import threading
 import time
 import unittest
+from unittest import mock
 
 from lunete import gate
 from tests.test_gate import ask_body, temp_home
@@ -311,11 +312,23 @@ class LogHasEveryCommandTest(unittest.TestCase):
         again.settle()
         self.assertEqual(self.rows(again), [("rm -rf b", "stopped"), ("rm -rf a", "denied")])
         row = again.log_rows()["rows"][0]
-        self.assertEqual((row["who"]["name"], row["session"]), ("no answer", "b"))
+        self.assertEqual((row["who"]["name"], row["session"]), ("not known", "b"))
         self.assertAlmostEqual(row["at"] / 1000, asked, delta=5)  # when it was asked: when Lunete stopped isn't known
         third = gate.Gate(self.home, wait=lambda: 300)
         third.settle()
         self.assertEqual(len(self.rows(third)), 2)  # said once, not at every start
+
+    def test_an_allow_that_could_not_be_saved_is_not_called_unanswered(self):
+        """The disk fills up after the question was saved: the next start can't tell this from a stop, and must not guess."""
+        first = gate.Gate(self.home, wait=lambda: 300)
+        req = first.submit(ask_body("rm -rf a"))
+        with mock.patch.object(gate.os, "open", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(first.decide(req.id, "allow")["decision"], "allow")
+        first.close()
+        again = gate.Gate(self.home, wait=lambda: 300)
+        again.settle()
+        [row] = again.log_rows()["rows"]
+        self.assertEqual((row["outcome"], row["who"]["name"]), ("stopped", "not known"))
 
     def test_a_second_lunete_on_the_same_data_does_not_end_a_command_the_first_still_holds(self):
         first = gate.Gate(self.home, wait=lambda: 300)
