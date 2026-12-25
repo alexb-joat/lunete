@@ -31,6 +31,9 @@ NOTHING_TO_HIDE = [
     "ssh host 'TOKEN= echo MIDDLE'",
     "python3 -c 'if \"TOKEN=\" in s: remove(\"MIDDLE\")'",
     "cat <<'EOF'\nit's here\nEOF\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
+    "curl 'http://h:80?x=1&to=me@x.org'",
+    "docker run -e POSTGRES_PASSWORD_FILE=/run/p -e TOKEN_URL=https://h/t image",
+    "curl -d '{\"token_limit\": \"4096\", \"password_file\": \"/run/p\"}' host",
     "echo a # don't\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
 ]
 HIDDEN = [  # (written, shown)
@@ -147,8 +150,8 @@ class CommandTest(unittest.TestCase):
         n = 30_000
         for piece in ("KEY", "a", "x://", "x://:", ":", "a:@", '"', "'", "\\", "`", "$(", "(", ")", ";", "\n", "#", " #'", "<<a\n", "<<'a' ",
                       '"token":', '"token":"', '\\"token\\":\\"', '"token":"\\"', "\"token\":'\\'", 'KEY="\\"', "KEY='' ", "KEY=' ", "KEY= ",
-                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", '"token":["', '"token":{"a":', '("token","', '("token","x"', "x://a:b/",
-                      "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
+                      "bearer ", "--token ", "password ", "/a", "a-", "a" * 39 + "/", "\"'", "'\"' ", '"token":["',
+                      '"token":{"a":', '("token","', '("token","x"', "x://a:b/", "\\\"' ", "a\\ ", '"$(', "$'\\'", "'KEY='a"):
             for head in ("", "https://a:", '"token":"', "KEY=", "bash -c '", 'bash -c "', "<<E\n"):
                 line = head + piece * (n // len(piece))
                 with self.subTest(piece, head=head):

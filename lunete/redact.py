@@ -20,9 +20,11 @@ _SHAPES = [re.compile(p) for p in (
     r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}", r"\bsk-ant-[A-Za-z0-9_-]{16,}", r"\bgh[pousr]_[A-Za-z0-9]{20,}",
     r"\bgithub_pat_[A-Za-z0-9_]{20,}", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\bAKIA[0-9A-Z]{16}\b",
     r"\bAIza[0-9A-Za-z_-]{30,}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
-# A name with a secret word in it whose value is a program that will run (apiKeyHelper, PASSWORD_COMMAND): shown, not hidden
+# A name with a secret word in it whose value is a program that will run (apiKeyHelper, PASSWORD_COMMAND), or says something
+# about the secret (token_limit, PASSWORD_FILE): shown, not hidden
 _RUNNABLE = r"(?:HELPER|EXPORT|COMMAND|CMD|PROGRAM|SCRIPT)"
-_NAME = rf"\b(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?))(?![A-Z0-9_]*{_RUNNABLE}\b)[A-Z0-9_]+"
+_ABOUT = r"(?:LIMIT|COUNT|USAGE|BUDGET|LENGTH|SIZE|TYPE|TTL|URL|URI|ENDPOINT|FILE|PATH)"
+_NAME = rf"\b(?=[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD|CREDENTIALS?))(?![A-Z0-9_]*(?:{_RUNNABLE}|{_ABOUT})\b)[A-Z0-9_]+"
 _FLAG = r"--?(?:password|passwd|token|api[-_]?key|secret)"
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     # NAME=value where the name looks secret (API_KEY=..., GITHUB_TOKEN=..., DB_PASSWORD=...)
@@ -42,6 +44,7 @@ _LONG_NAME = re.compile(r"\b[A-Za-z0-9+_-]{40,}={0,2}")  # the same inside one n
 _URL = re.compile(r"(?i)(?<![a-z0-9])([a-z][a-z0-9+.-]{0,40}://)([^/\s]+)")
 _AUTHORITY = re.compile(r"[^?#\"'\\]*")
 _USER_PASS = re.compile(r"[^:@]*:[^@]+@")
+_PORT = re.compile(r"[^:@]*:\d{1,5}[?#\"'\\]")  # h:80?to=me@x.org: h is the host, and there is no password
 # The rest of a password with a / in it, which should have been encoded. What stands before it is no port: https://h:80/a@b
 _SLASHED = re.compile(r"/[^\s@\"'?#;|&$`\\]{0,200}(?=@)")
 _NO_PORT = re.compile(r"[^:@\[\]\"']*:(?!\d*$)[^@$<{\"']+$")
@@ -53,7 +56,7 @@ def _user_pass(rest: str) -> int:
     at = rest.rfind("@", 0, _AUTHORITY.match(rest).end())
     if at > 0 and ":" in rest[:at]:
         return at
-    if at < 0 and (odd := _USER_PASS.match(rest)):  # a password with a ?, # or quote in it, which should have been encoded
+    if at < 0 and not _PORT.match(rest) and (odd := _USER_PASS.match(rest)):  # a password with a ?, # or quote in it, which should have been encoded
         return odd.end() - 1
     return 0
 
@@ -79,9 +82,11 @@ def _urls(text: str) -> str:
 # A secret-looking name in quotes, then its value: "password": "x", {'token': 'x'}, env["API_KEY"] = "x", and the same with
 # the quotes escaped, as inside a shell string. Only text and numbers are hidden: null and true say nothing secret.
 _QUOTED_NAME = re.compile(rf"""(?ix) (["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
-    (?![\w.-]*{_RUNNABLE}\\*["']) ([\w.-]{{1,100}}) \\* \1 \s*(?:\]\s*)? (?: : | => | ==? ) \s* (?: [bru]{{0,2}} (\\*) (["']) | (-?\d[\w.]*) | ([\[{{]) )""")
+    (?![\w.-]*(?:{_RUNNABLE}|{_ABOUT})\\*["']) ([\w.-]{{1,100}}) \\* \1 \s*(?:\]\s*)?
+    (?: : | => | ==? ) \s* (?: [bru]{{0,2}} (\\*) (["']) | (-?\d[\w.]*) | ([\[{{]) )""")
+# ("password", "x")
 _PAIR = re.compile(rf"""(?ix) \(\s* \\*(["']) (?=[\w.-]*(?:PASSWORD|PASSWD|PWD|SECRET|CREDENTIAL|TOKEN|(?:API|ACCESS|PRIVATE)[_-]?KEY))
-    (?![\w.-]*{_RUNNABLE}\\*["']) [\w.-]{{1,100}} \\* \1 \s*,\s* [bru]{{0,2}} (\\*) (["'])""")  # ("password", "x")
+    (?![\w.-]*(?:{_RUNNABLE}|{_ABOUT})\\*["']) [\w.-]{{1,100}} \\* \1 \s*,\s* [bru]{{0,2}} (\\*) (["'])""")
 _PAIR_END = re.compile(r"\s*\)")
 _PIECE = re.compile(r"""(?<!\\)(\\*)(["'])|[\[\]{}]""")
 _IS_NAME = re.compile(r"\s*:")
