@@ -71,6 +71,7 @@
 - Sync: a setting you just changed no longer jumps back when an older copy from another computer arrives, also after days without the shared folder. Both computers need this version for it to always hold.
 - Sync: settings that arrive are not sent straight back, which could undo the next change on the computer they came from. *Other computers* therefore says when each one *last sent something*.
 - Team view: teammates read the name of the project folder your Lunete watches, as the docs say. For a session in a worktree or a subfolder they read that folder's name, which can name a branch or a client.
+- Sync: two different settings changed on two computers within five minutes both stay. The later copy used to put the other one back, without a word on the computer that sent it.
 
 **Docs**
 

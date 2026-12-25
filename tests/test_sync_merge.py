@@ -85,6 +85,17 @@ class Merge(Base):
         self.run_for(700, desk, laptop)
         self.assertEqual((self.get(laptop, "font_size"), self.copy()["device"]), ((18,), "desk"))
 
+    def test_two_different_settings_changed_within_five_minutes_both_stay(self):
+        desk, laptop = self.pair()
+        self.set(desk, font_size=18)
+        self.run_for(30, desk)
+        self.set(laptop, density="compact")
+        self.run_for(30, laptop)
+        self.assertEqual(self.get(laptop, "font_size", "density"), (18, "compact"))
+        self.assertIn("Settings arrived from 'desk'", laptop.alerter.titles)
+        self.run_for(700, desk, laptop)
+        self.assertEqual([self.get(s, "font_size", "density") for s in (desk, laptop)], [(18, "compact")] * 2)
+
     def test_a_city_moves_as_a_whole(self):
         desk, laptop = self.pair()
         self.set(desk, place={"city": "Oslo", "lat": 59.9, "lon": 10.7})

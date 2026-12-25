@@ -803,28 +803,33 @@ class Syncer(SharedConfig):
             self._save()
             return True
 
-    def _time_replaced(self) -> float:
-        """The time of the copy a push is about to replace; 0 when there is none that this passphrase opens."""
+    def _look_before_push(self) -> float:
+        """Take up a copy that came since the last look, so a push doesn't undo what changed elsewhere. Returns the time of
+        the copy about to be replaced; 0 when there is none that this passphrase opens."""
         try:
             text = self.backend.read()
         except SyncError:  # a push still goes over a copy that can't be read
             return 0.0
         header = peek(text) if text else None
-        if header is None or open_blob(base64.b64decode(self.cfg["key"]), text) is None:  # only a time that can't be forged
+        payload = open_blob(base64.b64decode(self.cfg["key"]), text) if header else None
+        if payload is None:  # only a time that can't be forged
             return 0.0
+        if self._base() is not None and self._is_new(header):  # without a base, what was changed here can't be told apart
+            self._apply(payload, header)
         return header["updated"]
 
     def push(self) -> None:
         with self._turn():
             if not self.backend:
                 return
+            replaced = self._look_before_push()
             after, fp, sent_now = float(self.cfg.get("seen_updated") or 0), self.fingerprint(), _strip(self.settings.data)
             # A change made here is later than what it replaces, even if this computer's clock is behind the one that
             # wrote that. Not so for settings only sent again (every start does): those keep their own time. Another version
             # knows other settings, so what it noted says nothing about a change.
             sent = self.cfg.get("sent")
             if isinstance(sent, list) and sent[:1] == [__version__] and sent[1:] != [fp]:
-                after = max(after, self._time_replaced())
+                after = max(after, replaced)
             text = seal(base64.b64decode(self.cfg["key"]), base64.b64decode(self.cfg["salt"]), self.cfg["device"], self._payload(),
                         after=after, writer=self.writer_id())
             self.backend.write(text)
