@@ -18,7 +18,7 @@ The package is 23 MB, 83 MB installed. It was installed on a bare Ubuntu 24.04, 
 
 ## Start and update
 
-Open **Lunete** from your applications menu, or type `lunete-app` in a terminal.
+Open **Lunete** from your applications menu, or type `lunete-app` in a terminal. `lunete-app ~/projects/my-app` opens it on that project; `lunete-app --help` says the same in short.
 
 To update, close the window, then in the clone run `git pull` and `python3 app/package.py`, and install the new file with the same `apt` command. If Lunete starts at login with the app's own Python, restart that one too: `systemctl --user restart lunete`. Your settings, pairing and saved sessions stay.
 
@@ -26,11 +26,12 @@ To update, close the window, then in the clone run `git pull` and `python3 app/p
 
 - **A Lunete is running already:** the window shows that one. Closing the window leaves it running.
 - **None is running:** it starts one in the folder Lunete last watched, or asks for a folder the first time. Closing the window stops it.
+- **Another project:** Settings → This computer → **Pick another folder**, or `lunete-app <folder>`, also while the window is open. Lunete stops and starts again in that folder, and Replay keeps what it recorded. If it can't start there, it goes back to the project before. A Lunete that was running before the window keeps its project, and the app says how to change it.
 - **Port 8788 is taken by another program:** it uses the next free one, up to 8797.
 - **A Lunete the app started stops by itself:** it is started again on the same port. If that happens twice within a minute, the app says so and closes. One that was running already is not started again: close the window and open it once more.
-- **Opened a second time:** the first window comes forward.
+- **Opened a second time:** the first window comes forward, and changes to the folder you gave, if you gave one.
 
-The window is paired through the same one-time link as `python3 -m lunete pair`. The page can't reach the app: it defines no commands for it. Links to other sites open in your browser, downloads go to your downloads folder and never replace a file.
+The window is paired through the same one-time link as `python3 -m lunete pair`. The page can't reach the app: it defines no commands for it. The one thing the page can cause is the folder question: **Pick another folder** is a link the window takes instead of following it, and nothing changes until you answer. Links to other sites open in your browser, downloads go to your downloads folder and never replace a file.
 
 To keep Lunete watching after the window closes, make it start at login, with your project's folder:
 

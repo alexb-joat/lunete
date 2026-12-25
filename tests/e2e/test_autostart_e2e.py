@@ -61,7 +61,7 @@ class ThisComputer:
         for stream in (cls.proc.stdout, cls.proc.stderr):
             stream.close()
 
-    def open_computer(self, width=1100, height=900, scheme="light"):
+    def open_computer(self, width=1100, height=900, scheme="light", app=False):
         from lunete.auth import issue_pair_code
         self.errors, self.offsite = [], []
         pg = self.page = self.browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme)
@@ -70,6 +70,8 @@ class ThisComputer:
         pg.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
         pg.on("request", lambda r: r.url.startswith((self.url.rstrip("/"), "data:", "blob:")) or self.offsite.append(r.url))
         pg.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
+        if app:  # what the Linux app's window adds to the page (app/src/main.rs); there the link is one the app takes
+            pg.add_init_script("window.luneteApp = {pick: '#picked-by-the-app'}")
         pg.goto(self.url)
         pg.wait_for_function("() => document.getElementById('world-eyebrow')?.textContent === 'Activity'", timeout=15000)
         if pg.evaluate("!!document.querySelector('.modal-back')"):
@@ -123,6 +125,20 @@ class ThisComputer:
         self.assertEqual(split, [], "a command word split across lines at phone width")
         self.shot("phone")
         self.check_clean()
+
+    def test_only_the_apps_own_window_offers_another_project(self):
+        pg = self.open_computer()
+        self.assertEqual(pg.get_by_role("button", name="Pick another folder").count(), 0, "a browser can't open the app's folder question")
+        for width, height, scheme in ((1100, 900, "light"), (390, 844, "dark")):
+            pg = self.open_computer(width, height, scheme, app=True)
+            row = pg.locator(".field", has=pg.get_by_role("button", name="Pick another folder"))
+            self.assertIn(f"lunete watches {pg.locator('#project').inner_text().lower()}", row.inner_text().lower())
+            self.assertLessEqual(row.evaluate("e => e.getBoundingClientRect().right"), width)
+            if folder := os.environ.get("LUNETE_E2E_SHOTS"):
+                pg.screenshot(path=str(Path(folder) / f"{self.engine}-project-{width}.png"))
+            row.get_by_role("button").click()
+            pg.wait_for_function("() => location.hash === '#picked-by-the-app'")
+            self.check_clean()
 
 
 class FirefoxThisComputerTest(ThisComputer, unittest.TestCase):
