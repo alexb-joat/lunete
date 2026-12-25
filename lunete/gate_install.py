@@ -190,17 +190,17 @@ def _is_ours(h, pattern: re.Pattern = HOOK_RE) -> bool:
     return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(pattern.search(h["command"]))
 
 
-def matches_bash(matcher) -> bool:
-    """Whether a PreToolUse matcher covers the Bash tool (docs: empty or * is all; letters, digits, _ - space , | is
+def matches_bash(matcher, tool: str = "Bash") -> bool:
+    """Whether a PreToolUse matcher covers the Bash tool, or another named `tool` (docs: empty or * is all; letters, digits, _ - space , | is
     an exact list; anything else is an unanchored regular expression)."""
     if matcher in (None, "", "*"):
         return True
     if not isinstance(matcher, str):
         return False
     if re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
-        return "Bash" in [m.strip() for m in re.split(r"[|,]", matcher)]
+        return tool in [m.strip() for m in re.split(r"[|,]", matcher)]
     try:
-        return re.search(matcher, "Bash") is not None
+        return re.search(matcher, tool) is not None
     except re.error:
         return False
 
@@ -230,6 +230,18 @@ def _group_of(data: dict, path: Path, have: dict) -> tuple[dict | None, str | No
         if isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(h is have for h in g["hooks"]):
             return g, None if matches_bash(g.get("matcher")) else json.dumps(g.get("matcher"), ensure_ascii=False)
     return None, None
+
+
+def missed_shells(data: dict, path: Path, have: dict | None) -> str | None:
+    """The shell tools that the approvals hook's matcher leaves out though it covers Bash, as a sentence; else None."""
+    group, off = _group_of(data, path, have) if have is not None else (None, None)
+    if group is None or off:
+        return None
+    missed = [t for t in gate_hook.SHELLS if not matches_bash(group.get("matcher"), t)]
+    if not missed:
+        return None
+    return (f"Its matcher is {json.dumps(group.get('matcher'), ensure_ascii=False)}, so these shell tools aren't held: "
+            f"{', '.join(missed)} (PowerShell is Claude Code's on Windows, exec is Devin CLI's).")
 
 
 def never_run(data: dict, path: Path, have: dict | None) -> str | None:
@@ -471,17 +483,24 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         if data.get("disableAllHooks") is True:
             out(f'{path} has "disableAllHooks": true. Claude Code runs no hook, so nothing is held until you take that line out.')
         group, matcher = _group_of(data, path, have) if have is not None else (None, None)
+        # "Bash" is what earlier versions wrote. Any other matcher that covers Bash is the person's own and stays.
+        narrow = group is not None and group.get("matcher") == "Bash"
         if matcher and not gone:
             out(f"The approvals hook in {path} has the matcher {matcher}, so Claude Code doesn't run it before Bash commands. "
-                "This gives it the matcher \"Bash\".")
-        if matcher:
+                "This gives it the matcher for every shell tool.")
+        elif narrow:
+            out(f"{missed_shells(data, path, have)} This widens the matcher.")
+        change = bool(matcher) or narrow
+        if change:
             if len(group["hooks"]) == 1:
-                group["matcher"] = "Bash"
+                group["matcher"] = gate_hook.MATCHER
             else:  # hooks of the person's own stand beside it, and theirs keep their matcher
                 group["hooks"] = [h for h in group["hooks"] if h is not have]
-                _groups(data, path).append({"matcher": "Bash", "hooks": [have]})
-        if have is not None and have_notify is not None and not gone and not gone_notify and not matcher:
+                _groups(data, path).append({"matcher": gate_hook.MATCHER, "hooks": [have]})
+        if have is not None and have_notify is not None and not gone and not gone_notify and not change:
             out(f"Already installed in {path}; nothing to change.")
+            if missed := missed_shells(data, path, have):
+                out(missed)
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
@@ -492,7 +511,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
         if have is None:
-            _groups(data, path, create=True).append({"matcher": "Bash", "hooks": [
+            _groups(data, path, create=True).append({"matcher": gate_hook.MATCHER, "hooks": [
                 {"type": "command", "command": hook_command(home, hook_limit(home)),
                  "timeout": hook_timeout(home)}]})
         elif gone:
@@ -503,7 +522,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 out(f"The old hook used Lunete's data in {_home_of(old) or 'the usual folder'}; the new one uses "
                     f"{_home_of(new) or 'the usual folder'}.")
             have.update(command=new, timeout=hook_timeout(home))
-        elif have_notify is None and not matcher:
+        elif have_notify is None and not change:
             out("The approvals hook is already there; this adds the one for permission prompts.")
         if have_notify is None:
             _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
@@ -564,7 +583,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     unsaved = _try_save_state(home, st)
-    out(f"{'Repaired' if gone or gone_notify or matcher else 'Installed'}. "
+    out(f"{'Repaired' if gone or gone_notify or change else 'Installed'}. "
         f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
@@ -792,6 +811,9 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         else:
             out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
                 + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
+        if missed := missed_shells(data, path, have):
+            out(f"  Warning: {missed[0].lower()}{missed[1:]}"
+                + (f" `{repair_command(path)}` widens it." if _group_of(data, path, have)[0].get("matcher") == "Bash" else ""))
         wait = gate_hook.configured_wait(home)
         if have and timeout_short(have, wait):
             out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "

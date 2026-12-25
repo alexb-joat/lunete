@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from lunete import gate_hook
 from lunete import gate_install as gi
 from tests.test_gate import temp_home
 
@@ -169,7 +170,7 @@ class HookThatNeverRunsTest(Base):
         self.path.write_text(json.dumps(data), encoding="utf-8")
         self.install()
         groups = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-        self.assertEqual([(g["matcher"], len(g["hooks"])) for g in groups], [("Write", 1), ("Bash", 1)])
+        self.assertEqual([(g["matcher"], len(g["hooks"])) for g in groups], [("Write", 1), (gate_hook.MATCHER, 1)])
         self.assertEqual(groups[0]["hooks"], [own])
         self.assertEqual(self.told()[0]["hook"], "installed")
 
