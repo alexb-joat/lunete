@@ -179,3 +179,37 @@ class DockerVolumesTest(Base):
                 'docker run -v .:/x img',
             ],
         )
+
+
+class DiscardingUncommittedWorkTest(Base):
+    """Discarding uncommitted work."""
+
+    def test_held_and_not_held(self):
+        self.check(
+            [
+                'git restore src/a.py',
+                'git restore -SW .',
+                'git restore --staged --worktree a',
+                'git checkout -- a.txt',
+                'git checkout .',
+                'git checkout --force dev',
+                'git switch -f main',
+                'git switch --discard-changes x',
+                'git stash drop',
+                'git worktree remove -f wt',
+            ],
+            [
+                'git restore --staged a.py',
+                'git restore -S .',
+                'git checkout main',
+                'git checkout -b fix/x',
+                'git checkout -b x origin/main',
+                'git stash',
+                'git stash pop',
+                'git stash list',
+                'git worktree remove wt',
+                'git branch -d old',
+                'git branch -D old',
+                'git checkout ./../x',
+            ],
+        )
