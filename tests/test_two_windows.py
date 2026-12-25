@@ -184,6 +184,20 @@ class SyncInTwoWindows(unittest.TestCase):
         self.run_workers(5, 900, self.one, self.two, laptop)
         self.assertEqual([s.settings.data["look"]["font_size"] for s in (self.one, self.two, laptop)], [19, 19, 19])
 
+    def test_the_running_lunete_takes_up_what_sync_now_in_a_terminal_brought(self):
+        laptop = self.window("laptop")
+        laptop.setup("folder", PASS, path=str(self.root / "shared"))
+        self.run_workers(5, 30, self.one, laptop)
+        self.one.settings.update({"look": {"font_size": 19}})
+        self.one.push()
+        page = self.window("laptop")  # the running Lunete, started before that
+        page.settings.data["look"]["font_size"] = 16
+        terminal = S.Syncer(laptop.home, Settings(laptop.home / "settings.json"))
+        terminal.sync_now()
+        self.run_workers(5, 30, page)
+        self.assertEqual(page.settings.data["look"]["font_size"], 19)
+        self.assertEqual(page.alerter.raised, [("Settings changed outside this window", {"reload": True})])
+
 
 class BrowsersInTwoWindows(unittest.TestCase):
     def setUp(self):

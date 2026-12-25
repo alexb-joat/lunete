@@ -530,7 +530,10 @@ class Syncer(SharedConfig):
 
     def _reload(self) -> None:
         super()._reload()
-        self.settings.refresh()  # changed by another Lunete here: what this one still holds must not go out over it
+        if self.settings.refresh():  # by another Lunete here, or `sync now`: what this one still holds must not go out over it
+            self._alert("info", "Settings changed outside this window", "Another Lunete on this computer, `lunete sync now` or an "
+                        "edit of settings.json changed them. They apply now, some only after a restart.",
+                        "sync-pull", data={"reload": True})
 
     @staticmethod
     def _backend(cfg: dict):
