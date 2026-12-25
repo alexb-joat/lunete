@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 from . import risks
 
@@ -348,8 +348,11 @@ def _secrets(text: str, depth: int = 0, split: bool = True, runs: bool = False) 
         end_word(end)
         if words:
             read = _commands(text, words) if split and depth < _MAX_DEPTH else []
+            # Looked up, not searched: with many `sh -c` in one command, going through every quote for each grew with the square
+            doubles = [q for q, _ in quotes if text[q] == '"']
             for part in read:
-                inner(*_as_passed(text, part), expands=any(text[q] == '"' for q, _ in quotes if part[0] <= q < part[1]))
+                i = bisect_left(doubles, part[0])
+                inner(*_as_passed(text, part), expands=i < len(doubles) and doubles[i] < part[1])
             commands.extend(read)
             found.extend(_values(text, [w for w in words if not _part(read, w[0])], [q for q in quotes if not _part(read, q[0])], runs))
         words.clear()
