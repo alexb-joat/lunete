@@ -638,12 +638,32 @@ class Syncer(SharedConfig):
 
     def disconnect(self) -> None:
         with self._turn():
+            cfg, backend = self.cfg, self.backend
             self.cfg, self.backend = {}, None
             try:
                 self.file.unlink()
             except OSError:
                 pass
-        self._alert("info", "Sync switched off", "The copy stays where it is; nothing is deleted.", "sync-off")
+        listed = ""
+        if backend:  # off already, whatever comes of this
+            try:
+                self._off_the_list(backend, cfg)
+            except (SyncError, OSError):
+                listed = " It couldn't be reached, so its list of computers still names this one."
+        self._alert("info", "Sync switched off", "The copy stays where it is." + listed, "sync-off")
+
+    def _off_the_list(self, backend, cfg: dict) -> None:
+        """Take this computer out of the copy's list of computers; the rest goes back as it was."""
+        key, me = base64.b64decode(cfg["key"]), self.writer_id()
+        text = backend.read()
+        header = peek(text) if text else None
+        payload = open_blob(key, text) if header else None
+        devices = payload.get("devices") if isinstance(payload, dict) else None
+        if not isinstance(devices, dict):
+            return
+        others = {k: v for k, v in devices.items() if not isinstance(v, dict) or v.get("id", me if k == cfg["device"] else None) != me}
+        if others != devices:
+            backend.write(seal(key, header["salt"], cfg["device"], {**payload, "devices": others}, after=header["updated"], writer=me))
 
     # ----- which copies were seen
     def _seen(self, updated: float, writer: str | None) -> None:
@@ -662,9 +682,15 @@ class Syncer(SharedConfig):
         return at.get("updated") == seen and header["id"] not in at["writers"]
 
     # ----- payloads
+    def _others(self, devices) -> dict:
+        """The computers in a copy without this one, under its name of today or an earlier one."""
+        me = self.writer_id()
+        return {k: v for k, v in (devices if isinstance(devices, dict) else {}).items()
+                if k != self.cfg.get("device") and isinstance(v, dict) and v.get("id") != me}
+
     def _payload(self) -> dict:
         now = time.time()
-        devices = {k: v for k, v in (self.cfg.get("devices") or {}).items() if k != self.cfg.get("device")}
+        devices = self._others(self.cfg.get("devices"))
         devices[self.cfg["device"]] = {"updated": now, "id": self.writer_id()}
         # What an older Lunete put in the copy (its XP, its Learn levels) goes back unread, so a computer
         # still running that version loses nothing.
@@ -726,8 +752,7 @@ class Syncer(SharedConfig):
         if not isinstance(payload, dict):
             raise SyncError("the copy is damaged")
         mine = self.cfg["device"]
-        others = {k: v for k, v in (payload.get("devices") or {}).items() if k != mine and isinstance(v, dict)}
-        self.cfg["devices"] = others
+        self.cfg["devices"] = self._others(payload.get("devices"))
         carried = json.loads(json.dumps({k: v for k, v in payload.items() if k not in ("settings", "devices")}))
         settings = json.loads(json.dumps(payload.get("settings")))
         for path in LATER:  # what this version knows is applied, not carried; one inside `settings` as well is newer

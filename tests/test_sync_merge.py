@@ -134,6 +134,15 @@ class Merge(Base):
         self.assertTrue(desk.pull())
         self.assertEqual(desk.settings.data["nodes"]["ninshubur_url"], "http://127.0.0.1:9911/")
 
+    def test_a_renamed_computer_is_listed_once_and_one_that_disconnected_not_at_all(self):
+        desk, laptop = self.pair()
+        laptop.setup("folder", PASS, device="travel", path=str(self.folder))
+        self.run_for(700, desk)
+        self.assertEqual(list(desk.status()["devices"]), ["travel"])
+        laptop.disconnect()
+        self.run_for(700, desk)
+        self.assertEqual(list(desk.status()["devices"]), [])
+
     # ----- 0.8.4 on either side
     def old_sync_json(self, s):
         """sync.json as 0.8.4 leaves it: only a fingerprint of what was sent, which counted the Ninshubur address too."""

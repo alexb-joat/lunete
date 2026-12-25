@@ -77,6 +77,7 @@
 - Team view: a stop of yours no longer says *Your team sees this* while your file can't be written into the team folder.
 - Sync: after you start again with a new passphrase, a computer that still has the old one says so and leaves the new copy alone. It could overwrite it, and only the other computer showed an error.
 - Sync: the address of Ninshubur on Nodes stays on its computer. It replaced the one on your other computers.
+- Sync: a renamed computer is listed once under *Other computers*, and one where sync was switched off leaves the list.
 
 **Docs**
 
