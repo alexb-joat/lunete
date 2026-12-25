@@ -26,7 +26,7 @@
 
 | View | |
 |---|---|
-| **Activity** | An unseen risky step on top, one sentence on what happened, the files changed this session and the commands and save points; every AI step and edit is one click away |
+| **Activity** | An unseen risky step on top, one sentence on what happened, the files changed this session (or in the last 7 days, when Lunete has earlier history) and the commands and save points; every AI step and edit is one click away |
 | **Replay** | Every session is saved on your computer; scrub through it step by step, or press Recap for all of it in ten seconds or less |
 | **Details** | Click anything for the whole story: why a model was picked, tokens, cost, what each part of a command does |
 | **Review** | What waits for a person, things you didn't do yourself: risky commands an AI ran, startup files that changed, refused requests, spending caps |

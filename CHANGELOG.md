@@ -50,6 +50,18 @@
 - Approvals: when the disk fills up during `gate install` or `gate remove`, after Claude Code's settings were written, the command says what it did and where the backup is. It ended in a Python error.
 - Approvals: `gate install` works when Claude Code's settings hold half of an emoji written as an escape (`\ud800`) beside other hooks. It ended in a Python error and changed nothing. In the command of another Bash hook, which it prints, the escape shows instead of a `?`.
 - Approvals: the card gives the time at which it measured what a delete would take. It said *measured now*, also when it had waited for half an hour.
+- Choosing a section in Settings keeps the keyboard on its button.
+- Nodes says when it couldn't read the states again and that what you see is old. It kept the old ones with no word on the view.
+- The Details timeline says which day an event is from, as the Log does. An event from three days ago read as a time today.
+- The Log follows what happens while it is open: an answered or finished command appears, when an approval event arrives or you return to the page. The rows you have stay in place, and a bare time gets its day after midnight.
+- "Mark seen" reaches your other tabs at once, and another browser or computer when you return to it. They kept the red badge and the "needs you" row until a reload.
+- Activity and Details no longer call up to 7 days of earlier history "this session". Where the page holds events from before this Lunete started, it says "in the last 7 days".
+- The alert search box keeps the keyboard after a pause and when an alert arrives. The next letters were lost and a digit changed tabs.
+- Details no longer redraws itself under you while a session runs. The search box keeps the keyboard, an open event stays open, and only the timeline, the totals and what changed are updated.
+- Review no longer closes "What Claude Code wrote" or drops the keyboard's place every 20 seconds. A row is redrawn only when what it says has changed, and keeps what you opened.
+- A tab left open from before you paired again no longer unpairs the browser: its refused request took away the new tab's session.
+- When Lunete doesn't answer as the page opens on your computer, the page says so and keeps trying. After 30 seconds it showed the made-up example, and kept it although Lunete came back.
+- Commands with Hebrew, Arabic and other right-to-left names read in the order the shell takes them. On the approval card a move could show its two names swapped.
 - A weekly reset time entered more than a week ahead no longer shows an empty weekly window that starts in the future.
 - A `#` or `?` in the path of Trioditis's folder no longer shows the spending caps as not connected, or creates an empty file beside the folder.
 - With an `--interval` above 30 seconds, a source waiting for its next poll is no longer shown as stalled.

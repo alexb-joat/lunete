@@ -307,10 +307,14 @@ function explainCommand(cmd) {
   const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
   return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
 }
+/* A run of a right-to-left script (Hebrew, Arabic and others) reorders what is around it, so two names swap places on
+   screen. Each run is set apart, and words and paths stay in the order the shell takes them. */
+const RTL_RUN = /((?:[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]\p{M}*)+)/u;
+const inOrder = text => String(text).split(RTL_RUN).map((part, i) => i % 2 ? h("bdi", {}, part) : part);
 function cmdLine(cmd, prompt = "$") {
   const ex = explainCommand(cmd);
   const line = h("div", { class: "cmd" }, h("span", { class: "p", text: prompt }));
-  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, p.t)); });
+  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t))); });
   return { line, ex };
 }
 
@@ -488,7 +492,10 @@ function newWorld(snapshot) {
   for (const f of snapshot.files || []) files.set(f.path, { path: f.path, lines: f.lines, edits: 0, added: 0, removed: 0, created: false, gone: false, last: null });
   return { snapshot, files, ran: new Map(), stats: { edits: 0, created: 0, deleted: 0, commands: 0, commits: 0, ai: 0, local: 0, tokens: 0, cost: 0, costKnown: false, risky: 0, keptLocal: 0, secrets: 0, sub: 0 } };
 }
+/* The page also holds what earlier runs of Lunete saved, up to 7 days of it: then "this session" would not be true. */
+const span = src => src !== "replay" && mode !== "demo" && world?.earlier ? "in the last 7 days" : "this session";
 function applyEvent(w, ev) {
+  if (ev.ts < w.snapshot.ts - 1) w.earlier = true;
   const s = w.stats;
   if (ev.type.startsWith("file_")) {
     let f = w.files.get(ev.path);
@@ -565,7 +572,7 @@ function makeWorldView(slot, src, extras) {
     const s = w.stats, share = s.ai ? Math.round((s.local / s.ai) * 100) : 0;
     stats.replaceChildren(
       statBox("edits", s.edits, { title: "Edits", body: "Times an existing file changed." }),
-      statBox("new files", s.created, { title: "New files", body: "Files created this session." }),
+      statBox("new files", s.created, { title: "New files", body: `Files created ${span(src)}.` }),
       statBox("commands", s.commands, { title: "Commands", body: "Terminal commands run in this project.", warn: s.risky ? `${s.risky} needed extra care.` : null }),
       statBox("save points", s.commits, { title: "Save points", body: "Git commits. Each one is a state you can return to." }),
       statBox("AI steps", s.ai, { title: "AI steps", body: `${s.local} local (free, private), ${s.ai - s.local - s.sub} cloud (per token)${s.sub ? `, ${s.sub} on a subscription (Claude Code)` : ""}.` },
@@ -604,7 +611,7 @@ function makeWorldView(slot, src, extras) {
     const row = h("li", { class: `cfile k-${info.kind}${f.gone ? " gone" : ""}`, "aria-label": `${f.path}, ${state}`,
       tip: () => ({
         title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
-        why: f.gone ? "Deleted this session." : `${f.created ? "Created" : "Changed"} this session${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
+        why: f.gone ? `Deleted ${span(src)}.` : `${f.created ? "Created" : "Changed"} ${span(src)}${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
         where: f.path,
       }) },
       h("span", { class: "g" }, info.icon ? icon(info.icon) : info.glyph),
@@ -850,13 +857,25 @@ function liveEvent(ev) {
   if (currentTab === "details") detailsChanged();
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
-/* A Lunete that is restarting answers within seconds: wait for it instead of showing the example session. */
+/* On this computer the page is yours, so it never shows the example session: it waits for Lunete, which answers within
+   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for. */
+function sayAway(away) {
+  $("#away")?.remove();
+  if (!away) return;
+  if (!world) $("#project").textContent = "not connected";
+  $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",
+    text: "Lunete isn't answering on this computer. This page keeps trying." + (world ? " What you see here may be old." : "") }));
+}
 async function fetchState() {
-  const deadline = Date.now() + 30000; let wait = 500;
+  const since = Date.now(); let wait = 500;
   for (;;) {
-    try { const r = await fetch("/api/state", { cache: "no-store" }); if (r.ok) return await r.json(); } catch {}
-    if (!isLoopback() || Date.now() > deadline) return null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (r.ok) { const state = await r.json(); sayAway(false); return state; }
+    } catch {}
+    if (!isLoopback()) return null;
     setMode("connecting");
+    if (Date.now() - since > 30000) sayAway(true);
     await new Promise(res => setTimeout(res, wait)); wait = Math.min(wait * 2, 8000);
   }
 }
@@ -1123,12 +1142,34 @@ function openDecoder(start = 'git commit -m "Add weather lookup"') {
 /* =========================================================== details */
 const detail = { item: null, filter: "", type: "" };
 const eventsOf = src => src === "replay" ? rp.events.slice(0, rp.idx) : liveEvents;
-const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", { text: note }) : null)]));
+const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", {}, note) : null)]));
 const when = ts => new Date(ts * 1000).toLocaleString();
 const panel = (eyebrow, title, ...kids) => h("section", { class: "panel dpanel" }, h("div", {}, h("div", { class: "eyebrow", text: eyebrow }), title ? h("h3", { text: title }) : null), ...kids);
 function openDetails(item) { detail.item = item; showTab("details"); }
 let detailsTimer = null;
-function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(renderDetails, 400); }  // batch bursts of live events
+function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(() => renderDetails(true), 400); }  // batch bursts of live events
+/* Puts `nodes` in `box` in order without taking out the ones already there, so the keyboard stays on them. */
+function settle(box, nodes) {
+  [...box.children].forEach(el => { if (!nodes.includes(el)) el.remove(); });
+  nodes.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
+}
+/* New panels in the place of old ones, under someone reading: one that looks the same is left alone, and a replaced one
+   keeps what was open and where the keyboard was. */
+function keepSwap(box, nodes) {
+  const stops = el => [...el.querySelectorAll("summary, button, input, select, [tabindex]")];
+  nodes = nodes.filter(Boolean);
+  nodes.forEach((next, i) => {
+    const old = box.children[i];
+    if (!old) return box.append(next);
+    const open = [...old.querySelectorAll("details")].map(d => d.open);
+    next.querySelectorAll("details").forEach((d, j) => { if (open[j]) d.open = true; });
+    if (old === next || old.outerHTML === next.outerHTML) return;
+    const at = document.activeElement, n = old.contains(at) ? stops(old).indexOf(at) : -1;
+    old.replaceWith(next);
+    if (n >= 0) { const now = stops(next); (now.find(el => el.textContent === at.textContent) || now[n])?.focus({ preventScroll: true }); }
+  });
+  while (box.children.length > nodes.length) box.lastChild.remove();
+}
 
 function aiSummary(evs) {
   const by = new Map(), routes = new Map();
@@ -1186,13 +1227,13 @@ function overviewPanels(src) {
   ];
 }
 function timelinePanel(src) {
-  const evs = eventsOf(src);
-  const list = h("div", { class: "timeline" });
+  const list = h("div", { class: "timeline" }), made = new Map();  // a row per event, kept while the panel is
+  const count = () => { const n = eventsOf(src).length; return `${n} event${n === 1 ? "" : "s"}`; };
   const q = h("input", { type: "search", placeholder: "Search titles, files, commands, models…", value: detail.filter, "aria-label": "Search events" });
   const types = h("select", { "aria-label": "Event type" }, h("option", { value: "", text: "All events" }),
     ...[["ai_call", "AI steps"], ["command", "Commands"], ["file_", "Files"], ["commit", "Save points"], ["branch", "Branches"]].map(([v, l]) => h("option", { value: v, text: l, selected: detail.type === v })));
   function fill() {
-    const needle = detail.filter.toLowerCase();
+    const needle = detail.filter.toLowerCase(), evs = eventsOf(src);
     const rows = [];
     for (let i = evs.length - 1; i >= Math.max(0, evs.length - 5000) && rows.length < 400; i--) {  // newest 5000 searched
       const ev = evs[i];
@@ -1200,19 +1241,31 @@ function timelinePanel(src) {
       const v = eventView(ev);
       if (needle && !`${v.title} ${v.sub} ${v.where} ${ev.cmd || ""} ${ev.model || ""}`.toLowerCase().includes(needle)) continue;
       const sel = detail.item && detail.item.kind === "event" && detail.item.ev === ev;
-      rows.push(h("button", { type: "button", class: "trow" + (sel ? " sel" : ""), style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
-        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
+      if (!made.has(ev)) made.set(ev, h("button", { type: "button", class: "trow", style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
+        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: logWhen(ev.ts * 1000) })));
+      made.get(ev).classList.toggle("sel", !!sel);
+      rows.push(made.get(ev));
     }
-    list.replaceChildren(...(rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]));
+    settle(list, rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]);
   }
   q.addEventListener("input", () => { detail.filter = q.value; fill(); });
   types.addEventListener("change", () => { detail.type = types.value; fill(); });
   fill();
-  return panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", `${evs.length} event${evs.length === 1 ? "" : "s"}`, h("div", { class: "filter" }, q, types), list);
+  const box = panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", count(), h("div", { class: "filter" }, q, types), list);
+  box.dataset.src = src;
+  box.refresh = () => {
+    // Scrolled into the list: the row at the top stays where it is while new ones arrive above it.
+    const edge = list.getBoundingClientRect().top, row = list.scrollTop ? [...list.children].find(el => el.getBoundingClientRect().top >= edge) : null;
+    const y = row?.getBoundingClientRect().top;
+    box.querySelector("h3").textContent = count();
+    fill();
+    if (row?.isConnected) list.scrollTop += row.getBoundingClientRect().top - y;
+  };
+  return box;
 }
 function eventPanel(ev, src) {
   const v = eventView(ev), c = EV[ev.type] || EV.command, rows = [], extra = [];
-  rows.push(["When", when(ev.ts), ago(ev.ts)]);
+  rows.push(["When", when(ev.ts), h("time", { "data-ts": ev.ts, text: ago(ev.ts) })]);
   const who = whoOf(ev);
   if (who) rows.push(["By", actorMark(who), who.kind === "ai" ? "Not typed by you." : ev.type === "command" ? "Typed in your shell." : null]);
   if (ev.path) { const info = fileInfo(ev.path); rows.push(["File", ev.path, `${info.title}${info.what ? ": " + info.what : ""}`]); }
@@ -1295,9 +1348,9 @@ function filePanel(path, src) {
   const lines = [...own].reverse().find(e => e.lines != null)?.lines ?? world?.files.get(path)?.lines;
   return h("section", { class: "panel dpanel k-" + info.kind },
     h("header", {}, h("div", { class: "ico" }, info.icon ? icon(info.icon) : info.glyph), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
-    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
+    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], [span(src).replace(/^./, c => c.toUpperCase()), `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
       info.kind === "secret" && ["Careful", "Secret file", "Its contents are never read or shown. Keep it out of Git, chats and screenshots."]]),
-    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, "No changes this session."),
+    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, `No changes ${span(src)}.`),
     cmds.length ? h("div", { class: "eyebrow", text: "Commands that mention it" }) : null, cmds.length ? relatedList(cmds, src) : null);
 }
 function modelPanel(model, src) {
@@ -1311,15 +1364,24 @@ function modelPanel(model, src) {
       m.latN && ["Average time", (m.lat / m.latN / 1000).toFixed(2) + " s"]]),
     h("div", { class: "eyebrow", text: "Calls" }), relatedList(evs, src));
 }
-function renderDetails() {
+/* `live`: new events arrived under someone who may be typing, scrolled or reading, so only what changed is replaced. */
+function renderDetails(live) {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
   const main = !it || it.kind === "overview" ? panel("Nothing picked yet", touchy() ? "Tap anything twice to see it here" : "Click anything to see it here",
       h("p", { class: "muted", style: "margin:0", text: touchy() ? "In Activity or Replay, tap an activity entry, a changed file, the model ribbon or the stats: once for what it is, again for every detail." : "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
     : modelPanel(it.model, src);
-  $("#details-main").replaceChildren(main, timelinePanel(src));
-  $("#details-side").replaceChildren(...overviewPanels(src), usagePanels());
+  const box = $("#details-main"), side = $("#details-side"), line = box.children[1];
+  if (live !== true || line?.dataset.src !== src || side.children.length < 3) {
+    box.replaceChildren(main, timelinePanel(src));
+    return side.replaceChildren(...overviewPanels(src), usagePanels());
+  }
+  // A picked event never changes; a file's and a model's history do.
+  keepSwap(box, [it?.kind === "event" ? box.children[0] : main, line]);
+  line.refresh();
+  keepSwap(side, [...overviewPanels(src), side.children[2]]);
+  usagePanels(side.children[2]);
 }
 
 /* =========================================================== cost & usage (Details side) */
@@ -1442,10 +1504,9 @@ function claudePanel(c) {
     long.length ? h("ul", { class: "dlist" }, h("li", { class: "warn" }, `${long.length} session${long.length === 1 ? "" : "s"} grew past ${fmt(limit)} tokens of context in one turn.`,
       h("small", { text: "Start a new session (or /clear) when you switch tasks: the next turn then reads a few thousand tokens instead of the whole history. Threshold: in Settings, under Watching." }))) : null);
 }
-function usagePanels() {
-  const slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"));
-  loadUsage().then(d => fill(slot, budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)))
-    .catch(() => fill(slot, panel("Cost and usage", "Couldn't load")));
+function usagePanels(slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"))) {
+  loadUsage().then(d => keepSwap(slot, [budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)]))
+    .catch(() => keepSwap(slot, [panel("Cost and usage", "Couldn't load")]));
   return slot;
 }
 
@@ -1518,15 +1579,18 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   key: store.get("session", null),
   paired: false, expires: 0, passwordSet: false, totp: false, fresh: false, system: "",
   forget() { this.key = null; this.paired = false; this.expires = 0; this.fresh = false; store.set("session", null); },
+  /* The server refused `sent`. If another tab has paired since, its key is the one stored: take it, don't wipe it. */
+  refused(sent) { const kept = store.get("session", null); if (kept && kept !== sent) this.key = kept; else this.forget(); },
   accept(r) { this.key = r.token; this.paired = true; this.passwordSet = !!r.password_set; this.expires = Date.now() + (r.expires_in || 0) * 1000; store.set("session", r.token); },
   async login(password, code) { this.accept(await this.post("/api/pair", code ? { password, code } : { password })); if (code) this.fresh = true; },
   async logout() { try { await this.post("/api/logout"); } catch {} this.forget(); },
   async post(path, body) {
+    const sent = this.key;
     const r = await fetch(path, { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", ...(this.key ? { "X-Lunete-Key": this.key } : {}) },
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
-    if (r.status === 401) this.forget();
+    if (r.status === 401) this.refused(sent);
     if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.totp = !!data.totp; err.status = r.status; throw err; }
     return data;
   },
@@ -1633,7 +1697,7 @@ function termConnect(fresh) {
       termStatus("A root-capable shell needs a fresh code from your authenticator app.");
       askCode("Root is allowed in the terminal, so a fresh code is needed to open a shell.").then(ok => { if (ok) termConnect(true); });
     }
-    else if (e.code === 1008) { OWNER.forget(); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
+    else if (e.code === 1008) { OWNER.refused(key); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
     else if (e.code === 1013) termStatus("Too many terminals open. Close another Lunete tab first.");
     else if (e.code === 1006) termStatus("Connection lost. If Lunete just restarted, press New shell.");
     else termStatus((e.reason ? `Disconnected: ${e.reason}. ` : "Disconnected. ") + "Press New shell to start another.");
@@ -2480,7 +2544,7 @@ function openSettings(section = "appearance") {
       h("button", { type: "button", class: "btn small primary", onclick: restartNow }, "Restart now")) : "");
   }
   function render() {
-    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); } }, label)));
+    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); list.querySelector('[aria-current="true"]')?.focus(); } }, label)));  // the pressed button was redrawn
     const s = sections.find(x => x[0] === section);
     const pairNote = mode !== "demo" && !OWNER.key && s[2] ? h("p", { class: "risk caution", text: "This browser isn't paired, so changes can't be saved. " + PAIR_HINT }) : null;
     fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render) : section === "team" ? teamPane(render)
@@ -2883,7 +2947,7 @@ function lookText(a) {
 function lookCard(a) {
   const t = lookText(a);
   const el = h("article", { class: `panel look sev-${a.severity}`, style: `--c: var(--sev-${a.severity})`, "data-uid": a.uid },
-    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", { text: gateShort(t.command, 160) }) : null),
+    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", {}, ...inOrder(gateShort(t.command, 160))) : null),
     h("span", { class: "look-when" }, a.severity === "high" ? null : SEV[a.severity].label + " · ", h("time", { "data-ts": a.ts, text: ago(a.ts) })),
     h("button", { type: "button", class: "btn small", "aria-label": "Mark seen: " + t.title, onclick: e => { e.stopPropagation(); markSeen(a, e.currentTarget); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
@@ -2910,8 +2974,19 @@ function paintLook() {
 async function ackAlerts(uids) {
   uids.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") renderDetails();
   if (mode === "demo") return store.set("demoAcks", [...AL.acks]);
-  try { await OWNER.post("/api/alerts/ack", { ids: uids }); } catch (e) { toast("Not saved: " + e.message); }
+  try { await OWNER.post("/api/alerts/ack", { ids: uids }); store.set("seenAt", Date.now()); } catch (e) { toast("Not saved: " + e.message); }
 }
+/* What was marked seen elsewhere: another tab of this browser says so through storage, at once; another browser or
+   computer is asked when you come back to this page. */
+async function readAcks() {
+  if (mode === "demo" || mode === "connecting") return;
+  let acks; try { acks = (await (await fetch("/api/alerts", { cache: "no-store" })).json()).acks || []; } catch { return; }
+  if (acks.every(u => AL.acks.has(u))) return;
+  acks.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") detailsChanged();
+}
+addEventListener("storage", e => { if (e.key === STORE + "seenAt") readAcks(); });
+addEventListener("focus", () => readAcks());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) readAcks(); });
 let audioCtx = null;
 function notifyAlert(a) {
   toast(`${SEV[a.severity].label}: ${a.title}`);
@@ -2952,6 +3027,22 @@ function alertCard(a, compact) {
     seen ? null : h("button", { type: "button", class: "btn small", onclick: e => { e.stopPropagation(); ackAlerts([a.uid]); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
 }
+/* The filter bar is built once and only the lists around it are refilled, so a pause in typing or an arriving alert
+   leaves the keyboard in the search box. */
+function alertsShell(slot) {
+  if (AL.shell && AL.shell.top.parentNode === slot) return AL.shell;
+  const f = AL.filter, box = () => h("div", { style: "display:contents" });
+  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
+  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
+    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
+  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
+    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
+  const s = AL.shell = { top: box(), title: h("summary"), sources: h("div", { class: "sources" }), views: box(), mark: box(), body: box() };
+  fill(slot, s.top, h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } }, s.title,
+    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
+    s.sources, h("div", { class: "filter alerts-bar" }, q, src, min, s.views, s.mark), s.body));
+  return s;
+}
 function renderAlerts() {
   const slot = $("#alerts-slot"); if (!slot) return;
   const P = PREFS.alerts, f = AL.filter;
@@ -2959,16 +3050,11 @@ function renderAlerts() {
   const shown = all.filter(a => (!f.source || a.source === f.source) && SEV[a.severity].n >= SEV[f.min].n
     && (!f.q || `${a.title} ${a.detail}`.toLowerCase().includes(f.q.toLowerCase())))
     .sort((x, y) => (SEV[y.severity].n - SEV[x.severity].n) * (P.view === "timeline" ? 0 : 1) || y.ts - x.ts);
-  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
-  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
-    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
-  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
-    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
-  const views = segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)));
+  const at = alertsShell(slot);
+  if (at.views.dataset.on !== P.view) { at.views.dataset.on = P.view; keepSwap(at.views, [segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)))]); }
   const unreadNow = shown.filter(a => !a.expected && !AL.acks.has(a.uid));
-  const bar = h("div", { class: "filter alerts-bar" }, q, src, min, views,
-    unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
-  const sources = h("div", { class: "sources" }, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
+  fill(at.mark, unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
+  fill(at.sources, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
     const on = PREFS.alerts[k] !== false, sys = k === "system_log" && AL.syslog && !AL.syslog.available;
     return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
@@ -2989,11 +3075,9 @@ function renderAlerts() {
     ...(all10 ? look : look.slice(0, 10)).map(lookCard),
     look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
     : h("p", { class: "muted", text: "Nothing to look at." });
-  const fold = h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } },
-    h("summary", { text: "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "") }),
-    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
-    sources, bar, body);
-  fill(slot, top, fold);
+  at.title.textContent = "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "");
+  fill(at.top, top);
+  fill(at.body, body);
 }
 VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
 
@@ -3070,6 +3154,7 @@ function gateRemove(id) {
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
   const it = ev.item || {};
+  if (currentTab === "log") setTimeout(refreshLog, 300);  // an answer, or a command that ran or failed: a row of the Log
   if (GATE.state === "loading") { GATE.again = true; return; }  // the list being fetched may be from before this
   if (GATE.state !== "ready") { if (OWNER.key) loadGate(); return; }
   if (ev.action === "request" || ev.action === "next" || ev.action === "result") {
@@ -3120,9 +3205,9 @@ function gatePreview(it) {
   return h("div", { class: "gate-preview" },
     p.names.length
       ? [h("b", { text: "It would delete" }), ` (measured at ${clockHm(it.created * 1000)}, when it was asked; nothing was run): `,
-         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
+         h("span", { class: "gate-names" }, ...inOrder(p.names.join("   ")), p.more ? `   and ${p.more} more` : ""),
          h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
-      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), ": ", ...inOrder(p.missing.join(", ")), ` ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
     p.unseen ? h("div", {}, h("b", { text: "This command may delete more than is listed here" }), ": it has a part Lunete can't measure. Read it before you allow it.") : null);
 }
 function gateCard(it) {
@@ -3153,7 +3238,7 @@ function gateCard(it) {
 function gateGroup(items) {
   const head = items.find(x => !x.queued) || null, behind = items.filter(x => x !== head);
   return h("div", { class: "gate-group" }, head ? gateCard(head) : null, ...behind.map(q => h("div", { class: "gate-queued", "data-id": q.id },
-    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", { text: gateShort(q.command, 160) }))));
+    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", {}, ...inOrder(gateShort(q.command, 160))))));
 }
 function gateShell() {
   if (GATE.shell) return GATE.shell;
@@ -3182,6 +3267,29 @@ function sessionRow(x, kind, ...says) {
       x.worktree ? worktreeChip(x.worktree) : null,
       kind === "gate-stall" ? teamNote(x) : null),
     reopen(x, name));
+}
+/* The waiting rows are redrawn one by one, and only when what one says has changed, so an opened "What Claude Code
+   wrote" and the keyboard's place outlast the look Review takes every 20 seconds. */
+function paintWaiting(box, entries) {
+  if (!entries.length) return fill(box);
+  const at = document.activeElement, row = box.contains(at) && at.closest("li[data-key]");
+  const was = row && { key: row.dataset.key, find: at.tagName === "SUMMARY" ? "summary" : at.dataset.teamKey ? `[data-team-key="${at.dataset.teamKey}"]` : "button" };
+  const old = new Map([...box.querySelectorAll("li[data-key]")].map(el => [el.dataset.key, el])), count = {};
+  const next = entries.map(([kind, x, build]) => {
+    const n = count[kind + x.session] = (count[kind + x.session] || 0) + 1, key = `${kind}-${x.session}-${n}`, t = x.team;
+    const sig = JSON.stringify([x, t && [t.from * 1000 <= Date.now(), GATE.busy.has(`know-${t.id}`)], world?.snapshot.project]);
+    const have = old.get(key);
+    if (have && have.sig === sig) return have;
+    const el = build(); el.sig = sig; el.dataset.key = key;
+    if (have?.querySelector("details")?.open) el.querySelector("details")?.setAttribute("open", "");
+    return el;
+  });
+  let list = box.querySelector("ul");
+  if (!list) fill(box, h("p", { class: "muted gate-where" }), list = h("ul", { class: "gate-qlist panel" }));
+  box.querySelector(".gate-where").textContent = next.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
+    : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them.";
+  settle(list, next);
+  if (was && !box.contains(document.activeElement)) next.find(el => el.dataset.key === was.key)?.querySelector(was.find)?.focus({ preventScroll: true });
 }
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
@@ -3225,16 +3333,12 @@ function paintGate() {
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
     (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
   }
-  const rows = !ready ? [] : [
-    ...GATE.questions.map(q => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))),
-    ...GATE.permissions.map(x => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
-      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked " + ago(x.at)))),
-    ...GATE.stalls.map(x => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
-      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail }))))];
-  fill(s.questions, rows.length ? [
-    h("p", { class: "muted gate-where", text: rows.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
-      : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them." }),
-    h("ul", { class: "gate-qlist panel" }, ...rows)] : null);
+  paintWaiting(s.questions, !ready ? [] : [
+    ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),
+    ...GATE.permissions.map(x => ["perm", x, () => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
+      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked ", h("time", { "data-ts": x.at, text: ago(x.at) })))]),
+    ...GATE.stalls.map(x => ["stall", x, () => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
+      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail })))])]);
   const stallsListed = ready && GATE.stalls.length > 0;
   if (stallsListed !== GATE.stallsListed) { GATE.stallsListed = stallsListed; renderAlerts(); }
   const tm = ready ? GATE.team : null;
@@ -3280,7 +3384,7 @@ function teamNote(x) {
   const t = x.team; if (!t) return null;
   const key = `know-${t.id}`, busy = GATE.busy.has(key);
   const when = new Date(t.from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const seen = t.shared ? "Your team sees this." : t.from * 1000 <= Date.now() ? "Your team may not see this: the team view isn't working. Settings → Team says why." : `Your team sees this from ${when} if it still waits.`;
+  const seen = t.shared ? "Your team sees this." : t.from * 1000 <= Date.now() ? "Your team may not see this: the team view isn't working. Settings, under Team, says why." : `Your team sees this from ${when} if it still waits.`;
   const help = t.helpers.length ? ` ${teamNames(t.helpers)} offered to help.` : "";
   return h("div", { class: "gate-teamnote" },
     h("p", { class: "muted gate-fine", text: seen + (t.known ? " You told them: I know, no help needed." : "") + help }),
@@ -3377,7 +3481,7 @@ function gateLogRow(c) {
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
     h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: GATE_VERB[c.outcome] || "A command was held" })),
     c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
-    h("div", { class: "s" }, h("code", { class: "gate-cmd", text: c.what })),
+    h("div", { class: "s" }, h("code", { class: "gate-cmd" }, ...inOrder(c.what))),
     rule ? h("div", { class: "s" }, h("b", { text: "Held because: " }), rule) : null,
     typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
@@ -3386,6 +3490,34 @@ function gateLogRow(c) {
     c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before an answer, or couldn't write the Log (a full disk, say). So it can't tell whether you answered, or whether the command ran. The time is when the command was asked about." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
+/* What happened while the Log is open: the newest page is asked for again and its new rows are put in above, leaving
+   the rows you have where they are. Times are written again too: a bare 14:05 gets its day after midnight. */
+async function refreshLog() {
+  if (currentTab !== "log" || LOG.state !== "ready" || mode === "demo" || mode === "connecting") return;
+  const slot = $("#log-slot"), ask = LOG.ask;
+  slot.querySelectorAll("time[datetime]").forEach(t => { t.textContent = logWhen(Date.parse(t.getAttribute("datetime"))); });
+  let page;
+  try {
+    const r = await fetch("/api/log?" + new URLSearchParams({ limit: "50", ...(LOG.who ? { who: LOG.who } : {}) }), { cache: "no-store", headers: OWNER.key ? { "X-Lunete-Key": OWNER.key } : {} });
+    if (!r.ok) return;
+    page = await r.json();
+  } catch { return; }
+  if (ask !== LOG.ask || LOG.state !== "ready") return;
+  // A row already read can have changed too: a command you allowed has now run or failed.
+  const merged = (have, rows = []) => [...rows, ...have.filter(x => !rows.some(r => r.seq === x.seq))];
+  const was = new Map(LOG.rows.map(r => [logKey(r), JSON.stringify(r)]));
+  LOG.changes = merged(LOG.changes, page.changes); LOG.gate = merged(LOG.gate, page.gate); LOG.rows = logMerged();
+  if (LOG.rows.length === was.size && LOG.rows.every(r => was.get(logKey(r)) === JSON.stringify(r))) return;
+  const list = slot.querySelector(".log-list");
+  if (!list) return renderLog();
+  const key = el => el.dataset.gseq != null ? "g" + el.dataset.gseq : el.dataset.seq;
+  const kept = new Map([...list.children].map(el => [key(el), el]));
+  const top = list.getBoundingClientRect().top < 0 ? [...list.children].find(el => el.getBoundingClientRect().top >= 0) : null, y = top?.getBoundingClientRect().top;
+  settle(list, LOG.rows.map(r => (was.get(logKey(r)) === JSON.stringify(r) && kept.get(logKey(r))) || logRow(r)));
+  if (top?.isConnected) scrollBy(0, top.getBoundingClientRect().top - y);
+}
+addEventListener("focus", () => refreshLog());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLog(); });
 function logRow(c) {
   if (c.kind === "gate") return gateLogRow(c);
   return h("li", { class: "logrow" + (c.refused ? " refused" : ""), "data-seq": c.seq },

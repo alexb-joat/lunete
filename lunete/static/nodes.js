@@ -49,7 +49,7 @@ async function load() {
     if (!same) render(); else paintStamp();
   } catch (e) {
     N.error = "Couldn't read the nodes: " + e.message;
-    if (!N.data) render();
+    if (!N.data) render(); else paintStamp();
   }
 }
 function startPolling() { stopPolling(); N.timer = setInterval(() => { if (currentTab === "nodes" && !document.hidden) load(); }, 8000); }
@@ -140,6 +140,8 @@ function paintHead() {
 function paintStamp() {
   const d = N.data, el = $("#nodes-stamp");
   el.textContent = d ? `services read ${hhmm(d.read_at)}${d.stale ? " (refreshing)" : ""}` : "";
+  if (d && N.error) el.textContent += `. ${N.error}. What you see is old.`;
+  el.classList.toggle("warn", !!(d && N.error));
 }
 $("#nodes-all").addEventListener("click", () => {
   if (!N.data) return;
