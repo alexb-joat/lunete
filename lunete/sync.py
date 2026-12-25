@@ -39,7 +39,7 @@ from urllib import error, request
 
 from . import __version__
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, _restart_needed, merge, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, _restart_needed, defaults, merge, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -509,15 +509,21 @@ class Syncer(SharedConfig):
         self._retry_at = 0.0
         self._looked = False  # whether the copy was looked at since this start
         self._waited = False  # for a settings.json that couldn't be used
+        self._lost = False  # whether settings.json is gone, with nothing here to put it back from
         self._reload()
-        base = self.cfg.get("base")
-        if settings.trouble and isinstance(base, dict) and isinstance(base.get("settings"), dict):
+        base, gone, stands = self.cfg.get("base"), self.configured and not settings.path.exists(), False
+        if (settings.trouble or gone) and isinstance(base, dict) and isinstance(base.get("settings"), dict):
             last, unsent = json.loads(json.dumps(base["settings"])), self.cfg.get("changed")
             upgrade_layout(last.get("layout"))
             for name, noted in (unsent.items() if isinstance(unsent, dict) else ()):
                 if isinstance(noted, list) and len(noted) == 2:  # when, and the value
                     _put(last, tuple(name.split(".")), noted[1])
-            settings.stand_in(last)
+            stands = settings.stand_in(last)
+        # The file is gone, and what was in it isn't known: the defaults are nobody's choice, so the shared copy is taken whole.
+        self._lost = gone and not (stands and self._base() is not None)
+        if gone and stands and settings.data != defaults():  # else it was never there: nothing had been changed
+            self._alert("info", "Your settings were put back", "settings.json was gone from Lunete's own folder. The settings as "
+                        "last synced are back; to start over, change them in Settings.", "sync-config")
         self.default_device = device or socket.gethostname().split(".")[0][:60] or "this computer"
 
     # ----- configuration
@@ -752,7 +758,10 @@ class Syncer(SharedConfig):
 
     # ----- which copies were seen
     def _is_own(self, header: dict) -> bool:
-        """Whether this computer wrote that copy. One without an id is from an older Lunete: then the name tells."""
+        """Whether this computer wrote that copy, and still has what it wrote. One without an id is from an older Lunete:
+        then the name tells."""
+        if self._lost:
+            return False
         return header["id"] == self.writer_id() if header["id"] else header["device"] == self.cfg["device"]
 
     def _seen(self, updated: float, writer: str | None) -> None:
@@ -764,6 +773,8 @@ class Syncer(SharedConfig):
     def _is_new(self, header: dict) -> bool:
         """Newer than what was seen, or of the same time from another computer: Windows' clock moves in steps of
         ~16 ms, so two computers can stamp a copy alike. Each writer's copy of one time is taken once."""
+        if self._lost:
+            return True
         seen = float(self.cfg.get("seen_updated") or 0)
         refused = self.cfg.get("refused")
         if isinstance(refused, dict) and refused["updated"] == header["updated"] and refused["by"] != __version__:
@@ -824,7 +835,7 @@ class Syncer(SharedConfig):
         """The settings changed here and not sent yet: path -> (when that was first seen, value). Kept in sync.json, so
         that a change made while the folder is away still has its time days later."""
         base, now = self._base(), time.time()
-        if base is None:
+        if base is None or self._lost:
             return {}
         was, old, changes, noted = dict(_leaves(base)), self.cfg.get("changed"), {}, {}
         old = old if isinstance(old, dict) else {}
@@ -871,6 +882,7 @@ class Syncer(SharedConfig):
                         if there.get(path) == was[path] or now - at <= PULL_EVERY_S or at >= header["updated"]:
                             _put(kept, path, value)
                     self.settings.update(kept)
+                    self._lost = False
                 self._agreed(_strip(theirs), self.fingerprint() if kept == theirs else _fp(_strip(theirs)))
                 if tell:
                     self._arrived(header["device"], had)
@@ -959,7 +971,7 @@ class Syncer(SharedConfig):
             if header and header["salt"] != base64.b64decode(self.cfg["salt"]):  # started again with another passphrase
                 raise SyncError("the copy can't be decrypted with this passphrase any more")
             return 0.0  # only a time that can't be forged
-        if self._base() is not None and self._is_new(header):  # without a base, what was changed here can't be told apart
+        if (self._lost or self._base() is not None) and self._is_new(header):  # without a base, what was changed here can't be told apart
             self._apply(payload, header)
         refused = self.cfg.get("refused")
         if isinstance(refused, dict) and refused["updated"] == header["updated"]:

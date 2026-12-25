@@ -441,6 +441,44 @@ class SyncHuntTest(unittest.TestCase):
         self.assertPrivate(a, b)
         self.assertEqual([s.settings.data["look"]["font_size"] for s in (a, b)], [18, 18])
 
+    # ----- a settings.json that is gone
+
+    def without_its_file(self, b, forget=False):
+        """B's settings.json is deleted, and B starts again. `forget`: sync.json is from 0.8.4, which kept no settings."""
+        (b.home / "settings.json").unlink()
+        if forget:
+            cfg = json.loads((b.home / "sync.json").read_text())
+            del cfg["base"]
+            (b.home / "sync.json").write_text(json.dumps(cfg))
+        return S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
+
+    def test_a_deleted_settings_file_does_not_send_the_defaults(self):
+        for forget, last in ((False, "a"), (False, "b"), (True, "a"), (True, "b")):
+            for go in ("sync_now", "push", "worker"):
+                with self.subTest(forget=forget, last=last, go=go):
+                    self.setUp()
+                    a, b = self.private_team()
+                    b.setup("folder", PASS, path=str(self.folder))
+                    (a if last == "a" else b).sync_now()  # who wrote the copy
+                    b = self.without_its_file(b, forget)
+                    self.assertEqual("Your settings were put back" in b.alerter.titles, not forget)
+                    if go == "worker":
+                        now = S.time.time()
+                        self.tick(b, now)
+                        self.tick(b, now + 20)
+                    else:
+                        getattr(b, go)()
+                    a.sync_now()
+                    self.assertPrivate(a, b)
+                    self.assertPrivate(S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B"))
+
+    def test_the_settings_last_synced_stay_when_sync_is_switched_off_after_the_file_was_deleted(self):
+        a, b = self.private_team()
+        b.setup("folder", PASS, path=str(self.folder))
+        b = self.without_its_file(b)
+        b.disconnect()
+        self.assertPrivate(S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B"))
+
     # ----- a settings.json that can't be used
 
     def broken(self, text=None, **change):

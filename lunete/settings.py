@@ -292,11 +292,18 @@ class Settings:
             self.trouble = f"settings.json holds a value that can't be used: {', '.join(unusable)}"
         return base
 
-    def stand_in(self, last: dict) -> None:
-        """At the start, when the file can't be used: `last` (the settings as last synced) instead of the defaults."""
+    def stand_in(self, last: dict) -> bool:
+        """At the start, when the file can't be used or is gone: `last` (the settings as last synced) instead of the defaults.
+        False when `last` can't be used either: it is from another version, which knew other settings."""
         with self.lock:
-            with contextlib.suppress(SettingsError):  # from another version, which knew other settings
+            try:
                 self.data = self._load(merge(defaults(), last))
+            except SettingsError:
+                return False
+            if not self.path.exists():
+                with contextlib.suppress(OSError):  # a full disk: they stand in until the next start
+                    self.update({})
+        return True
 
     def update(self, change: dict) -> tuple[dict, bool]:
         """Apply and save a change. Returns (settings, whether a restart is needed).
