@@ -867,6 +867,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                           fingerprint="totp-on", expected=True, data={"actor": YOU})
                 return self._json({"recovery": codes})
             if path == "/api/2fa/disable":
+                if not owner.totp_enabled():  # switched off elsewhere since this tab was drawn
+                    return self._json({"totp": False})
                 if not owner.totp_verify(body.get("code")):
                     refused("medium", "A wrong second-factor code was entered", "While switching two-factor authentication off.", "totp")
                     return self._json({"error": "wrong code" + two_factor_hint(), "wait": owner.password_lock_s()}, HTTPStatus.FORBIDDEN)

@@ -484,6 +484,8 @@ def two_factor(args) -> None:
         print("two-factor: " + (f"ON, but {damage}." if damage else "ON (authenticator app)" if owner.totp_enabled() else "off"))
     elif args.action == "off":
         owner.totp_disable()
+        if owner.totp_enabled():
+            sys.exit(f"Two-factor is still on: {owner.totp_file} can't be removed. Remove it by hand.")
         print("Two-factor authentication is off. Pairing with the password alone works again.")
     else:
         import getpass

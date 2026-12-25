@@ -175,6 +175,12 @@ class AlreadyOn(Served):
         self.assertEqual({a["title"] for a in self.alerts()}, {"Setting up two-factor was refused: it is already on"})
         self.assertTrue(self.owner.totp_verify(self.code(secret)))  # the old app still counts
 
+    def test_turning_it_off_when_it_is_off_already_is_no_wrong_code(self):
+        """From a tab opened while it was still on."""
+        key = self.owner.start_session()
+        self.assertEqual(self.post("/api/2fa/disable", {"code": "123456"}, key), (200, {"totp": False}))
+        self.assertEqual(self.alerts(), [])
+
     def test_a_browser_that_is_not_paired_learns_nothing_new(self):
         before = [self.post(p, {"code": "123456"}) for p in ("/api/2fa/begin", "/api/2fa/confirm")]
         self.two_factor()
@@ -268,6 +274,14 @@ class DamagedFile(Served):
             with self.subTest(step=step), contextlib.redirect_stderr(io.StringIO()):
                 self.assertFalse(self.owner.totp_verify(code))
                 self.assertEqual(self.post("/api/pair", {"password": PASSWORD, "code": code})[0], 403)
+
+    def test_a_secret_of_zeros_only_is_refused_like_an_empty_one(self):
+        """HMAC pads a key with zeros, so its codes are those of an empty secret."""
+        for zeros in ("AA", "A" * 16):
+            with self.subTest(zeros):
+                self.file.write_text(json.dumps({"secret": zeros}))
+                self.assertIsNotNone(self.owner.totp_damage())
+                self.assertFalse(self.owner.totp_verify(self.code_of_no_secret(0)))
 
     def test_an_empty_secret_leaves_the_recovery_codes_working(self):
         """As any other damaged secret does: what the terminal says is only that no code from the app matches."""
@@ -368,6 +382,13 @@ class InTheTerminal(unittest.TestCase):
                     self.assertIn(f"{me()} 2fa off", said)
         self.two_factor("off")
         self.assertEqual(self.two_factor("status"), "two-factor: off\n")
+
+    def test_off_does_not_say_off_while_the_file_is_still_there(self):
+        self.file.mkdir()  # a folder in its place, as a stand-in for any file that can't be removed
+        said = self.two_factor("off")
+        self.assertNotIn("is off", said)
+        self.assertIn(str(self.file), said)
+        self.assertIn("still on", said)
 
     def test_lunete_says_so_when_it_starts(self):
         project = self.home / "project"
