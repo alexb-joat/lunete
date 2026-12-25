@@ -222,6 +222,12 @@ def upgrade_layout(lay) -> None:
         lay.pop("default_view")  # it opens where this version opens
 
 
+# What this computer watches for, how long it trusts a paired browser and whether it offers a shell: each computer's own.
+# Sync neither sends nor takes these (sync.MACHINE_ONLY), and with two-factor on a change asks for a fresh code.
+SECURITY_CHOICES = (("features", "terminal"), ("security", "session_minutes"),
+                    *(("alerts", name) for name, spec in SCHEMA["alerts"].items() if spec[0] == "bool" and name not in ("notify", "sound")))
+
+
 def merge(current: dict, change: dict, schema: dict = SCHEMA, where: str = "") -> dict:
     """current + change, validated. Raises SettingsError on the first problem."""
     if not isinstance(change, dict):

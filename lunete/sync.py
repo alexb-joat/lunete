@@ -39,7 +39,7 @@ from urllib import error, request
 
 from . import __version__
 from .auth import write_private
-from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SettingsError, _restart_needed, defaults, merge, upgrade_layout
+from .settings import RETIRED_ALERTS, RETIRED_FEATURES, RETIRED_LOOK, SECURITY_CHOICES, SettingsError, _restart_needed, defaults, merge, upgrade_layout
 
 # ---------------------------------------------------------------- ChaCha20-Poly1305 (RFC 8439)
 
@@ -181,7 +181,8 @@ def open_blob(key: bytes, text: str) -> dict | None:
 
 MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
                 ("runs", "remote_repos"),  # folder paths of this computer
-                ("nodes", "ninshubur_url"))  # an address, with a port, on this computer
+                ("nodes", "ninshubur_url"),  # an address, with a port, on this computer
+                *SECURITY_CHOICES)  # a shared copy never changes what another computer watches for or lets in
 # Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
 # "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
 LATER = (("sources", "codex"),)
