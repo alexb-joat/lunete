@@ -164,6 +164,11 @@ class SavedSessions(Base):
         p.chmod(0)
         self.assertEqual(server.load_history(p.parent), [])
 
+    def test_a_number_that_is_not_json_in_a_saved_session_becomes_empty(self):
+        p = self.write(1)
+        p.write_text(json.dumps({"ts": time.time(), "type": "ai_call", "cost": float("nan")}) + "\n")
+        self.assertEqual([e["cost"] for e in server.load_history(p.parent)], [None])
+
 
 class TeammateClocks(Base):
     def looks(self, behind_s: float) -> list[tuple[int, list[str]]]:
