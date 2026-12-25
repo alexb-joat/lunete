@@ -205,11 +205,42 @@ def others_on_bash(data: dict, path: Path) -> list[str]:
 
 def installed(data: dict, path: Path, event: str = "PreToolUse") -> dict | None:
     """Lunete's own entry for this event (the approvals hook, or with "Notification" the permission-prompt one): the
-    first that can start, else the first."""
+    first that runs, else the first that can start, else the first."""
     pattern = NOTIFY_RE if event == "Notification" else HOOK_RE
     ours = [h for g in _groups(data, path, event=event) if isinstance(g, dict) and isinstance(g.get("hooks"), list)
             for h in g["hooks"] if _is_ours(h, pattern)]
-    return next((h for h in ours if missing_part(h) is None), ours[0] if ours else None)
+    able = [h for h in ours if missing_part(h) is None] or ours
+    return next((h for h in able if event == "Notification" or _group_of(data, path, h)[1] is None), able[0] if able else None)
+
+
+def _group_of(data: dict, path: Path, have: dict) -> tuple[dict | None, str | None]:
+    """The group that holds this approvals hook, and its matcher as JSON when that leaves Bash out."""
+    for g in _groups(data, path):
+        if isinstance(g, dict) and isinstance(g.get("hooks"), list) and any(h is have for h in g["hooks"]):
+            return g, None if matches_bash(g.get("matcher")) else json.dumps(g.get("matcher"), ensure_ascii=False)
+    return None, None
+
+
+def never_run(data: dict, path: Path, have: dict | None) -> str | None:
+    """Why Claude Code doesn't run the approvals hook that this settings file has, as a sentence; None when it does."""
+    if have is None:
+        return None
+    if data.get("disableAllHooks") is True:
+        return 'This file has "disableAllHooks": true, so Claude Code runs no hook. Take that line out.'
+    if matcher := _group_of(data, path, have)[1]:
+        return f"Its matcher is {matcher}, so Claude Code doesn't run it before Bash commands."
+    return None
+
+
+def _finds_lunete() -> bool:
+    """Whether `-m lunete` works for this Python in any folder. It asks this same Python, away from the current folder."""
+    look = "import importlib.util, sys; sys.exit(importlib.util.find_spec('lunete') is None)"
+    clean = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    try:
+        return subprocess.run([sys.executable, "-c", look], cwd=Path(sys.executable).anchor or None, env=clean, timeout=10,
+                              stdin=subprocess.DEVNULL, capture_output=True).returncode != 1
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True  # it can't be told
 
 
 # The launcher's last folder, as `launcher` writes it: the one that Lunete was loaded from.
@@ -244,6 +275,8 @@ def missing_part(have: dict | None) -> str | None:
         return None
     elif shutil.which(program) is None:
         return program
+    if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
+        return None if _finds_lunete() else f"the package lunete for {program}"
     m = FOLDER_RE.search(argv[2]) if argv[1] == "-c" else None
     if m is None:
         return None
@@ -372,7 +405,8 @@ def repair_command(path: Path) -> str:
         usual = path.resolve() == default_settings_path().resolve()
     except (OSError, RuntimeError):
         usual = False
-    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}")
+    data = f" --home {_quote(str(Path(own).expanduser().resolve()))}" if (own := env("HOME")) else ""  # a new terminal may not have it
+    return f"{start} gate install" + ("" if usual else f" --settings {_quote(str(path))}") + data
 
 
 def _remove_command(path: Path) -> str:
@@ -390,7 +424,19 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         text, data = _read(path)
         have, have_notify = installed(data, path), installed(data, path, "Notification")
         gone, gone_notify = missing_part(have), missing_part(have_notify)
-        if have is not None and have_notify is not None and not gone and not gone_notify:
+        if data.get("disableAllHooks") is True:
+            out(f'{path} has "disableAllHooks": true. Claude Code runs no hook, so nothing is held until you take that line out.')
+        group, matcher = _group_of(data, path, have) if have is not None else (None, None)
+        if matcher and not gone:
+            out(f"The approvals hook in {path} has the matcher {matcher}, so Claude Code doesn't run it before Bash commands. "
+                "This gives it the matcher \"Bash\".")
+        if matcher:
+            if len(group["hooks"]) == 1:
+                group["matcher"] = "Bash"
+            else:  # hooks of the person's own stand beside it, and theirs keep their matcher
+                group["hooks"] = [h for h in group["hooks"] if h is not have]
+                _groups(data, path).append({"matcher": "Bash", "hooks": [have]})
+        if have is not None and have_notify is not None and not gone and not gone_notify and not matcher:
             out(f"Already installed in {path}; nothing to change.")
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
@@ -410,7 +456,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 out(f"The old hook used Lunete's data in {_home_of(old) or 'the usual folder'}; the new one uses "
                     f"{_home_of(new) or 'the usual folder'}.")
             have.update(command=new, timeout=hook_timeout(home))
-        elif have_notify is None:
+        elif have_notify is None and not matcher:
             out("The approvals hook is already there; this adds the one for permission prompts.")
         if have_notify is None:
             _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
@@ -466,7 +512,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     unsaved = _try_save_state(home, st)
-    out(f"{'Repaired' if gone or gone_notify else 'Installed'}. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
+    out(f"{'Repaired' if gone or gone_notify or matcher else 'Installed'}. "
+        f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
     out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
@@ -578,15 +625,17 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     try:
         _, data = _read(path)
         have = installed(data, path)
-        gone = missing_part(have)
-        hook = "broken" if gone else "installed" if have else "not installed"
+        gone, off = missing_part(have), never_run(data, path, have)
+        hook = "broken" if gone or off else "installed" if have else "not installed"
     except InstallError:
-        have, hook, gone = None, "unknown", None
+        have, hook, gone, off, data = None, "unknown", None, None, {}
     wait = gate_hook.configured_wait(home) if wait is None else wait  # the running Lunete's own wait, when it says it
     shown = str(path)
     if shown.startswith(str(Path.home()) + os.sep):
         shown = "~" + shown[len(str(Path.home())):]
-    return {"hook": hook, "missing": gone, "repair": repair_command(path) if gone else None,  # "broken": it can't start
+    # "broken": it can't start (`missing`), or Claude Code never runs it (`never_run`)
+    return {"hook": hook, "missing": gone, "never_run": off,
+            "repair": repair_command(path) if hook == "broken" and (gone or data.get("disableAllHooks") is not True) else None,
             "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
@@ -629,7 +678,7 @@ def broken_line(path: Path, gone: str) -> str:
 
 def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[Path], list[tuple[Path, str]], list[str]]:
     """Besides `path`: the settings files that hold the approvals hook, among those Claude Code reads for a session
-    started in the current folder and those `gate install` wrote to; those whose hook can't start, with what is gone;
+    started in the current folder and those `gate install` wrote to; those whose hook can't start or never runs, with why;
     then why any of them couldn't be checked."""
     here = Path.cwd()
     root = _repository_root(here)
@@ -646,9 +695,12 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
             if file.resolve() in seen:
                 continue
             seen.add(file.resolve())
-            if have := installed(_read(file)[1], file):
+            data = _read(file)[1]
+            if have := installed(data, file):
                 if gone := missing_part(have):
-                    broken.append((file, gone))
+                    broken.append((file, f"{gone} is gone. {broken_line(file, gone)}"))
+                elif off := never_run(data, file, have):
+                    broken.append((file, off + " It holds nothing until then."))
                 else:
                     found.append(file)
         except InstallError as e:
@@ -663,16 +715,21 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
     try:
         _, data = _read(path)
         have = installed(data, path)
-        gone = missing_part(have)
+        gone, off = missing_part(have), never_run(data, path, have)
     except InstallError as e:
         out(f"Hook: unknown. {e}.")
-        have, gone, fallback_unknown = None, None, True
+        have, gone, off, fallback_unknown = None, None, None, True
     else:
         fallback_unknown = False
         if gone:
             out(f"Hook: broken in {path}. The program it starts is gone: {gone}")
             out("  " + broken_line(path, gone))
             have = None  # the rest of this is about a hook that runs
+        elif off:
+            out(f"Hook: broken in {path}. {off}")
+            out("  It holds nothing until then: Claude Code runs risky commands as if approvals were off."
+                + ("" if data.get("disableAllHooks") is True else f" Repair it with `{repair_command(path)}`."))
+            have = None
         else:
             out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
                 + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
@@ -695,8 +752,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
     elsewhere, broken, unknown = hooked_elsewhere(path, home, mine)
     for file in elsewhere:
         out(f"  Also installed in {file}: commands of the sessions that read it are still held.")
-    for file, lost in broken:
-        out(f"  Also broken in {file}: {lost} is gone. {broken_line(file, lost)}")
+    for file, why in broken:
+        out(f"  Also broken in {file}: {why}")
     for why in unknown:
         out(f"  Hook: unknown in another file. {why}.")
     falls = " fall back to Claude Code's own prompt (or be refused in auto and bypass modes)."
@@ -704,7 +761,7 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         fallback = " Risky commands will" + falls
     elif elsewhere:
         fallback = f" The hook is in {', '.join(map(str, elsewhere))}, so risky commands held there will" + falls
-    elif gone or broken:
+    elif gone or off or broken:
         fallback = " It holds nothing even then, until the hook is repaired."
     elif have is None and not fallback_unknown and not unknown:
         fallback = (" No Lunete hook in the settings files checked (yours, this folder's, your organization's and those "

@@ -720,7 +720,7 @@ def main(argv: list[str] | None = None) -> None:
     gt.add_argument("action", choices=["install", "remove", "status", "check", "notify"])
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
-    gt.add_argument("--home", default=None, metavar="DIR", help="check, notify: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
+    gt.add_argument("--home", default=None, metavar="DIR", help="Lunete's data folder, as $LUNETE_HOME (install writes it into the hooks)")
     gt.add_argument("--limit", type=float, default=None, metavar="SECONDS", help="check: the longest the hook waits (install writes it)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
@@ -795,6 +795,8 @@ def main(argv: list[str] | None = None) -> None:
             permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(), raw)
         else:
             from . import gate_install as gi
+            if args.home:
+                os.environ["LUNETE_HOME"] = str(Path(args.home).expanduser().resolve())
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()
             home = data_home()
             if args.action == "install":

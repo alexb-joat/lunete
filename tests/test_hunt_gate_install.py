@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +32,9 @@ class Base(unittest.TestCase):
 
     def remove(self, **kw) -> int:
         return gi.remove(self.path, self.home, out=self.lines.append, **kw)
+
+    def hook(self, command: str) -> dict:
+        return {"type": "command", "command": command}
 
     def leftovers(self) -> list[str]:
         """Files beside the settings file that are neither it nor a backup: temporary files of a write that didn't finish."""
@@ -124,11 +129,97 @@ class HookOfARemovedLuneteTest(Base):
         self.assertIn(f"Also broken in {self.path}", text)
 
 
+class HookThatNeverRunsTest(Base):
+    """A hook that is in the settings file and can start, and that Claude Code still never runs before a Bash command."""
+
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.install(), 0, "\n".join(self.lines))
+        self.lines.clear()
+
+    def change(self, **top) -> dict:
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if matcher := top.pop("matcher", None):
+            data["hooks"]["PreToolUse"][0]["matcher"] = matcher
+        data.update(top)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    def told(self) -> tuple[dict, str]:
+        self.lines.clear()
+        gi.status(self.path, self.home, out=self.lines.append, user_settings=self.other)
+        return gi.state(self.path, self.home, user_settings=self.other), "\n".join(self.lines)
+
+    def test_a_matcher_without_bash(self):
+        self.change(matcher="Write")
+        st, text = self.told()
+        self.assertEqual((st["hook"], st["missing"]), ("broken", None))
+        self.assertIn('"Write"', st["never_run"])
+        self.assertIn("gate install", st["repair"])
+        self.assertIn(f"Hook: broken in {self.path}", text)
+        self.assertNotIn("Hook: installed", text)
+
+    def test_install_gives_it_back_its_matcher_and_leaves_the_persons_own_hook_alone(self):
+        data = self.change(matcher="Write")
+        self.install()
+        self.assertIn("Repaired.", "\n".join(self.lines))
+        self.assertEqual(self.told()[0]["hook"], "installed")
+        own = self.hook("format-it")
+        data["hooks"]["PreToolUse"][0]["hooks"].insert(0, own)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.install()
+        groups = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        self.assertEqual([(g["matcher"], len(g["hooks"])) for g in groups], [("Write", 1), ("Bash", 1)])
+        self.assertEqual(groups[0]["hooks"], [own])
+        self.assertEqual(self.told()[0]["hook"], "installed")
+
+    def test_all_hooks_switched_off(self):
+        self.change(disableAllHooks=True)
+        st, text = self.told()
+        self.assertEqual((st["hook"], st["repair"]), ("broken", None))  # `gate install` can't mend this one
+        self.assertIn("disableAllHooks", st["never_run"])
+        self.assertIn("disableAllHooks", text)
+        self.lines.clear()
+        self.install()
+        self.assertIn("nothing is held until", "\n".join(self.lines))
+        self.change(disableAllHooks=False)
+        self.assertEqual(self.told()[0]["hook"], "installed")
+
+    def test_another_settings_file_is_named_too(self):
+        self.change(matcher="Write")
+        gi.status(self.other, self.home, out=self.lines.append, user_settings=self.other)
+        self.assertIn(f"Also broken in {self.path}: Its matcher", "\n".join(self.lines))
+
+    def test_a_hand_written_hook_that_cannot_find_lunete(self):
+        command = gi.hook_command(self.home).split(" -c ")[0] + " -m lunete gate check"
+        for found, want in ((False, "broken"), (True, "installed")):
+            self.path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(command)]}]}}))
+            with self.subTest(found), mock.patch.object(gi, "_finds_lunete", return_value=found):
+                self.assertEqual(self.told()[0]["hook"], want)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(Path(gi.__file__).parents[1])}):
+            with mock.patch.object(gi.subprocess, "run", wraps=gi.subprocess.run) as run:
+                gi._finds_lunete()
+        self.assertNotIn("PYTHONPATH", run.call_args.kwargs["env"])  # Claude Code's hooks don't get this terminal's
+
+    def test_the_repair_names_a_data_folder_of_its_own(self):
+        with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
+            self.assertIn(f" --home {gi._quote(str(self.home.resolve()))}", gi.repair_command(self.path))
+        with mock.patch.dict(os.environ):
+            os.environ.pop("LUNETE_HOME", None)
+            self.assertNotIn("--home", gi.repair_command(self.path))
+
+    def test_install_takes_that_folder(self):
+        env = {k: v for k, v in os.environ.items() if k != "LUNETE_HOME"}
+        fresh = self.dir / "fresh.json"
+        out = subprocess.run([sys.executable, "-m", "lunete", "gate", "install", "--yes", "--settings", str(fresh), "--home", str(self.home)],
+                             cwd=Path(gi.__file__).parents[1], env={**env, "HOME": str(self.dir)}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        hook = json.loads(fresh.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(gi._home_of(hook), str(self.home.resolve()))
+
+
 class WhatAHookNeedsTest(Base):
     """`missing_part`: which hooks count as broken. A wrong yes would tell a person that a working hook is dead."""
-
-    def hook(self, command: str) -> dict:
-        return {"type": "command", "command": command}
 
     def python_at(self, *parts: str) -> str:
         program = self.dir.joinpath(*parts)
@@ -156,6 +247,7 @@ class WhatAHookNeedsTest(Base):
         self.assertEqual(gi.missing_part(self.hook(command)), program)
 
     @unittest.skipIf(os.name == "nt", "a POSIX command line")
+    @mock.patch.object(gi, "_finds_lunete", lambda: True)
     def test_an_older_hook_whose_python_is_there_is_left_alone(self):
         old = f"{gi.shlex.quote(gi.sys.executable)} -m lunete gate check"
         data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(old)]}]}}

@@ -3472,8 +3472,9 @@ function approvalsSection(draft, set) {
         h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "broken" ? "Hook broken" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
         h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
       st.hook === "broken" ? h("div", { "data-broken": "" },
+        !st.missing ? h("p", { class: "risk danger" }, st.never_run + " It holds nothing until then: Claude Code runs risky commands as if approvals were off." + (st.repair ? " Repair it in a terminal:" : "")) :
         h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),
-        h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair))) : null,
+        st.repair ? h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair)) : null) : null,
       kv([["Lunete waits", waitText(st.wait_seconds), "Then Claude Code takes over (it asks in the terminal, or refuses where it can't ask)."],
           ["Key", st.key ? "present" : "missing", st.key ? null : "Made by gate install, or the next time Lunete starts."]]),
       st.timeout_short ? h("p", { class: "risk caution", text: `The hook's own time limit (${st.timeout} s) is not longer than Lunete's wait. A hook that times out lets the command through. Run gate remove, then gate install.` }) : null,
