@@ -136,3 +136,46 @@ class FirefoxPairingTest(Pairing, Dashboard, unittest.TestCase):
 @harness
 class WebKitPairingTest(Pairing, Dashboard, unittest.TestCase):
     engine = "webkit"
+
+
+STOPPED = """() => { window.STALL = { session: 'sess-stop', title: 'Invented session', reason: 'usage limit', detail: 'Invented words.',
+  cwd: '/work/shop', open: 'claude --resume sess-stop', at: Date.now() / 1000 - 600 };
+  window.answer = () => { GATE.state = 'ready'; GATE.stalls = [{ ...window.STALL }]; paintGate(); };
+  window.loadGate = async () => window.answer(); window.answer(); }"""
+
+
+class ReviewStays:
+    """What you opened in Review stays open while nothing changed."""
+
+    def test_an_unchanged_row_is_not_redrawn(self):
+        pg = self.page
+        self.pair("review")
+        pg.wait_for_function("() => GATE.state === 'ready'")
+        pg.evaluate(STOPPED)
+        pg.click(".gate-stall details summary")
+        pg.focus(".gate-reopen button")
+        pg.evaluate("window.answer()")  # what the 20 second look does
+        self.assertTrue(pg.evaluate("document.querySelector('.gate-stall details').open"))
+        self.assertEqual(pg.evaluate("document.activeElement.textContent"), "Copy the command to reopen it")
+
+    def test_a_changed_row_is_redrawn_and_keeps_what_was_open(self):
+        pg = self.page
+        self.pair("review")
+        pg.wait_for_function("() => GATE.state === 'ready'")
+        pg.evaluate(STOPPED)
+        pg.click(".gate-stall details summary")
+        pg.focus(".gate-reopen button")
+        pg.evaluate("window.STALL.reason = 'API error'; window.answer()")
+        self.assertIn("API error", pg.inner_text(".gate-stall"))
+        self.assertTrue(pg.evaluate("document.querySelector('.gate-stall details').open"))
+        self.assertEqual(pg.evaluate("document.activeElement.textContent"), "Copy the command to reopen it")
+
+
+@harness
+class FirefoxReviewStaysTest(ReviewStays, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitReviewStaysTest(ReviewStays, Dashboard, unittest.TestCase):
+    engine = "webkit"

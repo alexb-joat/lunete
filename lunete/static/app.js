@@ -3196,6 +3196,30 @@ function sessionRow(x, kind, ...says) {
       kind === "gate-stall" ? teamNote(x) : null),
     reopen(x, name));
 }
+/* The waiting rows are redrawn one by one, and only when what one says has changed, so an opened "What Claude Code
+   wrote" and the keyboard's place outlast the look Review takes every 20 seconds. */
+function paintWaiting(box, entries) {
+  if (!entries.length) return fill(box);
+  const at = document.activeElement, row = box.contains(at) && at.closest("li[data-key]");
+  const was = row && { key: row.dataset.key, find: at.tagName === "SUMMARY" ? "summary" : at.dataset.teamKey ? `[data-team-key="${at.dataset.teamKey}"]` : "button" };
+  const old = new Map([...box.querySelectorAll("li[data-key]")].map(el => [el.dataset.key, el])), count = {};
+  const next = entries.map(([kind, x, build]) => {
+    const n = count[kind + x.session] = (count[kind + x.session] || 0) + 1, key = `${kind}-${x.session}-${n}`, t = x.team;
+    const sig = JSON.stringify([x, t && [t.from * 1000 <= Date.now(), GATE.busy.has(`know-${t.id}`)], world?.snapshot.project]);
+    const have = old.get(key);
+    if (have && have.sig === sig) return have;
+    const el = build(); el.sig = sig; el.dataset.key = key;
+    if (have?.querySelector("details")?.open) el.querySelector("details")?.setAttribute("open", "");
+    return el;
+  });
+  let list = box.querySelector("ul");
+  if (!list) fill(box, h("p", { class: "muted gate-where" }), list = h("ul", { class: "gate-qlist panel" }));
+  box.querySelector(".gate-where").textContent = next.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
+    : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them.";
+  [...list.children].forEach(el => { if (!next.includes(el)) el.remove(); });
+  next.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
+  if (was && !box.contains(document.activeElement)) next.find(el => el.dataset.key === was.key)?.querySelector(was.find)?.focus({ preventScroll: true });
+}
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
   const s = gateShell();
@@ -3238,16 +3262,12 @@ function paintGate() {
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
     (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
   }
-  const rows = !ready ? [] : [
-    ...GATE.questions.map(q => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))),
-    ...GATE.permissions.map(x => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
-      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked " + ago(x.at)))),
-    ...GATE.stalls.map(x => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
-      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail }))))];
-  fill(s.questions, rows.length ? [
-    h("p", { class: "muted gate-where", text: rows.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
-      : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them." }),
-    h("ul", { class: "gate-qlist panel" }, ...rows)] : null);
+  paintWaiting(s.questions, !ready ? [] : [
+    ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),
+    ...GATE.permissions.map(x => ["perm", x, () => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
+      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked ", h("time", { "data-ts": x.at, text: ago(x.at) })))]),
+    ...GATE.stalls.map(x => ["stall", x, () => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
+      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail })))])]);
   const stallsListed = ready && GATE.stalls.length > 0;
   if (stallsListed !== GATE.stallsListed) { GATE.stallsListed = stallsListed; renderAlerts(); }
   const tm = ready ? GATE.team : null;
