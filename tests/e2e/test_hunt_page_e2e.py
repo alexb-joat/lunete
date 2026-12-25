@@ -11,6 +11,7 @@ Every name, path and command here is made up.
 
 from __future__ import annotations
 
+import time
 import unittest
 
 from tests.e2e.test_e2e import Dashboard
@@ -178,4 +179,50 @@ class FirefoxReviewStaysTest(ReviewStays, Dashboard, unittest.TestCase):
 
 @harness
 class WebKitReviewStaysTest(ReviewStays, Dashboard, unittest.TestCase):
+    engine = "webkit"
+
+
+ROWS = "document.querySelectorAll('#details-main .trow').length"
+
+
+class DetailsStays:
+    """A new event updates Details around what the reader is using."""
+
+    def arrive(self, model: str) -> None:
+        before = self.page.evaluate(ROWS)
+        self.trioditis(model=model, status=200, ts=time.time())
+        self.page.wait_for_function(f"n => {ROWS} > n", arg=before, timeout=15000)
+        self.page.wait_for_timeout(600)  # past the 400 ms the page gathers events for
+
+    def test_the_search_box_keeps_focus_and_an_open_event_stays_open(self):
+        pg = self.page
+        pg.evaluate("showTab('details')")
+        self.arrive("qwen3:8b")
+        pg.click("#details-main .trow")
+        pg.click("#details-main details > summary")
+        pg.click("input[aria-label='Search events']")
+        pg.keyboard.type("qw")
+        self.arrive("qwen3:14b")
+        pg.keyboard.type("en t")
+        self.assertEqual(pg.evaluate("[currentTab, document.activeElement.value, detail.filter]"), ["details", "qwen t", "qwen t"])
+        self.assertTrue(pg.evaluate("document.querySelector('#details-main details').open"))
+
+    def test_the_count_and_the_totals_follow_the_events(self):
+        pg = self.page
+        pg.evaluate("detail.item = null; showTab('details')")
+        self.arrive("llama3:8b")
+        self.arrive("mistral:7b")
+        n = pg.evaluate("liveEvents.length")
+        self.assertIn(f"{n} events", pg.inner_text("#details-main"))
+        self.assertIn("mistral:7b", pg.inner_text("#details-side"))
+        self.assertIn("mistral:7b", pg.inner_text("#details-main .timeline"))
+
+
+@harness
+class FirefoxDetailsStaysTest(DetailsStays, Dashboard, unittest.TestCase):
+    engine = "firefox"
+
+
+@harness
+class WebKitDetailsStaysTest(DetailsStays, Dashboard, unittest.TestCase):
     engine = "webkit"

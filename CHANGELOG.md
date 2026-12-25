@@ -37,6 +37,7 @@
 
 **Fixed**
 
+- Details no longer redraws itself under you while a session runs. The search box keeps the keyboard, an open event stays open, and only the timeline, the totals and what changed are updated.
 - Review no longer closes "What Claude Code wrote" or drops the keyboard's place every 20 seconds. A row is redrawn only when what it says has changed, and keeps what you opened.
 - A tab left open from before you paired again no longer unpairs the browser: its refused request took away the new tab's session.
 - When Lunete doesn't answer as the page opens on your computer, the page says so and keeps trying. After 30 seconds it showed the made-up example, and kept it although Lunete came back.

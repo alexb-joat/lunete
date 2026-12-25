@@ -1139,12 +1139,34 @@ function openDecoder(start = 'git commit -m "Add weather lookup"') {
 /* =========================================================== details */
 const detail = { item: null, filter: "", type: "" };
 const eventsOf = src => src === "replay" ? rp.events.slice(0, rp.idx) : liveEvents;
-const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", { text: note }) : null)]));
+const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", {}, note) : null)]));
 const when = ts => new Date(ts * 1000).toLocaleString();
 const panel = (eyebrow, title, ...kids) => h("section", { class: "panel dpanel" }, h("div", {}, h("div", { class: "eyebrow", text: eyebrow }), title ? h("h3", { text: title }) : null), ...kids);
 function openDetails(item) { detail.item = item; showTab("details"); }
 let detailsTimer = null;
-function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(renderDetails, 400); }  // batch bursts of live events
+function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(() => renderDetails(true), 400); }  // batch bursts of live events
+/* Puts `nodes` in `box` in order without taking out the ones already there, so the keyboard stays on them. */
+function settle(box, nodes) {
+  [...box.children].forEach(el => { if (!nodes.includes(el)) el.remove(); });
+  nodes.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
+}
+/* New panels in the place of old ones, under someone reading: one that looks the same is left alone, and a replaced one
+   keeps what was open and where the keyboard was. */
+function keepSwap(box, nodes) {
+  const stops = el => [...el.querySelectorAll("summary, button, input, select, [tabindex]")];
+  nodes = nodes.filter(Boolean);
+  nodes.forEach((next, i) => {
+    const old = box.children[i];
+    if (!old) return box.append(next);
+    const open = [...old.querySelectorAll("details")].map(d => d.open);
+    next.querySelectorAll("details").forEach((d, j) => { if (open[j]) d.open = true; });
+    if (old === next || old.outerHTML === next.outerHTML) return;
+    const at = document.activeElement, n = old.contains(at) ? stops(old).indexOf(at) : -1;
+    old.replaceWith(next);
+    if (n >= 0) { const now = stops(next); (now.find(el => el.textContent === at.textContent) || now[n])?.focus({ preventScroll: true }); }
+  });
+  while (box.children.length > nodes.length) box.lastChild.remove();
+}
 
 function aiSummary(evs) {
   const by = new Map(), routes = new Map();
@@ -1202,13 +1224,13 @@ function overviewPanels(src) {
   ];
 }
 function timelinePanel(src) {
-  const evs = eventsOf(src);
-  const list = h("div", { class: "timeline" });
+  const list = h("div", { class: "timeline" }), made = new Map();  // a row per event, kept while the panel is
+  const count = () => { const n = eventsOf(src).length; return `${n} event${n === 1 ? "" : "s"}`; };
   const q = h("input", { type: "search", placeholder: "Search titles, files, commands, models…", value: detail.filter, "aria-label": "Search events" });
   const types = h("select", { "aria-label": "Event type" }, h("option", { value: "", text: "All events" }),
     ...[["ai_call", "AI steps"], ["command", "Commands"], ["file_", "Files"], ["commit", "Save points"], ["branch", "Branches"]].map(([v, l]) => h("option", { value: v, text: l, selected: detail.type === v })));
   function fill() {
-    const needle = detail.filter.toLowerCase();
+    const needle = detail.filter.toLowerCase(), evs = eventsOf(src);
     const rows = [];
     for (let i = evs.length - 1; i >= Math.max(0, evs.length - 5000) && rows.length < 400; i--) {  // newest 5000 searched
       const ev = evs[i];
@@ -1216,19 +1238,31 @@ function timelinePanel(src) {
       const v = eventView(ev);
       if (needle && !`${v.title} ${v.sub} ${v.where} ${ev.cmd || ""} ${ev.model || ""}`.toLowerCase().includes(needle)) continue;
       const sel = detail.item && detail.item.kind === "event" && detail.item.ev === ev;
-      rows.push(h("button", { type: "button", class: "trow" + (sel ? " sel" : ""), style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
+      if (!made.has(ev)) made.set(ev, h("button", { type: "button", class: "trow", style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
         icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
+      made.get(ev).classList.toggle("sel", !!sel);
+      rows.push(made.get(ev));
     }
-    list.replaceChildren(...(rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]));
+    settle(list, rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]);
   }
   q.addEventListener("input", () => { detail.filter = q.value; fill(); });
   types.addEventListener("change", () => { detail.type = types.value; fill(); });
   fill();
-  return panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", `${evs.length} event${evs.length === 1 ? "" : "s"}`, h("div", { class: "filter" }, q, types), list);
+  const box = panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", count(), h("div", { class: "filter" }, q, types), list);
+  box.dataset.src = src;
+  box.refresh = () => {
+    // Scrolled into the list: the row at the top stays where it is while new ones arrive above it.
+    const edge = list.getBoundingClientRect().top, row = list.scrollTop ? [...list.children].find(el => el.getBoundingClientRect().top >= edge) : null;
+    const y = row?.getBoundingClientRect().top;
+    box.querySelector("h3").textContent = count();
+    fill();
+    if (row?.isConnected) list.scrollTop += row.getBoundingClientRect().top - y;
+  };
+  return box;
 }
 function eventPanel(ev, src) {
   const v = eventView(ev), c = EV[ev.type] || EV.command, rows = [], extra = [];
-  rows.push(["When", when(ev.ts), ago(ev.ts)]);
+  rows.push(["When", when(ev.ts), h("time", { "data-ts": ev.ts, text: ago(ev.ts) })]);
   const who = whoOf(ev);
   if (who) rows.push(["By", actorMark(who), who.kind === "ai" ? "Not typed by you." : ev.type === "command" ? "Typed in your shell." : null]);
   if (ev.path) { const info = fileInfo(ev.path); rows.push(["File", ev.path, `${info.title}${info.what ? ": " + info.what : ""}`]); }
@@ -1327,15 +1361,24 @@ function modelPanel(model, src) {
       m.latN && ["Average time", (m.lat / m.latN / 1000).toFixed(2) + " s"]]),
     h("div", { class: "eyebrow", text: "Calls" }), relatedList(evs, src));
 }
-function renderDetails() {
+/* `live`: new events arrived under someone who may be typing, scrolled or reading, so only what changed is replaced. */
+function renderDetails(live) {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
   const main = !it || it.kind === "overview" ? panel("Nothing picked yet", touchy() ? "Tap anything twice to see it here" : "Click anything to see it here",
       h("p", { class: "muted", style: "margin:0", text: touchy() ? "In Activity or Replay, tap an activity entry, a changed file, the model ribbon or the stats: once for what it is, again for every detail." : "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
     : modelPanel(it.model, src);
-  $("#details-main").replaceChildren(main, timelinePanel(src));
-  $("#details-side").replaceChildren(...overviewPanels(src), usagePanels());
+  const box = $("#details-main"), side = $("#details-side"), line = box.children[1];
+  if (live !== true || line?.dataset.src !== src || side.children.length < 3) {
+    box.replaceChildren(main, timelinePanel(src));
+    return side.replaceChildren(...overviewPanels(src), usagePanels());
+  }
+  // A picked event never changes; a file's and a model's history do.
+  keepSwap(box, [it?.kind === "event" ? box.children[0] : main, line]);
+  line.refresh();
+  keepSwap(side, [...overviewPanels(src), side.children[2]]);
+  usagePanels(side.children[2]);
 }
 
 /* =========================================================== cost & usage (Details side) */
@@ -1458,10 +1501,9 @@ function claudePanel(c) {
     long.length ? h("ul", { class: "dlist" }, h("li", { class: "warn" }, `${long.length} session${long.length === 1 ? "" : "s"} grew past ${fmt(limit)} tokens of context in one turn.`,
       h("small", { text: "Start a new session (or /clear) when you switch tasks: the next turn then reads a few thousand tokens instead of the whole history. Threshold: in Settings, under Watching." }))) : null);
 }
-function usagePanels() {
-  const slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"));
-  loadUsage().then(d => fill(slot, budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)))
-    .catch(() => fill(slot, panel("Cost and usage", "Couldn't load")));
+function usagePanels(slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"))) {
+  loadUsage().then(d => keepSwap(slot, [budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)]))
+    .catch(() => keepSwap(slot, [panel("Cost and usage", "Couldn't load")]));
   return slot;
 }
 
@@ -3216,8 +3258,7 @@ function paintWaiting(box, entries) {
   if (!list) fill(box, h("p", { class: "muted gate-where" }), list = h("ul", { class: "gate-qlist panel" }));
   box.querySelector(".gate-where").textContent = next.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
     : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them.";
-  [...list.children].forEach(el => { if (!next.includes(el)) el.remove(); });
-  next.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
+  settle(list, next);
   if (was && !box.contains(document.activeElement)) next.find(el => el.dataset.key === was.key)?.querySelector(was.find)?.focus({ preventScroll: true });
 }
 function paintGate() {
