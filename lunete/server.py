@@ -926,12 +926,14 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                               HTTPStatus.BAD_REQUEST)
                 try:
                     # What is watched for, how long a browser stays paired and whether there is a shell: a fresh code too.
-                    if (settings.would_change(None if body.get("reset") is True else change, SECURITY_CHOICES)
-                            and (r := step_up_needed()) is not None):
-                        return r
-                    if body.get("reset") is True:
-                        return self._json({"settings": settings.reset(), "restart": True})
-                    data, again = settings.update(change)
+                    reset = body.get("reset") is True
+                    with settings.lock:  # looked at and saved in one go: a change between the two would be undone without a code
+                        refuse = (settings.would_change(None if reset else change, SECURITY_CHOICES)
+                                  and not owner.fresh_factor(given))
+                        if not refuse:
+                            data, again = (settings.reset(), True) if reset else settings.update(change)
+                    if refuse:
+                        return self._json({"error": "second-factor code needed", "step_up": True}, HTTPStatus.FORBIDDEN)  # sent outside the lock
                 except SettingsError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 except OSError:

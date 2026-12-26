@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete.auth import Owner, totp_code
 from lunete.server import Hub, serve
@@ -84,6 +85,24 @@ class FreshCodeForSecurityChoices(unittest.TestCase):
                      {"change": {"look": {"font_size": 18}}}, {"reset": True}):
             with self.subTest(body=body):
                 self.assertEqual(self.save(token, body)[0], 200)
+
+    def test_a_change_made_between_the_look_and_the_save_is_not_undone(self):
+        self.two_factor_on()
+        token = self.owner.start_session()  # no code proved: it may only send values that stay as they are
+        owner = threading.Thread(target=self.settings.update, args=({"alerts": {"cost": False}},))
+        look = self.settings.would_change
+
+        def look_then_let_the_owner_save(*args):
+            found = look(*args)
+            owner.start()
+            owner.join(0.5)  # it gets in here unless the look and the save are one step
+            return found
+
+        with mock.patch.object(self.settings, "would_change", look_then_let_the_owner_save):
+            status, _ = self.save(token, {"change": {"alerts": {"cost": True}}})
+        owner.join(5)
+        self.assertEqual(status, 200)
+        self.assertFalse(self.settings.data["alerts"]["cost"], "the owner's switch-off was undone without a code")
 
     def test_a_value_the_settings_refuse_is_still_told_apart(self):
         self.two_factor_on()
