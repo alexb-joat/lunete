@@ -16,6 +16,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import socketserver
 import tempfile
 import time
 from pathlib import Path
@@ -41,3 +42,8 @@ def _run_folder() -> str:
 
 
 RUN_FOLDER = _run_folder()
+
+# serve_forever() looks for shutdown() every 0.5 s, so each test server took up to that long to stop. Tests only:
+# the product's own servers keep the standard library's default.
+_serve_forever = socketserver.BaseServer.serve_forever
+socketserver.BaseServer.serve_forever = lambda self, poll_interval=0.01: _serve_forever(self, poll_interval)
