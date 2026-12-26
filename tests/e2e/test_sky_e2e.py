@@ -103,7 +103,7 @@ class Sky:
         try:
             self.page.click("#look-now")
             self.page.wait_for_selector('.seg button[data-v="sun"]')
-            self.assertEqual(self.mode_button("sun").get_attribute("aria-pressed"), "true")
+            self.assertEqual(self.mode_button("sun").get_attribute("aria-checked"), "true")
         finally:
             self.restore_look()
 
