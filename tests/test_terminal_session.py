@@ -121,6 +121,18 @@ class ShellEndsWithItsSessionTest(unittest.TestCase):
             self.assertIn(f"n{i}-42".encode(), ws.read_until(f"n{i}-42".encode()))
         self.assertTrue(self.owner.check(token))
 
+    def test_tabs_that_stop_reading_give_their_places_back(self):
+        tabs = [self.shell() for _ in range(term.MAX_SESSIONS)]
+        for ws, _, _ in tabs:
+            ws.send(term.OP_BIN, b"yes\n")
+        time.sleep(1)  # unread output fills every buffer on the way, so a send to these tabs now waits
+        for _, token, _ in tabs:
+            self.log_out(token)
+        for _, _, pid in tabs:
+            self.assertTrue(gone(pid), "the shell still runs")
+        time.sleep(3)  # the 2 s a tab gets to answer the close, and a margin
+        self.shell()  # fails if Lunete answers "too many terminals open"
+
     def test_nothing_typed_after_log_out_runs_even_before_lunete_next_looks(self):
         with mock.patch.object(term, "SESSION_LOOK_S", 60, create=True):
             ws, token, pid = self.shell()

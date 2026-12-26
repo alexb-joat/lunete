@@ -280,13 +280,21 @@ class Terminal:
             with contextlib.suppress(OSError):
                 ws.close(1008, "session ended")
 
+        def cut():  # a tab that never answers the close frame, or never takes it
+            if not left.is_set() and ws.sock is not None:
+                with contextlib.suppress(OSError):
+                    ws.sock.shutdown(socket.SHUT_RDWR)
+
         def watch():  # Log out, `pair --rotate` in another process, or time: looked for, as no event says so
             while not left.wait(SESSION_LOOK_S):
                 if over.is_set() or not self.owner.check(key, use=False):
+                    over.set()
+                    shell.stop()  # first, as it can take seconds, and the close frame should still get out
+                    # Armed before the close frame: sending that waits for ever on a tab that has stopped reading.
+                    hang_up = threading.Timer(2, cut)
+                    hang_up.daemon = True
+                    hang_up.start()
                     end_with_session()
-                    if not left.wait(2) and ws.sock is not None:  # a tab that never answers the close frame
-                        with contextlib.suppress(OSError):
-                            ws.sock.shutdown(socket.SHUT_RDWR)
                     return
 
         def pump():  # shell -> browser
