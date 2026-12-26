@@ -245,7 +245,7 @@ function risksOf(cmd) {
 /* Where the text that $( opens ends: the index after its ")". Quotes, comments and heredocs inside are stepped over, so a
    ")" or an apostrophe in them ends nothing. s[i] is the "(". */
 function insideEnd(s, i) {
-  let depth = 0, q = null; const docs = [];
+  let depth = 0, q = null; const docs = [], math = s[i + 1] === "(";  // in $(( )) and (( )), << shifts a number
   for (let j = i; j < s.length; j++) {
     const c = s[j];
     if (c === "\\" && q !== "'") { j++; continue; }
@@ -253,19 +253,52 @@ function insideEnd(s, i) {
     if (c === '"' || c === "'" || c === "`") q = c;
     else if (c === "#" && /\s/.test(s[j - 1])) { while (j + 1 < s.length && s[j + 1] !== "\n") j++; }
     else if (c === "<" && s[j + 1] === "<") {
-      const m = HEREDOC.exec(s.slice(j));
-      if (m) { docs.push(m[3]); j += m[0].length - 1; } else j += s[j + 2] === "<" ? 2 : 1;
+      if (s[j + 2] === "<") { j += 2; continue; }  // <<< hands over a word, not lines
+      const dash = s[j + 2] === "-", end = endWord(s.slice(j + (dash ? 3 : 2)));
+      if (!math && end.word !== null) docs.push({ dash, ...end });
+      j++;  // the word itself is read on as any other, so its quotes pair up
     } else if (c === "\n" && docs.length) {
-      for (const word of docs.splice(0)) {
-        const end = new RegExp(`\\n\\t*${word.replace(/\./g, "\\.")}(?=\\n|\\)|$)`, "g"); end.lastIndex = j;
-        if (end.exec(s)) j = end.lastIndex - 1;
+      for (const doc of docs.splice(0)) {
+        const lines = s.slice(j + 1).split("\n"), end = docEnd(lines, doc, true);
+        if (end < 0) break;
+        j += lines.slice(0, end).join("\n").length + (end ? 1 : 0) + lines[end].indexOf(doc.word) + doc.word.length;
       }
     } else if (c === "(") depth++;
     else if (c === ")" && !--depth) return j + 1;
   }
   return s.length;
 }
-const HEREDOC = /^<<(-?)[ \t]*\\?(['"]?)([A-Za-z_][\w.-]*)\2/;
+/* The end word of a here-document, read as bash reads it: quotes and backslashes come out of it and nothing in it is
+   expanded. `s` is what follows << or <<-. `word` is null where the reading isn't certain; `literal` says it was quoted. */
+function endWord(s) {
+  let i = 0, word = "", literal = false, sure = true, q = null;
+  while (s[i] === " " || s[i] === "\t") i++;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (!q && " \t\n;&|<>()".includes(c)) break;
+    if (c === "\\" && q !== "'") {
+      const n = s[i + 1] || "";
+      if (n === "\n") { i++; continue; }  // a split line: bash joins it, and the word stays unquoted
+      if (!q || '"\\$`'.includes(n)) { word += n; literal = true; i++; continue; }
+    }
+    if (c === q) { q = null; continue; }
+    if (!q && (c === "'" || c === '"')) { sure = sure && !word.endsWith("$"); q = c; literal = true; continue; }  // $'..' is rewritten
+    word += c;
+  }
+  // "(" after the word belongs to it, as in $(x). A carriage return, a space, a bracket or a letter outside ASCII is not guessed at.
+  sure = sure && !q && s[i] !== "(" && /^[\w.,:+@%\/=$!^~*?-][\w.,:+@%\/=$!^~*?#-]*$/.test(word);
+  return { word: sure ? word : null, literal };
+}
+/* Which of `lines` ends the here-document, or -1 where that isn't certain: none does, or a line before it ends in a
+   backslash, which joins two lines when the word was not quoted. Inside $( ) the ")" may follow the word. */
+function docEnd(lines, doc, inside = false) {
+  const end = lines.findIndex(l => {
+    const line = doc.dash ? l.replace(/^\t+/, "") : l;
+    return line === doc.word || inside && line.startsWith(`${doc.word})`);
+  });
+  if (end < 0 || !doc.literal && lines.slice(0, end).some(l => /(^|[^\\])(\\\\)*\\$/.test(l))) return -1;
+  return end;
+}
 /* The words of a command as the shell splits them. A space or a tab ends a word and a new line ends a command, so both are
    kept: `gap` is what stood before a word, `nl` a line break, `comment` and `doc` the text the shell doesn't run as words.
    `plain` reads a text whose quotes were already taken out (asTheShellReadsIt): there a "#" or "$(" may have been quoted,
@@ -278,10 +311,18 @@ function tokenize(s, plain = false) {
     if (c === "\n") {
       const last = out[out.length - 1];
       push("\n", { nl: true, op: true, cont: !!(last && last.cont) }); i++;
-      /* A heredoc's lines follow the line that names it. Without its closing line they are read as commands: never hidden. */
+      /* A heredoc's lines follow the line that names it. Where its closing line isn't certain they are read as commands,
+         never hidden, each by itself so that a quote in one can't take in the next; `unsure` makes the card say so. */
       for (const doc of docs.splice(0)) {
-        const lines = s.slice(i).split("\n"), end = lines.findIndex(l => (doc.dash ? l.replace(/^\t+/, "") : l) === doc.word);
-        if (end < 0) continue;
+        const lines = s.slice(i).split("\n"), end = doc.word === null ? -1 : docEnd(lines, doc);
+        if (end < 0) {
+          lines.forEach((line, n) => {
+            if (n) push("\n", { nl: true, op: true });
+            out.push(...tokenize(line));
+          });
+          out.unsure = true;
+          return out;
+        }
         lines.slice(0, end + 1).forEach((line, n) => {
           if (n) push("\n", { nl: true, cont: true });
           if (line) push(line, { doc: true, literal: doc.literal || n === end });
@@ -300,8 +341,10 @@ function tokenize(s, plain = false) {
     const op = !/^[<>]\(/.test(rest) && !rest.startsWith("((")
       && /^(&&|\|\||\|&|;;|&>>|&>|(\d+(?=[<>]))?(<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|\||&|;|\(|\))/.exec(rest);
     if (op) {
-      const doc = !plain && /^\d*<</.test(op[0]) && HEREDOC.exec(rest.replace(/^\d+/, ""));
-      if (doc) docs.push({ dash: !!doc[1], literal: !!doc[2], word: doc[3] });
+      if (!plain && /^\d*<<-?$/.test(op[0])) {
+        const end = endWord(s.slice(i + op[0].length)), open = /\$[{[][^}\]\n]*$/.test(s.slice(0, i));  // in ${ } no heredoc
+        docs.push({ dash: op[0].endsWith("-"), literal: end.literal, word: open ? null : end.word });
+      }
       push(op[0], { op: true, redirect: /[<>]/.test(op[0]) }); i += op[0].length; continue;
     }
     let j = i, q = null;
@@ -355,9 +398,9 @@ const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
 function readCommand(cmd, depth = 0) {
   const toks = tokenize(cmd), parts = [], said = [], inside = [];
   let prog = null, spec = null, sawSub = false, afterM = false, module = null, idx = 0;
-  let target = false, list = false, sets = [], script = false, fed = 0;
+  let target = false, list = false, sets = [], script = false, fed = 0, unsure = !!toks.unsure;
   const say = text => { if (said.length) said[said.length - 1].says = text; };
-  const look = text => { if (depth > 3) return; for (const c of commandsInside(...text)) { const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside); } };
+  const look = text => { if (depth > 3) return; for (const c of commandsInside(...text)) { const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside); unsure = unsure || r.unsure; } };
   const end = () => {
     if (!prog && sets.length) said.push({ name: sets.join(", "), says: `Sets ${sets.join(", ")}` });
     prog = null; spec = null; sawSub = false; afterM = false; module = null; list = false; sets = []; script = false; target = false;
@@ -430,12 +473,12 @@ function readCommand(cmd, depth = 0) {
     add("unk", { title: t, body: "A value given to the command, like a name or a number." });
   }
   end();
-  return { parts, said, inside, fed };
+  return { parts, said, inside, fed, unsure };
 }
 /* How many commands are described in full; the rest are counted and named. */
 const DESCRIBED = 5;
 function explainCommand(cmd) {
-  const { parts, said, inside, fed } = readCommand(cmd);
+  const { parts, said, inside, fed, unsure } = readCommand(cmd);
   const phrase = c => c.says.replace(/\.$/, "") + (c.file ? ` (${c.file})` : "") + (c.set && c.set.length ? `, with ${c.set.join(", ")} set for it` : "") + ".";
   const shown = said.length > DESCRIBED ? said.slice(0, DESCRIBED - 1) : said;
   let summary = !said.length ? "A command." : said.length === 1 ? capital(phrase(said[0]))
@@ -443,6 +486,7 @@ function explainCommand(cmd) {
   if (shown.length < said.length) summary += ` And ${said.length - shown.length} more, not described here: ${[...new Set(said.slice(shown.length).map(c => c.name))].join(", ")}.`;
   if (inside.length) summary += ` Contains a command inside $( ) or backticks, which runs too: ${[...new Set(inside)].join(", ")}.`;
   if (fed) summary += " The lines after << are run as code and aren't described here.";
+  if (unsure) summary = `This card can't tell for sure where the text after << ends, so it shows those lines as commands. Read the whole command. ${summary}`;
   return { parts, summary, risks: risksOf(cmd) };
 }
 /* A run of a right-to-left script (Hebrew, Arabic and others) reorders what is around it, so two names swap places on

@@ -83,6 +83,38 @@ class CardLinesTest(unittest.TestCase):
         for command, got in zip(samples, read(*samples), strict=True):
             self.assertIn("(other.py)", got["summary"], command)
 
+    def test_the_end_word_of_a_heredoc_is_read_as_the_shell_reads_it(self):
+        # Each ends where bash ends it; the last line is what a reader of only part of the word would stop at.
+        samples = ["cat <<EOF$x\nhi\nEOF$x\ntouch made-up\nEOF",
+                   'cat <<EOF"X"\nhi\nEOFX\ntouch made-up\nEOF',
+                   "cat <<E\\OF\nhi\nEOF\ntouch made-up\nE",
+                   "cat <<EOF:\nhi\nEOF:\ntouch made-up\nEOF",
+                   "cat <<EO\\\nF\nhi\nEOF\ntouch made-up\nEO",
+                   "cat <<E'O'F\nhi\nEOF\ntouch made-up\nE",
+                   "cat <<\\EOF\nhi \\\nEOF\ntouch made-up",
+                   "cat <<-E.F\n\thi\n\tE.F\ntouch made-up\nE",
+                   "cat <<A <<B:\nhi\nA\nhi\nB:\ntouch made-up\nB",
+                   'echo "$(cat <<E\\OF\nit\'s (\nEOF\n)"; touch made-up']
+        for command, got in zip(samples, read(*samples), strict=True):
+            self.assertIn("Creates an empty file", got["summary"], command)
+            self.assertNotIn("can't tell", got["summary"], command)
+
+    def test_where_the_end_word_is_not_certain_the_lines_are_commands_and_the_card_says_so(self):
+        samples = ["cat <<EOF\nhi \\\nEOF\ntouch made-up\nEOF",
+                   "cat <<E\\\n\\\nOF\nit's\nEO\\\nF\ntouch made-up",
+                   "cat <<$'EOF'\nit's\nEOF\ntouch made-up\n$EOF",
+                   "cat <<$(x)\nit's\n$(x)\ntouch made-up\n$",
+                   "cat <<EOF\r\nit's\r\nEOF\r\ntouch made-up\r\nEOF",
+                   "echo ${x:-<<E }\ntouch made-up\nE",
+                   "cat <<A <<\"B C\"\nhi\nA\nit's\nB C\ntouch made-up",
+                   "cat <<EOF\nit's\ntouch made-up",
+                   'echo "$(cat <<$\'E\'\nhi\nE\ntouch made-up\n)"']
+        for command, got in zip(samples, read(*samples), strict=True):
+            self.assertRegex(got["summary"], "Creates an empty file|(not described here|runs too): .*touch", command)
+            self.assertIn("can't tell for sure where the text after << ends", got["summary"], command)
+        arithmetic, = read("(( x = 1<<2 ))\ntouch made-up\n2")
+        self.assertIn("Creates an empty file", arithmetic["summary"])
+
     def test_a_variable_set_before_a_program_names_both(self):
         got, = read("PAGER=./other.sh git log")
         self.assertIn("with PAGER=./other.sh set for it", got["summary"])
