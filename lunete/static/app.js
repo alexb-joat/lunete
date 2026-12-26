@@ -2030,18 +2030,31 @@ function openModal(title, body, { onClose, wide } = {}) {
 /* =========================================================== controls (shared by setup and Settings) */
 const get = (o, path) => path.split(".").reduce((a, k) => a && a[k], o);
 const changeAt = (path, value) => path.split(".").reduceRight((acc, k) => ({ [k]: acc }), value);
+let fieldIds = 0;  // each label gets its own id, for its control to be called by
+// The one input or choice in `control` takes the label as its name. Several controls, or buttons, make a group of that
+// name; the list of views stays a list.
+function nameControl(control, id) {
+  const own = "input, select, textarea, [role=radiogroup]";
+  const inside = control.matches(own) ? [control] : [...control.querySelectorAll(own)];
+  if (control.tagName !== "UL" && inside.length === 1) return inside[0].setAttribute("aria-labelledby", id);
+  if (!inside.length && !control.querySelector("button")) return;
+  if (control.tagName !== "UL") control.setAttribute("role", "group");
+  control.setAttribute("aria-labelledby", id);
+}
 function field(label, hint, control) {
-  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { text: label }), hint ? h("small", {}, hint) : null), control);  // hint: text, or text and nodes
+  const id = "field-" + (++fieldIds);
+  if (control) nameControl(control, id);
+  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { id, text: label }), hint ? h("small", {}, hint) : null), control);  // hint: text, or text and nodes
 }
 function segCtl(opts, value, onPick) {
   const wrap = h("div", { class: "seg", role: "radiogroup" });
-  const paint = v => wrap.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === String(v))));
+  const paint = v => wrap.querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.v === String(v))));
   for (const [v, label] of opts) wrap.append(h("button", { type: "button", "data-v": String(v), role: "radio", onclick: () => { paint(v); onPick(v); } }, label));
   paint(value);
   return wrap;
 }
-function toggleCtl(value, onPick, label) {
-  const box = h("input", { type: "checkbox", checked: value, onchange: e => onPick(e.target.checked) });
+function toggleCtl(value, onPick, label, name) {  // name: for a box with no words and no field label of its own
+  const box = h("input", { type: "checkbox", checked: value, "aria-label": name, onchange: e => onPick(e.target.checked) });
   return h("label", { class: "toggle" }, box, h("span", { text: label || "" }));
 }
 function rangeCtl(min, max, step, value, fmtV, onPick) {
@@ -2180,7 +2193,7 @@ function layoutSection(draft, set) {
     h("button", { type: "button", "aria-pressed": String(L.nav_position === p), "aria-label": "Navigation " + p, onclick: () => set("layout.nav_position", p) },
       h("span", { class: "mini mini-" + p }, h("i")), h("span", { text: p[0].toUpperCase() + p.slice(1) }))));
   const order = h("ul", { class: "order" }, ...L.views.filter(v => VIEWS[v]).map((v, i, arr) => h("li", {},
-    toggleCtl(!L.hidden.includes(v), on => set("layout.hidden", on ? L.hidden.filter(x => x !== v) : [...L.hidden, v]), ""),
+    toggleCtl(!L.hidden.includes(v), on => set("layout.hidden", on ? L.hidden.filter(x => x !== v) : [...L.hidden, v]), "", VIEWS[v].label),
     icon(VIEW_ICONS[v]), h("span", { text: VIEWS[v].label }),
     h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} up`, disabled: i === 0, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i - 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("up")),
     h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} down`, disabled: i === arr.length - 1, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i + 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("down")))));

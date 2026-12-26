@@ -99,7 +99,7 @@ class LogTab(Dashboard):
             self.page.wait_for_function("a => { const r = [...document.querySelectorAll('#log-slot .logrow')];"
                                         " return r.length && r.every(x => x.querySelector('.mark').dataset.actor === a); }",
                                         arg=actor, timeout=10000)
-            self.assertEqual(self.page.get_attribute(f"#log-slot .seg button[data-v='{v}']", "aria-pressed"), "true")
+            self.assertEqual(self.page.get_attribute(f"#log-slot .seg button[data-v='{v}']", "aria-checked"), "true")
         self.page.click("#log-slot .seg button[data-v='']")
         self.page.wait_for_function("() => new Set([...document.querySelectorAll('#log-slot .mark')].map(m => m.dataset.actor)).size === 3",
                                     timeout=10000)
