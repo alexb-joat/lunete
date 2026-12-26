@@ -84,6 +84,39 @@ class OnCases(KeysCases):
         self.assertIn("1 – 9", self.overlay())
         self.assertIn("Or press ?", self.help_menu())
 
+    def assert_open_tab_learns(self, one_browser: bool) -> None:
+        """A second tab opened before the switch was turned off: in the same browser, or in another one (or the app's window)."""
+        tabs = self.page.context.browser.new_context()
+        self.addCleanup(tabs.close)
+        tabs.set_default_timeout(5000)
+        tabs.add_init_script("localStorage.setItem('lunete.tour', JSON.stringify({done: true}))")
+        first = self.page
+        if one_browser:
+            first = tabs.new_page()
+            first.goto(self.url)
+            first.wait_for_function("() => PREFS.setup_done", timeout=15000)
+        other = tabs.new_page()
+        other.goto(self.url)
+        other.wait_for_function("() => PREFS.setup_done && localStorage.getItem('lunete.tab') !== null", timeout=15000)
+        mine, self.page = self.page, first
+        self.pair()
+        first.evaluate("savePrefs({layout: {single_keys: false}})")
+        try:
+            if not one_browser:
+                other.evaluate("dispatchEvent(new Event('focus'))")  # the person comes back to this window
+            other.wait_for_function("() => PREFS.layout.single_keys === false")
+            self.page = other
+            self.assert_keys_off()
+        finally:
+            first.evaluate("savePrefs({layout: {single_keys: true}})")
+            self.page = mine
+
+    def test_a_tab_already_open_in_this_browser_learns_the_switch(self):
+        self.assert_open_tab_learns(one_browser=True)
+
+    def test_a_window_of_another_browser_learns_the_switch_when_focused(self):
+        self.assert_open_tab_learns(one_browser=False)
+
     def test_typing_in_a_field_triggers_none(self):
         self.open_view("alerts")
         self.page.locator(".all-alerts > summary").click()  # the list starts folded

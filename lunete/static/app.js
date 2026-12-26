@@ -3010,6 +3010,11 @@ async function readAcks() {
 }
 addEventListener("storage", e => { if (e.key === STORE + "seenAt") readAcks(); });
 addEventListener("focus", () => readAcks());
+/* A tab that is already open learns the single-key switch: a tab of this browser from the saved settings, another browser
+   or the app's window when it gets the focus. Only the switch is copied, so nothing else changes under the person. */
+const keysPref = s => { if (s && s.layout) PREFS.layout.single_keys = s.layout.single_keys !== false; };
+addEventListener("storage", e => { if (e.key === STORE + "prefsCache" && e.newValue) try { keysPref(JSON.parse(e.newValue)); } catch {} });
+addEventListener("focus", async () => { if (mode !== "demo") try { keysPref((await (await fetch("/api/settings", { cache: "no-store" })).json()).settings); } catch {} });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) readAcks(); });
 let audioCtx = null;
 function notifyAlert(a) {
