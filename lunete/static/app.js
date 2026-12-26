@@ -204,11 +204,11 @@ const OPS = {
   ";": "Then: run the next command regardless.", "<": "Read input from a file.",
 };
 const RISKS = [
-  [/\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
+  [/\brm\b(?:(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
-  [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
+  [/\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
-  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?(([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?env\s+(-\S+\s+)*)?([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
   [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
   [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
@@ -234,12 +234,23 @@ function commandsAsWords(cmd) {
   }
   return cmd;
 }
+// Every step from the inside out, for a risky command that stands in brackets or backticks itself; explained in risks.py
+const SHELL_BRACKETS_INSIDE = /\$?\([^()`]*\)/g;
+const SHELL_BACKTICKS_INSIDE = /`[^`]*`/g;
+const SHELL_BRACKETS_AROUND = /\$?\([^()]*\)/g;
+function fromTheInsideOut(cmd) {
+  const five = re => Array(5).fill(re);
+  return [...five(SHELL_BRACKETS_INSIDE), SHELL_BACKTICKS_INSIDE, ...five(SHELL_BRACKETS_AROUND)].map(re => cmd = cmd.replace(re, "_"));
+}
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
 }
 function risksOf(cmd) {
-  const texts = [...new Set([cmd, asTheShellReadsIt(cmd), asTheShellReadsIt(commandsAsWords(cmd))])];
+  if (cmd.length > 20_000 && [...cmd].length > 20_000)  // risks.py MAX_CHECKED, in characters: JS counts an emoji as two
+    return [{ level: "danger", text: "Too long for Lunete to check, so it is held. Read it before you approve it." }];
+  const inner = new Set([cmd, commandsAsWords(cmd), ...fromTheInsideOut(cmd)]);
+  const texts = [...new Set([cmd, ...[...inner].map(asTheShellReadsIt)])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
 }
 function tokenize(s) {

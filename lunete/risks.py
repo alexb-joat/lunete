@@ -12,12 +12,15 @@ import re
 
 # (pattern as written in app.js, ignore case, level, what it means)
 RULES: list[tuple[str, bool, str, str]] = [
-    (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))", True, "danger",
+    # The flags of rm: anywhere later on the line, or right before a ; & | ) or ` when no other command has begun in between
+    (r"\brm\b(?:(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))"
+     r"|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))"
+     r"(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$)))", True, "danger",
      "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
-    (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
+    (r"\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))", True, "danger", "Deletes a folder and everything in it."),
     (r"\bsudo\b", False, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."),
-    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
+    (r"\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?(([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?env\s+(-\S+\s+)*)?([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b"
      r"|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b"
      r"|\|\s*iex\b", True, "danger",
      "Downloads a script and runs it straight away, unseen."),
@@ -73,6 +76,22 @@ def _commands_as_words(cmd: str) -> str:
     return cmd
 
 
+# When the risky command itself stands in brackets or backticks, as in `(cd x && git -C $(…) push --force)`, the last text
+# above has lost it. So the rules also read every step from the inside out: brackets without a backtick inside, then
+# backticks (which don't nest), then the brackets around those.
+_BRACKETS_INSIDE = re.compile(r"\$?\([^()`]*\)")
+_BACKTICKS_INSIDE = re.compile(r"`[^`]*`")
+_BRACKETS_AROUND = re.compile(r"\$?\([^()]*\)")
+
+
+def _from_the_inside_out(cmd: str) -> list[str]:
+    steps = []
+    for rx in [_BRACKETS_INSIDE] * _DEEPEST + [_BACKTICKS_INSIDE] + [_BRACKETS_AROUND] * _DEEPEST:
+        cmd = rx.sub("_", cmd)
+        steps.append(cmd)
+    return steps
+
+
 def _as_the_shell_reads_it(cmd: str) -> str:
     cmd = _GIT_OPTIONS.sub("git", _DOLLAR_QUOTE.sub("", _CONTINUED.sub(" ", cmd)))
     cmd = _ESCAPED.sub(r"\1", cmd).replace("'", "").replace('"', "")
@@ -86,7 +105,8 @@ def classify(cmd: str) -> list[tuple[str, str]]:
     command through. It is held instead."""
     if len(cmd) > MAX_CHECKED:
         return [("danger", TOO_LONG)]
-    texts = {cmd, _as_the_shell_reads_it(cmd), _as_the_shell_reads_it(_commands_as_words(cmd))}
+    inner = {cmd, _commands_as_words(cmd), *_from_the_inside_out(cmd)}
+    texts = {cmd, *map(_as_the_shell_reads_it, inner)}
     return [(level, text) for rx, level, text in _COMPILED if any(rx.search(t) for t in texts)]
 
 
