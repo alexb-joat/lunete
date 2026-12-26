@@ -808,7 +808,27 @@ UNSEEN = ("Lunete can't see: other projects' settings (run `gate status` inside 
           "loaded (Claude Code normally reloads a changed settings file).")
 
 
-def _held_in(folder: Path, user_file: Path) -> tuple[bool | None, str]:
+def _why_not(data: dict, path: Path, have: dict, wait: float) -> str | None:
+    """Why this entry of Lunete's doesn't hold every risky command, or None when it does."""
+    if gone := missing_part(have):
+        return f"the hook in {path} can't start, because {gone} is gone. To change: run `{repair_command(path)}`."
+    if matcher := _group_of(data, path, have)[1]:
+        return f"the hook in {path} has the matcher {matcher}, which leaves Bash out. To change: run `{repair_command(path)}`."
+    # `async` and `asyncRewake` run a hook beside the command; `if` runs it for some commands only (hooks page).
+    if extra := [k for k in ("async", "asyncRewake", "if") if have.get(k)]:
+        return (f"the hook in {path} has \"{', '.join(extra)}\", so it doesn't hold every command. To change: take that "
+                "out of that file.")
+    # Killed at its time limit before it has answered, a hook lets the command run. It answers once Lunete's wait (plus
+    # the margin) or its own --limit is over, whichever is first.
+    limit, timeout = limit_of(have), have.get("timeout")
+    answers = wait + gate_hook.CLIENT_MARGIN_S if limit is None else min(wait + gate_hook.CLIENT_MARGIN_S, limit)
+    if isinstance(timeout, int | float) and timeout < answers:
+        return (f"the hook in {path} has a time limit of {timeout} s, too short for Lunete to answer. To change: run "
+                "`gate remove`, then `gate install`.")
+    return None
+
+
+def _held_in(folder: Path, user_file: Path, home: Path) -> tuple[bool | None, str]:
     """Whether a session started in `folder` runs the approvals hook, from the settings files it reads, lowest first:
     yours, the project's, the project's local one (the repository root's last), then your organization's
     (code.claude.com/docs/en/settings, /settings-reference and /hooks, read 26 Dec 2026). Reads only."""
@@ -823,16 +843,16 @@ def _held_in(folder: Path, user_file: Path) -> tuple[bool | None, str]:
         except (InstallError, OSError, RuntimeError) as e:
             unread.append(f"{f} can't be read ({e}). To change: repair that file.")
     hooks, broken = [], []
+    wait = gate_hook.configured_wait(home)
     for f, data in read.items():
         try:
-            if have := installed(data, f):
-                if gone := missing_part(have):
-                    broken.append(f"the hook in {f} can't start, because {gone} is gone. To change: run `{repair_command(f)}`.")
-                elif matcher := _group_of(data, f, have)[1]:
-                    broken.append(f"the hook in {f} has the matcher {matcher}, which leaves Bash out. To change: run "
-                                  f"`{repair_command(f)}`.")
-                else:
-                    hooks.append(f)
+            ours = [h for g in _groups(data, f) if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+                    for h in g["hooks"] if _is_ours(h, HOOK_RE)]
+            faults = [_why_not(data, f, h, wait) for h in ours]
+            if None in faults:  # one entry that holds is enough, wherever it stands
+                hooks.append(f)
+            elif faults:
+                broken.append(faults[0])
         except InstallError as e:
             unread.append(f"{e}. To change: repair that file.")
     # Only the organization's own settings can switch off a hook that stands in them.
@@ -878,7 +898,7 @@ def holding(home: Path, user_file: Path, folders=None, answering: bool = True) -
     known = [Path(f) for f in folders]
     known += [p.parent.parent for p in map(Path, _state(home)["installs"]) if p.parent.name == ".claude"
               and p.parent.parent.is_dir() and p != user_file and p.parent.parent != user_file.parent.parent]
-    seen = [_held_in(f, user_file) for f in dict.fromkeys(known)]
+    seen = [_held_in(f, user_file, home) for f in dict.fromkeys(known)]
     verdicts, lines = [v for v, _ in seen], [line for _, line in seen]
     if not answering:
         verdicts.append(False)
