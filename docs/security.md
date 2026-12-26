@@ -5,8 +5,8 @@ How Lunete is built to resist misuse, what it deliberately does not cover, and h
 ## Threat model
 
 Lunete runs on your computer as you, watches one project folder, and serves a web page on `127.0.0.1`. It reads
-file names and line counts, your Git history, terminal commands you chose to record, Claude Code's and Trioditis's
-logs (metadata only), and some system files to raise alerts. Optionally it opens a shell in the page. It has no
+file names and line counts, your Git history, terminal commands you chose to record, the logs of Claude Code, Codex
+and Trioditis (commands, titles and counts among them, not your prompts), and some system files to raise alerts. Optionally it opens a shell in the page. It has no
 server of its own and no accounts. The design assumes:
 
 - **Other websites can reach `127.0.0.1`.** Any page open in your browser can send requests to it. Defences: it
