@@ -11,6 +11,7 @@ other. `remove` takes out only Lunete's hooks, so edits made since survive; when
 
 from __future__ import annotations
 
+import ast
 import copy
 import difflib
 import hashlib
@@ -28,8 +29,9 @@ from pathlib import Path
 from . import env, gate, gate_hook, me
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
-HOOK_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+check(\s|$)")
-NOTIFY_RE = re.compile(r"(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\(\\?\"lunete\\?\".*\sgate\s+notify(\s|$)")
+# The last form holds the name in double quotes (Linux, macOS, older Windows lines) or single ones (Windows).
+HOOK_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+check(\s|$)""")
+NOTIFY_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+notify(\s|$)""")
 NOTIFY_MATCHER = "permission_prompt"  # Claude Code's notification type for a permission prompt (hooks docs, 15 Dec 2026)
 NOTIFY_TIMEOUT_S = 10  # it appends one line; Claude Code doesn't wait for a Notification hook anyway
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
@@ -86,6 +88,11 @@ def user_settings_path() -> Path:
     return default_settings_path()
 
 
+def _windows() -> bool:
+    """A name tests replace: patching `os.name` itself would break every path."""
+    return os.name == "nt"
+
+
 def launcher() -> str:
     """The Python code the hook runs in place of `-m lunete`. `-m` puts the current folder first on sys.path, and Claude
     Code runs hooks in the project folder, so a `lunete/` package there would run instead of Lunete. This drops the
@@ -97,11 +104,90 @@ def launcher() -> str:
     The hook starts it with `-Ic`: `-I` makes Python ignore PYTHONPATH (which can name the project folder), PYTHONHOME and
     PYTHONIOENCODING. It also leaves out the person's own site-packages, where `pip install --user` puts Lunete, so that
     folder is added last: when the folder named here is gone, a Lunete there still holds commands."""
-    here = str(Path(__file__).resolve().parent.parent)
-    # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
-    folder = '"' + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + '"'
-    return ('import sys; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + folder + ']; '
-            'import runpy, site; sys.path.append(site.getusersitepackages()); runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+    return launcher_code()
+
+
+def launcher_code(here: str | None = None, windows: bool | None = None) -> str:
+    """`launcher`'s code for the folder `here`. For Windows it holds no double quote, `$`, backtick, `%` or doubled
+    backslash, so that it can stand between double quotes for Git Bash, PowerShell and cmd and arrive unchanged."""
+    here = str(Path(__file__).resolve().parent.parent) if here is None else here
+    windows = _windows() if windows is None else windows
+    if windows:
+        q = "'"
+        folder = q + "".join(c if c.isascii() and c.isprintable() and c not in """'"$`%!\\"""
+                             else f"\\x{ord(c):02x}" if ord(c) < 0x100 else f"\\u{ord(c):04x}" if ord(c) <= 0xFFFF
+                             else f"\\U{ord(c):08x}" for c in here.replace("\\", "/")) + q
+    else:
+        q = '"'
+        # Python reads JSON's escapes the same way, except a pair like \ud83d\ude80 (an emoji): that character goes in as it is.
+        folder = q + "".join(c if ord(c) > 0xFFFF else json.dumps(c)[1:-1] for c in here) + q
+    return (f'import sys; sys.path[:] = [p for p in sys.path if p not in ({q}{q}, {q}.{q})] + [' + folder + ']; '
+            f'import runpy, site; sys.path.append(site.getusersitepackages()); runpy.run_module({q}lunete{q}, '
+            f'run_name={q}__main__{q}, alter_sys=True)')
+
+
+# A word that Git Bash, PowerShell and cmd all take as it is, unquoted.
+PLAIN_RE = re.compile(r"[\w.:/~+\-]+")
+
+
+def _short_path(path: str) -> str | None:
+    """Windows' short (8.3) name of a file, which has no spaces; None where there is none."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        length = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+    except (AttributeError, OSError, ValueError):
+        return None
+    return buf.value if 0 < length < len(buf) else None
+
+
+def windows_line(program: str, code: str, rest: list[str], short=_short_path) -> str:
+    """The hook's command line on Windows, where Claude Code hands it to Git Bash, or to PowerShell when Git Bash isn't
+    installed (code.claude.com/docs/en/hooks, 26 Dec 2026). Git Bash eats unquoted backslashes, so every path has
+    forward ones. A program path with a space has no spelling that both run: its short name is used, and failing that
+    the line is PowerShell's own, which `entry` tells Claude Code."""
+    path = program.replace("\\", "/")
+    if not PLAIN_RE.fullmatch(path):
+        near = (short(program) or "").replace("\\", "/")
+        path = near if PLAIN_RE.fullmatch(near) else "& '" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", path) + "'"
+    words = [path, "-Ic", f'"{code}"']
+    for i, arg in enumerate(rest):
+        if i and rest[i - 1] == "--home":
+            arg = arg.replace("\\", "/")
+            if set(arg) & set('"$`%\u201c\u201d\u201e'):
+                raise InstallError(f"Lunete's data folder {arg} holds a character that a Windows shell would rewrite "
+                                   '(one of " $ ` %). Choose a folder without it')
+        words.append(arg if PLAIN_RE.fullmatch(arg) else f'"{arg}"')
+    return " ".join(words)
+
+
+def entry(command: str, timeout: int) -> dict:
+    """One hook as Claude Code's settings hold it. A line that starts with `&` is PowerShell's and names it."""
+    return {"type": "command", "command": command, "timeout": timeout,
+            **({"shell": "powershell"} if command.startswith("& ") else {})}
+
+
+def _renew(have: dict, command: str, timeout: int) -> None:
+    have.pop("shell", None)
+    have.update(entry(command, timeout))
+
+
+def unstartable(have: dict | None) -> str | None:
+    """Why this hook of Lunete's likely never starts on Windows, as a sentence; else None. Lines written before 26 Dec
+    2026 spell paths with backslashes and quote for cmd: Git Bash and PowerShell can't run most of them."""
+    command = have.get("command") if have else None
+    if not _windows() or not isinstance(command, str):
+        return None
+    if not (re.match(r'\s*[^\s"\'&]*\\', command) or re.search(r'run_module\(\\"lunete', command)):
+        return None
+    return ("Its command is written in a way that Git Bash and PowerShell, which Claude Code uses on Windows, likely can't "
+            "start: then risky commands run unasked and nothing says so.")
+
+
+def _join(rest: list[str]) -> str:
+    if _windows():
+        return windows_line(sys.executable, launcher(), rest)
+    return shlex.join([sys.executable, "-Ic", launcher(), *rest])
 
 
 def hook_limit(home: Path) -> int:
@@ -114,20 +200,20 @@ def hook_command(home: Path | None = None, limit: int | None = None) -> str:
     """The command Claude Code runs. When Lunete's data folder was chosen with $LUNETE_HOME at install, it carries
     `--home <folder>`, because Claude Code's own environment won't have the variable (and a `VAR=value` prefix would
     not work on Windows)."""
-    argv = [sys.executable, "-Ic", launcher(), "gate", "check"]
+    argv = ["gate", "check"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
     if limit is not None:
         argv += ["--limit", str(int(limit))]
-    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    return _join(argv)
 
 
 def notify_command(home: Path | None = None) -> str:
     """The permission-prompt hook's command: `gate notify`, with `--home` on the same terms as `gate check`."""
-    argv = [sys.executable, "-Ic", launcher(), "gate", "notify"]
+    argv = ["gate", "notify"]
     if home is not None and env("HOME"):
         argv += ["--home", str(Path(home).expanduser().resolve())]
-    return subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    return _join(argv)
 
 
 def hook_timeout(home: Path) -> int:
@@ -250,6 +336,8 @@ def never_run(data: dict, path: Path, have: dict | None) -> str | None:
         return None
     if data.get("disableAllHooks") is True:
         return 'This file has "disableAllHooks": true, so Claude Code runs no hook. Take that line out.'
+    if why := unstartable(have):
+        return why
     if matcher := _group_of(data, path, have)[1]:
         return f"Its matcher is {matcher}, so Claude Code doesn't run it before Bash commands."
     return None
@@ -267,7 +355,8 @@ def _finds_lunete() -> bool:
 
 
 # The launcher's last folder, as `launcher` writes it: the one that Lunete was loaded from.
-FOLDER_RE = re.compile(r'\] \+ \[("(?:[^"\\]|\\.)*")\]; (?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module')
+FOLDER_RE = re.compile(r"""\] \+ \[("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]; """
+                       r"""(?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module""")
 
 
 ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
@@ -285,13 +374,15 @@ def old_launcher(*hooks: dict | None) -> bool:
 
 def _argv(command: str) -> list[str]:
     """The hook command's words, as `hook_command` joined them; [] when they can't be told."""
-    if os.name != "nt":
+    if not _windows():
         try:
             return shlex.split(command)
         except ValueError:
             return []
-    m = re.match(r'\s*(?:"([^"]+)"|(\S+))\s+(-\S+)\s*(.*)', command, re.S)  # list2cmdline: quotes inside a word are \\"
-    return [m.group(1) or m.group(2), m.group(3), m.group(4).replace('\\"', '"')] if m else []
+    m = re.match(r"""\s*(?:&\s*'((?:[^']|'')+)'|"([^"]+)"|(\S+))\s+(-\S+)\s*(.*)""", command, re.S)
+    if not m:  # older lines were joined by list2cmdline: quotes inside a word are \\"
+        return []
+    return [(m.group(1) or "").replace("''", "'") or m.group(2) or m.group(3), m.group(4), m.group(5).replace('\\"', '"')]
 
 
 def missing_part(have: dict | None) -> str | None:
@@ -317,8 +408,8 @@ def missing_part(have: dict | None) -> str | None:
     if m is None:
         return None
     try:
-        folder = json.loads(m.group(1))
-    except ValueError:
+        folder = ast.literal_eval(m.group(1)) if m.group(1)[0] == "'" else json.loads(m.group(1))
+    except (ValueError, SyntaxError):
         return None
     package = os.path.join(folder, "lunete")
     return None if os.path.isfile(os.path.join(package, "__main__.py")) else package
@@ -480,6 +571,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         text, data = _read(path)
         have, have_notify = installed(data, path), installed(data, path, "Notification")
         gone, gone_notify = missing_part(have), missing_part(have_notify)
+        stale, stale_notify = unstartable(have), unstartable(have_notify)
         if data.get("disableAllHooks") is True:
             out(f'{path} has "disableAllHooks": true. Claude Code runs no hook, so nothing is held until you take that line out.')
         group, matcher = _group_of(data, path, have) if have is not None else (None, None)
@@ -497,7 +589,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             else:  # hooks of the person's own stand beside it, and theirs keep their matcher
                 group["hooks"] = [h for h in group["hooks"] if h is not have]
                 _groups(data, path).append({"matcher": gate_hook.MATCHER, "hooks": [have]})
-        if have is not None and have_notify is not None and not gone and not gone_notify and not change:
+        if have is not None and have_notify is not None and not (gone or gone_notify or stale or stale_notify or change):
             out(f"Already installed in {path}; nothing to change.")
             if missed := missed_shells(data, path, have):
                 out(missed)
@@ -512,8 +604,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         first = "hooks" not in data
         if have is None:
             _groups(data, path, create=True).append({"matcher": gate_hook.MATCHER, "hooks": [
-                {"type": "command", "command": hook_command(home, hook_limit(home)),
-                 "timeout": hook_timeout(home)}]})
+                entry(hook_command(home, hook_limit(home)), hook_timeout(home))]})
         elif gone:
             out(f"The approvals hook in {path} can't start: {gone} is gone, so it holds nothing. This puts a working one in "
                 "its place. If that is on a drive that isn't connected now, you can connect it instead.")
@@ -521,16 +612,19 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             if _home_of(old) != _home_of(new):
                 out(f"The old hook used Lunete's data in {_home_of(old) or 'the usual folder'}; the new one uses "
                     f"{_home_of(new) or 'the usual folder'}.")
-            have.update(command=new, timeout=hook_timeout(home))
+            _renew(have, new, hook_timeout(home))
+        elif stale:
+            out(f"The approvals hook in {path} is replaced. {stale}")
+            _renew(have, hook_command(home, hook_limit(home)), hook_timeout(home))
         elif have_notify is None and not change:
             out("The approvals hook is already there; this adds the one for permission prompts.")
         if have_notify is None:
             _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
-                {"type": "command", "command": notify_command(home), "timeout": NOTIFY_TIMEOUT_S}]})
-        elif gone_notify:
-            if not gone:
+                entry(notify_command(home), NOTIFY_TIMEOUT_S)]})
+        elif gone_notify or stale_notify:
+            if gone_notify and not gone:
                 out(f"The hook for permission prompts can't start: {gone_notify} is gone. This puts a working one in its place.")
-            have_notify.update(command=notify_command(home), timeout=NOTIFY_TIMEOUT_S)
+            _renew(have_notify, notify_command(home), NOTIFY_TIMEOUT_S)
         after = (_splice(text, data) if first else None) or _dump(data, text)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -665,7 +759,10 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
 
 def _home_of(command: str) -> str | None:
     """The data folder written into a hook's command (`--home`), if there is one."""
-    argv = _argv(command) if os.name != "nt" else command.split()
+    if _windows():
+        m = re.search(r'\s--home\s+(?:"([^"]+)"|(\S+))', command)
+        return (m.group(1) or m.group(2)) if m else None
+    argv = _argv(command)
     return argv[argv.index("--home") + 1] if "--home" in argv[:-1] else None
 
 
