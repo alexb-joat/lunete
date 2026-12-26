@@ -35,7 +35,7 @@ from pathlib import Path
 from . import gate_result
 from .auth import write_private
 from .gate_preview import RM_RULE, preview
-from .redact import redact, redact_command, visible
+from .redact import redact, redact_command, unchecked, visible
 from .risks import classify, holds, severity
 
 TOKEN_FILE = "gate-token"  # noqa: S105 (a file name, not a secret)
@@ -45,6 +45,9 @@ PAGE_GRACE_S = 15  # with no page open this long, nobody would see a held comman
 MAX_PENDING = 100
 SHOWN_COMMAND = 4000  # characters of the masked command kept and shown: a risky tail must not be cut off silently
 MAX_REASON = 300
+SHOWN_END = 1000  # of SHOWN_COMMAND, for a command too long to show: how much of it is its end
+UNCHECKED = ("Too slow to read for Lunete to check what the ••• hide ({:,} characters), so it can't be allowed here. "
+             "Deny it.")
 FOLLOW_S = 24 * 3600  # an allowed command with no result after this long is no longer looked for
 MAX_FOLLOWED = 200
 PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
@@ -149,6 +152,12 @@ def decision(kind: str, reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+def _ends(shown: str) -> str:
+    """The beginning and the end of a command too long for a card, with how much is left out between them."""
+    head = SHOWN_COMMAND - SHOWN_END - 100
+    return f"{shown[:head]}\n… {len(shown) - head - SHOWN_END:,} characters are not shown …\n{shown[-SHOWN_END:]}"
+
+
 def project_of(cwd: str) -> tuple[str, str | None]:
     """What a person calls the place a command runs in: (the repo's folder name, the worktree's name or None). The
     folder's own name when it is in no repo, "" when there is none. Reads at most one small file, and never raises."""
@@ -190,9 +199,12 @@ class Request:
         self.rules = classify(command)  # on the raw command, as everywhere: a masked secret still counts
         self.severity = severity(self.rules)
         self.danger = any(level == "danger" for level, _ in self.rules)
+        self.unchecked = unchecked(command) if self.danger else 0  # masks that may hide what runs: no Allow then
+        if self.unchecked:
+            self.rules = [*self.rules, ("danger", UNCHECKED.format(self.unchecked))]
         shown = redact_command(command, limit=None, paths=True)
         self.truncated = len(shown) > SHOWN_COMMAND
-        self.command = shown[:SHOWN_COMMAND - 1] + "…" if self.truncated else shown  # for the card
+        self.command = _ends(shown) if self.truncated else shown  # for the card
         self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
         self.hidden = visible(command) != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
@@ -390,6 +402,8 @@ class Gate:
                 raise GateError("no such request: it was answered, timed out or Lunete restarted", 404)
             if not self._head(req):
                 raise GateError("this session is still waiting on an earlier request; answer that one first", 409)
+            if decision == "allow" and req.unchecked:
+                raise GateError("Lunete couldn't check what is hidden in this command, so it can only be denied here", 409)
         asked = "allowed" if decision == "allow" else "denied"
         result = self._finish(req, asked, redact(reason, limit=MAX_REASON) if reason else None, "person")
         if result["outcome"] != asked:  # another answer, or the end of the wait, came first and stands

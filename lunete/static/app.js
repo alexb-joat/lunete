@@ -204,7 +204,7 @@ const OPS = {
   ";": "Then: run the next command regardless.", "<": "Read input from a file.",
 };
 const RISKS = [
-  [/\brm\b(?:(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-\w*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
+  [/\brm\b(?:(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-[^\Wr]*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-[^\Wf]*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
@@ -212,7 +212,7 @@ const RISKS = [
   [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
   [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
-  [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
+  [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
   [/--privileged\b/, "danger", "Gives a container full control of your computer."],
   [/\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)/i, "caution", "Prints secret values on screen, where they can end up in logs or AI chats."],
   [/\bgit\s+add\s+(\.|-A|--all)(\s|$)/, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."],
@@ -3283,7 +3283,7 @@ function gateCard(it) {
       it.worktree ? worktreeChip(it.worktree) : null,
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
-    it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,
+    it.truncated ? h("p", { class: "gate-cut", text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null,
     it.hidden ? h("p", { class: "gate-cut", text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null,
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: ex.summary }),
