@@ -37,7 +37,7 @@ class CardTest(unittest.TestCase):
     def test_cut_is_about_what_is_shown_not_about_what_was_written(self):
         grown = self.card("rm -rf build " + "\u200b" * 1000)  # each hidden character shows as eight
         self.assertTrue(grown["truncated"])
-        self.assertTrue(grown["command"].endswith("…"))
+        self.assertIn(" characters are not shown …", grown["command"])  # said where the middle is left out
         self.assertFalse(self.card("rm -rf build --token " + "x" * 5000)["truncated"])  # one mask, and all of it is shown
 
     def test_hidden_characters_are_announced(self):
