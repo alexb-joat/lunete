@@ -3634,8 +3634,9 @@ function approvalsSection(draft, set) {
     checkLimit(draft.approvals.wait_seconds);
     fill(box,
       h("div", { class: "approvals-state" },
-        h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "broken" ? "Hook broken" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
+        h("span", { class: "chip " + (st.hook === "installed" && st.held === true ? "ok" : "no"), "data-hook": st.hook, "data-held": String(st.held) }, st.hook === "installed" ? "Hook installed, " + (st.held === true ? "commands held" : st.held === false ? "commands NOT held" : "can't tell if commands are held") : st.hook === "broken" ? "Hook broken" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
         h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
+      h("div", { "data-held-lines": "" }, ...(st.held_lines || []).map(line => h("p", { class: line.includes("NOT held") || line.includes("can't tell") ? "risk caution" : "muted", text: line.replaceAll("`", "") }))),
       st.hook === "broken" ? h("div", { "data-broken": "" },
         !st.missing ? h("p", { class: "risk danger" }, st.never_run + " It holds nothing until then: Claude Code runs risky commands as if approvals were off." + (st.repair ? " Repair it in a terminal:" : "")) :
         h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),

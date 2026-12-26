@@ -147,7 +147,8 @@ class Hub:
     def __init__(self, project: str, snapshot: list[dict], session_path: Path | None, meta: dict,
                  history: list[dict] | None = None):
         self.cond = threading.Condition()
-        hist = [{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
+        self.folder: Path | None = None  # the watched folder's full path (Settings asks what its settings files do)
+        hist =[{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
         # A ring: the oldest events fall off; ids keep counting; the session file keeps everything.
         self.events: deque = deque(hist, maxlen=MAX_EVENTS)
         self.next_id = len(hist) + 1
@@ -550,7 +551,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
             from . import gate_install
-            self._json(gate_install.state(gate_install.default_settings_path(), gate.home, wait=gate.wait_s()))
+            self._json(gate_install.state(gate_install.default_settings_path(), gate.home, wait=gate.wait_s(),
+                                          folders=[hub.folder or Path.cwd()]))
 
         def _gate_decide(self, body, step_up_needed):
             """A paired person's Allow or Deny (every do_POST check and Owner.check already passed). Allow on a rule at

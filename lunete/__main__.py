@@ -276,6 +276,7 @@ def watch(args, argv: list[str]) -> None:
     session_path = sessions / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.jsonl"
     # The live view continues from recent sessions.
     hub = Hub(root.name, snapshot, session_path, meta, history=load_history(sessions))
+    hub.folder = root
 
     # Alerts: things you didn't do yourself (see alerts.py). Each source can be switched off in Settings.
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
