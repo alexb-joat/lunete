@@ -309,7 +309,7 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .replay-row select { background: var(--well); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 8px 10px; max-width: 100%; min-width: 0; flex: 1 1 260px; }
 .seg { display: inline-flex; background: var(--well); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 3px; }
 .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: max(0px, calc(var(--radius-s) - 3px)); cursor: pointer; font-weight: var(--w-mid); color: var(--muted); }
-.seg button[aria-checked="true"] { background: var(--accent); color: var(--on-accent); }
+.seg button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--accent); color: var(--on-accent); }
 /* Settings > Look's Light and dark: on a narrow screen its four choices sit two by two, rather than one left alone on a row. */
 @media (max-width: 40rem) { .seg.four { display: grid; grid-template-columns: 1fr 1fr; } .seg.four button { text-align: center; } }
 .track { position: relative; height: 34px; }
