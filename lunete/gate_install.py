@@ -181,7 +181,7 @@ def unstartable(have: dict | None) -> str | None:
     if not (re.match(r'\s*[^\s"\'&]*\\', command) or re.search(r'run_module\(\\"lunete', command)):
         return None
     return ("Its command is written in a way that Git Bash and PowerShell, which Claude Code uses on Windows, likely can't "
-            "start: then risky commands run unasked and nothing says so.")
+            "start: with Git Bash, Claude Code goes on and nothing is held; without Git Bash it blocks every shell call.")
 
 
 def _join(rest: list[str]) -> str:
@@ -812,6 +812,8 @@ def _why_not(data: dict, path: Path, have: dict, wait: float) -> str | None:
     """Why this entry of Lunete's doesn't hold every risky command, or None when it does."""
     if gone := missing_part(have):
         return f"the hook in {path} can't start, because {gone} is gone. To change: run `{repair_command(path)}`."
+    if why := unstartable(have):
+        return f"the hook in {path} likely can't start. {why} To change: run `{repair_command(path)}`."
     if matcher := _group_of(data, path, have)[1]:
         return f"the hook in {path} has the matcher {matcher}, which leaves Bash out. To change: run `{repair_command(path)}`."
     # `async` and `asyncRewake` run a hook beside the command; `if` runs it for some commands only (hooks page).
@@ -1021,7 +1023,7 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
                 if gone := missing_part(have):
                     broken.append((file, f"{gone} is gone. {broken_line(file, gone)}"))
                 elif off := never_run(data, file, have):
-                    broken.append((file, off + " It holds nothing until then."))
+                    broken.append((file, off if unstartable(have) else off + " It holds nothing until then."))
                 else:
                     found.append(file)
         except InstallError as e:
@@ -1048,8 +1050,10 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
             have = None  # the rest of this is about a hook that runs
         elif off:
             out(f"Hook: broken in {path}. {off}")
-            out("  It holds nothing until then: Claude Code runs risky commands as if approvals were off."
-                + ("" if data.get("disableAllHooks") is True else f" Repair it with `{repair_command(path)}`."))
+            gap = "" if unstartable(have) else " It holds nothing until then: Claude Code runs risky commands as if approvals were off."
+            repair = "" if data.get("disableAllHooks") is True else f" Repair it with `{repair_command(path)}`."
+            if gap or repair:
+                out(" " + gap + repair)
             have = None
         else:
             out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"

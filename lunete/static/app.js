@@ -3969,7 +3969,7 @@ function approvalsSection(draft, set) {
         h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
       h("div", { "data-held-lines": "" }, ...(st.held_lines || []).map(line => h("p", { class: line.includes("NOT held") || line.includes("can't tell") ? "risk caution" : "muted", text: line.replaceAll("`", "") }))),
       st.hook === "broken" ? h("div", { "data-broken": "" },
-        !st.missing ? h("p", { class: "risk danger" }, st.never_run + " It holds nothing until then: Claude Code runs risky commands as if approvals were off." + (st.repair ? " Repair it in a terminal:" : "")) :
+        !st.missing ? h("p", { class: "risk danger" }, st.never_run + (st.never_run.includes("Git Bash") ? "" : " It holds nothing until then: Claude Code runs risky commands as if approvals were off.") + (st.repair ? " Repair it in a terminal:" : "")) :
         h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),
         st.repair ? h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair)) : null) : null,
       st.old ? h("p", { class: "risk caution", "data-old": "", text: st.old.replaceAll("`", "") }) : null,

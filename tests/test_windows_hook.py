@@ -126,6 +126,14 @@ class RecognisedTest(unittest.TestCase):
         with mock.patch.object(gi, "missing_part", lambda have: None):  # the Windows program isn't on this machine
             state = gi.state(settings, self.home, user_settings=self.home / "none.json")
             self.assertEqual(state["hook"], "broken")
+            project = self.home / "project"
+            (project / ".claude").mkdir(parents=True)
+            held, lines = gi.holding(self.home, settings, folders=[project])
+            self.assertIs(held, False, lines)
+            self.assertIn("without Git Bash it blocks every shell call", lines[0])
+            status = []
+            gi.status(settings, self.home, out=status.append, user_settings=self.home / "none.json")
+            self.assertNotIn("as if approvals were off", "\n".join(status))
             self.assertEqual(gi.install(settings, self.home, yes=True, out=said.append,
                                         user_settings=self.home / "none.json"), 0)
             self.assertEqual(gi.state(settings, self.home, user_settings=self.home / "none.json")["hook"], "installed")
