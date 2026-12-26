@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import signal
 import socket
 import sys
 import threading
@@ -32,6 +33,7 @@ LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissi
 
 MAX_WAIT_S = 1800  # the longest wait Settings allows
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
+JUDGE_BUDGET_S = 20  # the longest the rules may take: a hook killed at its timeout lets the command run
 KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
 REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without it the reply is not believed
 
@@ -158,6 +160,24 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     raise Unanswered("error")
 
 
+def _judge(command: str) -> list[tuple[str, str]]:
+    """`classify` with a time budget. Running out raises, which run() answers with the fallback (never allow). The
+    regex engine lets a signal in between its steps, a thread can't. Without SIGALRM (Windows) there is no budget."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        return classify(command)
+
+    def late(*_):
+        raise TimeoutError("judging the command took too long")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, JUDGE_BUDGET_S)
+    try:
+        return classify(command)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> dict | None:
     """The hook's answer for one call as JSON on stdin, or None for 'no opinion'. May raise: run() catches."""
     call = json.loads(raw)
@@ -165,7 +185,7 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
         return None
     tool_input = call.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not holds(classify(command)):
+    if not isinstance(command, str) or not holds(_judge(command)):
         return None  # harmless, or only a caution rule: no network, no wait
     mode = call.get("permission_mode")
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
