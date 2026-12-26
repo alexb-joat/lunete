@@ -4,6 +4,7 @@
 page's own reader is cut out of app.js and run in Node (skipped without it). The samples are only read, never run."""
 
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -116,6 +117,39 @@ class CardLinesTest(unittest.TestCase):
             self.assertIn("can't tell for sure where the text after << ends", got["summary"], command)
         arithmetic, = read("(( x = 1<<2 ))\ntouch made-up\n2")
         self.assertIn("Creates an empty file", arithmetic["summary"])
+
+    def test_a_command_is_named_or_the_card_says_it_could_not_read_all(self):
+        # bash runs other-tool in each of these.
+        samples = ["cat <<E \\\n; other-tool\nx\nE",
+                   "echo a\\\n#; other-tool",
+                   "echo \\\na\\\n#x; other-tool",
+                   "other-\\\ntool",
+                   "echo $[a[0]<<E ]\nother-tool\nE",
+                   "a[1<<E ]=1\nother-tool\nE",
+                   "echo $[ 1 +\n1<<E ]\nother-tool\nE",
+                   "echo $(case x in x) other-tool;; esac)",
+                   'echo "$(case x in x) other-tool;; esac)"',
+                   "echo $(echo $(echo $(echo $(echo $(other-tool)))))",
+                   "echo `echo \\`other-tool\\``",
+                   "echo $((other-tool) | cat)",
+                   "time -p other-tool", "sudo -E other-tool", "{fd}>out other-tool",
+                   "eval 'other-tool'", "bash -c 'other-tool'", "trap other-tool EXIT", "coproc other-tool",
+                   "function f { other-tool; }; f", "env other-tool", "command other-tool", "nohup other-tool",
+                   "timeout 5 other-tool", "echo | xargs other-tool", "find . -exec other-tool ';'",
+                   "echo other-tool | bash", "bash <<< other-tool", "x=other-tool; $x"]
+        for command, got in zip(samples, read(*samples), strict=True):
+            named = re.search(r"(Runs|\d\)) [^.]*other-tool|runs too: [^.]*other-tool", got["summary"])
+            said = "couldn't read all of it" in got["summary"] or "can't tell for sure" in got["summary"]
+            self.assertTrue(named or said, f"{command!r}: {got['summary']}")
+
+    def test_an_ordinary_command_is_read_without_that_warning(self):
+        samples = ["npm test \\\n  --silent", "git status && \\\nnpm test", "[ -f a ] && cat <<E\nx\nE",
+                   "echo ${HOME} $[1+2] <in.txt", "echo $(grep case notes.txt)", "echo $((1+(2*3)))",
+                   "echo `date`", "time npm test", "sudo apt update", "bash build.sh", "find . -name '*.py'",
+                   "echo '[' && ls"]
+        for command, got in zip(samples, read(*samples), strict=True):
+            self.assertNotIn("couldn't read all", got["summary"], command)
+            self.assertNotIn("can't tell", got["summary"], command)
 
     def test_a_variable_set_before_a_program_names_both(self):
         got, = read("PAGER=./other.sh git log")

@@ -310,6 +310,19 @@ function docEnd(lines, doc, inside = false) {
   if (end < 0 || !doc.literal && lines.slice(0, end).some(l => /(^|[^\\])(\\\\)*\\$/.test(l))) return -1;
   return end;
 }
+/* Where the backtick that s[i] opens is closed; an escaped one closes nothing. */
+function backEnd(s, i) {
+  for (let j = i + 1; j < s.length; j++) if (s[j] === "\\") j++; else if (s[j] === "`") return j;
+  return -1;
+}
+/* Inside $[ ], ${ } or a subscript, << shifts a number and starts no here-document. */
+function inBrackets(before) {
+  let square = 0, brace = 0;
+  for (const [m] of before.replace(/\\[\s\S]|'[^']*'|"(\\.|[^"\\])*"|(^|\s)#[^\n]*/g, " ").matchAll(/\$\{|[[\]}]/g))
+    if (m === "[") square++; else if (m === "]") square = Math.max(0, square - 1);
+    else if (m === "${") brace++; else brace = Math.max(0, brace - 1);
+  return square > 0 || brace > 0;
+}
 /* The words of a command as the shell splits them. A space or a tab ends a word and a new line ends a command, so both are
    kept: `gap` is what stood before a word, `nl` a line break, `comment` and `doc` the text the shell doesn't run as words.
    `plain` reads a text whose quotes were already taken out (asTheShellReadsIt): there a "#" or "$(" may have been quoted,
@@ -324,7 +337,7 @@ function tokenize(s, plain = false) {
       push("\n", { nl: true, op: true, cont: !!(last && last.cont) }); i++;
       /* A heredoc's lines follow the line that names it. Where its closing line isn't certain they are read as commands,
          never hidden, each by itself so that a quote in one can't take in the next; `unsure` makes the card say so. */
-      for (const doc of docs.splice(0)) {
+      for (const doc of last && last.cont ? [] : docs.splice(0)) {  // a split line isn't over yet
         const lines = s.slice(i).split("\n"), end = doc.word === null ? -1 : docEnd(lines, doc);
         if (end < 0) {
           lines.forEach((line, n) => {
@@ -343,8 +356,12 @@ function tokenize(s, plain = false) {
       continue;
     }
     if (c === " " || c === "\t" || c === "\r") { gap += c; i++; continue; }
-    if (s.startsWith("\\\n", i)) { push("\\", { cont: true }); i++; continue; }
-    if (c === "#" && !plain) {
+    const joins = ch => !!ch && !/[\s;&|()<>]/.test(ch);
+    if (s.startsWith("\\\n", i)) {
+      if (joins(s[i - 1]) && joins(s[i + 2])) out.split = true;  // one word over two lines: it is read here as two
+      push("\\", { cont: true }); i++; continue;
+    }
+    if (c === "#" && !plain && !(s.startsWith("\\\n", i - 2) && joins(s[i - 3]))) {  // a#b is no comment, split or not
       const end = s.indexOf("\n", i), t = s.slice(i, end < 0 ? s.length : end);
       push(t, { comment: true }); i += t.length; continue;
     }
@@ -353,7 +370,7 @@ function tokenize(s, plain = false) {
       && /^(&&|\|\||\|&|;;|&>>|&>|(\d+(?=[<>]))?(<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|\||&|;|\(|\))/.exec(rest);
     if (op) {
       if (!plain && /^\d*<<-?$/.test(op[0])) {
-        const end = endWord(s.slice(i + op[0].length)), open = /\$[{[][^}\]\n]*$/.test(s.slice(0, i));  // in ${ } no heredoc
+        const end = endWord(s.slice(i + op[0].length)), open = inBrackets(s.slice(0, i));
         docs.push({ dash: op[0].endsWith("-"), literal: end.literal, word: open ? null : end.word });
       }
       push(op[0], { op: true, redirect: /[<>]/.test(op[0]) }); i += op[0].length; continue;
@@ -364,7 +381,7 @@ function tokenize(s, plain = false) {
       const d = s[j];
       if (d === "\\" && q !== "'") { if (!q && s[j + 1] === "\n") break; j += 2; continue; }
       if (!plain && q !== "'" && q !== "$'") {
-        if (d === "`") { const end = s.indexOf("`", j + 1); j = end < 0 ? s.length : end + 1; continue; }
+        if (d === "`") { const end = backEnd(s, j); j = end < 0 ? s.length : end + 1; continue; }
         if (s[j + 1] === "(" && (d === "$" || (!q && (d === "<" || d === ">")))) { j = insideEnd(s, j + 1); continue; }
       }
       if (q) { if (d === q.slice(-1)) q = null; j++; continue; }
@@ -387,11 +404,12 @@ function commandsInside(text, quoted = true) {
     if (quoted && c === "'" && !q) { q = c; continue; }
     if (quoted && c === '"') { q = q ? null : c; continue; }
     if (c === "`") {
-      const end = text.indexOf("`", j + 1);
-      found.push(text.slice(j + 1, end < 0 ? text.length : end)); j = end < 0 ? text.length : end;
+      const end = backEnd(text, j);
+      found.push(text.slice(j + 1, end < 0 ? text.length : end).replace(/\\([`\\$])/g, "$1")); j = end < 0 ? text.length : end;
     } else if (text[j + 1] === "(" && (c === "$" || (!q && (c === "<" || c === ">")))) {
       const end = insideEnd(text, j + 1), inner = text.slice(j + 2, text[end - 1] === ")" ? end - 1 : end);
-      if (c === "$" && inner.startsWith("(")) found.push(...commandsInside(inner));  // $(( )) is arithmetic
+      // $(( )) is arithmetic only when its two brackets close together: $((a) | b) runs a
+      if (c === "$" && inner.startsWith("(") && insideEnd(inner, 0) === inner.length) found.push(...commandsInside(inner));
       else found.push(inner);
       j = end - 1;
     }
@@ -405,14 +423,28 @@ const LISTS = new Set(["for", "case", "select"]);  // what follows them is a lis
 const RUNS_INPUT = /^(ba|z|da|k)?sh$|^(python[0-9.]*|py|node|perl|ruby|ssh|fish|pwsh|powershell)$/;
 const SCRIPT_RUNNERS = /^((ba|z|da|k)?sh|python[0-9.]*|py|node|perl|ruby)$/;
 const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+/* What the card can't follow: programs that run a command handed to them, a shell given one as text, and `case` inside
+   $( ), whose ")" looks like the end. It then says that it couldn't read all of the command. */
+const RUNS_OTHERS = /^(eval|trap|coproc|function|xargs|env|command|builtin|exec|nohup|nice|ionice|timeout|stdbuf|setsid|watch|flock|parallel|chroot|unshare|su|doas|strace|ltrace|ssh)$|[$`]/;
+const SHELLS = /^(ba|z|da|k)?sh$/;
+const CASE_INSIDE = /(^|[;&|(\n{!]|\b(then|do|else|elif|if|while|until|time)\s)\s*case\s/;
 /* Every command in the text: {name, says}, the parts to show, and the names of the commands inside others. */
 function readCommand(cmd, depth = 0) {
   const toks = tokenize(cmd), parts = [], said = [], inside = [];
   let prog = null, spec = null, sawSub = false, afterM = false, module = null, idx = 0;
   let target = false, list = false, sets = [], script = false, fed = 0, unsure = !!toks.unsure;
+  let partly = !!toks.split, piped = false;
   const say = text => { if (said.length) said[said.length - 1].says = text; };
-  const look = text => { if (depth > 3) return; for (const c of commandsInside(...text)) { const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside); unsure = unsure || r.unsure; } };
+  const look = text => {
+    const found = commandsInside(...text);
+    if (depth > 3) { partly = partly || found.length > 0; return; }
+    for (const c of found) {
+      const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside);
+      unsure = unsure || r.unsure; partly = partly || r.partly || CASE_INSIDE.test(c);
+    }
+  };
   const end = () => {
+    if (prog) { if (piped && !script && SHELLS.test(prog)) partly = true; piped = false; }  // a shell that reads a pipe
     if (!prog && sets.length) said.push({ name: sets.join(", "), says: `Sets ${sets.join(", ")}` });
     prog = null; spec = null; sawSub = false; afterM = false; module = null; list = false; sets = []; script = false; target = false;
   };
@@ -428,8 +460,9 @@ function readCommand(cmd, depth = 0) {
     if (tk.cont) { add("op", { title: "\\", body: "The command goes on in the next line." }); continue; }
     if (tk.op) {
       add("op", { title: t, body: OPS[t] || (tk.redirect ? "Redirects input or output." : t === "&" ? "Runs what is before it in the background and goes on." : "Connects commands.") });
-      if (!tk.redirect) { end(); continue; }
+      if (!tk.redirect) { end(); piped = piped || t === "|" || t === "|&"; continue; }
       target = true;
+      if (t.endsWith("<<<") && RUNS_INPUT.test(prog || "")) partly = true;
       if (/<<-?$/.test(t) && !/<<<$/.test(t) && RUNS_INPUT.test(prog || "")) fed++;
       continue;
     }
@@ -439,12 +472,15 @@ function readCommand(cmd, depth = 0) {
     if (!prog) {
       if (KEYWORDS.has(low)) { add("op", { title: t, body: "A word of the shell itself: it decides whether or how often commands run." }); continue; }
       if (LISTS.has(low)) { list = true; add("op", { title: t, body: "Runs the commands that follow for each value or case." }); continue; }
+      if (/^\{[A-Za-z_]\w*\}$/.test(t)) { add("op", { title: t, body: "A name for the file that the redirect after it opens." }); continue; }
+      if (/^-/.test(t)) { partly = true; add("flag", { title: `Option ${t}`, body: "An option of the word before it." }); continue; }  // sudo -E, time -p
       const set = /^([A-Za-z_]\w*)\+?=/.exec(t);
       if (set) { sets.push(t); add("flag", { title: t, body: `Sets ${set[1]}. With a command after it, only that command sees it, and it can change what the command runs.` }); continue; }
       if (low === "sudo") { add("prog", { title: "sudo", body: COMMANDS.sudo.d, tone: "danger" }); continue; }
       const p = /^(\.\/|\.\\)?\.?venv[\\/](bin|scripts)[\\/]activate(\.ps1)?$/i.test(t) ? "source"
         : low.replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
       prog = p; spec = COMMANDS[p] || null; idx = 0;
+      if (RUNS_OTHERS.test(p)) partly = true;
       if (/activate(\.ps1)?$/i.test(t)) {
         add("prog", { title: "Activate the virtual environment", body: "Switches this terminal to the project's private box of libraries. Your prompt shows (.venv) while it's on." });
         said.push({ name: t, says: "Switch on the project's virtual environment", set: sets }); continue;
@@ -461,6 +497,8 @@ function readCommand(cmd, depth = 0) {
     if (/^-/.test(t)) {
       if ((prog === "python" || prog === "python3" || prog === "py") && t === "-m") afterM = true;
       if (t === "-c" || t === "-e") script = true;
+      if (SHELLS.test(prog) && /^-[A-Za-z]*c[A-Za-z]*$/.test(t)) partly = true;
+      if (prog === "find" && /^-(exec|execdir|ok|okdir)$/.test(t)) partly = true;
       const fl = spec && spec.flags && (spec.flags[t] || spec.flags[low]);
       add("flag", { title: `Option ${t}`, body: fl || "An option that changes how the command behaves." });
       continue;
@@ -484,12 +522,12 @@ function readCommand(cmd, depth = 0) {
     add("unk", { title: t, body: "A value given to the command, like a name or a number." });
   }
   end();
-  return { parts, said, inside, fed, unsure };
+  return { parts, said, inside, fed, unsure, partly };
 }
 /* How many commands are described in full; the rest are counted and named. */
 const DESCRIBED = 5;
 function explainCommand(cmd) {
-  const { parts, said, inside, fed, unsure } = readCommand(cmd);
+  const { parts, said, inside, fed, unsure, partly } = readCommand(cmd);
   const phrase = c => c.says.replace(/\.$/, "") + (c.file ? ` (${c.file})` : "") + (c.set && c.set.length ? `, with ${c.set.join(", ")} set for it` : "") + ".";
   const shown = said.length > DESCRIBED ? said.slice(0, DESCRIBED - 1) : said;
   let summary = !said.length ? "A command." : said.length === 1 ? capital(phrase(said[0]))
@@ -497,7 +535,8 @@ function explainCommand(cmd) {
   if (shown.length < said.length) summary += ` And ${said.length - shown.length} more, not described here: ${[...new Set(said.slice(shown.length).map(c => c.name))].join(", ")}.`;
   if (inside.length) summary += ` Contains a command inside $( ) or backticks, which runs too: ${[...new Set(inside)].join(", ")}.`;
   if (fed) summary += " The lines after << are run as code and aren't described here.";
-  if (unsure) summary = `This card can't tell for sure where the text after << ends, so it shows those lines as commands. Read the whole command. ${summary}`;
+  if (partly && !unsure) summary = `This card couldn't read all of it. Read the whole command shown here. ${summary}`;
+  if (unsure) summary =`This card can't tell for sure where the text after << ends, so it shows those lines as commands. Read the whole command. ${summary}`;
   return { parts, summary, risks: risksOf(cmd) };
 }
 /* A card cut to a beginning and an end describes no command: what stands in the middle isn't there to be read. */
