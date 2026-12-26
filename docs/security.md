@@ -21,9 +21,12 @@ server of its own and no accounts. The design assumes:
   "Root in the terminal" (which needs a password, is refused while passwordless sudo works, asks for a fresh
   two-factor code when one is set up, and raises an alert). Shells start through a small single-threaded stub, not
   `preexec_fn`. The flag travels on the command line, never the environment.
-- **Pairing.** A browser pairs with a one-time link (needs your user account on this computer) or a password (salted
+- **Pairing.** A browser pairs with a one-time link or a password (salted
   hash, rate limited, optional authenticator-app code and recovery codes) or an optional GitHub/Google device-flow
-  sign-in. The owner key and password are readable only by you (`0600`).
+  sign-in. The owner key and password are readable only by you (`0600`). A link opened by Lunete is on the browser's
+  command line, which other users of the computer can read. On Linux Lunete refuses its code from another user's
+  connection (root aside) and keeps it usable for you. On macOS and Windows only single use and the 10-minute limit
+  protect it.
 - **The Nodes tab starts and stops services, and asks this computer what is running.** It runs `systemctl --user show` to read, and
   `systemctl --user start` or `stop` only for a switch you confirm. The unit names come from a fixed list inside Lunete and the
   request carries ids, never a unit name; the command runs without a shell. A switch is a change, so it needs a paired browser, the

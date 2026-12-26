@@ -34,7 +34,7 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import me
-from .auth import Owner
+from .auth import Owner, from_another_user
 from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
@@ -752,6 +752,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                            + (f"; wait {wait} s" if wait else "") + (two_factor_hint() if codes else ""), "wait": wait},
                                           HTTPStatus.FORBIDDEN)
                 else:
+                    if from_another_user(self.client_address, self.connection.getsockname()):  # the code stays usable
+                        refused("high", "Another user on this computer tried to pair",
+                                "They sent a pairing code, which they can read from the list of running programs. "
+                                "It was refused.", "pair-user")
+                        return self._json({"error": "pair from your own user account"}, HTTPStatus.FORBIDDEN)
                     token = owner.redeem(body.get("code"))
                     if not token:
                         refused("medium", "A pairing code was refused",
