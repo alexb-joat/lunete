@@ -124,6 +124,16 @@ class OtherShells(unittest.TestCase):
                 out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": {"command": command}})
                 self.assertEqual(list(out), ["systemMessage"])
 
+    def test_a_list_with_a_space_in_the_program_path_is_held(self):
+        calls = ({"command": ["/opt/my tools/git", "reset", "-q", "--hard"]},
+                 {"command": ["/opt/my tools/rm", "x", "-rf"]},
+                 {"command": ["/opt/my tools/git", "push", "origin", "main", "--force"]},
+                 {"command": ["/opt/my tools/git"], "args": ["reset", "--hard"]})
+        for tool_input in calls:
+            with self.subTest(tool_input=tool_input):
+                out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": tool_input}, "deny")
+                self.assertEqual(self.decision(out), "deny")
+
     def test_a_skill_line_that_nobody_can_approve_is_not_run(self):
         """The PreSkillShellCommand payload (hooks page, read 26 December 2026). Claude Code treats "ask" as "deny" there."""
         call = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "permission_mode": "default",

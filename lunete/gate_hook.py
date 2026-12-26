@@ -181,14 +181,19 @@ def command_of(name: str, tool_input) -> str | None:
     if name in SHELLS:
         return command if isinstance(command, str) else None
     command = command if isinstance(command, (str, list)) else tool_input.get("cmd")  # an unknown shell: the usual other name
+    args = tool_input.get("args")
+    args = args if isinstance(args, list) and all(isinstance(a, str) for a in args) else []
     if isinstance(command, list) and command and all(isinstance(c, str) for c in command):
         import shlex
-        # Program and arguments, as mcp-shell-server takes them; or, when the first item holds a space, whole command lines.
-        command = "\n".join(command) if " " in command[0].strip() else shlex.join(command)
+        # Program and arguments, as mcp-shell-server takes them; or, when the first item holds a space, whole command
+        # lines. A program path can hold a space too and nothing tells the two apart, so then the list is judged both ways.
+        tail = f" {shlex.join(args)}" if args else ""
+        if " " in command[0].strip():
+            return " ".join(command + args) + "\n" + "\n".join(command) + tail
+        return (shlex.join(command) + tail).strip()
     if not isinstance(command, str):
         return None
-    args = tool_input.get("args")
-    if isinstance(args, list) and all(isinstance(a, str) for a in args):
+    if args:
         import shlex
         command = f"{command} {shlex.join(args)}".strip()
     return command
