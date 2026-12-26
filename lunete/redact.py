@@ -540,6 +540,16 @@ def visible(text: str) -> str:
     return _MARKS.sub(lambda m: m[0] if m[1] else f"\u27e8U+{ord(m[0]):04X}\u27e9", text)
 
 
+# In a command only a space or a tab ends a word. These look like a space, or like nothing, and are part of the word they
+# stand in, so there they show as their code too. In a file name they are ordinary and stay.
+_BLANKS = re.compile("[\u00a0\u1680\u2000-\u200a\u202f\u205f\u2800\u3000\U00016fe4\U0001d159]")
+
+
+def visible_command(text: str) -> str:
+    """`visible` for a command: the blank characters that don't end a word are labelled as well."""
+    return _BLANKS.sub(lambda m: f"\u27e8U+{ord(m[0]):04X}\u27e9", visible(text))
+
+
 def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> str:
     """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
     after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
@@ -547,7 +557,7 @@ def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> s
     text = _masked(text, _spans(text)[0])
     for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
         text = shape.sub(MASK, text)
-    text = visible(text)
+    text = visible_command(text)
     return text if limit is None else _cut(text, limit)
 
 
