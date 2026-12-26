@@ -1308,7 +1308,9 @@ function eventPanel(ev, src) {
       const what = { persistence: "If you didn't add this yourself, or you don't know the program, look at the file before your next login and remove what you don't recognise.",
         refused_access: "Nothing got through. If it repeats and isn't one of your own old browser tabs or links, something on this computer is probing Lunete or Trioditis.",
         system_log: "If you didn't run this or log in, change your password and check who has access.",
-        stalls: "The session does nothing until you act: after a usage limit, continue it once the limit resets; after an API error, check the connection and send your last message again.",
+        stalls: String(ev.data?.actor?.name || "").includes("(subagent)")
+          ? "Claude was told that its helper stopped. Look only if the session stops too."
+          : "The session does nothing until you act: after a usage limit, continue it once the limit resets; after an API error, check the connection and send your last message again.",
         ai_commands: "The AI ran this on its own. Check that it did what you asked; in Claude Code you can require approval for such commands." }[ev.source];
       rows.push(["Severity", SEV[ev.severity]?.label || ev.severity], ["Source", ALERT_SOURCES[ev.source]?.label || ev.source, ALERT_SOURCES[ev.source]?.tip],
         ev.expected && ["Expected", "yes", "Lunete made this change itself."], ev.data && ev.data.path && ["Where", ev.data.path], ev.data && ev.data.cwd && ["Folder", ev.data.cwd]);
@@ -2902,7 +2904,7 @@ const SEV = { critical: { n: 3, label: "Critical", icon: "danger" }, high: { n: 
   medium: { n: 1, label: "Medium", icon: "warn" }, info: { n: 0, label: "Info", icon: "info" } };
 const ALERT_SOURCES = {
   ai_commands: { label: "Commands the AI ran", tip: "Risky shell commands an AI agent (Claude Code) ran in this project." },
-  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped and waits for you: a usage limit, an API error it gave up on, or a permission prompt nobody answered." },
+  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped: a usage limit, an API error it gave up on, or a permission prompt nobody answered. A session waits for you; a stopped helper (subagent) reports to Claude, not to you." },
   refused_access: { label: "Refused access", tip: "Requests Lunete or Trioditis turned away: other websites, wrong keys, other host names." },
   persistence: { label: "Persistence changes", tip: "Something set itself up to run later: login items, scheduled jobs, shell startup files, SSH keys, Git hooks." },
   system_log: { label: "sudo and logins", tip: "Administrator commands and logins, from the system journal." },
@@ -2924,7 +2926,9 @@ function alertFromCommand(ev) {
 function addAlert(a, live) {
   if (!a || AL.list.has(a.uid)) return;
   AL.list.set(a.uid, a);  // kept even when its source is off, so switching it back on shows it
-  if (live && PREFS.alerts[a.source] !== false && !a.expected && SEV[a.severity].n >= SEV[PREFS.alerts.toast_min].n) notifyAlert(a);
+  const waits = a.source === "stalls" && GATE.state === "ready";  // told as a wait, once, by waitTell()
+  if (live && waits) loadGate();
+  if (live && !waits && PREFS.alerts[a.source] !== false && !a.expected && SEV[a.severity].n >= SEV[PREFS.alerts.toast_min].n) notifyAlert(a);
   paintAlertBadge();
   if (currentTab === "alerts") renderAlerts();
 }
@@ -3104,7 +3108,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
    reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
 const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null,
-  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false };
+  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false, waitLines: [], waitNotes: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
 const gatePlace = it => (it.project || gateProject(it.cwd)) + (it.worktree ? ` (worktree ${gateShort(it.worktree, 40)})` : "");
@@ -3208,7 +3212,7 @@ async function loadGate() {
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
     else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; gateResults(j.results || []); }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
-  paintGate(); gateTell();
+  paintGate(); gateTell(); if (GATE.state === "ready") waitTell();
   if (GATE.again) { GATE.again = false; if (GATE.state === "ready") loadGate(); }
 }
 async function gateDecide(item, decision) {
@@ -3424,8 +3428,63 @@ function teamNote(x) {
       onclick: () => teamAct("/api/team/know", { stop: t.id, on: !t.known }, key) }, t.known ? "Take back “I know”" : "I know, no help needed")));
 }
 
-/* A question has no event to wait for, so while Review is open and the page is in view it is looked at again now and then. */
-setInterval(() => { if (currentTab === "alerts" && !document.hidden && GATE.state === "ready") loadGate(); }, 20000);
+/* A question has no event to wait for, and a wait is told from every tab, also one that isn't in front, so the list is
+   looked at again now and then. A server that didn't answer is tried again too, except under Review, which says so. */
+setInterval(() => { if (GATE.state === "ready" || (GATE.state === "error" && currentTab !== "alerts")) loadGate(); }, 20000);
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && GATE.state === "ready") loadGate(); });
+
+/* The other things that wait for a person (a question, a permission prompt, a stopped session) are told once too: after
+   the time it usually takes to answer anyway, by the session's name and a fixed reason, never the question or what Claude
+   Code wrote. The browser remembers what was told, also in another tab and after a reload. A session that already has a
+   told wait, or a held command, on the list isn't told a second time. A subagent's stop is never on the list. */
+const WAIT_AFTER_S = { question: 60, permission: 0, stall: 120 };
+const WAIT_SAYS = { question: () => "asked you a question", permission: () => "waits for your permission", stall: x => "stopped: " + x.reason };
+const waitName = x => x.title || `Claude Code session ${String(x.session).slice(0, 8)}`;
+function waitsNow() {  // one entry per session, with every wait the list has for it; a question names the reason first
+  const stops = PREFS.alerts.stalls !== false, sessions = new Map();
+  for (const [kind, list] of [["question", GATE.questions], ["permission", stops ? GATE.permissions : []], ["stall", stops ? GATE.stalls : []]])
+    for (const x of list) {
+      const s = sessions.get(x.session) || { kind, x, ids: [], due: false };
+      sessions.set(x.session, s);
+      s.ids.push(`${kind}:${x.session}:${x.at}`);
+      s.due = s.due || Date.now() / 1000 - x.at >= WAIT_AFTER_S[kind];
+    }
+  return [...sessions.values()];
+}
+function waitTell() {
+  const now = waitsNow(), listed = new Set(now.flatMap(s => s.ids));
+  waitHush(listed);
+  // a line in a tab nobody sees is gone before anyone looks: nothing is marked told until it can reach the person
+  if (document.hidden && !(PREFS.alerts.notify && "Notification" in window && Notification.permission === "granted")) return;
+  const told = new Set(store.get("waitsTold", [])), held = new Set(GATE.items.map(it => it.session)), fresh = [];
+  for (const s of now) {
+    if (held.has(s.x.session)) continue;  // told after the command is answered, if it still waits then
+    const known = s.ids.some(id => told.has(id));
+    if (!known && !s.due) continue;
+    if (!known) fresh.push(s);
+    s.ids.forEach(id => told.add(id));
+  }
+  store.set("waitsTold", [...told].slice(-200));
+  if (!fresh.length || (currentTab === "alerts" && !document.hidden && document.hasFocus())) return;
+  const { kind, x, ids } = fresh[0], one = fresh.length === 1, says = WAIT_SAYS[kind](x);
+  const names = fresh.slice(0, 3).map(s => waitName(s.x)).join(", ") + (fresh.length > 3 ? ` and ${fresh.length - 3} more` : "");
+  const all = fresh.flatMap(s => s.ids);
+  if (currentTab !== "alerts")
+    GATE.waitLines.push({ ids: all, el: toast(one ? `${waitName(x)}: ${says}` : `${fresh.length} sessions wait for you in Review`) });
+  const note = popUp(one ? `Lunete · ${waitName(x)}` : "Lunete", one ? says[0].toUpperCase() + says.slice(1) + "." : `${fresh.length} sessions wait for you: ${names}.`,
+    "wait-" + ids[0], "high");
+  if (!note) return;
+  GATE.waitNotes.push({ ids: all, el: note });
+  note.onclick = () => { focus(); showTab("alerts"); note.close(); };
+}
+/* Answered, or moved on by itself: the line and the notification go. */
+function waitHush(listed) {
+  const open = w => w.ids.some(id => listed.has(id));
+  GATE.waitNotes.filter(w => !open(w)).forEach(w => w.el.close());
+  GATE.waitLines.filter(w => !open(w)).forEach(w => w.el.remove());
+  GATE.waitNotes = GATE.waitNotes.filter(open); GATE.waitLines = GATE.waitLines.filter(open);
+}
 
 /* =========================================================== the change log */
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
