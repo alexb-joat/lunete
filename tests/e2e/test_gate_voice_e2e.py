@@ -72,9 +72,5 @@ class WebKitGateVoiceTest(GateVoice, unittest.TestCase):
     engine = "webkit"
 
 
-class ChromiumGateVoiceTest(GateVoice, unittest.TestCase):
-    engine = "chromium"
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -266,13 +266,13 @@ class GateCards(GateHarness):
         self.assertIn("waiting behind", self.page.locator(".gate-queued").inner_text())
         texts = self.page.evaluate(f"[...{CARDS}].map(c => c.innerText)")
         self.assertTrue(any("rm -rf build" in t for t in texts) and any("systemctl stop nginx" in t for t in texts), texts)
-        self.page.click(".gate-card[aria-label*='rm -rf build'] [data-role=deny]")  # answering the first brings the queued one forward
+        self.page.locator(".gate-card", has_text="rm -rf build").locator("[data-role=deny]").click()  # answering the first brings the queued one forward
         self.assertEqual(a1.wait()["decision"], "deny")
         self.page.wait_for_function("() => !document.querySelector('.gate-queued') && document.querySelectorAll('.gate-card').length === 2", timeout=15000)
         self.assertIn("rm -rf dist", self.page.locator("#gate-slot").inner_text())
-        self.page.click(".gate-card[aria-label*='rm -rf dist'] [data-role=allow]")
+        self.page.locator(".gate-card", has_text="rm -rf dist").locator("[data-role=allow]").click()
         self.assertEqual(a2.wait()["decision"], "allow")
-        self.page.click(".gate-card[aria-label*='nginx'] [data-role=deny]")
+        self.page.locator(".gate-card", has_text="nginx").locator("[data-role=deny]").click()
         self.assertEqual(b1.wait()["decision"], "deny")
         self.wait_cards(0)
 
@@ -280,7 +280,7 @@ class GateCards(GateHarness):
         self.open_review()
         first, second = FakeHook(self, session="sess-a"), FakeHook(self, command="rm -rf dist", session="sess-b")
         self.wait_cards(2)
-        self.page.locator(".gate-card[aria-label*='rm -rf dist']").focus()
+        self.page.locator(".gate-card", has_text="rm -rf dist").focus()
         self.page.keyboard.press("d")
         self.assertEqual(second.wait()["decision"], "deny")
         self.wait_cards(1)
