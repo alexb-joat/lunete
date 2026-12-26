@@ -51,7 +51,7 @@ Every other command runs as before, with no wait and no network. **Caution** com
 
 When a held command is asked about, **Review** shows it at the top, under **Waiting on you**:
 
-- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
+- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩; some blank ones, such as U+2800 or a no-break space, still look like a space;
 - the project it is for, and the rule that held it;
 - for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything. When that can't be told from the command (a variable, a script it loads, a `cd` that may not have run), the card says so and names nothing;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
@@ -95,7 +95,7 @@ If the session then asks for **the same command again** after it failed, the new
 
 ## When nobody can answer
 
-If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
+If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. That holds only for a hook that runs: a hook that can't start (its Lunete or its Python is gone, for example) or that crashes while starting lets the command through, because Claude Code carries on after a failed hook. What happens to a held command depends on the mode Claude Code is in:
 
 | Claude Code's mode | What happens to the held command |
 |---|---|
@@ -134,6 +134,9 @@ If another plugin or hook on your computer also holds risky Bash commands, Claud
 ## Known limits
 
 - **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
+- **Not Claude Code's other shell tools.** Commands Claude Code runs through its PowerShell tool or its Monitor tool are not held. On Windows it may use PowerShell instead of Bash, so the Windows commands in the table are held only when they go through Bash.
+- **A command inside a file is not seen.** Lunete reads the command an agent hands to a shell tool, not what that command goes on to do: a script, a Makefile, an `npm` or Git hook, or anything the program runs by itself can delete files without a card, and so can the agent's file editor. It is a safety net for ordinary mistakes, not a sandbox.
+- **A project can switch hooks off.** `gate status` doesn't notice a project whose own `.claude/settings.json` or `settings.local.json` has `"disableAllHooks": true`. In that project nothing is held.
 - **Claude Code only.** Another AI helper isn't asked.
 - **No teammate can answer for you.** The [team view](pairing-and-sync.md#team-view) doesn't show held commands, and only a browser paired with your own Lunete can allow or deny them.
 - **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone; a page you have open there shows the wait like any other.

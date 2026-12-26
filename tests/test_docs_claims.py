@@ -885,7 +885,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertIn("(approvals.md)", GUIDE)
         row = find(r"^\| \*\*Approvals\*\* \| (.*) \|$", README, "README: the Approvals row").group(1)
         self.assertIn("Off until you run `python3 -m lunete gate install`", row)
-        self.assertIn("waits at the top of Review until you press Allow or Deny", row)
+        self.assertIn("waits at the top of Review for your Allow or Deny, 5 minutes by default", row)
         self.assertNotIn("only **watches**", README)  # the old sentence: it is no longer all Lunete does
         sentence = find(r"Lunete \*\*watches\*\*, and never changes your project's files\. [^\n]+", README,
                         "README: what Lunete does besides watching").group(0)
@@ -900,11 +900,11 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertIn("`127.0.0.1` only", privacy)
         self.assertIn("the key itself is never sent", privacy)
         self.assertIn("a key only you can read", privacy)
-        # Known limits: Bash only, Claude Code only, this computer, danger level only, a quoted mention is held, never silently let through
+        # Known limits: Bash only, Claude Code only, this computer, danger level only, a quoted mention is held, what happens with no answer
         limit = find(r"^- \*\*Approvals hold Bash commands from Claude Code, on this computer, at danger level only:\*\* ([^\n]+)", README,
                      "README Known limits: approvals").group(1)
         for said in ("not Edit or Write", "not another AI helper", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
-                     "never let through silently", "Claude Code asks you in its terminal, or refuses"):
+                     "a hook that fails to run lets the command through", "Claude Code asks you in its terminal, or refuses"):
             self.assertIn(said, limit)
         self.assertTrue(risks.holds(risks.classify('grep -rn "sudo" notes')))
         self.assertFalse(risks.holds(risks.classify("git add . && pip install requests")))  # caution commands are not held ("danger level only")
@@ -1111,6 +1111,49 @@ class DawnDuskClaimsTest(unittest.TestCase):
         self.assertNotIn("theme", look)
         self.assertEqual(look["brightness"], 50)
         self.assertIn('id === "dusk" ? "Dusk" : "Dawn"', js("app.js"))
+
+
+class PlainTruthTest(unittest.TestCase):
+    """Sentences the pages must not overstate."""
+
+    def test_a_wait_ends_and_an_outside_helper_asks_by_default(self):
+        for text in (README, GUIDE):
+            self.assertNotIn("until you press Allow or Deny", text)
+            find(r"for your Allow or Deny, 5 minutes by default", text, "the wait ends")
+        self.assertEqual(gate.DEFAULT_WAIT_S, 300)
+        find(r"asks before edits and commands by default", GUIDE, "guide: Cline")
+
+    def test_two_tools_ask_at_the_same_time(self):
+        self.assertNotIn("one after the other. Use one", APPROVALS)
+        find(r"\*\*both will ask for the same command\*\*, at the same time", APPROVALS, "approvals: two tools")
+
+    def test_the_security_page_says_what_the_logs_hold(self):
+        self.assertNotIn("(metadata only)", SECURITY)
+
+
+class GapsSaidTest(unittest.TestCase):
+    """What approvals and pairing don't cover is written down. When a gap is repaired, change its sentence here."""
+
+    def test_a_command_inside_a_file_is_not_seen(self):
+        find(r"a script, a Makefile, an `npm` or Git hook", APPROVALS, "approvals: inside a file")
+        find(r"inside a script or a Makefile isn't seen", README, "README: inside a file")
+
+    def test_a_hook_that_cannot_start_lets_the_command_through(self):
+        for text in (README, APPROVALS):
+            find(r"[Aa] hook that (fails to run|can't start)[^.]*lets the command through", text, "a failed hook")
+        self.assertNotIn("is never let through silently", README)
+
+    def test_the_other_shell_tools(self):
+        event = json.dumps({"tool_name": "PowerShell", "tool_input": {"command": "rm -rf x"}})
+        self.assertEqual(gate_hook.run(event, lambda: Path(tempfile.gettempdir())), "")  # no opinion
+        find(r"PowerShell tool or its Monitor tool are not held", APPROVALS, "approvals: other shell tools")
+
+    def test_disabled_hooks_of_a_project(self):
+        find(r"doesn't notice a project whose own", APPROVALS, "approvals: a project that switches hooks off")
+
+    def test_rotate_and_open_shells(self):
+        for text in (PAIRING, SECURITY):
+            find(r"terminal shell that is already open keeps running", text, "rotate")
 
 
 if __name__ == "__main__":

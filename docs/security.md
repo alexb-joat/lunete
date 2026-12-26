@@ -88,7 +88,8 @@ What Lunete does not try to do, so you can plan around it:
 - Leave "Root in the terminal" off unless you need it.
 - Keep `~/.lunete` private (the program sets `0700`); do not sync it with a service you do not trust, because
   it holds the owner key and session records.
-- If a pairing link, owner key or recovery code was ever pasted anywhere, rotate it: `python3 -m lunete pair --rotate`.
+- If a pairing link, owner key or recovery code was ever pasted anywhere, rotate it: `python3 -m lunete pair --rotate`. Then
+  stop Lunete and start it again: a terminal shell that is already open keeps running after the rotate.
 
 ## Browsers and systems
 
