@@ -499,7 +499,15 @@ function cmdLine(cmd, prompt = "$") {
      rows is counted instead of shown: it could push the next command out of sight. */
   const rows = [[]];
   for (const p of ex.parts) if (p.nl) rows.push([]); else rows[rows.length - 1].push(p);
-  const line = h("div", { class: "cmd" });
+  /* The whole command is one Tab stop, so one Tab leads on to the buttons; the arrow keys walk its words. */
+  const words = [];
+  const line = h("div", { class: "cmd",
+    onfocusin: e => { if (words.includes(e.target)) for (const w of words) w.setAttribute("tabindex", w === e.target ? "0" : "-1"); },
+    onkeydown: e => {
+      const i = words.indexOf(e.target), to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: words.length - 1 }[e.key];
+      if (i < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault(); words[Math.max(0, Math.min(words.length - 1, to))].focus();
+    } });
   let empty = 0;
   const flush = () => {
     if (empty > 2) line.append(h("div", { class: "ln gone", text: `(${empty} empty lines)` }));
@@ -512,7 +520,8 @@ function cmdLine(cmd, prompt = "$") {
     const el = h("div", { class: rows.length > 1 ? "ln" : "ln one" }, n ? null : h("span", { class: "p", text: prompt }));
     row.forEach((p, i) => {
       el.append(i ? (p.gap ? " " : "") : n ? (p.gap || "").slice(0, 40) : "");
-      el.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t)));
+      const word = h("span", { class: "tok " + p.cls, tabindex: words.length ? "-1" : "0", tip: { ...p.tip, where: ex.summary } }, ...inOrder(p.t));
+      words.push(word); el.append(word);
     });
     line.append(el);
   });
@@ -551,6 +560,8 @@ function showTip(el) {
   if (t.why) tipEl.append(h("p", { class: "why", text: t.why }));
   if (t.warn) tipEl.append(h("p", { class: "warn", text: t.warn }));
   if (t.where) tipEl.append(h("div", { class: "where", text: t.where }));
+  if (el.matches(".tok:focus-visible") && el.closest(".cmd").querySelectorAll(".tok").length > 1)
+    tipEl.append(h("div", { class: "more", text: "Arrow keys move to the other words." }));
   if (el.classList.contains("pickable")) tipEl.append(h("div", { class: "more", text: touchy() ? "Tap again for every detail." : "Click for every detail." }));
   tipEl.classList.add("on"); tipFor = el;
   const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, hgt = tipEl.offsetHeight;

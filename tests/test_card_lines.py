@@ -26,7 +26,8 @@ vm.createContext(ctx);
 vm.runInContext(src.slice(from, end) + "\n;globalThis.E = explainCommand; globalThis.L = cmdLine;", ctx);
 const out = JSON.parse(fs.readFileSync(0, "utf8")).map(cmd => {
   const ex = ctx.E(cmd);
-  return { lines: ctx.L(cmd).line.kids.map(text), summary: ex.summary,
+  const line = ctx.L(cmd).line, stops = n => typeof n !== "object" ? [] : [...("tabindex" in n.props ? [n.props.tabindex] : []), ...n.kids.flatMap(stops)];
+  return { lines: line.kids.map(text), summary: ex.summary, stops: stops(line),
     programs: ex.parts.filter(p => p.cls === "prog" || p.cls === "unk").map(p => p.t) };
 });
 console.log(JSON.stringify(out));
@@ -49,6 +50,10 @@ class CardLinesTest(unittest.TestCase):
                    "git status\npython3 other.py"]
         for command, got in zip(samples, read(*samples), strict=True):
             self.assertEqual([line.lstrip("$") for line in got["lines"]], command.split("\n"), command)
+
+    def test_a_command_is_one_tab_stop_and_every_word_can_still_take_focus(self):
+        (got,) = read("npm run build --all\npython3 other.py")
+        self.assertEqual(got["stops"], ["0"] + ["-1"] * 5)
 
     def test_every_command_is_described(self):
         two, comment, heredoc, back, gap = read(
