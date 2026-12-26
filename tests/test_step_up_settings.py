@@ -18,6 +18,7 @@ from tests.test_lunete import free_port
 
 SWITCHES = ("ai_commands", "stalls", "refused_access", "persistence", "system_log", "cost")
 CHANGES = [{"features": {"terminal": True}}, {"security": {"session_minutes": 10080}},
+           {"approvals": {"wait_seconds": 10}}, {"approvals": {"other_gates": ["some-plugin"]}},
            *({"alerts": {name: False}} for name in SWITCHES)]
 
 

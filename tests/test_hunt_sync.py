@@ -382,13 +382,13 @@ class SyncHuntTest(unittest.TestCase):
     def private_team(self):
         """A is in the team and switched reading Claude Code off; B isn't in it yet and still has the defaults."""
         a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
-        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 450000}})
         a.push()
         return a, b
 
     def assertPrivate(self, *computers):
         for s in computers:
-            self.assertEqual((s.settings.data["sources"]["claude_code"], s.settings.data["approvals"]["wait_seconds"]), (False, 900))
+            self.assertEqual((s.settings.data["sources"]["claude_code"], s.settings.data["usage"]["fresh_threshold"]), (False, 450000))
 
     def answer_lost(self):
         """The next copy is saved, but this computer is told that it wasn't."""
@@ -414,7 +414,7 @@ class SyncHuntTest(unittest.TestCase):
 
     def test_setting_up_again_that_fails_late_leaves_the_teams_settings(self):
         a, b = self.computer("a", "A"), self.computer("b", "B")
-        a.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 900}})
+        a.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 450000}})
         a.push()
         with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
             b.setup("folder", PASS, path=str(self.folder))
@@ -450,10 +450,10 @@ class SyncHuntTest(unittest.TestCase):
                     self.setUp()
                     a, b = self.apart(0)
                     with mock.patch.object(S.time, "time", return_value=self.T + 700):
-                        b.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 600}})
+                        b.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 300000}})
                         with self.answer_lost(), self.assertRaises(S.SyncError):
                             b.push()
-                        b.settings.update({"approvals": {"wait_seconds": 900}})
+                        b.settings.update({"usage": {"fresh_threshold": 450000}})
                         b._note_changes()
                         if first_retry_looks:
                             with mock.patch.object(S.FolderBackend, "write", side_effect=S.SyncError("no")), self.assertRaises(S.SyncError):

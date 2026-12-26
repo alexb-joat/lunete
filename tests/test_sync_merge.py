@@ -75,37 +75,37 @@ class Merge(Base):
     def offline_change(self, meanwhile):
         """The laptop, without the folder, stops reading Claude Code and shortens the approval wait; `meanwhile` happens a day later."""
         desk, laptop = self.pair()
-        desk.settings.update({"sources": {"claude_code": True}, "approvals": {"wait_seconds": 1800}})
+        desk.settings.update({"sources": {"claude_code": True}, "usage": {"fresh_threshold": 900000}})
         self.run_for(700, desk, laptop)
         away = self.folder.with_name("away")
         self.folder.rename(away)
-        laptop.settings.update({"sources": {"claude_code": False}, "approvals": {"wait_seconds": 30}})
+        laptop.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 15000}})
         self.run_for(30, laptop)
         away.rename(self.folder)
         self.now += DAY
         meanwhile(desk)
         self.now += DAY
         self.run_for(700, laptop, desk)
-        return [(s.settings.data["sources"]["claude_code"], s.settings.data["approvals"]["wait_seconds"], *self.get(s, "density"))
+        return [(s.settings.data["sources"]["claude_code"], s.settings.data["usage"]["fresh_threshold"], *self.get(s, "density"))
                 for s in (desk, laptop)]
 
     def test_an_offline_change_is_not_undone_by_a_change_to_another_setting(self):
         def density(desk):
             self.set(desk, density="compact")
             self.run_for(30, desk)
-        self.assertEqual(self.offline_change(density), [(False, 30, "compact")] * 2)
+        self.assertEqual(self.offline_change(density), [(False, 15000, "compact")] * 2)
 
     def test_an_offline_change_is_not_undone_when_a_third_computer_switches_sync_off(self):
         def third(desk):
             with self.at(self.now):
                 self.computer("tablet", "tablet").disconnect()
-        self.assertEqual(self.offline_change(third), [(False, 30, "comfortable")] * 2)
+        self.assertEqual(self.offline_change(third), [(False, 15000, "comfortable")] * 2)
 
     def test_of_an_offline_changes_settings_only_the_one_changed_later_elsewhere_gives_way(self):
         def session(desk):
-            desk.settings.update({"approvals": {"wait_seconds": 60}})
+            desk.settings.update({"usage": {"fresh_threshold": 30000}})
             self.run_for(30, desk)
-        self.assertEqual(self.offline_change(session), [(False, 60, "comfortable")] * 2)
+        self.assertEqual(self.offline_change(session), [(False, 30000, "comfortable")] * 2)
 
     def test_a_change_made_just_before_the_five_minute_look_stays(self):
         desk, laptop = self.pair()

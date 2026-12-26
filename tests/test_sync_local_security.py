@@ -12,6 +12,7 @@ from tests.test_hunt_sync_round2 import Base
 
 SWITCHES = ("ai_commands", "stalls", "refused_access", "persistence", "system_log", "cost")
 WEAKEST = {"features": {"terminal": True}, "security": {"session_minutes": 10080},
+           "approvals": {"wait_seconds": 10, "other_gates": ["some-plugin"]},
            "alerts": {name: False for name in SWITCHES}}
 
 
@@ -26,6 +27,7 @@ class SecurityChoicesStayOnTheirComputer(Base):
     def assert_none_in(self, settings):
         self.assertNotIn("terminal", settings.get("features", {}))
         self.assertNotIn("session_minutes", settings.get("security", {}))
+        self.assertEqual(sorted({"wait_seconds", "other_gates"} & set(settings.get("approvals", {}))), [])
         self.assertEqual(sorted(set(SWITCHES) & set(settings.get("alerts", {}))), [])
 
     def test_they_are_not_sent(self):

@@ -344,8 +344,10 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
         self.assertEqual(len(said), len(local))
         # "So do the security choices: the alert switches, the session length and whether the in-page terminal is on"
         find(r"So do the security choices: the alert switches in Settings → Watching, the session length and whether the "
-             r"in-page terminal is on\. Sync neither sends nor takes them", PAIRING, "sync: the security choices that stay local")
-        choices = {("features", "terminal"), ("security", "session_minutes")} | {
+             r"in-page terminal is on; also how long a risky command waits for your answer and which other tools hold commands\. "
+             r"Sync neither sends nor takes them", PAIRING, "sync: the security choices that stay local")
+        choices = {("features", "terminal"), ("security", "session_minutes"),
+                   ("approvals", "wait_seconds"), ("approvals", "other_gates")} | {
             ("alerts", n) for n in ("ai_commands", "stalls", "refused_access", "persistence", "system_log", "cost")}
         self.assertEqual(set(sync.MACHINE_ONLY), local | choices)
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
