@@ -1922,10 +1922,11 @@ function applyLayout(layout) {
   for (const p of ["top", "bottom", "left", "right"]) root.classList.toggle("nav-" + p, layout.nav_position === p);
   root.classList.toggle("nav-labels", layout.nav_labels);
   (layout.nav_position === "top" ? $("#nav-top-slot") : document.body).append(nav);
-  nav.replaceChildren(...visibleViews().map(v => h("button", { role: "tab", type: "button", id: "tab-" + v, "aria-controls": "view-" + v,
+  // The tab list holds the views only: Settings and Help are buttons beside it, not tabs.
+  nav.replaceChildren(h("div", { role: "tablist", "aria-label": "Views" }, ...visibleViews().map(v => h("button", { role: "tab", type: "button", id: "tab-" + v, "aria-controls": "view-" + v,
       "aria-label": VIEWS[v].label, "aria-selected": String(v === currentTab), tabindex: v === currentTab ? "0" : "-1",
       tip: { title: VIEWS[v].label, body: VIEWS[v].tip }, onclick: () => showTab(v) },
-      icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null)),
+      icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null))),
     h("span", { class: "sep" }),
     h("button", { type: "button", id: "open-settings", "aria-label": "Settings", tip: { title: "Settings", body: "Appearance, what Lunete watches, pairing, sync and this computer." }, onclick: () => openSettings() },
       icon("settings"), h("span", { class: "lbl", text: "Settings" })),
