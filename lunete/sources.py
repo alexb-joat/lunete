@@ -863,7 +863,8 @@ class ClaudeCodeWatcher:
 
     def _stall_alert(self, r: dict, content: list, subagent: bool, worktree: str | None) -> None:
         """Claude Code gave up a turn on its own (a session then waits for a person,
-        a subagent reports to Claude): it writes a "<synthetic>" line marked isApiErrorMessage, with the kind in apiError (usage_limit_reached carries the reset time in its text).
+        a subagent reports to Claude): it writes a "<synthetic>" line marked isApiErrorMessage, with the
+        kind in apiError (usage_limit_reached carries the reset time in its text).
         One alert per line: the fingerprint is the line's uuid, so reading the transcript again never repeats it."""
         if self.alerter is None:
             return
