@@ -143,11 +143,21 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+def _task_args(cmd: list[str]) -> list[str]:
+    """`command()` as a scheduled task's arguments. The task inherits nothing from the PowerShell that registers it,
+    so its own start line says where the package is and which data folder to use."""
+    env = {"PYTHONPATH": PKG_PARENT, **_home_env()}  # PYTHONPATH also for what Lunete starts itself
+    code = (f"import os, sys; os.environ.update({env!r}); "
+            f"sys.path[:] = [{PKG_PARENT!r}] + [p for p in sys.path if p]; "  # '' is the watched folder: not on the path
+            "import runpy; runpy.run_module('lunete', run_name='__main__', alter_sys=True)")
+    return ["-c", code, *cmd[3:]]  # cmd[1:3] is `-m lunete`
+
+
 def render_task_script(folder: Path, port: int, start: bool = True) -> str:
     cmd = command(folder, port)
-    args = subprocess.list2cmdline(cmd[1:])
+    args = subprocess.list2cmdline(_task_args(cmd))
     # Stop: a registration Windows refuses must not be forgotten when a later line works
-    return (f"$ErrorActionPreference = 'Stop'; $env:PYTHONPATH = {_ps_quote(PKG_PARENT)}; "
+    return ("$ErrorActionPreference = 'Stop'; "
             f"$a = New-ScheduledTaskAction -Execute {_ps_quote(cmd[0])} -Argument {_ps_quote(args)} "
             f"-WorkingDirectory {_ps_quote(str(folder))}; "
             "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; "

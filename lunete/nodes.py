@@ -386,6 +386,7 @@ class _Read:
     numbers: dict[int, list[dict]] = field(default_factory=dict)  # port -> contract_numbers() of its reply
     ninshubur_state: dict | None = None
     at: float = 0.0
+    number: int = 0  # readings are numbered as they start
 
 
 class Nodes:
@@ -405,6 +406,7 @@ class Nodes:
         self._lock = threading.Lock()
         self._cache: _Read | None = None
         self._busy = False
+        self._started = 0
         self._previews: dict[str, Preview] = {}
         self.me = lunete_node(port)
         self.nodes: tuple[Node, ...] = (self.me, *REGISTRY_NODES)
@@ -507,16 +509,24 @@ class Nodes:
                     self._busy = True
                     threading.Thread(target=self._refresh, daemon=True).start()
                 return cached, True
-        read = self._read()
+        return self._read_and_keep(), False
+
+    def _read_and_keep(self) -> _Read:
+        """Take a reading and return the newest one there is: one that began earlier and ends later
+        (it may have seen a service as it was before a switch) never replaces a newer one."""
         with self._lock:
-            self._cache = read
-        return read, False
+            self._started += 1
+            number = self._started
+        read = self._read()
+        read.number = number
+        with self._lock:
+            if self._cache is None or number > self._cache.number:
+                self._cache = read
+            return self._cache
 
     def _refresh(self) -> None:
         try:
-            read = self._read()
-            with self._lock:
-                self._cache = read
+            self._read_and_keep()
         finally:
             with self._lock:
                 self._busy = False
