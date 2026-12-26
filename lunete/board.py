@@ -46,7 +46,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .nodes import ATTENTION, ON, STOPPED, Nodes, fmt
-from .programs import which
+from .programs import SYSTEM_PATH, which
 from .redact import redact
 from .sources import Tail, _epoch
 
@@ -316,9 +316,11 @@ PLAN_EVERY_S = 60.0  # the account-wide window read parses every project's trans
 
 def real_gh(exe: str, folder: Path) -> tuple[int, str, str]:
     """`gh run list` in `folder`: (return code, stdout, stderr). Only this read-only command is ever run."""
+    # gh starts git in the folder: it gets no GIT_ variable from outside and finds git where Lunete itself does.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_") and k.upper() != "PATH"}
     r = subprocess.run([exe, "run", "list", "--json", GH_FIELDS, "--limit", str(GH_LIMIT)], cwd=folder,  # noqa: S603
                        capture_output=True, text=True, timeout=GH_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL,
-                       env={**os.environ, **GH_ENV})
+                       env={**env, "PATH": SYSTEM_PATH, **GH_ENV})
     return r.returncode, r.stdout, r.stderr
 
 

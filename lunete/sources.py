@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import permission_prompts, risks
-from .programs import which
+from .programs import git_environment, which
 from .redact import redact, redact_command, redact_path
 
 SKIP_DIRS = {
@@ -232,7 +232,8 @@ class GitWatcher:
 
     # A repository's own settings can name programs for git to run (fsmonitor, hooks, the program that checks a
     # signature) and places to fetch missing objects from. Switch those off so a cloned repo can't execute anything
-    # or connect anywhere through us. Every git command goes through _run, which applies both.
+    # or connect anywhere through us. Every git command goes through _run, which applies both, in a small environment of
+    # its own (programs.git_environment).
     SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "log.showSignature=false",
             "-c", "fetch.bundleURI=",  # a bundle address is downloaded before git looks at the allowed transports
             "-c", "log.diffMerges=first-parent"]  # "remerge" would redo a merge with the repository's merge drivers
@@ -257,7 +258,7 @@ class GitWatcher:
         try:
             r = subprocess.run([self.git, *self.SAFE, "-C", str(self.root), *args],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
-                               env={**os.environ, **self.SAFE_ENV})
+                               env={**git_environment(), **self.SAFE_ENV})
         except (OSError, subprocess.SubprocessError):
             return None
         return r.stdout.strip() if r.returncode == 0 else None

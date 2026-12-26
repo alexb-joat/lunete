@@ -5,6 +5,7 @@
 Temporary folders and 127.0.0.1 only. The "program" is a marker script that notes it was started.
 """
 
+import ntpath
 import os
 import shutil
 import socket
@@ -15,6 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from lunete import board, conpty
+from lunete.programs import SYSTEM_PATH
 from lunete.sources import GitWatcher
 
 NEEDS_SH = unittest.skipIf(os.name == "nt", "the marker program is a shell script; the connection test covers Windows")
@@ -230,6 +233,104 @@ class GitSettingsTest(unittest.TestCase):
         self.remove_object("HEAD~1^{tree}")  # a tree:0 clone doesn't have it
         self.promise(str(self.root.parent))
         self.assertEqual([e["message"] for e in self.poll(w)], ["two", "three"])
+
+    def test_no_setting_that_names_a_program_starts_it(self):
+        """Every setting in git's documentation that names a program, in the repository and its submodule."""
+        inner = self.root / "sub"
+        inner.mkdir()
+        for args in (["init", "-q", "-b", "main"], ["config", "commit.gpgsign", "false"]):
+            subprocess.run(["git", "-C", str(inner), *args], check=True)
+
+        def save_inner(text):
+            (inner / "s.txt").write_text(text)
+            for args in (["add", "-A"], ["commit", "-q", "-m", "inner"]):
+                subprocess.run(["git", "-C", str(inner), *args], check=True)
+
+        (self.root / ".gitattributes").write_text("* diff=x filter=x merge=x\n")
+        save_inner("one\n")
+        self.commit("one\n")
+        w = self.watcher()
+        save_inner("two\n")
+        self.commit("two\n")  # moves the submodule too
+        self.signed_commit("PGP SIGNATURE")
+        self.signed_commit("SSH SIGNATURE")
+        marker = self.marker.as_posix()
+        names = ["gpg.program", "gpg.ssh.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand", "core.fsmonitor",
+                 "diff.external", "diff.x.command", "diff.x.textconv", "filter.x.clean", "filter.x.smudge",
+                 "filter.x.process", "merge.x.driver", "core.pager", "pager.log", "pager.show", "core.sshCommand",
+                 "core.askPass", "credential.helper", "core.editor", "core.alternateRefsCommand", "core.gitProxy"]
+        settings = {**dict.fromkeys(names, marker), "log.showSignature": "true", "diff.submodule": "diff",
+                    "core.hooksPath": (self.root.parent / "hooks").as_posix()}
+        events = ["post-index-change", "reference-transaction", "pre-auto-gc", "post-checkout"]
+        for i, event in enumerate(events):  # hooks named in the settings: git 2.54 and newer
+            settings[f"hook.n{i}.command"], settings[f"hook.n{i}.event"] = marker, event
+        for folder in (self.root.parent / "hooks", self.root / ".git" / "hooks"):
+            folder.mkdir(exist_ok=True)
+            for event in events:
+                shutil.copy(self.marker, folder / event)
+        for repo in (self.root, inner):
+            for key, value in settings.items():
+                subprocess.run(["git", "config", "--file", str(repo / ".git" / "config"), key, value], check=True)
+        self.ran.unlink(missing_ok=True)
+        self.assertEqual([e["files_changed"] for e in self.poll(w)], [2, 1, 0])
+        self.assertFalse(self.ran.exists(), "a setting of the repository started its program")
+
+    def test_a_worktree_is_read_and_so_are_your_own_settings(self):
+        self.commit("one\n")
+        linked = self.root.parent / "linked"
+        self.git("worktree", "add", "-q", "-b", "side", str(linked))
+        home = self.root.parent / "home"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\temail = me@example.com\n")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            del os.environ["GIT_CONFIG_GLOBAL"]  # git before 2.32 doesn't know it: your settings come from your home
+            w = GitWatcher(linked)
+            w.prime()
+            (linked / "big.txt").write_text("line\n" * 200_000)
+            for args in (["add", "-A"], ["commit", "-q", "-m", "big"]):
+                subprocess.run(["git", "-C", str(linked), *args], check=True)
+            [event] = self.poll(w)
+        self.assertEqual((event["message"], event["insertions"], event["mine"]), ("big", 200_000, True))
+
+    def test_git_variables_of_the_environment_do_not_turn_it_to_another_repository(self):
+        other = self.root.parent / "other"
+        for args in (["init", "-q", str(other)], ["-C", str(other), "commit", "-q", "--allow-empty", "-m", "other"]):
+            subprocess.run(["git", *args], check=True)
+        self.commit("one\n")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)}):
+            w = self.watcher()
+        self.assertEqual(w.head, self.git("rev-parse", "HEAD"))
+
+    def test_git_gets_a_small_environment_and_searches_only_system_folders(self):
+        w = self.watcher()
+        with mock.patch.dict(os.environ, {"PATH": "." + os.pathsep + os.environ["PATH"], "GIT_EXTERNAL_DIFF": "x",
+                                          "GIT_EXEC_PATH": "x", "GIT_TRACE": "x", "INVENTED_TOKEN": "x",
+                                          "LANGUAGE": "de"}), mock.patch("lunete.sources.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            w._run("rev-parse", "HEAD")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["PATH"], env["LC_ALL"]), (SYSTEM_PATH, "C"))
+        self.assertEqual(set(env) & {"GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_TRACE", "INVENTED_TOKEN", "LANGUAGE"}, set())
+
+
+class OtherProgramsTest(unittest.TestCase):
+    """The other programs Lunete starts while its folder may be a watched project."""
+
+    def test_the_windows_shell_is_never_one_found_in_the_current_folder(self):
+        # Windows searches the current folder first, so shutil.which answers with a relative path for a file there.
+        with mock.patch("shutil.which", lambda name, *a, **kw: os.path.join(".", name)), \
+             mock.patch.dict(os.environ, {"COMSPEC": "cmd.exe"}):
+            shell = conpty.default_shell()[0]
+        self.assertTrue(ntpath.isabs(shell), shell)
+
+    def test_the_git_that_gh_starts_comes_from_the_system_folders(self):
+        with mock.patch.dict(os.environ, {"PATH": ".", "GIT_DIR": "x"}), \
+             mock.patch.object(board.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "[]", "")
+            board.real_gh("gh", ".")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["PATH"], SYSTEM_PATH)
+        self.assertNotIn("GIT_DIR", env)
 
 
 if __name__ == "__main__":
