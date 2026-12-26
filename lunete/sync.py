@@ -185,7 +185,7 @@ MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("s
                 ("nodes", "ninshubur_url"))  # an address, with a port, on this computer
 # Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
 # "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
-LATER = (("sources", "codex"),)
+LATER = (("sources", "codex"), ("layout", "single_keys"))
 JOINED = "joined-"  # starts the id of a copy a joining computer wrote: the settings and the name are the last writer's
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed

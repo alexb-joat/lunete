@@ -8,7 +8,7 @@
 const REPO = "https://github.com/alexb-joat/lunete";
 
 const TOUR = [
-  { at: () => $("#nav"), title: "Views", text: () => `Each icon opens a view: ${andList(visibleViews().map(v => VIEWS[v].label))}. The number keys 1 to 9 open them too.` },
+  { at: () => $("#nav"), title: "Views", text: () => `Each icon opens a view: ${andList(visibleViews().map(v => VIEWS[v].label))}. ${PREFS.layout.single_keys ? " The number keys 1 to 9 open them too." : ""}` },
   { view: "live", at: () => $("#world-slot .changed"), title: "Changed files", text: () => `Every file you or your AI helper create, edit or delete ${span()}, newest first, with the lines added and removed. A row glows when it changes; ${touchy() ? "tap it twice" : "click it"} for its history.` },
   { view: "live", at: () => $("#world-slot .log"), title: "Activity log", text: () => `Commands, save points and anything unusual, newest first; Show every step adds file edits and AI steps. ${touchy() ? "Tap" : "Hover over"} an entry to see what it means.` },
   { at: () => $("#tab-alerts"), title: "Review", text: "What waits for a person, things you didn't do yourself: a risky command an AI ran, a startup file that changed, a refused request. The number counts the ones you haven't seen." },
@@ -144,7 +144,7 @@ function openHelp(btn, focusFirst) {
     : { role: "menuitem", type: "button", tabindex: "-1", onclick: () => { const b = helpMenu && helpMenu.btn; closeHelp(); if (b) b.focus(); act(); } }, h("span", { text: label }), note ? h("small", { text: note }) : null);
   const menu = h("div", { class: "help-menu", role: "menu", "aria-label": "Help", onkeydown: helpKeys },
     item("Take the tour", "A spotlight on each part of the page", () => startTour()),
-    item("Keyboard shortcuts", "Or press ?", () => showShortcuts()),
+    item("Keyboard shortcuts", PREFS.layout.single_keys ? "Or press ?" : "Single-key shortcuts are off", () => showShortcuts()),
     item("What each view does", null, () => showViewsHelp()),
     item("Command decoder", "What each part of a command means", () => openDecoder()),
     h("hr"),
