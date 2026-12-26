@@ -460,6 +460,19 @@ def _remove_command(path: Path) -> str:
     return f"{me()} gate remove" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
+def renew_command(path: Path) -> str:
+    """One line that takes the old hooks out of this file and puts new ones in, typed in any terminal. `gate install` alone
+    leaves a hook that is there as it is. The file is always named, because that terminal may lack CLAUDE_CONFIG_DIR, and a
+    Lunete that isn't on the PATH is started from its own folder, where `-m lunete` finds it."""
+    start = repair_command(path).split(" gate install", 1)[0]
+    tail = f" --settings {_quote(str(path))}{_home_option()}"
+    steps = [f"{start} gate remove{tail}", f"{start} gate install{tail}"]
+    if start != "lunete":
+        steps.insert(0, f"cd {_quote(str(Path(__file__).resolve().parents[1]))}")
+    # Windows PowerShell 5 has no `&&`
+    return ", then ".join(steps) if os.name == "nt" else " && ".join(steps)
+
+
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
             user_settings: Path | None = None) -> int:
     """0 done (or already so), 1 refused or not confirmed."""
@@ -498,9 +511,9 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         elif gone:
             out(f"The approvals hook in {path} can't start: {gone} is gone, so it holds nothing. This puts a working one in "
                 "its place. If that is on a drive that isn't connected now, you can connect it instead.")
-            old, new = have["command"], hook_command(home, hook_limit(home))
-            if _home_of(old) != _home_of(new):
-                out(f"The old hook used Lunete's data in {_home_of(old) or 'the usual folder'}; the new one uses "
+            was, new = have["command"], hook_command(home, hook_limit(home))
+            if _home_of(was) != _home_of(new):
+                out(f"The old hook used Lunete's data in {_home_of(was) or 'the usual folder'}; the new one uses "
                     f"{_home_of(new) or 'the usual folder'}.")
             have.update(command=new, timeout=hook_timeout(home))
         elif have_notify is None and not matcher:
@@ -700,6 +713,21 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
             "key": len(gate.read_token(home)) >= 40, "other_gate": other_gate(home, path, user_settings or user_settings_path()),
             "custom_home": bool(env("HOME"))}
+
+
+def warn_old_hook(path: Path, home: Path, alerter, out=print) -> None:
+    """At a start: somebody who only updated would not learn that the hook in Claude Code's settings file still has the old
+    fault, because such a hook ends before it can ask Lunete anything. Reads the file, never writes it."""
+    try:
+        old = state(path, home)["old"]
+    except Exception:  # noqa: BLE001 -- a notice must never keep Lunete from starting
+        return
+    if old:
+        old = (old.split(" Run `gate remove`", 1)[0].replace("in this file", f"in {path}")
+               + f" To renew it, run this in a terminal and answer y: {renew_command(path)}")
+        out(f"  note: {old}")
+        # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
+        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook", masked=True)
 
 
 def managed_settings_files() -> list[Path]:

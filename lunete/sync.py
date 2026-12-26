@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import socket
 import stat
 import struct
@@ -551,7 +552,7 @@ class Syncer(SharedConfig):
         if self.settings.refresh():  # by another Lunete here, or `sync now`: what this one still holds must not go out over it
             self._alert("info", "Settings changed outside this window", "Another Lunete on this computer, `lunete sync now` or an "
                         "edit of settings.json changed them. They apply now, some only after a restart.",
-                        "sync-pull", data={"reload": True})
+                        f"sync-pull-{secrets.token_hex(6)}", data={"reload": True})  # its own: a folded one would leave the page old
 
         self._finish_arrival()
 
@@ -703,7 +704,7 @@ class Syncer(SharedConfig):
         if _fp(_strip(after)) != _fp(_strip(before)):  # a computer that only started, or sent ours back, changed nothing here
             self._alert("info", f"Settings arrived from '{device}'",
                         "They apply now" + (", some after a restart" if _restart_needed(before, after) else "") + ".",
-                        "sync-pull", data={"reload": True})
+                        f"sync-pull-{secrets.token_hex(6)}", data={"reload": True})  # its own: a folded one would leave the page old
 
     def _unusable(self) -> str | None:
         """Why sync waits for settings.json. Defaults that stand in for a file nobody could read are nobody's choice: they

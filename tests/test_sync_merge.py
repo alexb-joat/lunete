@@ -10,6 +10,7 @@ from unittest import mock
 
 from lunete import settings as C
 from lunete import sync as S
+from lunete.alerts import Alerter
 from lunete.settings import Settings
 from tests.test_hunt_sync_round2 import PASS, Alerts, Base
 
@@ -40,6 +41,19 @@ class Merge(Base):
 
     def copy(self):
         return S.peek(self.desk.backend.read())
+
+    def test_the_open_page_is_told_of_every_arrival_however_close(self):
+        desk, laptop = self.pair()
+        told = []
+        laptop.alerter = Alerter(told.append)
+        for size in (18, 20, 18):  # back to an earlier value too
+            self.set(desk, font_size=size)
+            self.run_for(30, desk)
+            before = len(told)
+            with self.at(self.now):
+                laptop.pull()
+            self.assertEqual(self.get(laptop, "font_size"), (size,))
+            self.assertEqual([e["data"] for e in told[before:]], [{"reload": True}], size)
 
     # ----- the same setting on both
     def test_a_change_made_while_the_folder_was_away_wins_over_an_older_one(self):

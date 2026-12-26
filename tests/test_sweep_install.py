@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from lunete import gate_install as gi
+from lunete.alerts import Alerter
 from tests.test_gate import temp_home
 from tests.test_hunt_gate_install import Base
 
@@ -166,10 +167,65 @@ class OldLauncherTest(Base):
         page = (ROOT / "lunete" / "static" / "app.js").read_text(encoding="utf-8")
         self.assertIn("st.old", page)  # and the page shows it
 
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_a_start_says_so_and_leaves_the_file_alone(self):
+        self.write(self.STARTS["v0.8.4"])
+        before = self.path.read_bytes()
+        told = []
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            gi.warn_old_hook(self.path, self.home, Alerter(told.append), out=self.lines.append)
+        self.assertEqual([(e["title"], e["expected"]) for e in told], [("Renew the approvals hook", False)])
+        self.assertIn(f"A Lunete hook in {self.path} is from an earlier version", told[0]["detail"])
+        self.assertIn("a file in your project", "\n".join(self.lines))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    @unittest.skipIf(os.name == "nt", "runs the line in a POSIX shell")
+    def test_the_command_of_the_notice_renews_the_hook_from_another_folder(self):
+        person, elsewhere = temp_home(self), temp_home(self)
+        self.path = person / ".claude" / "settings.json"
+        self.path.parent.mkdir()
+        self.write(self.STARTS["v0.8.4"])
+        told = []
+        with mock.patch.object(gi, "_finds_lunete", return_value=True), mock.patch.object(sys, "argv", ["/x/lunete/__main__.py"]), \
+                mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
+            gi.warn_old_hook(self.path, self.home, Alerter(told.append), out=self.lines.append)
+        line = told[0]["detail"].split("answer y: ", 1)[1]
+        env = {"HOME": str(person), "PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"}
+        answers, terminal = os.openpty()  # `gate install` writes only after a yes typed in a terminal
+        self.addCleanup(os.close, answers)
+        self.addCleanup(os.close, terminal)
+        os.write(answers, b"y\n")
+        r = subprocess.run(line, shell=True, cwd=elsewhere, env=env, stdin=terminal, capture_output=True, text=True, timeout=60)  # noqa: S602 -- the line a person would paste, built by the code under test
+        self.assertEqual(r.returncode, 0, r.stdout[-500:] + r.stderr[-500:])
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        commands = [g["hooks"][0]["command"] for event in ("PreToolUse", "Notification") for g in data["hooks"][event]]
+        self.assertEqual(len(commands), 2)
+        self.assertFalse(gi.old_launcher(*({"command": c} for c in commands)), commands)
+        self.assertTrue(all(str(self.home.resolve()) in c for c in commands), commands)
+
+    def test_a_start_with_a_new_hook_or_none_says_nothing(self):
+        told = []
+        for step in (lambda: None, self.install):
+            step()
+            self.lines.clear()
+            gi.warn_old_hook(self.path, self.home, Alerter(told.append), out=self.lines.append)
+            self.assertEqual((told, self.lines), ([], []))
+
     def test_a_hook_that_ignores_the_project_folder_is_not_old(self):
         for start in (f"-Ic {shlex.quote(gi.launcher())}", "-I -m lunete"):
             with self.subTest(start[:5]):
                 self.assertFalse(gi.old_launcher({"command": f"/opt/lunete/bin/python3 {start} gate check"}, None))
+
+    @unittest.skipIf(os.name == "nt", "the test writes a POSIX-quoted command")
+    def test_a_repaired_hook_is_not_called_old(self):
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            self.install()
+            text = self.path.read_text(encoding="utf-8").replace(sys.executable, "/nowhere/python3")
+            self.path.write_text(text, encoding="utf-8")
+            self.lines.clear()
+            self.assertEqual(self.install(), 0)
+        self.assertIn("can't start", "\n".join(self.lines))
+        self.assertNotIn("a file in your project", "\n".join(self.lines))
 
     def test_a_new_hook_gets_no_such_line(self):
         self.install()
