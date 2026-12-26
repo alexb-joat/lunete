@@ -3111,7 +3111,11 @@ function gateShell() {
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
     team: h("div", { class: "gate-questions gate-team" }) };
   fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.team);
-  s.cards.addEventListener("pointerleave", () => setTimeout(() => { if (GATE.held && !gateHeld(s.cards)) paintGate(); }));
+  s.cards.addEventListener("pointerleave", () => setTimeout(() => {
+    if (!GATE.held || gateHeld(s.cards)) return;
+    paintGate();
+    s.head.getBoundingClientRect();  // lays the shorter page out now: WebKit's sticky header else misses a press that follows at once
+  }));
   return s;
 }
 /* A session that waits, by the name you know it by: the one you gave it or the title Claude Code wrote (sources.session_title).
