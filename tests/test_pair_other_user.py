@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The one-time link is on the browser's command line, which other users can read: their use of its code is refused."""
+import contextlib
+import io
 import json
 import os
 import socket
+import struct
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -13,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 from lunete import auth as A
+from lunete import server as S
 from tests.test_hunt_server import Served
 
 linux = unittest.skipUnless(sys.platform == "linux", "only Linux says whose a connection is")
@@ -84,6 +89,47 @@ class Pairing(Served):
         code = self.owner.launch_code()
         with mock.patch.object(A.os, "geteuid", return_value=os.geteuid() + 1):
             self.assertEqual(self.pair(code), 403)
+        self.assertEqual(self.pair(code), 200)
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 0)() == 0, "root may pair")
+    def test_a_refusal_says_why_and_names_password_pairing_on_the_page_and_in_the_terminal(self):
+        """Also what a root-run Lunete or WSL2's mirrored network gets, on an honest first start."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/pair",
+                                     json.dumps({"code": self.owner.launch_code()}).encode(),
+                                     {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"})
+        terminal = io.StringIO()
+        with mock.patch.object(A.os, "geteuid", return_value=os.geteuid() + 1), contextlib.redirect_stderr(terminal):
+            with self.assertRaises(urllib.error.HTTPError) as got:
+                urllib.request.urlopen(req, timeout=10)
+            with got.exception as answer:
+                page = json.load(answer)["error"]
+        for said in (page, terminal.getvalue()):
+            for part in ("another user", "can't tell", " password`", "Settings > Pairing"):
+                self.assertIn(part, said)
+
+    def test_a_caller_that_resets_the_connection_does_not_use_the_code_up(self):
+        code = self.owner.launch_code()
+        body = json.dumps({"code": code}).encode()
+        asked, reset, checked = threading.Event(), threading.Event(), threading.Event()
+        real = S.from_another_user
+
+        def after_the_reset(*ends):
+            asked.set()
+            reset.wait(10)
+            try:
+                return real(*ends)
+            finally:
+                checked.set()
+
+        with mock.patch.object(S, "from_another_user", after_the_reset):
+            caller = socket.create_connection(("127.0.0.1", self.port))
+            caller.sendall(f"POST /api/pair HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nOrigin: http://127.0.0.1:{self.port}\r\n"
+                           f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+            self.assertTrue(asked.wait(10))
+            caller.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            caller.close()  # a reset: neither end is left in Linux's table
+            reset.set()
+            self.assertTrue(checked.wait(10))
         self.assertEqual(self.pair(code), 200)
 
 

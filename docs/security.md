@@ -24,9 +24,10 @@ server of its own and no accounts. The design assumes:
 - **Pairing.** A browser pairs with a one-time link or a password (salted
   hash, rate limited, optional authenticator-app code and recovery codes) or an optional GitHub/Google device-flow
   sign-in. The owner key and password are readable only by you (`0600`). A link opened by Lunete is on the browser's
-  command line, which other users of the computer can read. On Linux Lunete refuses its code from another user's
-  connection (root aside) and keeps it usable for you. On macOS and Windows only single use and the 10-minute limit
-  protect it.
+  command line, which other users of the computer can read. On Linux Lunete refuses its code over a direct connection
+  from another user (root aside) and keeps it usable for you. A proxy or forwarder in front of Lunete is seen as
+  whoever runs it. On macOS and Windows only single use and the 10-minute limit protect the code. Where Lunete can't
+  match the browser to its own user (Lunete run as root, WSL2's mirrored network), pair with a password.
 - **The Nodes tab starts and stops services, and asks this computer what is running.** It runs `systemctl --user show` to read, and
   `systemctl --user start` or `stop` only for a switch you confirm. The unit names come from a fixed list inside Lunete and the
   request carries ids, never a unit name; the command runs without a shell. A switch is a change, so it needs a paired browser, the
