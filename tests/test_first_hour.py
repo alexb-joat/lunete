@@ -254,6 +254,15 @@ class Docs(unittest.TestCase):
         self.assertIn("/blob/main/prices.example.json)", self.guide)
         self.assertTrue((ROOT / "prices.example.json").is_file())
 
+    def test_no_sample_price_is_zero(self):
+        # A cloud model at $0 counts nothing, so its calls pass every cap; people copy the sample as it is.
+        sample = json.loads((ROOT / "prices.example.json").read_text(encoding="utf-8"))
+        models = {name: price for name, price in sample.items() if not name.startswith("_")}
+        self.assertTrue(models)
+        for name, price in models.items():
+            for side in ("input", "output"):
+                self.assertGreater(price[side], 0, f"{name}: {side}")
+
     def test_the_guides_settings_example_is_a_whole_file(self):
         block = re.search(r"```json\n(\{\"runs\".*?)\n```", self.guide, re.S)
         self.assertIsNotNone(block, "guide: the runs example")
