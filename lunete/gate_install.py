@@ -460,6 +460,19 @@ def _remove_command(path: Path) -> str:
     return f"{me()} gate remove" + ("" if usual else f" --settings {_quote(str(path))}") + _home_option()
 
 
+def renew_command(path: Path) -> str:
+    """One line that takes the old hooks out of this file and puts new ones in, typed in any terminal. `gate install` alone
+    leaves a hook that is there as it is. The file is always named, because that terminal may lack CLAUDE_CONFIG_DIR, and a
+    Lunete that isn't on the PATH is started from its own folder, where `-m lunete` finds it."""
+    start = repair_command(path).split(" gate install", 1)[0]
+    tail = f" --settings {_quote(str(path))}{_home_option()}"
+    steps = [f"{start} gate remove{tail}", f"{start} gate install{tail}"]
+    if start != "lunete":
+        steps.insert(0, f"cd {_quote(str(Path(__file__).resolve().parents[1]))}")
+    # Windows PowerShell 5 has no `&&`
+    return ", then ".join(steps) if os.name == "nt" else " && ".join(steps)
+
+
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
             user_settings: Path | None = None) -> int:
     """0 done (or already so), 1 refused or not confirmed."""
@@ -710,8 +723,11 @@ def warn_old_hook(path: Path, home: Path, alerter, out=print) -> None:
     except Exception:  # noqa: BLE001 -- a notice must never keep Lunete from starting
         return
     if old:
+        old = (old.split(" Run `gate remove`", 1)[0].replace("in this file", f"in {path}")
+               + f" To renew it, run this in a terminal and answer y: {renew_command(path)}")
         out(f"  note: {old}")
-        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook")
+        # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
+        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook", masked=True)
 
 
 def managed_settings_files() -> list[Path]:
