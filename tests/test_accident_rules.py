@@ -168,6 +168,7 @@ class DockerVolumesTest(Base):
             [
                 'docker compose down -v',
                 'docker-compose -f a.yml down --volumes',
+                'docker compose run web echo down; docker compose down -v',
                 'docker volume rm pg',
                 'docker system prune -af --volumes',
             ],
@@ -177,6 +178,10 @@ class DockerVolumesTest(Base):
                 'docker system prune -f',
                 'docker volume ls',
                 'docker run -v .:/x img',
+                'docker compose run -v ./:/app web pytest -k "tear down"',
+                'docker compose run -v ./:/app web echo "shutting down"',
+                'docker compose run -v ./:/app web grep -r down /logs',
+                'docker compose run -v ./:/app web ip link set eth0 down',
             ],
         )
 

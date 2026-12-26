@@ -113,7 +113,7 @@ RULES: list[tuple[str, bool, str, str]] = [
      "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
     (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
      r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
-     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b(?=[^;&|\n]*[ \t]down\b)(?=[^;&|\n]*[ \t](?:-v|--volumes)\b)|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b(?=([^;&|\n]*?[ \t]down\b))\1[^;&|\n]*[ \t](?:-v|--volumes)\b|"
      r"docker\b(?=[^;&|\n]*[ \t]system[ \t]+prune\b)(?=[^;&|\n]*[ \t]--volumes\b)|"
      r"docker\b[^;&|\n]*[ \t]volume[ \t]+(?:rm|prune)\b)",
      False, "danger",
