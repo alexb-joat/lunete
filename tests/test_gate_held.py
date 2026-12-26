@@ -117,6 +117,39 @@ class Held(unittest.TestCase):
         self.assertIs(held, False)
         self.assertIn("gate install", text)
 
+    def entry(self, **keys):
+        """Change Lunete's own PreToolUse entry by hand, and hand back the data."""
+        data = json.loads(self.user.read_text(encoding="utf-8"))
+        data["hooks"]["PreToolUse"][0]["hooks"][0].update(keys)
+        self.user.write_text(json.dumps(data), encoding="utf-8")
+        return data
+
+    def test_an_entry_that_does_not_hold_every_command_is_not_held(self):
+        original = self.user.read_bytes()
+        for name, value in (("async", True), ("asyncRewake", True), ("if", "Bash(git *)")):
+            with self.subTest(name):
+                self.user.write_bytes(original)
+                self.entry(**{name: value})
+                self.assertOff(self.user, name)
+
+    def test_a_second_clean_entry_after_a_marked_one_is_held(self):
+        clean = json.loads(self.user.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]
+        data = self.entry(**{"async": True})
+        data["hooks"]["PreToolUse"].append(clean)
+        self.user.write_text(json.dumps(data), encoding="utf-8")
+        held, text = self.held()
+        self.assertIs(held, True, text)
+
+    def test_a_time_limit_too_short_to_answer_is_not_held(self):
+        self.entry(timeout=1)
+        self.assertOff(self.user, "time limit")
+
+    def test_a_wait_raised_after_the_install_is_still_held(self):
+        """The hook gives up at its own --limit, before Claude Code's timeout, and Claude Code then asks."""
+        with mock.patch.object(gi.gate_hook, "configured_wait", return_value=1800.0):
+            held, text = self.held()
+        self.assertIs(held, True, text)
+
     def test_status_prints_the_verdict_and_writes_nothing(self):
         self.put(self.shared, disableAllHooks=True)
         before = (self.user.read_bytes(), self.shared.read_bytes())

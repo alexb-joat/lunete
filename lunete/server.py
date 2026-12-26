@@ -148,7 +148,7 @@ class Hub:
                  history: list[dict] | None = None):
         self.cond = threading.Condition()
         self.folder: Path | None = None  # the watched folder's full path (Settings asks what its settings files do)
-        hist =[{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
+        hist = [{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
         # A ring: the oldest events fall off; ids keep counting; the session file keeps everything.
         self.events: deque = deque(hist, maxlen=MAX_EVENTS)
         self.next_id = len(hist) + 1
