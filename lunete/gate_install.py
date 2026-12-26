@@ -611,6 +611,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                     "Run `gate remove`, then `gate install`, to update it.")
             if old_launcher(have, have_notify):
                 out(OLD_LAUNCHER_LINE)
+            _say_off(home, user_settings, out)
             return 0
         old = old_launcher(None if gone else have, None if gone_notify else have_notify)  # those that stay as they are
         others = others_on_bash(data, path) if have is None else []
@@ -694,7 +695,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
-    out("Claude Code reads its hooks when a session starts, so sessions already running may need a restart (not checked).")
+    out("Claude Code normally reloads a changed settings file in running sessions; Lunete can't see whether one has.")
+    _say_off(home, user_settings, out)
     return 0
 
 
@@ -800,7 +802,102 @@ def timeout_short(have: dict, wait: float) -> bool:
     return not (isinstance(have.get("timeout"), int | float) and have["timeout"] > wait + gate_hook.CLIENT_MARGIN_S)
 
 
-def state(path: Path, home: Path, user_settings: Path | None = None, wait: float | None = None) -> dict:
+UNSEEN = ("Lunete can't see: other projects' settings (run `gate status` inside one); a session started with --settings, "
+          "--bare, --safe-mode or another CLAUDE_CONFIG_DIR; policies your organization sends from the claude.ai console or "
+          "device management; a folder you haven't trusted yet (no hook runs there until you do); what a running session has "
+          "loaded (Claude Code normally reloads a changed settings file).")
+
+
+def _held_in(folder: Path, user_file: Path) -> tuple[bool | None, str]:
+    """Whether a session started in `folder` runs the approvals hook, from the settings files it reads, lowest first:
+    yours, the project's, the project's local one (the repository root's last), then your organization's
+    (code.claude.com/docs/en/settings, /settings-reference and /hooks, read 26 Dec 2026). Reads only."""
+    root = _repository_root(folder)
+    managed = managed_settings_files()
+    files = [user_file, folder / ".claude" / "settings.json", folder / ".claude" / "settings.local.json",
+             *([root / ".claude" / "settings.local.json"] if root else []), *managed]
+    read, unread = {}, []
+    for f in files:
+        try:
+            read[f] = _read(f)[1]
+        except (InstallError, OSError, RuntimeError) as e:
+            unread.append(f"{f} can't be read ({e}). To change: repair that file.")
+    hooks, broken = [], []
+    for f, data in read.items():
+        try:
+            if have := installed(data, f):
+                if gone := missing_part(have):
+                    broken.append(f"the hook in {f} can't start, because {gone} is gone. To change: run `{repair_command(f)}`.")
+                elif matcher := _group_of(data, f, have)[1]:
+                    broken.append(f"the hook in {f} has the matcher {matcher}, which leaves Bash out. To change: run "
+                                  f"`{repair_command(f)}`.")
+                else:
+                    hooks.append(f)
+        except InstallError as e:
+            unread.append(f"{e}. To change: repair that file.")
+    # Only the organization's own settings can switch off a hook that stands in them.
+    ours_managed = any(f in managed for f in hooks)
+    last: dict[str, tuple[bool, Path]] = {}
+    for f, data in read.items():
+        if "disableAllHooks" in data and (f in managed or not ours_managed):
+            last["disableAllHooks"] = (data["disableAllHooks"] is True, f)
+        if f in managed and not ours_managed:
+            if "allowManagedHooksOnly" in data:
+                last["allowManagedHooksOnly"] = (data["allowManagedHooksOnly"] is True, f)
+            if (lock := data.get("strictPluginOnlyCustomization")) is not None:
+                last["strictPluginOnlyCustomization"] = (lock is True or isinstance(lock, list) and "hooks" in lock, f)
+        env_block = data.get("env")
+        for name in ("CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"):
+            if isinstance(env_block, dict) and name in env_block:
+                last[name] = (str(env_block[name]) == "1", f)
+    off = []
+    for key, (on, f) in last.items():
+        if not on:
+            continue
+        change = ("only your organization's administrator can change that file." if f in managed
+                  else f"take \"{key}\" out of that file.")
+        if key.startswith("CLAUDE_CODE_"):
+            unread.append(f"{f} sets {key}=1 under \"env\", which can start Claude Code without hooks. To change: {change}")
+        else:
+            off.append(f"{f} has \"{key}\", so Claude Code doesn't run this hook. To change: {change}")
+    if not hooks:
+        off += broken or [f"no approvals hook is in the settings files a session here reads. To change: run "
+                          f"`{me()} gate install`."]
+    if off:
+        return False, f"Commands: NOT held in {folder}. Why: " + " Also: ".join(off)
+    if unread:
+        return None, f"Commands: can't tell whether they are held in {folder}. Why: " + " Also: ".join(unread)
+    return True, f"Commands: held in {folder} by the hook in {hooks[0]}, as far as the settings files show."
+
+
+def holding(home: Path, user_file: Path, folders=None, answering: bool = True) -> tuple[bool | None, list[str]]:
+    """(held, the lines that say so) for the folders Lunete knows: those given, or the current one, and those of the
+    projects `gate install` wrote to. False as soon as one of them isn't held, None when one can't be told."""
+    if folders is None:
+        folders = [Path.cwd()]
+    known = [Path(f) for f in folders]
+    known += [p.parent.parent for p in map(Path, _state(home)["installs"]) if p.parent.name == ".claude"
+              and p.parent.parent.is_dir() and p != user_file and p.parent.parent != user_file.parent.parent]
+    seen = [_held_in(f, user_file) for f in dict.fromkeys(known)]
+    verdicts, lines = [v for v, _ in seen], [line for _, line in seen]
+    if not answering:
+        verdicts.append(False)
+        lines.insert(0, "Commands: NOT held now. Why: Lunete isn't answering, so Claude Code takes over (it asks, or "
+                        f"refuses where it can't ask). To change: start it with `{me()} watch <folder>`.")
+    held = False if False in verdicts else None if None in verdicts else True
+    return held, [*lines, UNSEEN]
+
+
+def _say_off(home: Path, user_settings: Path | None, out) -> None:
+    """After `gate install`: when the hook is in place and commands still aren't held, say so."""
+    held, lines = holding(home, user_settings or user_settings_path())
+    if held is not True:
+        for line in lines[:-1]:
+            if not line.startswith("Commands: held"):
+                out(line)
+
+
+def state(path: Path, home: Path, user_settings: Path | None = None, wait: float | None = None, folders=None) -> dict:
     """What Settings shows, read only: is the hook in this settings file, what Lunete waits, is the key there, and is
     another tool also holding commands. Never writes anything and never contains the key itself."""
     path, home = Path(path), Path(home)
@@ -821,7 +918,8 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     if shown.startswith(str(Path.home()) + os.sep):
         shown = "~" + shown[len(str(Path.home())):]
     # "broken": it can't start (`missing`), or Claude Code never runs it (`never_run`)
-    return {"hook": hook, "missing": gone, "never_run": off,
+    held, held_lines = holding(home, user_settings or user_settings_path(), folders)
+    return {"hook": hook, "missing": gone, "never_run": off, "held": held, "held_lines": held_lines,
             "repair": repair_command(path) if hook == "broken" and (gone or data.get("disableAllHooks") is not True) else None,
             "old": OLD_LAUNCHER_LINE if old else None,  # the words of `gate status`
             "settings_file": shown, "timeout": have.get("timeout") if have else None,
@@ -940,6 +1038,10 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
             out(f"  Warning: {missed[0].lower()}{missed[1:]}"
                 + (f" `{repair_command(path)}` widens it." if _group_of(data, path, have)[0].get("matcher") == "Bash" else ""))
         wait = gate_hook.configured_wait(home)
+        port = gate_hook.server_port(home)
+        for line in holding(home, user_settings or user_settings_path(),
+                            answering=bool(port and gate_hook.answers(port)))[1]:
+            out("  " + line)
         if have and timeout_short(have, wait):
             out(f"  Warning: the hook's timeout is not longer than Lunete's wait ({int(wait)} s) plus a margin. A hook that "
                 "times out lets the command through. Run `gate remove`, then `gate install`.")
