@@ -911,13 +911,13 @@ class InstallTest(unittest.TestCase):
         original = '{\n  "model": "haiku",\n  "permissions": {"allow": ["Bash(ls)"]}\n}\n'
         self.path.write_text(original)
         self.assertEqual(self.install(), 0)
-        self.assertIn('+        "matcher": "Bash"', self.text())  # the exact diff was printed first ...
+        self.assertIn('+        "matcher": ' + json.dumps(gate_hook.MATCHER), self.text())  # the exact diff was printed first ...
         self.assertNotIn('-  "model"', self.text())  # ... and shows only the hook: the rest of the file isn't reformatted
         self.assertIn('+  "permissions": {"allow": ["Bash(ls)"]},', self.text())  # (a comma is the only thing that changes)
         self.assertIn("gate check", self.text())
         groups = self.hooks()
         self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0]["matcher"], "Bash")
+        self.assertEqual(groups[0]["matcher"], gate_hook.MATCHER)
         hook = groups[0]["hooks"][0]
         self.assertEqual(hook["type"], "command")
         self.assertTrue(gi.HOOK_RE.search(hook["command"]))

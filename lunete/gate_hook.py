@@ -4,7 +4,7 @@
 
 Claude Code sends the call as JSON on stdin. This prints Claude Code's answer as JSON on stdout and always exits 0:
 a hook that crashes or times out lets the call through, so every failure here becomes `gate.fallback()` instead.
-- Not Bash, or no danger rule matches by `risks.classify` (a caution rule runs, and shows in Review after): prints
+- Not a shell tool (SHELLS, or a name like one), or no danger rule matches by `risks.classify` (a caution rule runs and shows in Review after): prints
   nothing and opens no connection (the normal flow runs).
 - Danger: asks the running Lunete (port from `server.json`, key from `gate-token`) and waits for a person.
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import socket
 import sys
 import threading
@@ -21,6 +22,19 @@ from pathlib import Path
 
 from .risks import classify, holds
 
+# The shell tools that are documented, by the program that has them (docs/approvals.md, "Other programs"). Their command
+# is `tool_input.command`, and it goes through the same rules as Bash.
+CLAUDE_SHELLS = ("Bash", "PowerShell", "Monitor")  # Claude Code. Monitor can also watch a WebSocket: no command then
+SHELLS = (*CLAUDE_SHELLS, "Shell",  # Grok Build's Agents Window (formerly Cursor)
+          "run_terminal_command", "run_terminal_cmd", "bash", "monitor",  # Grok Build's terminal
+          "exec")  # Devin CLI
+# A name that reads like a shell's. An MCP server's shell is only known by it.
+SHELL_WORDS = "[Ss]hell|[Bb]ash|[Tt]erminal|[Ee]xec|[Cc]ommand"
+# The hook's matcher in the settings file. One regular expression that Claude Code, Grok Build and Devin CLI all read.
+MATCHER = f"^({'|'.join(SHELLS)})$|^mcp__.*({SHELL_WORDS})"
+UNREADABLE = ("Lunete couldn't read this command (it arrived cut short or in a form Lunete doesn't know), so nobody "
+              "could approve it; run it yourself.")
+
 # Claude Code runs this before every Bash command, so a harmless one must cost almost nothing: the heavier modules
 # (`gate`, `http.client`, the data folder lookup in __main__) are imported only on the path that needs them.
 
@@ -28,7 +42,8 @@ from .risks import classify, holds
 # import, is what broke). A deny, because a hook that crashes exits 1 and Claude Code lets the command run
 # (docs/design/gate-facts.md rows A and D: a deny blocks, even in bypass mode). The same text sits in __main__.py.
 LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '
-               '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
+               '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}, '
+               '"decision": "block", "reason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}')
 
 MAX_WAIT_S = 1800  # the longest wait Settings allows
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
@@ -158,16 +173,49 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     raise Unanswered("error")
 
 
+def command_of(name: str, tool_input) -> str | None:
+    """The command a shell tool is about to run; None when the input names none."""
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if name in SHELLS:
+        return command if isinstance(command, str) else None
+    command = command if isinstance(command, str) else tool_input.get("cmd")  # an unknown shell: the usual other name
+    if not isinstance(command, str):
+        return None
+    args = tool_input.get("args")
+    if isinstance(args, list) and all(isinstance(a, str) for a in args):
+        import shlex
+        command = f"{command} {shlex.join(args)}".strip()
+    return command
+
+
+def asks_claude(call) -> bool:
+    """Whether this call can be answered with "ask". Devin CLI has no such answer and Grok Build's Agents Window doesn't
+    enforce it, so a command of theirs would just run: they get a yes or a no."""
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    return isinstance(name, str) and (name in CLAUDE_SHELLS or name.startswith("mcp__"))
+
+
 def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> dict | None:
     """The hook's answer for one call as JSON on stdin, or None for 'no opinion'. May raise: run() catches."""
     call = json.loads(raw)
-    if not isinstance(call, dict) or call.get("tool_name") != "Bash":
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    if not isinstance(name, str) or not (name in SHELLS or re.search(SHELL_WORDS, name)):
         return None
     tool_input = call.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not holds(classify(command)):
+    if isinstance(tool_input, str) and tool_input.endswith(" [truncated]"):  # Grok Build sends an input over 128 KB as one cut string
+        from . import gate
+        return gate.decision("deny", UNREADABLE)
+    command = command_of(name, tool_input)
+    if command is None:
+        if name in SHELLS:
+            return None
+        shown = "".join(c for c in name[:80] if c.isprintable())
+        return {"systemMessage": f"Lunete didn't check {shown}: it can't read which command this tool runs."}
+    if not holds(classify(command)):
         return None  # harmless, or only a caution rule: no network, no wait
-    mode = call.get("permission_mode")
+    mode = call.get("permission_mode") if asks_claude(call) else None
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
             "permission_mode": mode, "command": command}
     try:
@@ -177,21 +225,35 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
         return gate.fallback(mode, e.cause)
 
 
+def heard(call, out: dict) -> dict:
+    """The same answer in the words the calling program acts on. Devin CLI documents only a top-level `decision`:
+    "block" (its shell is `exec`); an "ask" that the program can't ask becomes a refusal."""
+    answer = out.get("hookSpecificOutput")
+    if not isinstance(answer, dict):
+        return out
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    if answer["permissionDecision"] == "ask" and name is not None and not asks_claude(call):
+        answer["permissionDecision"] = "deny"
+    if answer["permissionDecision"] == "deny" and (name == "exec" or str(name).startswith("mcp__")):
+        out.update(decision="block", reason=answer["permissionDecisionReason"])
+    return out
+
+
 def run(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> str:
     """What the hook prints: '' for no opinion, else one line of JSON. Never raises."""
-    mode = None
+    call = mode = None
     try:
         try:
             call = json.loads(raw)
-            mode = call.get("permission_mode") if isinstance(call, dict) else None
+            mode = call.get("permission_mode") if asks_claude(call) else None
         except ValueError:
             pass
         out = check(raw, home_fn, asker, limit)
-        return "" if out is None else json.dumps(out)
+        return "" if out is None else json.dumps(heard(call, out))
     except Exception:  # a crash would let the call through: answer as if nobody could be asked
         try:
             from . import gate
-            return json.dumps(gate.fallback(mode, "error"))
+            return json.dumps(heard(call, gate.fallback(mode, "error")))
         except Exception:  # even the fallback can't be built
             return LAST_RESORT
 

@@ -681,7 +681,7 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIsNone(gate_hook.check(json.dumps({"tool_name": tool, "tool_input": {"command": "rm -rf build"}}), lambda: self.tmp))
         path = self.tmp / "settings.json"
         self.install(path, yes=True)
-        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"], gate_hook.MATCHER)
 
     def test_a_command_that_only_mentions_a_risky_one_is_held_too(self):
         # "`grep -rn "git reset --hard" docs/` is held, because the words are in it"
