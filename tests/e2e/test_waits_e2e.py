@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from lunete import permission_prompts
 from lunete.sources import claude_code_project_dir
-from tests.e2e.test_gate_e2e import GateHarness
+from tests.e2e.test_gate_e2e import FakeHook, GateHarness
 from tests.e2e.test_start_e2e import harness
 
 RECORDER = """window.__notes = [];
@@ -27,6 +27,10 @@ window.Notification = class { static permission = 'granted';
   close() { this.closed = true; } };"""
 NOTES = "window.__notes.map(n => [n.title, n.body, n.closed])"
 LINES = "[...document.querySelectorAll('#toasts .toast')].map(t => t.textContent)"
+# a tab nobody sees, switched by the test; assigning false brings it to the front as a browser does
+HIDE = """window.__hidden = true;
+Object.defineProperty(document, 'hidden', {configurable: true, get: () => window.__hidden});"""
+SHOW = "window.__hidden = false; document.dispatchEvent(new Event('visibilitychange'))"
 SECRET_QUESTION = "Which password should the staging database use?"
 
 
@@ -136,6 +140,33 @@ class Waits(GateHarness):
         time.sleep(5)
         self.load()
         self.assertEqual(self.notes(), [["Lunete \u00b7 Cart fix", "Waits for your permission.", False]])
+
+    def test_a_hidden_tab_without_notifications_keeps_the_wait_for_when_it_is_seen(self):
+        self.page.evaluate("PREFS.alerts.notify = false")
+        self.page.evaluate(HIDE)
+        self.write("sess-ask", title("Checkout page"), ask("t1", 90))
+        self.page.evaluate("loadGate()")
+        self.assertEqual(self.page.evaluate("store.get('waitsTold', [])"), [])  # a line there would be gone unread
+        self.page.evaluate(SHOW)  # no load() here: coming to the front is enough
+        self.page.wait_for_function(f"() => {LINES}.includes('Checkout page: asked you a question')", timeout=8000)
+
+    def test_a_hidden_tab_with_notifications_tells_it_at_once(self):
+        self.page.evaluate(HIDE)
+        self.write("sess-ask", title("Checkout page"), ask("t1", 90))
+        self.load()
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_a_question_behind_a_held_command_is_told_after_the_command_is_answered(self):
+        hook = FakeHook(self, session="sess-ask")
+        self.page.wait_for_function("() => GATE.items.length === 1", timeout=15000)
+        self.write("sess-ask", title("Checkout page"), ask("t1", 90))
+        self.load()
+        self.assertEqual([n for n in self.notes() if "question" in n[1]], [])  # the command's own notice is enough
+        self.drain()
+        hook.wait()
+        self.load()
+        self.load()
+        self.assertEqual([n[:2] for n in self.notes() if "question" in n[1]], [["Lunete \u00b7 Checkout page", "Asked you a question."]])
 
 
 @harness

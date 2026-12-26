@@ -3432,6 +3432,8 @@ function teamNote(x) {
    looked at again now and then. A server that didn't answer is tried again too, except under Review, which says so. */
 setInterval(() => { if (GATE.state === "ready" || (GATE.state === "error" && currentTab !== "alerts")) loadGate(); }, 20000);
 
+document.addEventListener("visibilitychange", () => { if (!document.hidden && GATE.state === "ready") loadGate(); });
+
 /* The other things that wait for a person (a question, a permission prompt, a stopped session) are told once too: after
    the time it usually takes to answer anyway, by the session's name and a fixed reason, never the question or what Claude
    Code wrote. The browser remembers what was told, also in another tab and after a reload. A session that already has a
@@ -3453,9 +3455,12 @@ function waitsNow() {  // one entry per session, with every wait the list has fo
 function waitTell() {
   const now = waitsNow(), listed = new Set(now.flatMap(s => s.ids));
   waitHush(listed);
+  // a line in a tab nobody sees is gone before anyone looks: nothing is marked told until it can reach the person
+  if (document.hidden && !(PREFS.alerts.notify && "Notification" in window && Notification.permission === "granted")) return;
   const told = new Set(store.get("waitsTold", [])), held = new Set(GATE.items.map(it => it.session)), fresh = [];
   for (const s of now) {
-    const known = held.has(s.x.session) || s.ids.some(id => told.has(id));
+    if (held.has(s.x.session)) continue;  // told after the command is answered, if it still waits then
+    const known = s.ids.some(id => told.has(id));
     if (!known && !s.due) continue;
     if (!known) fresh.push(s);
     s.ids.forEach(id => told.add(id));
