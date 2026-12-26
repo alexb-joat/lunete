@@ -180,7 +180,11 @@ def command_of(name: str, tool_input) -> str | None:
     command = tool_input.get("command")
     if name in SHELLS:
         return command if isinstance(command, str) else None
-    command = command if isinstance(command, str) else tool_input.get("cmd")  # an unknown shell: the usual other name
+    command = command if isinstance(command, (str, list)) else tool_input.get("cmd")  # an unknown shell: the usual other name
+    if isinstance(command, list) and command and all(isinstance(c, str) for c in command):
+        import shlex
+        # Program and arguments, as mcp-shell-server takes them; or, when the first item holds a space, whole command lines.
+        command = "\n".join(command) if " " in command[0].strip() else shlex.join(command)
     if not isinstance(command, str):
         return None
     args = tool_input.get("args")

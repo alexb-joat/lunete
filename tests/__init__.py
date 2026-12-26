@@ -41,3 +41,8 @@ def _run_folder() -> str:
 
 
 RUN_FOLDER = _run_folder()
+
+# `gate install` asks the `claude` on the PATH for its version. A test run must neither depend on nor start it.
+from lunete import gate_install  # noqa: E402  (after the folders above are set)
+
+gate_install._claude_path = lambda: None
