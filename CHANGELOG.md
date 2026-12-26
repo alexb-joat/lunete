@@ -4,6 +4,7 @@
 
 **Security**
 
+- A click can no longer answer another command than the one you meant. When a card in Review ended by itself, or right after you answered it, the next one moved up and its Allow was under your pointer, so a late click or a double click allowed a command you hadn't read. Now nothing moves while the pointer is on the cards, and the buttons of a card that has just come or moved stay off for 0.7 seconds.
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
