@@ -12,7 +12,7 @@ import re
 
 # (pattern as written in app.js, ignore case, level, what it means)
 RULES: list[tuple[str, bool, str, str]] = [
-    (r"\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))", True, "danger",
+    (r"\brm\b(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))", True, "danger",
      "Deletes files and folders for good. There's no recycle bin."),
     (r"remove-item\b.*-recurse", True, "danger", "Deletes a folder and everything in it."),
     (r"\b(rd|rmdir)\s+\/s", True, "danger", "Deletes a folder and everything in it."),
@@ -24,7 +24,7 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
     (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b", False, "danger", "Throws away every unsaved change."),
     (r"\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)", False, "danger", "Deletes files Git isn't tracking, which may include your work."),
-    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b", False, "danger",
+    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rxXst]*w[rwxXst]*)\b", False, "danger",
      "Lets every user on the computer change these files."),
     (r"--privileged\b", False, "danger", "Gives a container full control of your computer."),
     (r"^(?=[\s\S]*?\b(?:psql|mysql|mariadb|sqlite3|mongosh|mongo|cqlsh|clickhouse-client|"
@@ -55,8 +55,8 @@ RULES: list[tuple[str, bool, str, str]] = [
      "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
     (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
      r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
-     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:prisma\b[^;&|\n]*[ \t](?:migrate[ \t]+reset\b|db[ \t]+push\b[^;&|\n]*--(?:force-reset|"
-     r"accept-data-loss))|drizzle-kit[ \t]+push\b[^;&|\n]*--force|(?:sequelize|sequelize-cli|typeorm)\b[^;&|\n]*[ \t](?:db:drop|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:prisma\b(?:[^;&|\n]*[ \t]migrate[ \t]+reset\b|(?=[^;&|\n]*[ \t]db[ \t]+push\b)(?=[^;&|\n]*--(?:force-reset|"
+     r"accept-data-loss)))|drizzle-kit[ \t]+push\b[^;&|\n]*--force|(?:sequelize|sequelize-cli|typeorm)\b[^;&|\n]*[ \t](?:db:drop|"
      r"schema:drop)\b|supabase\b[^;&|\n]*[ \t]db[ \t]+reset\b|flyway\b[^;&|\n]*[ \t]clean\b|liquibase\b[^;&|\n]*[ \t]drop-?all\b|"
      r"alembic\b[^;&|\n]*[ \t]downgrade[ \t]+base\b)",
      True, "danger",
@@ -113,8 +113,9 @@ RULES: list[tuple[str, bool, str, str]] = [
      "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
     (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
      r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
-     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b[^;&|\n]*[ \t]down\b[^;&|\n]*[ \t](?:-v|--volumes)\b|"
-     r"docker\b[^;&|\n]*[ \t](?:volume[ \t]+(?:rm|prune)\b|system[ \t]+prune\b[^;&|\n]*[ \t]--volumes\b))",
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b(?=[^;&|\n]*[ \t]down\b)(?=[^;&|\n]*[ \t](?:-v|--volumes)\b)|"
+     r"docker\b(?=[^;&|\n]*[ \t]system[ \t]+prune\b)(?=[^;&|\n]*[ \t]--volumes\b)|"
+     r"docker\b[^;&|\n]*[ \t]volume[ \t]+(?:rm|prune)\b)",
      False, "danger",
      "Deletes Docker volumes: the data in them, such as a database, is gone."),
     (r"\bgit\s+restore\b(?!(?![^;&|\n]*[ \t](?:--worktree|-W)\b)[^;&|\n]*[ \t](?:--staged|-S)\b)", False, "danger",

@@ -219,8 +219,23 @@ class LongCommandTest(Base):
     """The rules' anchor repeats a bounded number of times: unbounded, a long command took 18 s to check (25 Dec 2026),
     and a hook that runs out of time lets the command through."""
 
+    def test_a_long_run_of_one_letter_in_a_flag_or_a_mode_does_not_make_the_check_slow(self):
+        for head, letter in (("rm " * 50 + "-", "r"), ("rm -r " * 50 + "-", "f"), ("chmod " + "-chmod " * 100, "a"),
+                             ("chmod " + "-chmod " * 100 + "a+", "w")):
+            with self.subTest(head[-12:] + letter):
+                cmd = head + letter * (19_000 - len(head)) + "_!"
+                start = time.perf_counter()
+                risks.classify(cmd)
+                self.assertLess(time.perf_counter() - start, 2.0)
+
+    def test_the_same_flags_and_modes_are_still_held(self):
+        self.check(["rm -r -f x", "rm -xrv -vfx x", "rm -RF x", "rm -rrff x", "chmod a+w f", "chmod oa=rwx f",
+                    "chmod ugo+xwr f", "chmod u=r,go+ww f"],
+                   ["rm -r x", "rm -f x", "chmod u+w f", "chmod ug+w f", "chmod a+rx f", "chmod o=r f"])
+
     def test_words_that_anchor_a_program_do_not_make_the_check_slow(self):
-        for unit in ("A=sudo ", "(a=", "xargs A=1 ", "ssh -a ", "timeout 1 env B=2 ", "npx A={ "):
+        for unit in ("A=sudo ", "(a=", "xargs A=1 ", "ssh -a ", "timeout 1 env B=2 ", "npx A={ ",
+                     "run prisma db push ", "run docker system prune ", "run docker compose down "):
             with self.subTest(unit):
                 start = time.perf_counter()
                 risks.classify((unit * 20_000)[:20_000])
