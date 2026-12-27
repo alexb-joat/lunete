@@ -17,7 +17,9 @@ gets by pairing and keeps until the session runs out:
   launch, or from `python -m lunete pair`, which writes one to
   ~/.lunete/pair (owner-only), so only your own user can pair a browser.
   Launch links are visible to other users in /proc/<pid>/cmdline, which is
-  why they must stop working once used.
+  why they must stop working once used. On Linux the server also asks whose
+  connection brought a code, and another user's is refused without using the
+  code up (from_another_user). Elsewhere only single use and expiry protect it.
 - The owner key in ~/.lunete/owner.key never leaves the machine's files:
   sessions are bound to it, so `pair --rotate` ends every session at once,
   without a restart.
@@ -32,6 +34,7 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import struct
 import tempfile
 import threading
@@ -474,6 +477,42 @@ class Owner:
             self.totp_file.unlink()
         except OSError:
             pass
+
+
+TCP_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")  # Linux's list of connections, with each socket's user
+
+
+def _table_address(address: tuple, mapped: bool = False) -> str:
+    """127.0.0.1:80 the way the table writes it; `mapped` for a program that reached IPv4 through an IPv6 socket."""
+    raw = (b"\0" * 10 + b"\xff\xff" if mapped else b"") + socket.inet_aton(address[0])
+    return "".join(f"{word:08X}" for word in struct.unpack(f"={len(raw) // 4}I", raw)) + f":{address[1]:04X}"
+
+
+def from_another_user(peer: tuple, server: tuple) -> bool:
+    """Whether the connection from `peer` to this server is another user's (root aside: it can read the code's file).
+
+    False where nothing can tell (no such table: macOS, Windows), so pairing still works there."""
+    try:
+        theirs = {(_table_address(peer, m), _table_address(server, m)) for m in (False, True)}
+    except OSError:  # not an IPv4 address
+        return False
+    ours = {(there, here) for here, there in theirs}
+    saw_our_end = False
+    for _ in range(3):  # a busy table can skip a line in one reading
+        for table in TCP_TABLES:
+            try:
+                with open(table, encoding="ascii") as f:
+                    for line in f:
+                        row = line.split()
+                        if len(row) < 10:
+                            continue
+                        ends = (row[1], row[2])
+                        if ends in theirs:  # inode 0: already closed, and then the table says user 0 for anyone
+                            return row[9] == "0" or int(row[7]) not in (0, os.geteuid())
+                        saw_our_end = saw_our_end or ends in ours
+            except (OSError, ValueError):
+                continue
+    return saw_our_end  # our end is listed and the caller's is not: the caller has gone
 
 
 def issue_pair_code(home: Path) -> str:

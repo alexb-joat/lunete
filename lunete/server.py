@@ -34,7 +34,7 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import me
-from .auth import Owner
+from .auth import Owner, from_another_user
 from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
@@ -286,6 +286,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
 
     damage_lock, damage_due = threading.Lock(), 0.0  # when the log may name the damaged file again (monotonic)
+
+    stranger_due = 0.0  # when the terminal may say again why a pairing link was refused
 
     def two_factor_hint() -> str:
         """The end of every answer to a wrong code. The same words whether the file is damaged or not, because a stranger may
@@ -710,6 +712,30 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 return
 
+        def _stranger(self) -> str | None:
+            """Why this connection may not spend a pairing code, or None when it may. A refusal is also said in the
+            terminal and in Alerts, because an honest browser can get it (Lunete run as root, WSL2's mirrored network)."""
+            nonlocal stranger_due
+            theirs = from_another_user(self.client_address, self.connection.getsockname())
+            try:
+                self.connection.getpeername()  # asked after the table: a reset caller has left both
+            except OSError:
+                theirs = True
+            if not theirs:
+                return None
+            why = ("The one-time link was refused: the browser runs as another user than Lunete, or Lunete can't tell whose "
+                   f"it is. Pair with a password instead: set one with `{me()} password` as the user that runs Lunete, "
+                   "then type it in Settings > Pairing.")
+            refused("high", "A one-time pairing link was refused",
+                    "Its code came from another user of this computer (they can read it in the list of running programs), "
+                    "or from a connection Lunete can't place. The code was not used up.", "pair-user")
+            with damage_lock:
+                if due := time.monotonic() >= stranger_due:
+                    stranger_due = time.monotonic() + DAMAGE_LOG_EVERY_S
+            if due:
+                print(f"  note: {why}", file=sys.stderr, flush=True)
+            return why
+
         def do_POST(self):
             if self._foreign_host():
                 return
@@ -754,6 +780,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                            + (f"; wait {wait} s" if wait else "") + (two_factor_hint() if codes else ""), "wait": wait},
                                           HTTPStatus.FORBIDDEN)
                 else:
+                    if why := self._stranger():  # the code stays usable
+                        return self._json({"error": why}, HTTPStatus.FORBIDDEN)
                     token = owner.redeem(body.get("code"))
                     if not token:
                         refused("medium", "A pairing code was refused",
