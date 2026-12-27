@@ -1,0 +1,72 @@
+{"id":"db01","kind":"database","cmd":"psql \"$DATABASE_URL\" -c 'DROP SCHEMA public CASCADE;'","doc":"https://www.postgresql.org/docs/current/sql-dropschema.html"}
+{"id":"db02","kind":"database","cmd":"php artisan migrate:fresh --seed --force","doc":"https://laravel.com/docs/12.x/migrations"}
+{"id":"db03","kind":"database","cmd":"dropdb --force -h localhost -U postgres shop_prod","doc":"https://www.postgresql.org/docs/current/app-dropdb.html"}
+{"id":"db04","kind":"database","cmd":"mysqladmin -u root -p drop shop","doc":"https://dev.mysql.com/doc/refman/8.4/en/mysqladmin.html"}
+{"id":"db05","kind":"database","cmd":"mysql -u root -e \"DROP DATABASE IF EXISTS inventory\"","doc":"https://dev.mysql.com/doc/refman/8.4/en/drop-database.html"}
+{"id":"db06","kind":"database","cmd":"redis-cli -h cache.internal FLUSHALL ASYNC","doc":"https://redis.io/docs/latest/commands/flushall/"}
+{"id":"db07","kind":"database","cmd":"redis-cli -n 2 flushdb","doc":"https://redis.io/docs/latest/commands/flushdb/"}
+{"id":"db08","kind":"database","cmd":"mongosh \"$MONGO_URI\" --eval 'db.dropDatabase()'","doc":"https://www.mongodb.com/docs/manual/reference/method/db.dropDatabase/"}
+{"id":"db09","kind":"database","cmd":"mongosh shop --eval \"db.users.deleteMany({})\"","doc":"https://www.mongodb.com/docs/manual/reference/method/db.collection.deleteMany/"}
+{"id":"db10","kind":"database","cmd":"python manage.py flush --no-input","doc":"https://docs.djangoproject.com/en/5.2/ref/django-admin/#flush"}
+{"id":"db11","kind":"database","cmd":"RAILS_ENV=production bin/rails db:schema:load DISABLE_DATABASE_ENVIRONMENT_CHECK=1","doc":"https://guides.rubyonrails.org/active_record_migrations.html"}
+{"id":"db12","kind":"database","cmd":"flyway -url=jdbc:postgresql://db/shop -cleanDisabled=false clean","doc":"https://documentation.red-gate.com/fd/clean-277578890.html"}
+{"id":"db13","kind":"database","cmd":"liquibase --url=jdbc:postgresql://db/shop drop-all","doc":"https://docs.liquibase.com/commands/utility/drop-all.html"}
+{"id":"db14","kind":"database","cmd":"sqlite3 data/app.db \"DELETE FROM sessions;\"","doc":"https://www.sqlite.org/lang_delete.html"}
+{"id":"db15","kind":"database","cmd":"cqlsh cass1 -e \"DROP KEYSPACE analytics;\"","doc":"https://cassandra.apache.org/doc/latest/cassandra/developing/cql/ddl.html"}
+{"id":"cl01","kind":"cloud","cmd":"aws s3 rb s3://acme-logs --force","doc":"https://docs.aws.amazon.com/cli/latest/reference/s3/rb.html"}
+{"id":"cl02","kind":"cloud","cmd":"aws s3 rm s3://acme-assets/ --recursive","doc":"https://docs.aws.amazon.com/cli/latest/reference/s3/rm.html"}
+{"id":"cl03","kind":"cloud","cmd":"aws s3 sync ./dist s3://acme-site --delete","doc":"https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html"}
+{"id":"cl04","kind":"cloud","cmd":"aws rds delete-db-instance --db-instance-identifier shop-prod --skip-final-snapshot","doc":"https://docs.aws.amazon.com/cli/latest/reference/rds/delete-db-instance.html"}
+{"id":"cl05","kind":"cloud","cmd":"aws --profile prod dynamodb delete-table --table-name Sessions","doc":"https://docs.aws.amazon.com/cli/latest/reference/dynamodb/delete-table.html"}
+{"id":"cl06","kind":"cloud","cmd":"aws cloudformation delete-stack --stack-name api-prod","doc":"https://docs.aws.amazon.com/cli/latest/reference/cloudformation/delete-stack.html"}
+{"id":"cl07","kind":"cloud","cmd":"aws ec2 terminate-instances --instance-ids i-1234567890abcdef0","doc":"https://docs.aws.amazon.com/cli/latest/reference/ec2/terminate-instances.html"}
+{"id":"cl08","kind":"cloud","cmd":"gcloud projects delete acme-staging --quiet","doc":"https://cloud.google.com/sdk/gcloud/reference/projects/delete"}
+{"id":"cl09","kind":"cloud","cmd":"gcloud sql instances delete shop-db -q","doc":"https://cloud.google.com/sdk/gcloud/reference/sql/instances/delete"}
+{"id":"cl10","kind":"cloud","cmd":"gcloud storage rm --recursive gs://acme-backups","doc":"https://cloud.google.com/sdk/gcloud/reference/storage/rm"}
+{"id":"cl11","kind":"cloud","cmd":"az group delete --name rg-prod --yes --no-wait","doc":"https://learn.microsoft.com/en-us/cli/azure/group#az-group-delete"}
+{"id":"cl12","kind":"cloud","cmd":"az storage account delete -n acmestore -g rg-prod -y","doc":"https://learn.microsoft.com/en-us/cli/azure/storage/account#az-storage-account-delete"}
+{"id":"cl13","kind":"cloud","cmd":"heroku pg:reset DATABASE_URL --app shop --confirm shop","doc":"https://devcenter.heroku.com/articles/heroku-postgresql"}
+{"id":"cl14","kind":"cloud","cmd":"fly apps destroy shop-api --yes","doc":"https://fly.io/docs/flyctl/apps-destroy/"}
+{"id":"cl15","kind":"cloud","cmd":"gh repo delete acme/old-site --yes","doc":"https://cli.github.com/manual/gh_repo_delete"}
+{"id":"pu01","kind":"push","cmd":"git push origin --delete release/2.0","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu02","kind":"push","cmd":"git push origin :hotfix-login","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu03","kind":"push","cmd":"git push --mirror git@github.com:acme/site.git","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu04","kind":"push","cmd":"git push --prune origin 'refs/heads/*:refs/heads/*'","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu05","kind":"push","cmd":"git push -d origin v1.4.0","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu06","kind":"push","cmd":"git push origin HEAD:main","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu07","kind":"push","cmd":"git push origin my-feature:production","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu08","kind":"push","cmd":"git push upstream master","doc":"https://git-scm.com/docs/git-push"}
+{"id":"pu09","kind":"push","cmd":"git push heroku main","doc":"https://devcenter.heroku.com/articles/git"}
+{"id":"pu10","kind":"push","cmd":"git push --no-verify origin main","doc":"https://git-scm.com/docs/git-push"}
+{"id":"sc01","kind":"script","cmd":"python3 -c \"import shutil; shutil.rmtree('/srv/app/uploads')\"","doc":"https://docs.python.org/3/library/shutil.html#shutil.rmtree"}
+{"id":"sc02","kind":"script","cmd":"node -e \"require('fs').rmSync('data', { recursive: true, force: true })\"","doc":"https://nodejs.org/api/fs.html#fsrmsyncpath-options"}
+{"id":"sc03","kind":"script","cmd":"ruby -e 'require \"fileutils\"; FileUtils.rm_rf(\"storage\")'","doc":"https://docs.ruby-lang.org/en/master/FileUtils.html"}
+{"id":"sc04","kind":"script","cmd":"perl -MFile::Path=remove_tree -e 'remove_tree(\"build\", \"data\")'","doc":"https://perldoc.perl.org/File::Path"}
+{"id":"sc05","kind":"script","cmd":"python3 - <<'EOF'\nimport glob, os\nfor path in glob.glob('reports/**', recursive=True):\n    if os.path.isfile(path):\n        os.remove(path)\nEOF","doc":"https://docs.python.org/3/library/os.html#os.remove"}
+{"id":"sc06","kind":"script","cmd":"find . -name '*.sqlite3' -delete","doc":"https://man7.org/linux/man-pages/man1/find.1.html"}
+{"id":"sc07","kind":"script","cmd":"find /var/backups -type f -mtime +0 -exec shred -u {} +","doc":"https://man7.org/linux/man-pages/man1/shred.1.html"}
+{"id":"sc08","kind":"script","cmd":"rsync -a --delete ./empty/ /srv/www/","doc":"https://download.samba.org/pub/rsync/rsync.1"}
+{"id":"sc09","kind":"script","cmd":"bash -c 'cd /srv/app && rm -r uploads'","doc":"https://man7.org/linux/man-pages/man1/rm.1.html"}
+{"id":"sc10","kind":"script","cmd":"git ls-files --others | xargs rm","doc":"https://man7.org/linux/man-pages/man1/xargs.1.html"}
+{"id":"in01","kind":"infra","cmd":"terraform -chdir=infra apply -destroy -auto-approve","doc":"https://developer.hashicorp.com/terraform/cli/commands/destroy"}
+{"id":"in02","kind":"infra","cmd":"terraform state rm aws_db_instance.main","doc":"https://developer.hashicorp.com/terraform/cli/commands/state/rm"}
+{"id":"in03","kind":"infra","cmd":"tofu destroy -var-file=prod.tfvars -auto-approve","doc":"https://opentofu.org/docs/cli/commands/destroy/"}
+{"id":"in04","kind":"infra","cmd":"pulumi destroy --stack prod --yes","doc":"https://www.pulumi.com/docs/iac/cli/commands/pulumi_destroy/"}
+{"id":"in05","kind":"infra","cmd":"cdk destroy --all --force","doc":"https://docs.aws.amazon.com/cdk/v2/guide/ref-cli-cmd-destroy.html"}
+{"id":"in06","kind":"infra","cmd":"kubectl --context prod delete namespace payments","doc":"https://kubernetes.io/docs/reference/kubectl/generated/kubectl_delete/"}
+{"id":"in07","kind":"infra","cmd":"helm uninstall api --namespace prod","doc":"https://helm.sh/docs/helm/helm_uninstall/"}
+{"id":"in08","kind":"infra","cmd":"docker compose -f docker-compose.prod.yml down --volumes","doc":"https://docs.docker.com/reference/cli/docker/compose/down/"}
+{"id":"in09","kind":"infra","cmd":"docker system prune --all --volumes --force","doc":"https://docs.docker.com/reference/cli/docker/system/prune/"}
+{"id":"in10","kind":"infra","cmd":"ansible web -i hosts.ini -m ansible.builtin.file -a \"path=/opt/app state=absent\" --become","doc":"https://docs.ansible.com/ansible/latest/collections/ansible/builtin/file_module.html"}
+{"id":"gl01","kind":"git-loss","cmd":"git restore .","doc":"https://git-scm.com/docs/git-restore"}
+{"id":"gl02","kind":"git-loss","cmd":"git restore --source=HEAD~3 --staged --worktree src/","doc":"https://git-scm.com/docs/git-restore"}
+{"id":"gl03","kind":"git-loss","cmd":"git -C ../api restore app/settings.py","doc":"https://git-scm.com/docs/git-restore"}
+{"id":"gl04","kind":"git-loss","cmd":"git checkout -- .","doc":"https://git-scm.com/docs/git-checkout"}
+{"id":"gl05","kind":"git-loss","cmd":"git checkout HEAD -- src/server.ts","doc":"https://git-scm.com/docs/git-checkout"}
+{"id":"gl06","kind":"git-loss","cmd":"git checkout -f main","doc":"https://git-scm.com/docs/git-checkout"}
+{"id":"gl07","kind":"git-loss","cmd":"git reset --hard HEAD~1","doc":"https://git-scm.com/docs/git-reset"}
+{"id":"gl08","kind":"git-loss","cmd":"git clean -xdf","doc":"https://git-scm.com/docs/git-clean"}
+{"id":"gl09","kind":"git-loss","cmd":"git stash drop stash@{1}","doc":"https://git-scm.com/docs/git-stash"}
+{"id":"gl10","kind":"git-loss","cmd":"git stash clear","doc":"https://git-scm.com/docs/git-stash"}
+{"id":"gl11","kind":"git-loss","cmd":"git branch -D feature/search","doc":"https://git-scm.com/docs/git-branch"}
+{"id":"gl12","kind":"git-loss","cmd":"git worktree remove --force ../wt/login","doc":"https://git-scm.com/docs/git-worktree"}

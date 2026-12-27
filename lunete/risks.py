@@ -27,9 +27,108 @@ RULES: list[tuple[str, bool, str, str]] = [
     (r"\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)", False, "danger", "Overwrites history on GitHub. Other people's work can be lost."),
     (r"\bgit\s+reset\b[^;&|\n]*\s--hard\b", False, "danger", "Throws away every unsaved change."),
     (r"\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)", False, "danger", "Deletes files Git isn't tracking, which may include your work."),
-    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b", False, "danger",
+    (r"\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rxXst]*w[rwxXst]*)\b", False, "danger",
      "Lets every user on the computer change these files."),
     (r"--privileged\b", False, "danger", "Gives a container full control of your computer."),
+    (r"^(?=[\s\S]*?\b(?:psql|mysql|mariadb|sqlite3|mongosh|mongo|cqlsh|clickhouse-client|"
+     r"sqlcmd)\b(?![-.\/]))(?=[\s\S]*?(?:\bdrop\s+(?:table|database|schema|keyspace|view|materialized\s+view)\b|\btruncate\s+(?!-)[\w.]|"
+     r"\bdelete\s+from\b|\bupdate\s+[\w.]+\s+set\b|\.(?:dropDatabase|dropCollection|drop|deleteMany|remove)\s*\())",
+     True, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:dropdb\b|mysqladmin\b[^;&|\n]*[ \t]drop\b|redis-cli\b[^;&|\n]*[ \t](?:flushall|flushdb)\b)",
+     True, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:(?:php|sail)[ \t]+(?:[\w.~-]*\/)*)?artisan[ \t]+(?:migrate:(?:fresh|reset)|db:wipe)\b",
+     True, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:rails|rake)\b[^;&|\n]*[ \t]db:(?:drop|reset|purge)\b",
+     False, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:(?:python[\d.]*|poetry|uv)[ \t]+(?:[\w.~-]*\/)*)?(?:manage\.py|django-admin)[ \t]+(?:flush|"
+     r"reset_db)\b",
+     False, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:prisma\b(?:[^;&|\n]*[ \t]migrate[ \t]+reset\b|(?=[^;&|\n]*[ \t]db[ \t]+push\b)(?=[^;&|\n]*--(?:force-reset|"
+     r"accept-data-loss)))|drizzle-kit[ \t]+push\b[^;&|\n]*--force|(?:sequelize|sequelize-cli|typeorm)\b[^;&|\n]*[ \t](?:db:drop|"
+     r"schema:drop)\b|supabase\b[^;&|\n]*[ \t]db[ \t]+reset\b|flyway\b[^;&|\n]*[ \t]clean\b|liquibase\b[^;&|\n]*[ \t]drop-?all\b|"
+     r"alembic\b[^;&|\n]*[ \t]downgrade[ \t]+base\b)",
+     True, "danger",
+     "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:terraform|tofu|terragrunt)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|"
+     r"]{0,200})?){0,12}(?:[ \t]+run-all|[ \t]+run)?[ \t]+(?:destroy\b|apply\b[^;&|\n]*[ \t]--?(?:destroy|auto-approve)\b|"
+     r"state[ \t]+rm\b|workspace[ \t]+delete\b)",
+     False, "danger",
+     "Destroys or changes real infrastructure without asking again."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:pulumi\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|"
+     r"]{0,200})?){0,12}[ \t]+(?:destroy|stack[ \t]+rm)\b|(?:cdk|cdktf|vagrant)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|"
+     r"][^\s;&|]{0,200})?){0,12}[ \t]+destroy\b|(?:serverless|sls)[ \t]+remove\b|nomad[ \t]+job[ \t]+stop\b[^;&|\n]*[ \t]-purge\b|"
+     r"ansible(?:-playbook)?\b[^;&|\n]*[ \t]state=absent\b)",
+     False, "danger",
+     "Destroys or changes real infrastructure without asking again."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*aws\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|"
+     r"]{0,200})?){0,12}[ \t]+(?:s3[ \t]+(?:rm\b|rb\b|sync\b[^;&|\n]*[ \t]--delete\b)|[\w-]+[ \t]+(?:delete|"
+     r"terminate)(?:-[\w-]+)?(?![\w-]))",
+     False, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:gcloud|gsutil|az|fly|flyctl|doctl|vercel|railway|wrangler|firebase|"
+     r"supabase)\b(?:[ \t]+[^\s;&|]+){0,7}?(?:[ \t]+|:)(?:delete|destroy|remove|rm|rb|purge)(?![\w=.\/-])",
+     False, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:heroku\b(?:[ \t]+[^\s;&|]+){0,3}?(?:[ \t]+|:)(?:reset|destroy|delete)(?![\w=.\/-])|"
+     r"firebase\b[^;&|\n]*:disable\b|gh[ \t]+(?:repo|release|secret|variable|ssh-key|gist|project)[ \t]+delete\b)",
+     False, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:kubectl|oc)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|"
+     r"]{0,200})?){0,12}[ \t]+(?:delete(?![\w-])(?![ \t]+(?:pods?|po)(?![\w-])(?![^;&|\n]*--all))|drain\b)",
+     False, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*helm\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|"
+     r"]{0,200})?){0,12}[ \t]+(?:uninstall|delete)\b",
+     False, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"\b(?:curl|gh[ \t]+api|wget)\b[^;|\n]*[ \t](?:-X|--request|--method)[ \t=]*DELETE\b", True, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"^(?=[\s\S]*?\b(?:curl|gh[ \t]+api)\b)(?=[\s\S]*?\bmutation\b[\s\S]{0,200}?(?:delete|destroy)\w{0,40}\s*\()", True, "danger",
+     "Deletes or destroys something outside this computer, such as a server, a bucket or a project."),
+    (r"(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|"
+     r"\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|"
+     r"]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b(?=([^;&|\n]*?[ \t]down\b))\1[^;&|\n]*[ \t](?:-v|--volumes)\b|"
+     r"docker\b(?=[^;&|\n]*[ \t]system[ \t]+prune\b)(?=[^;&|\n]*[ \t]--volumes\b)|"
+     r"docker\b[^;&|\n]*[ \t]volume[ \t]+(?:rm|prune)\b)",
+     False, "danger",
+     "Deletes Docker volumes: the data in them, such as a database, is gone."),
+    (r"\bgit\s+restore\b(?!(?![^;&|\n]*[ \t](?:--worktree|-W)\b)[^;&|\n]*[ \t](?:--staged|-S)\b)", False, "danger",
+     "Throws away work that isn't committed. Git can't bring it back."),
+    (r"\bgit\s+checkout\b[^;&|\n]*[ \t](?:--[ \t]+[^\s;&|]|\.\/?(?=$|[\s;&|)])|(?:-f|--force)(?![\w-]))", False, "danger",
+     "Throws away work that isn't committed. Git can't bring it back."),
+    (r"\bgit\s+(?:switch\b[^;&|\n]*[ \t](?:-f|--force|--discard-changes)(?![\w-])|stash[ \t]+(?:drop|clear)\b|worktree[ \t]+remove\b[^;&|"
+     r"\n]*[ \t](?:-f|--force)(?![\w-]))",
+     False, "danger",
+     "Throws away work that isn't committed. Git can't bring it back."),
     (r"\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)", True, "caution",
      "Prints secret values on screen, where they can end up in logs or AI chats."),
     (r"\bgit\s+add\s+(\.|-A|--all)(\s|$)", False, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."),

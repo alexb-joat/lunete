@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import signal
 import socket
 import sys
 import threading
@@ -47,6 +48,7 @@ LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissi
 
 MAX_WAIT_S = 1800  # the longest wait Settings allows
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
+JUDGE_BUDGET_S = 20  # the longest the rules may take: a hook killed at its timeout lets the command run
 KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
 REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without it the reply is not believed
 
@@ -173,6 +175,24 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     raise Unanswered("error")
 
 
+def _judge(command: str) -> list[tuple[str, str]]:
+    """`classify` with a time budget. Running out raises, which run() answers with the fallback (never allow). The
+    regex engine lets a signal in between its steps, a thread can't. Without SIGALRM (Windows) there is no budget."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        return classify(command)
+
+    def late(*_):
+        raise TimeoutError("judging the command took too long")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, JUDGE_BUDGET_S)
+    try:
+        return classify(command)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def command_of(name: str, tool_input) -> str | None:
     """The command a shell tool is about to run; None when the input names none."""
     if not isinstance(tool_input, dict):
@@ -222,7 +242,7 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
             return None
         shown = "".join(c for c in name[:80] if c.isprintable())
         return {"systemMessage": f"Lunete didn't check {shown}: it can't read which command this tool runs."}
-    if not holds(classify(command)):
+    if not holds(_judge(command)):
         return None  # harmless, or only a caution rule: no network, no wait
     mode = call.get("permission_mode") if asks_claude(call) else None
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
