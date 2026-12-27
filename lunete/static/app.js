@@ -3440,6 +3440,7 @@ function gateTell() {
   if (!fresh.length) return;
   for (const it of fresh) GATE.told.set(it.id, null);
   try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
+  if (currentTab === "alerts") gateSay(fresh);  // no line at the bottom here, so a screen reader is told this way
   if (currentTab === "alerts" && !document.hidden && document.hasFocus()) return;
   if (currentTab !== "alerts") { GATE.line?.remove(); GATE.line = toast(gateLine()); }
   const it = fresh[0], one = fresh.length === 1;
@@ -3448,6 +3449,13 @@ function gateTell() {
   if (!note) return;
   for (const x of fresh) GATE.told.set(x.id, note);
   note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${(fresh.find(x => GATE.items.some(y => y.id === x.id)) || it).id}"]`)?.focus(); };
+}
+/* Read out by a screen reader, never shown: where the new request waits and how many sessions do. Never the command. A
+   text equal to the last one would not be read again, so it gets an invisible difference. */
+function gateSay(fresh) {
+  const line = $("#gate-say"), what = fresh.length === 1 ? `Claude Code waits in ${gatePlace(fresh[0])}.` : `${fresh.length} risky commands wait for you.`;
+  const text = `${what} ${$("#gate-h").textContent}.`;
+  line.textContent = line.textContent === text ? text + "\u00a0" : text;
 }
 /* The page's line counts everything that waits now, also what was told before. */
 function gateLine() {
@@ -3458,6 +3466,7 @@ function gateLine() {
 function gateHush() {
   const open = new Set(GATE.items.map(it => GATE.told.get(it.id)));
   for (const note of new Set(GATE.told.values())) if (note && !open.has(note)) note.close();
+  if (!GATE.items.length) $("#gate-say").textContent = "";
   if (!GATE.line) return;
   const text = currentTab === "alerts" ? "" : gateLine();
   if (!text) { GATE.line.remove(); GATE.line = null; } else if (GATE.line.textContent !== text) GATE.line.textContent = text;
@@ -3534,14 +3543,19 @@ function gateCard(it) {
     tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
   const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
     tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
-  return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
+  line.id = `gate-cmd-${id}`;
+  const cut = it.truncated ? h("p", { class: "gate-cut", id: `gate-cut-${id}`, text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null;
+  const unseen = it.hidden ? h("p", { class: "gate-cut", id: `gate-unseen-${id}`, text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null;
+  // The name is short and holds no part of the command; the description is the warnings and then the whole command.
+  return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Command from Claude Code in ${gatePlace(it)}, session ${(it.session || "?").slice(0, 8)}`,
+    "aria-describedby": [cut, unseen, line].filter(Boolean).map(el => el.id).join(" ") },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
       h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
       it.worktree ? worktreeChip(it.worktree) : null,
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
-    it.truncated ? h("p", { class: "gate-cut", text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null,
-    it.hidden ? h("p", { class: "gate-cut", text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null,
+    cut,
+    unseen,
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
     h("p", { class: "gate-plain", text: cardSummary(ex, it.truncated) }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
@@ -3639,7 +3653,8 @@ function gateButtons() {
     const since = was && Math.abs(was.top - top) < 4 ? was.since : t;
     const left = el.contains(document.activeElement) ? 0 : since + GATE_REST - t;  // a button that is switched off loses the focus
     spots.set(id, { top, since });
-    el.querySelectorAll("button").forEach(b => { b.disabled = busy || left > 0; });
+    // a busy button is marked, not switched off: that would drop the focus, and gateDecide ignores a second press
+    el.querySelectorAll("button").forEach(b => { b.disabled = !busy && left > 0; b.setAttribute("aria-disabled", String(busy)); });
     el.setAttribute("aria-busy", busy ? "true" : "false");
     wait = Math.max(wait, left);
   }
@@ -3686,7 +3701,8 @@ function paintGate() {
     // The card it was on was redrawn: keep the place. If the command was answered, go to the heading, never to the next card:
     // a second press of A would answer a command nobody has read.
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
-    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: held });
+    // preventScroll: a mouse click focuses the button too, and the page must not jump under the pointer
+    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: true });
   }
   paintWaiting(s.questions, !ready ? [] : [
     ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),
