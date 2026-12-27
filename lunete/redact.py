@@ -611,121 +611,27 @@ def visible_command(text: str) -> str:
 
 
 # ---------------------------------------------------------------- the lines of a private key in a command
-# _KEY and _CUT read text. In a command a line that looks like a key's may as well be a program that runs (`bin/Deploy2`)
-# or a file that is emptied (`>Thesis2`). So on a command they only hide where the text is certainly data: in a comment, or
-# in the quotes, here-document or arguments of a program that doesn't run them. Anywhere else, and in every case of doubt,
-# the line is shown.
-_HOLDS = {"echo", "printf", "cat", "tee", "git", "gh", "python", "python3", "node", "openssl", "kubectl", "gpg", "ssh-add"}
-_ASSIGNS = re.compile(r"[A-Za-z_]\w*\+?=")
-_DECLARES = {"export", "declare", "local", "readonly"}
-_RUNS_DATA = re.compile(  # something here may run text it is handed, or a file that was just written
-    r"(?<![\w.-])(?:(?:ba|z|da|k|mk|a|fi|c|tc|pw)?sh|su|eval|source|trap|alias|xargs|parallel|at|batch|watch|iex|pwsh)(?![\w.-])"
-    r"|\|[^\n]*\bssh\b|\bpowershell\b|(?i:invoke-expression)|\$\{?SHELL|(?<!\S)-c(?!\S)|<\(|(?:^|[\n;&|(])[ \t]*\.{0,2}/"
-    r"|(?:^|[\n;&|(])[ \t]*\.[ \t]|\bchmod\b[^\n;&|]*(?:\+[rwst]*x|\b0?[1357][0-7][0-7]\b(?![^\n;&|]*(?:\.ssh|\.pem|\.key)))")
-# The head of a line stays: blanks, a quoting ">" or a line number, a quote. So does its end: a quote and a comma
-_KEY_LINE = re.compile(r"""([ \t]*(?:(?:>|\d+[\t:])[ \t]*)?(?:["'](?=.))?)(.*?)((?:["'],?)?[ \t]*\r?)""")
-
-
-def _data(text: str) -> list[Span]:
-    """The parts of a command that certainly don't run, in order. It stops at the first thing it can't read for sure."""
-    found: list[Span] = []
-    holds = not _RUNS_DATA.search(text)  # else only comments are certain
-    words: list[str] = []  # of the simple command being read
-    pending: list[tuple[str, bool, bool, bool]] = []  # here-documents: delimiter, <<-, quoted, its command holds text
-    pos, in_word, target = 0, False, False  # target: the next word is the file of a ">" or "<", no argument
-
-    def holding() -> bool:
-        if not words:
-            return False
-        program = _PROGRAM.match(words[0])
-        return bool(program and program[1] in _HOLDS)
-
-    while pos < len(text):
-        if not in_word and text[pos] == "#":
-            end = text.find("\n", pos)
-            end = len(text) if end < 0 else end
-            found.append((pos, end))
-            pos = end
-            continue
-        m = _TOKEN.match(text, pos)
-        start, pos = m.span()
-        kind = m.lastgroup
-        if kind == "gap":
-            in_word = False
-        elif kind == "here":
-            delimiter = m[0].lstrip("<").lstrip("-").strip()
-            pending.append((delimiter.strip("'\"\\"), m[0].startswith("<<-"), delimiter[0] in "'\"\\", holding()))
-            in_word = False
-        elif kind == "end":
-            in_word = False
-            if m[0] in ("<", ">", "<<<") or (m[0] in "&|" and text[start - 1:start] == ">"):  # the same command goes on
-                target = m[0] != "<<<"
-                continue
-            words, target = [], False
-            if m[0] != "\n" or not pending:
-                continue
-            if "((" in text:  # "<<" may be a shift there, and no here-document
-                return found
-            for delimiter, tabs, quoted, held in pending:
-                begin = pos
-                while True:
-                    end = text.find("\n", pos)
-                    line = text[pos:] if end < 0 else text[pos:end]
-                    if (line.lstrip("\t") if tabs else line) == delimiter:
-                        break
-                    if end < 0:
-                        return found
-                    pos = end + 1
-                if holds and held and (quoted or not _RUNS.search(text, begin, pos)):
-                    found.append((begin, pos))
-                pos += len(line)
-            pending = []
-        else:
-            if m[0] in ("'", '"') or (kind == "quote" and m[0][0] == '"' and _RUNS.search(m[0])):
-                return found  # a quote that is never closed, or one with a command in it, where quotes nest
-            if target:  # never data: the file that is written or emptied
-                target, in_word = False, True
-                while (more := _TOKEN.match(text, pos)) and more.lastgroup in ("text", "quote", "escape", "ansi"):
-                    pos = more.end()
-                continue
-            if not in_word:
-                words.append(m[0])
-                in_word = True
-            elif len(words) == 1:
-                words[0] += m[0]
-            if words[0].startswith(("$", "\\", "'", '"')):
-                holds = False  # which program this is can't be said
-            if not holds:
-                continue
-            if kind in ("quote", "ansi"):
-                value = bool(_ASSIGNS.match(words[0])) or words[0] in _DECLARES
-                if value or (holding() and (len(words) > 1 or "\n" in m[0])):
-                    found.append((start, pos))
-            elif len(words) > 1 and words[0] in ("echo", "printf"):
-                found.append((start, pos))
-    return found
-
-
-_MARKER = re.compile(rf"{_BEGIN}|{_END}")
-_FULL_LINE = re.compile(r"(?<![A-Za-z0-9+/=])(?=[a-z/]*[A-Z0-9+=])[A-Za-z0-9+/=]{40,}")
+# _KEY and _CUT read text. In a command a short line that looks like a key's may as well be a program that runs (`bin/Deploy2`)
+# or a file that is emptied (`>Thesis2`), and no list of programs says for sure which text never runs. So there only a run of
+# 40 or more key characters is masked, whatever stands around it, and the short last line of a key shows.
+_RUN = r"(?:(?<=\\[nr])|(?<![A-Za-z0-9+/])(?!(?<=\\)[nr]))[A-Za-z0-9+/][A-Za-z0-9+/_-]{39,}={0,2}"  # the n of a written \n is no part of it
+_IN_KEY = re.compile(rf"()({_RUN})")
+_LEADS = re.compile(rf"(?m)((?:^|\\n)[^\w\n]*(?:\d+[\t:][ \t]*)?)({_RUN})")  # the first thing on its line, after a quote, #, //, - or number
+_MARKER = re.compile(rf"({_BEGIN})|{_END}")
 
 
 def _key_spans(text: str) -> list[Span]:
-    """What of a private key's lines to mask in a command: line by line, so no line end goes, and only what is data."""
-    blocks = [m.span() for m in _KEY.finditer(text)]
-    blocks += [(m.start(), m.start(1)) for m in _CUT.finditer(text) if m[1]]
-    if not blocks and not _MARKER.search(text):
-        return []
-    data = _data(text)
-    found: list[Span] = []
-    for first, last in data:  # "# MIIE..." never runs, also where a "/" makes the line look like a path
-        if text[first] == "#" and "`" not in text[first:last] and "#>" not in text[first:last]:  # there a comment ends early
-            found += [run.span() for run in _FULL_LINE.finditer(text, first, last)]
-    for first, last in blocks:
-        for line in re.compile(r"[^\n]+").finditer(text, first, last):
-            start, end = _KEY_LINE.fullmatch(text, *line.span()).span(2)
-            if end > start and _part(data, start):
-                found.append((start, end))
+    """The full lines of private keys in a command. Between a BEGIN and an END line that is every long run. Where one of the
+    two is missing it is only a run that its line starts with, so that `rm -rf` and a long path stay readable there."""
+    found = [run.span(2) for cut in _CUT.finditer(text) if cut[1] for run in _IN_KEY.finditer(text, cut.start(), cut.start(1))]
+    pos, begun = 0, False
+    for mark in [*_MARKER.finditer(text), None]:
+        ends = mark is not None and mark[1] is None
+        if begun or ends:
+            runs = _IN_KEY if begun and ends else _LEADS
+            found += [run.span(2) for run in runs.finditer(text, pos, mark.start() if mark else len(text))]
+        if mark:
+            pos, begun = mark.end(), not ends
     return found
 
 

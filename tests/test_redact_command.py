@@ -177,10 +177,11 @@ class CommandTest(unittest.TestCase):
 
 
 KEY_LINES = ["MIIEpAIBAAKCAQEA7x/" + "aB3/" * 11 + "Q", "Uv/" + "9xK+" * 15 + "Q", "2aB4cD6eF8gH0iJ=="]  # made up
+FULL = KEY_LINES[:2]  # on a command a line shorter than 40 stays: it can't be told from a program that runs
 
 
 class PrivateKeyTest(unittest.TestCase):
-    def test_no_line_of_a_pasted_key_is_shown(self):
+    def test_no_full_line_of_a_pasted_key_is_shown(self):
         begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
         header = ["Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,0A1B2C", ""]
         for lines in ([begin, *KEY_LINES, end], [begin, *KEY_LINES[:2], end], [begin, *header, *KEY_LINES, end], [begin, *KEY_LINES]):
@@ -191,11 +192,11 @@ class PrivateKeyTest(unittest.TestCase):
                     for paths in (True, False):
                         with self.subTest(command, paths=paths):
                             shown = redact_command(command, None, paths=paths)
-                            for line in KEY_LINES:
+                            for line in FULL:
                                 self.assertNotIn(line[:12], shown)
                             self.assertIn("echo MIDDLE", shown)
 
-    def test_no_line_of_a_cut_or_quoted_key_is_shown(self):
+    def test_no_full_line_of_a_cut_or_quoted_key_is_shown(self):
         begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
         lines = [begin, *KEY_LINES, end]
         cases = {"no start": lines[2:], "only the last line": lines[-2:], "no end": lines[:-1], "cut in the first line": [begin, KEY_LINES[0][:30]],
@@ -204,10 +205,11 @@ class PrivateKeyTest(unittest.TestCase):
                  "list": [f'  "{x}",' for x in lines]}
         for name, case in cases.items():
             text = "\n".join(case)
-            pasted = redact_command(f"echo '{text}'", None, paths=True)  # bare, each line would be a command
-            for way, shown in (("card", pasted), ("plain", redact(text, 2000))):
+            for way, shown, lines_hidden in (("card", redact_command(text, None, paths=True), FULL),
+                                             ("quoted", redact_command(f"echo '{text}'", None, paths=True), FULL),
+                                             ("plain", redact(text, 2000), KEY_LINES)):
                 with self.subTest(name, way=way):
-                    for line in KEY_LINES:
+                    for line in (x for x in lines_hidden if way == "plain" or x in text):  # a cut line is a short one
                         self.assertNotIn(line[:12], shown)
 
     def test_a_command_between_the_lines_of_a_key_is_shown(self):
