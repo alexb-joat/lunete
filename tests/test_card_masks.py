@@ -70,6 +70,11 @@ RUNS = [
     (f"grep -r '{BEGIN}' . ; rm -rf {PATH_A}", [PATH_A]),
     (f"# {BEGIN}\necho ${{x:- #}}; {PATH_A}", [PATH_A]),
     (f"rm -rf {PATH_A}\n# {END}", [PATH_A]),
+    # Slashes in front don't count: 39 characters after the first slash, and short names with 35 slashes before them
+    (f"# {BEGIN}\nrm -rf /home/ana/projects/website/backups/Data2\n# {END}", ["/home/ana/projects/website/backups/Data2"]),
+    (f"# {BEGIN}\nrm -rf {'/' * 35}Thesis2\n# {END}", ["/Thesis2"]),
+    (f"# {BEGIN}\n{'/' * 35}bin/Deploy2 --all\n# {END}", ["/bin/Deploy2 --all"]),
+    (f"{'/' * 35}bin/Deploy2 --all\n# {END}", ["/bin/Deploy2 --all"]),
 ]
 KEY_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 

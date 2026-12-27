@@ -613,8 +613,9 @@ def visible_command(text: str) -> str:
 # ---------------------------------------------------------------- the lines of a private key in a command
 # _KEY and _CUT read text. In a command a short line that looks like a key's may as well be a program that runs (`bin/Deploy2`)
 # or a file that is emptied (`>Thesis2`), and no list of programs says for sure which text never runs. So there only a run of
-# 40 or more key characters is masked, whatever stands around it, and the short last line of a key shows.
-_RUN = r"(?:(?<=\\[nr])|(?<![A-Za-z0-9+/])(?!(?<=\\)[nr]))[A-Za-z0-9+/][A-Za-z0-9+/_-]{39,}={0,2}"  # the n of a written \n is no part of it
+# 40 or more key characters is masked, whatever stands around it, and the short last line of a key shows. The count starts at
+# the first letter or digit, or a row of slashes would hide the short path behind it (`//////bin/Deploy2`).
+_RUN = r"(?:(?<=\\[nr])|(?<![A-Za-z0-9+/])(?!(?<=\\)[nr]))[+/]*[A-Za-z0-9][A-Za-z0-9+/_-]{39,}={0,2}"  # the n of a written \n is no part of it
 _IN_KEY = re.compile(rf"()({_RUN})")
 _LEADS = re.compile(rf"(?m)((?:^|\\n)[^\w\n]*(?:\d+[\t:][ \t]*)?)({_RUN})")  # the first thing on its line, after a quote, #, //, - or number
 _MARKER = re.compile(rf"({_BEGIN})|{_END}")
