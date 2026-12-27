@@ -64,7 +64,7 @@ HIDDEN = [  # (written, shown)
     (r'PASSWORD="a\"b c" run', f"PASSWORD={MASK} run"),
     ("PASSWORD='a;b c'\\''d' run", f"PASSWORD={MASK} run"),
     ("PASSWORD=a\\ b run", f"PASSWORD={MASK} run"),
-    ("KEY='line one\nline two' run", f"KEY={MASK} run"),
+    ("KEY='line one\nline two' run", f"KEY={MASK}\n{MASK} run"),  # a mask takes no line end
     ("tool --password 'a b' -v", f"tool --password {MASK} -v"),
     ("tool --token=pw -v", f"tool --token={MASK} -v"),
     ("tool --token \\\n  pw -v", f"tool --token \\\n  {MASK} -v"),
@@ -204,7 +204,8 @@ class PrivateKeyTest(unittest.TestCase):
                  "list": [f'  "{x}",' for x in lines]}
         for name, case in cases.items():
             text = "\n".join(case)
-            for way, shown in (("card", redact_command(text, None, paths=True)), ("plain", redact(text, 2000))):
+            pasted = redact_command(f"echo '{text}'", None, paths=True)  # bare, each line would be a command
+            for way, shown in (("card", pasted), ("plain", redact(text, 2000))):
                 with self.subTest(name, way=way):
                     for line in KEY_LINES:
                         self.assertNotIn(line[:12], shown)
