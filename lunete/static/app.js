@@ -564,6 +564,8 @@ const cardSummary = (ex, cut) => cut ? "This command is too long to describe her
    screen. Each run is set apart, and words and paths stay in the order the shell takes them. */
 const RTL_RUN = /((?:[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]\p{M}*)+)/u;
 const inOrder = text => String(text).split(RTL_RUN).map((part, i) => i % 2 ? h("bdi", {}, part) : part);
+/* The blanks before a word, as they are. A very long run would push what follows it out of sight, so it is counted instead. */
+const shownGap = gap => gap.length > 40 ? h("span", { class: "muted", text: ` (${gap.length} spaces or tabs) ` }) : gap;
 function cmdLine(cmd, prompt = "$", cut = false) {
   const ex = explainCommand(cmd);
   /* One row for each line of the command, so a wrapped row (indented) never looks like a new command. A long run of empty
@@ -590,7 +592,7 @@ function cmdLine(cmd, prompt = "$", cut = false) {
     flush();
     const el = h("div", { class: rows.length > 1 ? "ln" : "ln one" }, n ? null : h("span", { class: "p", text: prompt }));
     row.forEach((p, i) => {
-      el.append(i ? (p.gap ? " " : "") : n ? (p.gap || "").slice(0, 40) : "");
+      if (i || n) el.append(shownGap(p.gap || ""));
       const word = h("span", { class: "tok " + p.cls, tabindex: words.length ? "-1" : "0", tip: { ...p.tip, where: cardSummary(ex, cut) } }, ...inOrder(p.t));
       words.push(word); el.append(word);
     });
@@ -3682,7 +3684,8 @@ function gateButtons() {
     const id = el.dataset.id, busy = GATE.busy.has(id), was = GATE.spots.get(id);
     const top = el.querySelector("[data-role=allow]").getBoundingClientRect().top + scrollY;
     const since = was && Math.abs(was.top - top) < 4 ? was.since : t;
-    const left = el.contains(document.activeElement) ? 0 : since + GATE_REST - t;  // a button that is switched off loses the focus
+    // a button that is switched off loses the focus, so the one a person is on stays on; the card or a word of it loses nothing
+    const left = el.contains(document.activeElement) && document.activeElement.matches("button") ? 0 : since + GATE_REST - t;
     spots.set(id, { top, since });
     // a busy button is marked, not switched off: that would drop the focus, and gateDecide ignores a second press
     el.querySelectorAll("button").forEach(b => { b.disabled = !busy && left > 0; b.setAttribute("aria-disabled", String(busy)); });
