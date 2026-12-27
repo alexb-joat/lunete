@@ -411,7 +411,12 @@ FOLDER_RE = re.compile(r"""\] \+ \[("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]; """
                        r"""(?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module""")
 
 
-ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
+# Python's -I, alone or as in -Ic, with nothing but further options of Python's after it. An -I of a wrapper (`xargs -I {}`,
+# `env -I`) has the program after it.
+ISOLATED_RE = re.compile(r"\s-[bBdEiOPqRsSuvx]*I\w*(?:\s+(?:-[XW]\s+\S+|-\S+))*\s*$")
+# A command that starts Lunete's hook, wherever it stands in a shell line; quotes and backslashes are out by then (`_flat`).
+RUNS_RE = re.compile(r"(?:(?<!\S)-m\s*lunete|\brun_module\(lunete\b[^)]*\)|(?<![\w.-])lunete(?:\.exe|/__main__\.py)?)"
+                     r"\s+gate\s+(?:check|notify)(?![\w-])")
 OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version, or typed by hand: a file in your project named like one of "
                      "Python's own (types.py, for example) can stop it, and then risky commands run unasked. `gate install` replaces it.")
 
@@ -420,7 +425,23 @@ def old_launcher(*hooks: dict | None) -> bool:
     """Whether one of these hooks of Lunete's starts Python without `-I`, so that a project file can still be loaded in
     place of a module it needs: every hook written before 25 Dec 2026, and `-m lunete`."""
     found = [(h["command"], HOOK_RE.search(h["command"]) or NOTIFY_RE.search(h["command"])) for h in hooks if h is not None]
-    return any(m is not None and not ISOLATED_RE.search(command[:m.start() + 1]) for command, m in found)
+    return any(m is not None and not _isolated(command[:m.start()]) for command, m in found)
+
+
+def _isolated(before: str) -> bool:
+    """Whether the Python started here has -I, from the command up to Lunete's name (with the launcher's code, up to -c)."""
+    code = list(re.finditer(r"\s-[A-Za-z]*c(?=\s)", before))
+    return bool(ISOLATED_RE.search(before[:code[-1].end()] if code else before))
+
+
+def _flat(command: str) -> str:
+    return re.sub(r"""\\*["']""", "", command.replace("\\\n", " ")).replace("\\", "/")
+
+
+def runs_old(command: str) -> bool:
+    """Whether a hook of Lunete's that a project file can stop is started anywhere in this shell line."""
+    flat = _flat(command)
+    return any(not _isolated(flat[:m.start()]) for m in RUNS_RE.finditer(flat))
 
 
 # One word of a shell line: quoted parts, and characters that neither end nor redirect a command.
@@ -487,17 +508,29 @@ def _source(command: str) -> str | None:
         return None
 
 
-def _old_left(data: dict, path: Path) -> list[str]:
-    """Every hook of Lunete's in this file that a project file can still stop, not only the one `installed` picks."""
-    return [h["command"]
-            for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE), (SKILL_EVENT, HOOK_RE))
-            for g in _groups(data, path, event=event) if isinstance(g, dict) and isinstance(g.get("hooks"), list)
-            for h in g["hooks"] if _is_ours(h, pattern) and old_launcher(h)]
-
-
-def _left_line(path: Path, left: list[str]) -> str:
-    return (f"{path} still has an older hook of Lunete's beside the one `gate install` looks after, and it stays as it is. "
-            "A file in your project can stop it. Take this entry out of the file: " + "; ".join(left))
+def _left(data: dict, path: Path, removing: bool = False) -> list[str]:
+    """What to say of every older hook of Lunete's that stays in this file, not only the one `installed` picks: those it
+    recognises, and those inside another shell line, which it can't change without guessing."""
+    known, inside = [], []
+    for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE), (SKILL_EVENT, HOOK_RE)):
+        for g in _groups(data, path, event=event):
+            for h in g["hooks"] if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
+                if _is_ours(h, pattern):
+                    known += [h["command"]] if old_launcher(h) else []
+                elif isinstance(h, dict) and isinstance(h.get("command"), str) and runs_old(h["command"]):
+                    inside.append(h["command"])
+    said = []
+    if known:
+        said.append(f"{path} still has an older hook of Lunete's beside the one `gate install` looks after, and it stays as it is. "
+                    "A file in your project can stop it. Take this entry out of the file: " + "; ".join(known))
+    if inside:
+        said.append(f"{path} has an entry that seems to run a hook of Lunete's from inside another command. `gate "
+                    + ("remove` can't take it out, so it stays. " if removing else
+                       "install` can't renew it, so it stays as it is. A file in your project may stop it, and while it works, both "
+                       "hooks ask. The hook that `gate install` writes does the same work. ")
+                    + "If the entry only mentions Lunete, leave it. If it runs Lunete's hook, take it out of the file: "
+                    + "; ".join(inside))
+    return said
 
 
 def _argv(command: str) -> list[str]:
@@ -743,8 +776,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         if have is not None and have_notify is not None and not (gone or gone_notify or gone_skill or stale or stale_notify
                                                                 or stale_skill or old or old_notify or old_skill or change
                                                                 or add_skill):
-            if left := _old_left(data, path):
-                out("Not repaired: " + _left_line(path, left))
+            if left := _left(data, path):
+                out("Not repaired: " + "\n".join(left))
                 _say_off(home, user_settings, out)
                 return 1
             out(f"Already installed in {path}; nothing to change.")
@@ -794,7 +827,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         renewed = [(was, h["command"]) for h, was in before_renewal if h["command"] != was]
         moved = [(was, new) for was, new in renewed if _folder(_data_given(was, data)) != _folder(_data_given(new, data))]
         added_to = [was for was, _ in renewed if not lunetes_own(was)]
-        left = _old_left(data, path)
+        left = _left(data, path)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
@@ -869,8 +902,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 or change)
     done = "Written, but not repaired" if left else "Repaired" if repaired else "Installed"
     out(f"{done}. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
-    if left:
-        out(_left_line(path, left))
+    for line in left:
+        out(line)
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
     out("Claude Code normally reloads a changed settings file in running sessions; Lunete can't see whether one has.")
@@ -884,6 +917,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         text, data = _read(path)
         if all(installed(data, path, event) is None for event in ("PreToolUse", "Notification", SKILL_EVENT)):
             out(f"Lunete's hooks aren't in {path}; nothing to remove.")
+            for line in _left(data, path, removing=True):
+                out(line)
             return 0
         st = _state(home)
         rec = st["installs"].get(str(path.resolve()))
@@ -916,6 +951,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             if "hooks" in data and not data["hooks"]:
                 del data["hooks"]
             restore = (_unsplice(text, was, data) or _dump(data, text)).encode("utf-8")
+        stays = _left(json.loads(restore) if restore and restore.strip() else {}, path, removing=True)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
@@ -945,6 +981,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     unsaved = _try_save_state(home, st)
     out("Removed Lunete's hooks. " + ("The file is exactly as it was before `gate install`." if untouched else
                                      "Everything else in the file is as you left it."))
+    for line in stays:
+        out(line)
     if unsaved:
         out(unsaved + " The hooks are out all the same.")
     return 0

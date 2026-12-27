@@ -206,6 +206,54 @@ class RenewTest(unittest.TestCase):
         self.assertEqual(self.install(), 0, self.text())
         self.assertIn(f"The old hook ran the Lunete in {copy}; the new one runs the one in {ROOT}.", self.text())
 
+    def entry(self, command):
+        return {"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": 420}]}
+
+    def test_no_repaired_while_an_older_hook_stands_inside_another_shell_line(self):
+        old, typed = self.command(limit=False), f"{shlex.quote(sys.executable)} -m lunete gate check"
+        for line in ("sh -c " + shlex.quote(old), "sh -c " + shlex.quote(typed), f"({old})", f"{old}; exit $?", f"{old}||exit 2",
+                     f"{old}>>/dev/null", "/opt/x/bin/lunete gate check", 'bash -c "exec lunete gate check"'):
+            with self.subTest(line[-40:]):
+                self.write(line)
+                for _ in range(2):  # the first run puts a working hook beside it, the second finds both
+                    self.assertEqual(self.install(), 1, self.text())
+                    self.assertNotIn("Repaired", self.text())
+                    self.assertNotIn("Already installed", self.text())
+                    self.assertIn(f"take it out of the file: {line}", self.text())
+                self.assertIn(line, self.commands())  # it isn't Lunete's to change
+                self.said.clear()
+                self.assertEqual(gi.remove(self.path, self.usual, out=self.said.append), 0)
+                self.assertIn(f"take it out of the file: {line}", self.text())
+
+    def test_only_what_runs_lunetes_own_hook_is_reported(self):
+        for line in ("python3 ~/lunete/scripts/my_gate check", "~/tools/gate check --project lunete", "mylunete gate check",
+                     "lunete-extra gate check", "lunete gate check-all", "python3 -m lunete gate status", "cd ~/lunete && make gate"):
+            with self.subTest(line):
+                self.write(line)
+                self.assertEqual(self.install(), 0, self.text())
+                self.assertNotIn("take it out", self.text())
+
+    def test_a_current_hook_inside_a_wrapper_is_not_called_old(self):
+        self.install()
+        [current] = [c for c in self.commands() if "gate check" in c][:1]
+        self.write("sh -c " + shlex.quote(current.split(" --limit")[0]))
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertNotIn("take it out", self.text())
+
+    def test_an_option_of_the_wrapper_is_not_pythons_own(self):
+        py = shlex.quote(sys.executable)
+        for start in ("xargs -I {} ", "env -I "):
+            for line in (start + self.command(), f"{start}{py} -m lunete gate check"):
+                with self.subTest(line[:40]):
+                    before = self.write(line)
+                    self.assertTrue(gi.old_launcher({"command": line}))
+                    self.assertEqual(self.install(), 1, self.text())
+                    self.assert_refused(before, "didn't write", line)
+        for options in ("-I", "-I -X utf8", "-X utf8 -I", "-sI -B", "-I -Wignore"):
+            with self.subTest(options):
+                self.assertFalse(gi.old_launcher({"command": f"{py} {options} -m lunete gate check"}))
+        self.assertFalse(gi.old_launcher({"command": self.command().replace(" -c ", " -X utf8 -I -c ")}))
+
     def test_status_and_the_page_say_how_to_renew(self):
         self.write(self.command(), self.command("notify"))
         with mock.patch.object(gi.gate_hook, "answers", return_value=False):
