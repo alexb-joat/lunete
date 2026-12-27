@@ -6,9 +6,9 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 
 **Security**
 
-- Approvals: PowerShell, Monitor, the shells of Grok Build and Devin CLI, shells from MCP servers known by their name, and the `!` lines of skills and slash commands are held too. Only Claude Code's Bash tool was. Grok Build and Devin CLI are untried, and the hook for skills needs Claude Code 2.1.332 or later. Run `gate install` once after updating.
+- Approvals: PowerShell, Monitor, the shells of Grok Build and Devin CLI, shells from MCP servers known by their name, and the `!` lines of skills and slash commands are held too. Only Claude Code's Bash tool was. Grok Build and Devin CLI are untried, and the hook for skills needs Claude Code 2.1.332 or later. After updating, run `gate remove`, then `gate install`.
 - Approvals on Windows: the hook's command was written so that Git Bash and PowerShell, which Claude Code uses there, likely couldn't start it, and commands may not have been held. `gate install` writes a form they can start. Not tried on a real Windows computer.
-- Approvals: a project's own files can't take the place of the hook's Python. A `types.py` or a `lunete/` folder in the project, also through `PYTHONPATH`, stopped the hook, and the command then ran. Run `gate install` once after updating: a hook installed earlier keeps the fault.
+- Approvals: a project's own files can't take the place of the hook's Python. A `types.py` or a `lunete/` folder in the project, also through `PYTHONPATH`, stopped the hook, and the command then ran. A hook installed by 0.8.4 or earlier is replaced by `gate remove`, then `gate install`; one `gate install` alone leaves it on Linux and macOS, with the fault.
 - Approvals: a long command can no longer make the check so slow that the hook times out and the command runs unasked. The check now stops after 20 seconds and the command is asked about or refused (on Windows the check has no such limit).
 - Approvals: `gate status` and Settings have a line that says whether commands are held in this folder, and why not: a project's or your organization's settings can switch hooks off.
 - Terminal: a shell ends with the session it was opened under, on Log out, on `pair --rotate` and when the session runs out. It kept running. A program started with `nohup`, `setsid`, `tmux` or `disown` still outlives it.
@@ -132,7 +132,7 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 
 **Upgrading**
 
-- Run `python3 -m lunete gate install` once. Until then an installed hook keeps the faults above and doesn't hold the newly covered tools.
+- Run `python3 -m lunete gate remove`, then `python3 -m lunete gate install`. A hook installed by 0.8.4 or earlier is replaced only by the two together: on Linux and macOS one `gate install` alone leaves it in place. Until then an installed hook keeps the faults above and doesn't hold the newly covered tools.
 - A `safe.directory` set through `GIT_CONFIG_COUNT` no longer reaches Lunete's Git commands; set it in your Git configuration file.
 
 **Docs**
