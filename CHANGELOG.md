@@ -55,10 +55,12 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 
 **Fixed**
 
+- Review: a command shows its runs of spaces and the indentation of its later lines as they are; a run of more than 40 is counted instead. A run between words showed as one space.
+- Review: the line of a command waiting behind another is readable in light mode.
 - Approvals: the card of a very long command shows its beginning and its end, with how much is left out, and says so. It showed the beginning only.
 - Review: a screen reader hears when a command starts to wait, the card is described by the whole command, and focus stays on the page after Allow or Deny.
 - A shown command is one Tab stop, so one Tab leads on to Allow and Deny; the arrow keys move between its words.
-- At 200% and 400% zoom the header no longer covers what has the focus, high-contrast mode shows which view and option are chosen, and screen readers find only views in the view bar.
+- In a window 520 px high or less, such as a zoomed one, the header no longer covers what has the focus, high-contrast mode shows which view and option are chosen, and screen readers find only views in the view bar.
 - Approvals: the card of a forced delete no longer names a folder that may be the wrong one. In `test -d x && cd sub; rm -rf data` it named `sub/data`, also when the `cd` had not run and `data` was deleted. The same goes for a folder or home that `eval`, `source` or `export HOME=` can change. When Lunete can't tell what a delete would take, the card now says that; it said nothing.
 - Approvals: the card says when a command may delete more than it lists. In `rm -rf build && nice -n 5 rm -rf keep` it listed `build` alone, as if that were all. It also says so for a delete inside `find`, `xargs`, `bash -c` or `git clean`, among others.
 - Approvals: a command that was waiting when Lunete stopped shows in the Log after the next start, as *No answer was saved for a command*. It was missing there, although Claude Code may have asked you about it in the terminal. The row looks the same when you did answer but the disk was full, and it says that Lunete can't tell the two apart.
