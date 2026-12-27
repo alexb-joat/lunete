@@ -436,11 +436,11 @@ def _isolated(before: str) -> bool:
 
 
 def _flat(command: str) -> str:
-    return re.sub(r"""\\*["']""", "", command.replace("\\\n", " ")).replace("\\", "/")
+    return re.sub(r"""\\*["']""", "", command.replace("\\\n", " ")).replace("\\", "/").replace(",", " ")  # a Python list's commas too
 
 
 def runs_old(command: str) -> bool:
-    """Whether a hook of Lunete's that a project file can stop is started anywhere in this shell line."""
+    """Whether a hook of Lunete's that a project file can stop is started anywhere in this shell line or script."""
     flat = _flat(command)
     return any(not _isolated(flat[:m.start()]) for m in RUNS_RE.finditer(flat))
 
@@ -542,6 +542,24 @@ def _source(command: str) -> str | None:
         return None
 
 
+def _scripts(command: str) -> list[str]:
+    """The text of the small files that this shell line names by a full path: a script of the person's own may start Lunete's
+    hook. It only reads them, and a file named through a variable or a relative path isn't found."""
+    try:
+        words = shlex.split(command, posix=not _windows())
+    except ValueError:
+        words = []
+    texts = []
+    for word in dict.fromkeys([*words, *_flat(command).split()]):
+        file = os.path.expanduser(word.strip("\"'();"))
+        try:
+            if os.path.isabs(file) and os.path.isfile(file) and os.path.getsize(file) <= 65536:
+                texts.append(Path(file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # not a text, or not ours to read
+            continue
+    return texts
+
+
 def _left(data: dict, path: Path, removing: bool = False) -> list[str]:
     """What to say of every older hook of Lunete's that stays in this file, not only the one `installed` picks: those it
     recognises, and those inside another shell line, which it can't change without guessing."""
@@ -551,14 +569,14 @@ def _left(data: dict, path: Path, removing: bool = False) -> list[str]:
             for h in g["hooks"] if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
                 if _is_ours(h, pattern):
                     known += [h["command"]] if old_launcher(h) else []
-                elif isinstance(h, dict) and isinstance(h.get("command"), str) and runs_old(h["command"]):
+                elif isinstance(h, dict) and isinstance(h.get("command"), str) and any(map(runs_old, [h["command"], *_scripts(h["command"])])):
                     inside.append(h["command"])
     said = []
     if known:
         said.append(f"{path} still has an older hook of Lunete's beside the one `gate install` looks after, and it stays as it is. "
                     "A file in your project can stop it. Take this entry out of the file: " + "; ".join(known))
     if inside:
-        said.append(f"{path} has an entry that seems to run a hook of Lunete's from inside another command. `gate "
+        said.append(f"{path} has an entry that seems to run a hook of Lunete's from inside another command or a script. `gate "
                     + ("remove` can't take it out, so it stays. " if removing else
                        "install` can't renew it, so it stays as it is. A file in your project may stop it, and while it works, both "
                        "hooks ask. The hook that `gate install` writes does the same work. ")

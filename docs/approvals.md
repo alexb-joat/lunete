@@ -152,7 +152,7 @@ Run `python3 -m lunete gate install` once, with the same `--settings` and `--hom
 
 `--yes` writes nothing in three cases: the new hook would ask another data folder than the old one (or than the approvals hook beside it); Lunete can't tell which folder the old hook asks (`--home=FOLDER`, a relative folder, two `--home`, a `$` or a backtick); or something you added to the hook's command would be lost (a redirect, a second command, a wrapper). It shows the change and says how to go on; to write it, run without `--yes` and answer `y`. A time limit you set by hand is replaced, and `gate install` says so.
 
-`Repaired.` means that Lunete found no older hook of its own left in that file. If one is left, for example a second entry you copied or one inside another shell command (`sh -c '…'`), `gate install` prints it, says `not repaired` and asks you to take it out. Lunete doesn't look into a script of yours that starts its hook, or into other settings files.
+`Repaired.` means that Lunete found no older hook of its own left in that file. If one is left, for example a second entry you copied or one inside another shell command (`sh -c '…'`) or a script of yours, `gate install` prints it, says `not repaired` and asks you to take it out. It can't find a script named by a relative path or a variable, and it looks only at that one settings file.
 
 Until you do this, a hook installed by 0.8.4 or earlier still brings its card for Bash commands, but a file in your project such as `types.py` can stop it: then there is no card, and the command runs.
 
