@@ -62,7 +62,7 @@ Details also shows, read-only:
 
 ### Connect VS Code to Trioditis (Cline)
 
-[Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev) is a free, open-source AI coding helper for VS Code that asks before every edit and command. Point it at Trioditis (API Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`) and every step it takes shows up here: route, model, tokens, cost, and which models were skipped and why. The full recipe, including the local-model context setting that keeps a small model from "forgetting" the task, is in [Trioditis's README](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md).
+[Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev) is a free, open-source AI coding helper for VS Code that asks before edits and commands by default. Point it at Trioditis (API Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`) and every step it takes shows up here: route, model, tokens, cost, and which models were skipped and why. The full recipe, including the local-model context setting that keeps a small model from "forgetting" the task, is in [Trioditis's README](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md).
 
 ### The panel in the terminal
 
@@ -93,7 +93,7 @@ The **Review** view (flag icon, formerly Alerts) collects things you didn't do y
 | **Spend and limits** | A spending cap (global or per provider) 75% used or reached, or a provider rate limit used up, from the same data Details shows. Once per period and cap (a changed cap alerts again when reached), restarts included. Also when `budget.json` or `prices.json` can't be used, so Trioditis holds cloud calls. |
 | **sudo and logins** | `sudo`, `su`, `pkexec` and `doas` use and failures, SSH logins and new login sessions, from the system journal (Linux, for members of the `adm` or `systemd-journal` group). |
 
-With [approvals](approvals.md) switched on, Review also has a **Waiting on you** section at the top: a risky command Claude Code is about to run waits there until you press Allow or Deny. It is off until you run `python3 -m lunete gate install`.
+With [approvals](approvals.md) switched on, Review also has a **Waiting on you** section at the top: a risky command Claude Code is about to run waits there for your Allow or Deny, 5 minutes by default. It is off until you run `python3 -m lunete gate install`.
 
 With the [team view](pairing-and-sync.md#team-view) set up (Settings → Team), Review also lists **Waiting on your team**: teammates' agents that have been stopped for ten minutes, each with *I'll help*, and a team note on each of your own stops with *I know, no help needed*.
 

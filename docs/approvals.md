@@ -120,7 +120,7 @@ If the session then asks for **the same command again** after it failed, the new
 
 ## When nobody can answer
 
-If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. What happens next depends on the mode Claude Code is in:
+If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn't answer in time, or hits an error, the hook never lets the command through. That holds only for a hook that runs: a hook that can't start (its Lunete or its Python is gone, for example) or that crashes while starting lets the command through, because Claude Code carries on after a failed hook. Two exceptions block instead: the hook for commands in skills, and, on Windows without Git Bash, any hook that can't start. What happens to a held command depends on the mode Claude Code is in:
 
 | Claude Code's mode | What happens to the held command |
 |---|---|
@@ -156,7 +156,7 @@ Every outcome is a row in the **Log**, with who decided: **You** for an Allow or
 
 ## Another tool that holds the same commands
 
-If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, one after the other. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. If you list a plugin's name in `approvals.other_gates` in `~/.lunete/settings.json` (for example `"approvals": {"other_gates": ["my-guard"]}`, the part before `@`), `gate install`, `gate status` and Settings tell you whenever that plugin is switched on, print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. The list is empty until you fill it, so Lunete knows no other tool by itself. Lunete only reads these files and never changes the other tool.
+If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, at the same time. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. If you list a plugin's name in `approvals.other_gates` in `~/.lunete/settings.json` (for example `"approvals": {"other_gates": ["my-guard"]}`, the part before `@`), `gate install`, `gate status` and Settings tell you whenever that plugin is switched on, print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. The list is empty until you fill it, so Lunete knows no other tool by itself. Lunete only reads these files and never changes the other tool.
 
 ## Other programs
 
