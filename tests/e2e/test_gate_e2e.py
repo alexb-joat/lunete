@@ -292,6 +292,25 @@ class GateCards(GateHarness):
         self.page.keyboard.press("a")
         self.assertEqual(first.wait()["decision"], "allow")
 
+    def test_one_tab_leaves_the_command_and_arrows_walk_its_words(self):
+        self.open_review()
+        hook = FakeHook(self, command="npm publish --access public\nrm -rf build")
+        self.wait_cards(1)
+        words = self.page.locator(".gate-card .cmd .tok")
+        here = "() => [...document.querySelectorAll('.gate-card .cmd .tok')].indexOf(document.activeElement)"
+        last = words.count() - 1
+        words.first.focus()
+        for key, at in (("ArrowLeft", 0), ("ArrowRight", 1), ("End", last), ("ArrowRight", last), ("Home", 0), ("ArrowRight", 1)):
+            self.page.keyboard.press(key)
+            self.assertEqual(self.page.evaluate(here), at, key)
+        self.assertIn("Arrow keys", self.page.locator("#tip").inner_text())
+        self.page.keyboard.press("Tab")
+        self.assertEqual(self.page.evaluate(here), -1, "one Tab leaves the command")
+        self.page.keyboard.press("Shift+Tab")
+        self.assertEqual(self.page.evaluate(here), 1, "and Shift+Tab comes back to the word it left")
+        self.page.keyboard.press("d")
+        self.assertEqual(hook.wait()["decision"], "deny")
+
     def test_typing_a_reason_with_a_or_d_in_it_answers_nothing(self):
         self.open_review()
         hook = FakeHook(self)
