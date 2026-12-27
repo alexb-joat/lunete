@@ -16,11 +16,23 @@ MASK = "•••"
 # Every pattern here takes time in step with the text, also on text written to be slow (tests/test_redact_shapes.py): a
 # held command is masked before a person can see it.
 _DOUBLE = r"\"(?:[^\"\\]|\\[\s\S])*\""  # "..." with escaped quotes inside
+# A private key with its lines, also in a "..." with \n in it, quoted with ">", in a diff, numbered or as a list of strings.
+# A short last line needs a sign that it is no plain word. It is hidden before the end line also when the start was cut off
+_EOL = r"(?:[ \t]*(?:[\"'],)?(?:\r?\n|(?:\\r)?\\n)[ \t]*(?:(?:>|\d+[\t:])[ \t]*)?[\"']?)"
+_BEGIN = r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+_END = r"-----END [A-Z ]*PRIVATE KEY"
+_LAST = r"(?=[a-z/]*[A-Z0-9+=])[A-Za-z0-9+/=]+"
+_KEY = re.compile(
+    rf"{_BEGIN}(?:{_EOL}\+?(?:Proc-Type|DEK-Info|Version|Comment):[\w ,.:()/+-]*)*(?:{_EOL}\+?(?={_EOL}))?"
+    rf"(?:(?:{_EOL}[A-Za-z0-9+/=]{{40,}})*(?:{_EOL}{_LAST}(?=(?:{_EOL}\+?)?(?:-----END|\Z)|[\"']))?)"
+    rf"|(?<![A-Za-z0-9+/=]){_LAST}(?={_EOL}\+?{_END})")
+# Whole lines before an end line, for a key whose start was cut off. A run without one is read once too, and left alone
+_CUT = re.compile(rf"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/=]{{40,}}{_EOL})+(?:(?:{MASK}|{_LAST}){_EOL})?(\+?{_END})?")
 # Well-known key shapes. None can hold a space, a quote or a ; so these are safe on a command as they are
 _SHAPES = [re.compile(p) for p in (
     r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}", r"\bsk-ant-[A-Za-z0-9_-]{16,}", r"\bgh[pousr]_[A-Za-z0-9]{20,}",
     r"\bgithub_pat_[A-Za-z0-9_]{20,}", r"\bxox[abprs]-[A-Za-z0-9-]{10,}", r"\bAKIA[0-9A-Z]{16}\b",
-    r"\bAIza[0-9A-Za-z_-]{30,}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----")]
+    r"\bAIza[0-9A-Za-z_-]{30,}", _BEGIN)]
 # A name with a secret word in it whose value is a program that will run (apiKeyHelper, PASSWORD_COMMAND), or says something
 # about the secret (token_limit, PASSWORD_FILE): shown, not hidden
 _RUNNABLE = r"(?:HELPER|EXPORT|COMMAND|CMD|PROGRAM|SCRIPT)"
@@ -34,6 +46,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(rf"(?i)({_FLAG}(?:=|\s+))({_DOUBLE}|'[^']*'|\S+)"), rf"\1{MASK}"),
     # Authorization headers
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), rf"\1 {MASK}"),
+    (_KEY, MASK),
     *((shape, MASK) for shape in _SHAPES),
 ]
 # Long random-looking strings (hex or base64-ish, 40+ chars)
@@ -555,6 +568,9 @@ def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> s
     after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
     long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
     text = _masked(text, _spans(text)[0])
+    whole = _CUT.sub(lambda m: f"{MASK}\n{m[1]}" if m[1] else m[0], _KEY.sub(MASK, text))
+    if whole != text and (len(text) > risks.MAX_CHECKED or _dangers(text) <= _dangers(whole)):  # else a line of it is what Lunete holds
+        text = whole
     for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
         text = shape.sub(MASK, text)
     text = visible_command(text)

@@ -4,6 +4,7 @@
 
 **Security**
 
+- Approvals, Review and Activity: the lines of a pasted private key are masked, also a short last line, and also when the key is indented, quoted, numbered or cut off at its start or end. A short last line of small letters only can still show.
 - Approvals: `gate status` and Settings say when the hook can't start because its Lunete or its Python is gone (after `pip uninstall`, for example), that it holds nothing until then, and which command repairs it. `gate install` puts a working hook in its place. Both used to say it was installed while no command was held.
 - Approvals: `gate status` and Settings also call the hook broken when Claude Code never runs it: its matcher was changed so that it leaves out Bash, the file has `"disableAllHooks": true`, or a hook written by hand can't find Lunete. `gate install` repairs the first and the last. The repair command names your data folder when you chose one, and `gate install --home` takes it.
 - Approvals: the backup that `gate install` makes of Claude Code's settings has the same permissions as the settings file. Other accounts on the computer could read it, also when they could not read the file itself, and its `env` can hold keys. A backup made earlier keeps its permissions: `chmod 600 ~/.claude/settings.json.lunete-backup-*` closes it.
