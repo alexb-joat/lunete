@@ -60,6 +60,19 @@ class NothingThatRunsIsHidden(unittest.TestCase):
                 with self.subTest(command):
                     self.assertEqual(shown.count("\n"), command.count("\n"))
 
+    def test_a_commented_line_of_a_key_is_hidden(self):
+        shown = card(f"true\n# {BEGIN}\n# {ONE}\n# {TWO}\n# {END}\n{PATH_A}")
+        self.assertNotIn("MIIE", shown)
+        self.assertNotIn("q3Zk", shown)
+        self.assertIn(f"# {MASK}\n# {MASK}\n", shown)
+        self.assertIn(PATH_A, shown)
+
+    def test_a_command_beside_a_commented_key_line_is_shown(self):
+        for command in (f"true # {BEGIN}\n{PATH_A} # note", f"x=`true # {ONE}` ; {PATH_A} # {END}",
+                        f"<# {BEGIN}\n# a #> {PATH_A}"):
+            with self.subTest(command):
+                self.assertIn(PATH_A, card(command))
+
     def test_a_pasted_key_is_still_hidden_line_by_line(self):
         for head, tail in (("cat > ~/.ssh/id_rsa <<'EOF'\n", "\nEOF\nchmod 600 ~/.ssh/id_rsa"), ("echo '", "' > k.pem"),
                            ('export DEPLOY="', '"')):

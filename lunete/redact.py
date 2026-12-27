@@ -706,14 +706,21 @@ def _data(text: str) -> list[Span]:
     return found
 
 
+_MARKER = re.compile(rf"{_BEGIN}|{_END}")
+_FULL_LINE = re.compile(r"(?<![A-Za-z0-9+/=])(?=[a-z/]*[A-Z0-9+=])[A-Za-z0-9+/=]{40,}")
+
+
 def _key_spans(text: str) -> list[Span]:
     """What of a private key's lines to mask in a command: line by line, so no line end goes, and only what is data."""
     blocks = [m.span() for m in _KEY.finditer(text)]
     blocks += [(m.start(), m.start(1)) for m in _CUT.finditer(text) if m[1]]
-    if not blocks:
+    if not blocks and not _MARKER.search(text):
         return []
     data = _data(text)
     found: list[Span] = []
+    for first, last in data:  # "# MIIE..." never runs, also where a "/" makes the line look like a path
+        if text[first] == "#" and "`" not in text[first:last] and "#>" not in text[first:last]:  # there a comment ends early
+            found += [run.span() for run in _FULL_LINE.finditer(text, first, last)]
     for first, last in blocks:
         for line in re.compile(r"[^\n]+").finditer(text, first, last):
             start, end = _KEY_LINE.fullmatch(text, *line.span()).span(2)
