@@ -15,7 +15,8 @@ import unittest
 from tests.e2e.test_gate_e2e import RM, FakeHook, GateHarness
 from tests.e2e.test_start_e2e import harness
 
-TOPS = "Object.fromEntries([...document.querySelectorAll('.gate-card')].map(c => [c.getAttribute('aria-label'), Math.round(c.getBoundingClientRect().top)]))"
+TOPS = ("Object.fromEntries([...document.querySelectorAll('.gate-card')].map(c => "
+        "[document.getElementById('gate-cmd-' + c.dataset.id).textContent, Math.round(c.getBoundingClientRect().top)]))")
 
 
 @harness
@@ -26,7 +27,7 @@ class GateStill(GateHarness):
         self.page.on("request", lambda r: self.sent.append(r.post_data_json) if r.url.endswith("/api/gate/decide") else None)
 
     def card(self, command):
-        return self.page.locator(f".gate-card[aria-label$='{command}']")
+        return self.page.locator(".gate-card").filter(has=self.page.locator("[id^='gate-cmd-']", has_text=command))
 
     def ask(self, *asks):
         """Hold these (command, session) pairs, in this order, and show their cards."""
@@ -83,6 +84,13 @@ class GateStill(GateHarness):
         self.page.mouse.click(x, y)
         self.page.wait_for_timeout(300)
         self.assertEqual((len(self.sent), self.waiting()), (1, [two]))
+
+    def test_the_keyboard_keeps_its_card_when_the_one_above_ends(self):
+        one, two = RM + " one", RM + " two"
+        self.ask((one, "sess-a"), (two, "sess-b"))
+        self.card(two).locator("[data-role=allow]").focus()
+        self.end_elsewhere(one)
+        self.assertTrue(self.page.evaluate("() => !!document.activeElement.closest('.gate-card')"))
 
     def test_a_card_that_just_moved_takes_no_click_from_a_pointer_on_its_way(self):
         one, two = RM + " one", RM + " two"

@@ -3733,7 +3733,7 @@ function paintGate() {
     // a second press of A would answer a command nobody has read.
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
     // preventScroll: a mouse click focuses the button too, and the page must not jump under the pointer
-    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: true });
+    (keep && (same.el.querySelector(`[data-role="${hadRole}"]:enabled`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: true });
   }
   paintWaiting(s.questions, !ready ? [] : [
     ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),

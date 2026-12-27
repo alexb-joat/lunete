@@ -54,6 +54,7 @@ class GateVoice(GateHarness):
             self.page.on("request", lambda r, sent=sent: r.url.endswith("/api/gate/decide") and sent.append(r))
             hook = FakeHook(self, session="sess-" + role)
             self.wait_cards(1)
+            self.page.wait_for_function("() => !document.querySelector('.gate-card button').disabled")  # a new card rests 0.7 s
             self.page.locator(f'.gate-card [data-role="{role}"]').focus()
             self.page.keyboard.press("Enter")
             self.page.keyboard.press("Enter")
