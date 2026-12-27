@@ -117,7 +117,7 @@ class CardWordsTest(unittest.TestCase):
         order = re.findall(r"^const (?:RTL_RUN|inOrder) = .*$", app, re.M)
         self.assertEqual(len(order), 2, "the two lines that keep names in order are in app.js")
         script = ("const h = (t, a, ...kids) => [(a || {}).text || '', ...kids.flat(9)].filter(Boolean).join('');"
-                  "const sizeText = n => n + ' B'; const clockHm = at => 'clock ' + at;\n"
+                  "const sizeText = n => n + ' B'; const logWhen = at => 'clock ' + at;\n"
                   + "\n".join([*order, found.group(0)]) + f"\nprocess.stdout.write([gatePreview({json.dumps(view)})].flat(9).filter(Boolean).join(' '));")
         out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)

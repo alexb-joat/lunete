@@ -69,6 +69,7 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 - Approvals: when the disk fills up during `gate install` or `gate remove`, after Claude Code's settings were written, the command says what it did and where the backup is. It ended in a Python error.
 - Approvals: `gate install` works when Claude Code's settings hold half of an emoji written as an escape (`\ud800`) beside other hooks. It ended in a Python error and changed nothing. In the command of another Bash hook, which it prints, the escape shows instead of a `?`.
 - Approvals: the card gives the time at which it measured what a delete would take. It said *measured now*, also when it had waited for half an hour.
+- Approvals: pointing at **Allow** or **Deny** no longer covers a card. The hint lay over the lines that say what the command does, or over the next card's command. What it said is on the card itself.
 - Approvals: when the working folder's path is longer than 500 characters, the card says that it can't tell what a delete would take. It could measure another folder, with the same path up to that point.
 - Choosing a section in Settings keeps the keyboard on its button.
 - Nodes says when it couldn't refresh the states, and from what time those you see are. It kept the old ones with no word on the view.

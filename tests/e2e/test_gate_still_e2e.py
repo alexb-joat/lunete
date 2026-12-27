@@ -116,6 +116,61 @@ class GateStill(GateHarness):
         self.assertEqual((focused, off), (True, True))
         self.page.wait_for_function("() => !document.querySelector('.gate-card [data-role=allow]').disabled", timeout=5000)
 
+    def test_no_hint_covers_a_card_while_the_pointer_or_the_keyboard_is_on_its_buttons(self):
+        """Near the bottom of the window the hint went above the button, over the lines that say what the command does."""
+        self.ask((RM + " one", "sess-a"), (RM + " two", "sess-b"))
+        covered = """() => {
+            const tip = document.querySelector('#tip.on')?.getBoundingClientRect();
+            return !!tip && [...document.querySelectorAll('.gate-card')].some(c => {
+                const b = c.getBoundingClientRect();
+                return tip.left < b.right && tip.right > b.left && tip.top < b.bottom && tip.bottom > b.top;
+            });
+        }"""
+        for command in (RM + " one", RM + " two"):
+            for role in ("allow", "deny"):
+                button = self.card(command).locator(f"[data-role={role}]")
+                button.scroll_into_view_if_needed()
+                self.page.mouse.move(2, 2)
+                button.hover()
+                self.page.wait_for_timeout(200)
+                self.assertFalse(self.page.evaluate(covered), f"pointer on {role}: {command}")
+                self.page.mouse.move(2, 2)
+                button.focus()
+                self.page.wait_for_timeout(200)
+                self.assertFalse(self.page.evaluate(covered), f"keyboard on {role}: {command}")
+        fine = self.card(RM + " one").inner_text()  # what the hints said stays readable on the card
+        for want in ("Allow means Lunete won't stop it; Claude Code's own checks still apply", "Deny tells Claude you refused, with your reason"):
+            self.assertIn(want, fine)
+
+    def test_after_the_last_answer_nothing_says_claude_waits_and_nothing_moves(self):
+        """The list keeps its place while the pointer rests on it, and the line above it said a command still waits."""
+        lead, ended = ("() => document.querySelector('.gate-lead').textContent",
+                       "() => document.querySelector('.gate-ended').getBoundingClientRect().top")
+        for width in (1360, 390):  # on the narrow page the line takes two rows, and a shorter one would pull the list up
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 900})
+                self.ask((RM + " one", "sess-a"))
+                top = self.page.evaluate("() => document.querySelector('.gate-card').getBoundingClientRect().top")
+                self.page.mouse.click(*self.middle_of_allow(RM + " one"))
+                self.page.wait_for_function("() => GATE.items.length === 0 && document.querySelector('.gate-ended')", timeout=10000)
+                self.assertEqual(self.page.evaluate(lead), "No command is waiting now.")
+                self.assertAlmostEqual(self.page.evaluate(ended), top, delta=0.6)
+                self.page.mouse.move(2, 2)
+                self.page.wait_for_function("() => !document.querySelector('.gate-ended')", timeout=5000)
+                self.assertIn("Nothing is waiting for you", self.page.evaluate(lead))
+                self.assertEqual(self.page.evaluate("() => document.querySelector('.gate-lead').style.minHeight"), "")
+
+    def test_the_card_gives_the_time_as_the_log_does(self):
+        shop = self.tmp / "clock-shop"
+        (shop / "build").mkdir(parents=True)
+        (shop / "build" / "a.txt").write_text("x")
+        self.open_review()
+        FakeHook(self, cwd=str(shop))
+        self.wait_cards(1)
+        said, log = self.page.evaluate("""() => [document.querySelector('.gate-card').innerText.match(/measured at (.+?), when it was asked/)[1],
+                                                 logWhen(GATE.items[0].created * 1000)]""")
+        self.assertEqual(said, log)
+
     def test_a_card_shows_runs_of_spaces_or_says_how_long_they_were(self):
         self.open_review()
         FakeHook(self, command=RM + " one     two\n      three" + " " * 60 + "four", session="sess-a")

@@ -3562,7 +3562,7 @@ function gatePreview(it) {
   if (!p) return it.unmeasured ? h("div", { class: "gate-preview" }, h("b", { text: "Lunete can't tell what this would delete" }), ", if anything, without running it. Read the command before you allow it.") : null;
   return h("div", { class: "gate-preview" },
     p.names.length
-      ? [h("b", { text: "It would delete" }), ` (measured at ${clockHm(it.created * 1000)}, when it was asked; nothing was run): `,
+      ? [h("b", { text: "It would delete" }), ` (measured at ${logWhen(it.created * 1000)}, when it was asked; nothing was run): `,
          h("span", { class: "gate-names" }, ...inOrder(p.names.join("   ")), p.more ? `   and ${p.more} more` : ""),
          h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
       : h("span", {}, h("b", { text: "Nothing there to delete" }), ": ", ...inOrder(p.missing.join(", ")), ` ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
@@ -3572,10 +3572,9 @@ function gateCard(it) {
   const ex = explainCommand(it.command), { line } = cmdLine(it.command, "$", it.truncated), id = it.id;
   const reason = h("input", { type: "text", class: "gate-reason", maxlength: "300", "data-role": "reason", placeholder: "Reason for Claude (optional)",
     "aria-label": "Why you are denying it (Claude reads this)", value: GATE.reasons.get(id) || "", oninput: e => GATE.reasons.set(id, e.target.value) });
-  const allow = h("button", { type: "button", class: "btn", "data-role": "allow", onclick: () => gateDecide(it, "allow"),
-    tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
-  const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
-    tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
+  // No hint on these two: it would lie over the lines that say what this command does, or over the next card.
+  const allow = h("button", { type: "button", class: "btn", "data-role": "allow", onclick: () => gateDecide(it, "allow") }, "Allow ", h("kbd", { text: "A" }));
+  const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny") }, "Deny ", h("kbd", { text: "D" }));
   line.id = `gate-cmd-${id}`;
   const cut = it.truncated ? h("p", { class: "gate-cut", id: `gate-cut-${id}`, text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null;
   const unseen = it.hidden ? h("p", { class: "gate-cut", id: `gate-unseen-${id}`, text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null;
@@ -3702,7 +3701,11 @@ function paintGate() {
   const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length + GATE.permissions.length : 0;
   const sessions = ready ? new Set([...GATE.items, ...GATE.questions, ...GATE.stalls, ...GATE.permissions].map(x => x.session)).size : 0;
   s.head.textContent = sessions ? `${many(sessions, "session")} ${sessions === 1 ? "waits" : "wait"} for you` : "Waiting on you";
-  if (!held || n) s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
+  // While the list is held, a new line here keeps the old one's height, so nothing below it moves under the pointer.
+  const kept = held && ready && !n ? s.lead.getBoundingClientRect().height : 0;
+  s.lead.style.minHeight = kept ? `${kept}px` : "";
+  if (kept) s.lead.textContent = "No command is waiting now.";
+  else if (!held || n) s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
     : ready && !n && others ? ""
