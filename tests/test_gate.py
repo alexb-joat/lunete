@@ -1096,7 +1096,10 @@ class InstallTest(unittest.TestCase):
         hook["command"] = hook["command"].replace(" -Ic ", " -c ").replace(str(self.home.resolve()), elsewhere)
         self.path.write_text(json.dumps(data))
         self.said.clear()
-        self.assertEqual(self.install(), 0)
+        self.assertEqual(self.install(), 1)  # --yes doesn't move a hook to another data folder
+        self.assertIn(elsewhere, json.loads(self.path.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.said.clear()
+        self.assertEqual(self.install(yes=False, confirm=lambda _: True), 0)
         self.assertIn(f"The old hook used Lunete's data in {elsewhere}", self.text())
         [group] = self.hooks()
         self.assertIn(" -Ic ", group["hooks"][0]["command"])

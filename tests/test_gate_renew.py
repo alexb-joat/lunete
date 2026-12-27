@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""One `gate install` renews an old hook. What it must not do: move a hook to another data folder or drop what the person
+added without a yes typed by them, or say "Repaired." while an old command stays."""
+
+import json
+import os
+import shlex
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from lunete import gate_hook
+from lunete import gate_install as gi
+from tests.test_gate import temp_home
+
+ROOT = Path(gi.__file__).resolve().parent.parent
+# The launcher as 0.8.4 wrote it (git show v0.8.4:lunete/gate_install.py)
+OLD = ('import sys, runpy; sys.path[:] = [p for p in sys.path if p not in ("", ".")] + [' + json.dumps(str(ROOT)) + ']; '
+       'runpy.run_module("lunete", run_name="__main__", alter_sys=True)')
+
+
+@unittest.skipIf(os.name == "nt", "the test writes POSIX-quoted commands")
+class RenewTest(unittest.TestCase):
+    """Only ever on temporary files, in a home folder of its own."""
+
+    def setUp(self):
+        self.person = temp_home(self)
+        self.usual = self.person / ".lunete"
+        self.usual.mkdir()
+        self.other_home = temp_home(self)
+        self.path = self.person / ".claude" / "settings.json"
+        self.path.parent.mkdir()
+        env = mock.patch.dict(os.environ, {"HOME": str(self.person)})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("LUNETE_HOME", None)
+        patcher = mock.patch.object(gi, "user_settings_path", lambda: self.path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.said = []
+
+    def text(self):
+        return "\n".join(self.said)
+
+    def install(self, home=None, **kw):
+        kw.setdefault("yes", True)
+        self.said.clear()
+        return gi.install(self.path, home or self.usual, out=lambda *a: self.said.append(" ".join(map(str, a))), **kw)
+
+    def command(self, word="check", home=None, limit=True, start=None):
+        """A hook's command as 0.8.4 wrote it."""
+        argv = [sys.executable, "-c", OLD, "gate", word] if start is None else [sys.executable, *start, "gate", word]
+        if home is not None:
+            argv += ["--home", str(home)]
+        if limit and word == "check":
+            argv += ["--limit", "330"]
+        return shlex.join(argv)
+
+    def write(self, check, notify=None, **more):
+        def group(matcher, command, timeout):
+            return {"matcher": matcher, "hooks": [{"type": "command", "command": command, "timeout": timeout}]}
+        data = {"hooks": {"PreToolUse": [group("Bash", check, 420)]}, **more}
+        if notify:
+            data["hooks"]["Notification"] = [group("permission_prompt", notify, 10)]
+        self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        return self.path.read_bytes()
+
+    def commands(self):
+        hooks = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]
+        return [h["command"] for groups in hooks.values() for g in groups for h in g["hooks"]]
+
+    def assert_renewed(self):
+        self.assertIn("Repaired.", self.text())
+        self.assertFalse(any(gi.old_launcher({"command": c}) for c in self.commands()), self.commands())
+
+    def assert_refused(self, before, *say):
+        self.assertEqual(self.path.read_bytes(), before, self.text())
+        self.assertNotIn("Repaired", self.text())
+        self.assertEqual([p.name for p in self.path.parent.iterdir()], ["settings.json"])  # no backup of nothing
+        for words in ("Nothing was written", "--yes", *say):
+            self.assertIn(words, self.text())
+
+    def test_yes_renews_the_hook_of_0_8_4_where_the_data_folder_stays(self):
+        self.write(self.command(), self.command("notify"))
+        self.assertEqual(self.install(), 0, self.text())
+        self.assert_renewed()
+
+    def test_yes_renews_a_hook_that_names_the_folder_in_use(self):
+        os.environ["LUNETE_HOME"] = str(self.other_home)
+        self.write(self.command(home=self.other_home), self.command("notify", home=self.other_home))
+        self.assertEqual(self.install(self.other_home), 0, self.text())
+        self.assert_renewed()
+
+    def test_naming_the_usual_folder_is_no_change(self):
+        os.environ["LUNETE_HOME"] = str(self.usual)
+        self.write(self.command(), self.command("notify"))
+        self.assertEqual(self.install(), 0, self.text())
+        self.assert_renewed()
+
+    def test_yes_refuses_to_leave_the_folder_the_hook_names(self):
+        before = self.write(self.command(home=self.other_home), self.command("notify", home=self.other_home))
+        self.assertEqual(self.install(), 1)
+        self.assert_refused(before, str(self.other_home), "answer y", f"gate install --home {self.other_home}")
+
+    def test_yes_refuses_to_move_a_hook_from_the_usual_folder(self):
+        os.environ["LUNETE_HOME"] = str(self.other_home)
+        before = self.write(self.command())
+        self.assertEqual(self.install(self.other_home), 1)
+        self.assert_refused(before, f"gate install --home {self.usual.resolve()}")
+
+    def test_the_folder_set_in_the_settings_file_is_the_one_a_hook_uses(self):
+        os.environ["LUNETE_HOME"] = str(self.usual)
+        before = self.write(self.command(), env={"LUNETE_HOME": str(self.other_home)})
+        self.assertEqual(self.install(), 1)
+        self.assert_refused(before, str(self.other_home))
+
+    def test_every_way_of_naming_the_folder_is_read(self):
+        word = shlex.quote(str(self.other_home))
+        for command in (self.command(limit=False) + f" --home={word}",
+                        f"LUNETE_HOME={word} " + self.command(start=["-m", "lunete"])):
+            with self.subTest(command[:20]):
+                before = self.write(command)
+                self.assertEqual(self.install(), 1, self.text())
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_yes_refuses_for_the_permission_prompt_hook_too(self):
+        before = self.write(self.command(), self.command("notify", home=self.other_home))
+        self.assertEqual(self.install(), 1)
+        self.assert_refused(before, str(self.other_home))
+
+    def test_yes_refuses_for_a_hook_that_cannot_start_too(self):
+        before = self.write(self.command(home=self.other_home).replace(shlex.quote(sys.executable), "/nowhere/python3"))
+        self.assertEqual(self.install(), 1)
+        self.assert_refused(before, str(self.other_home))
+
+    def test_a_yes_typed_by_the_person_moves_it(self):
+        self.write(self.command(home=self.other_home))
+        self.assertEqual(self.install(yes=False, confirm=lambda _: True), 0, self.text())
+        self.assertIn(f"The old hook used Lunete's data in {self.other_home}; the new one uses the usual folder.", self.text())
+        self.assert_renewed()
+
+    def test_without_a_terminal_it_does_not_send_a_moving_hook_to_yes(self):
+        before = self.write(self.command(home=self.other_home))
+        self.assertEqual(self.install(yes=False), 1)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn("Run again with --yes", self.text())
+        self.assertIn("answer y", self.text())
+
+    def test_yes_keeps_what_the_person_added_to_the_command(self):
+        for command in (self.command() + " 2>>~/hook.log", self.command() + "; notify-send held",
+                        "cd /tmp && " + self.command(), "nice -n 5 " + self.command(),
+                        self.command(start=["-X", "utf8", "-m", "lunete"])):
+            with self.subTest(command[-30:]):
+                before = self.write(command)
+                self.assertEqual(self.install(), 1, self.text())
+                self.assert_refused(before, "didn't write", command)
+                self.assertEqual(self.install(yes=False, confirm=lambda _: True), 0, self.text())
+                self.assertIn("didn't write", self.text())
+                for backup in self.path.parent.glob("*.lunete-backup-*"):
+                    backup.unlink()
+
+    def test_the_line_typed_by_hand_is_lunetes_own_shape(self):
+        self.write(f"{shlex.quote(sys.executable)} -m lunete gate check")
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            self.assertEqual(self.install(), 0, self.text())
+        self.assert_renewed()
+
+    def test_the_windows_line_of_0_8_4_is_lunetes_own_shape(self):
+        line = ('"C:\\Program Files\\Python\\python.exe" -c "import sys, runpy; sys.path[:] = [p for p in sys.path if p not in '
+                '(\\"\\", \\".\\")] + [\\"C:\\\\x\\"]; runpy.run_module(\\"lunete\\", run_name=\\"__main__\\", '
+                'alter_sys=True)" gate check --home "C:\\Users\\a b\\data" --limit 330')
+        self.assertTrue(gi.lunetes_own(line))
+        self.assertFalse(gi.lunetes_own(line + " > log.txt"))
+
+    def test_no_repaired_while_an_older_hook_of_lunetes_stays(self):
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [
+            {"type": "command", "command": self.command(), "timeout": 420}]})
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        for _ in range(2):  # the first run adds nothing to it, and a second one must not call it done either
+            self.assertEqual(self.install(), 1, self.text())
+            self.assertNotIn("Repaired", self.text())
+            self.assertNotIn("Already installed", self.text())
+            self.assertIn("older hook", self.text())
+            self.assertIn(self.command(), self.text())
+
+    def test_no_repaired_when_only_the_matcher_of_one_hook_was_widened(self):
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
+        data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [
+            {"type": "command", "command": self.command(), "timeout": 420}]})
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.install(), 1, self.text())
+        self.assertNotIn("Repaired", self.text())
+        self.assertEqual(json.loads(self.path.read_text())["hooks"]["PreToolUse"][0]["matcher"], gate_hook.MATCHER)
+
+    def test_it_says_when_another_copy_of_lunete_takes_the_hook_over(self):
+        copy = temp_home(self)
+        (copy / "lunete").mkdir()
+        (copy / "lunete" / "__main__.py").write_text("", encoding="utf-8")
+        self.write(self.command().replace(json.dumps(str(ROOT)), json.dumps(str(copy))))
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertIn(f"The old hook ran the Lunete in {copy}; the new one runs the one in {ROOT}.", self.text())
+
+    def test_status_and_the_page_say_how_to_renew(self):
+        self.write(self.command(), self.command("notify"))
+        with mock.patch.object(gi.gate_hook, "answers", return_value=False):
+            gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+        self.assertIn("`gate install` replaces it", self.text())
+        self.assertIn("`gate install` replaces it", gi.state(self.path, self.usual, user_settings=self.path)["old"])
+
+    def test_the_notice_never_leaves_a_moment_without_a_hook(self):
+        for argv in ("/x/bin/lunete", "/x/lunete/__main__.py"):
+            with self.subTest(argv), mock.patch.object(sys, "argv", [argv]):
+                line = gi.renew_command(self.path)
+                self.assertIn("gate install --settings", line)
+                self.assertNotIn("gate remove", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

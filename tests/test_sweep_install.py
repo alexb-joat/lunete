@@ -101,10 +101,11 @@ class OldLauncherTest(Base):
     STARTS = {"v0.8.4": f"-c {shlex.quote(OLD)}", "before -I": f"-c {shlex.quote(gi.launcher())}", "by hand": "-m lunete"}
 
     def write(self, start: str):
-        """Lunete's two hooks in the settings file, each as `<this Python> <start> gate check|notify`."""
+        """Lunete's two hooks in the settings file, each as `<this Python> <start> gate check|notify --home <folder>`."""
+        folder = shlex.quote(str(self.home.resolve()))
         def entry(word):
             return [{"matcher": "Bash", "hooks": [{"type": "command", "timeout": gi.hook_timeout(self.home),
-                                                   "command": f"{shlex.quote(sys.executable)} {start} gate {word}"}]}]
+                                                   "command": f"{shlex.quote(sys.executable)} {start} gate {word} --home {folder}"}]}]
         self.path.write_text(json.dumps({"hooks": {"PreToolUse": entry("check"), "Notification": entry("notify")}}), encoding="utf-8")
         self.lines.clear()
 
