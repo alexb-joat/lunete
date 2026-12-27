@@ -74,7 +74,7 @@ Every other command runs as before, with no wait and no network. **Caution** com
 
 When a held command is asked about, **Review** shows it at the top, under **Waiting on you**:
 
-- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
+- the command, with secrets masked, and what it means in plain words. A mask covers one word of the command and none of the commands after it. It takes no line end. The lines of a pasted private key are masked where the command takes them as text or has them commented out with `#`; elsewhere they are shown, because a shell would run them. Some ways of running quoted text are not recognised (the changelog names them), and then a one-word command inside a key block can be hidden. A long path is shown, except a name in it of 40 or more characters; a bare key with a `/` in it can look like a path, and then it shows too. The Log masks both. A character you can't see (one that turns the text around, for example) shows as its code, such as ⟨U+202E⟩;
 - the project it is for, and the rule that held it;
 - for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything. When that can't be told from the command (a variable, a script it loads, a `cd` that may not have run), the card says so and names nothing;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
