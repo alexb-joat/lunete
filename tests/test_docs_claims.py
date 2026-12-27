@@ -733,7 +733,7 @@ class ApprovalsDocsTest(unittest.TestCase):
             (home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": seconds}}))
             out = []
             gate_install.status(path, home, out=out.append, user_settings=self.none)
-            self.assertEqual(any("Warning" in line for line in out), warned, (seconds, out))
+            self.assertEqual(any("longer than the limit" in line for line in out), warned, (seconds, out))
         self.assertTrue(gate_install.state(path, home, user_settings=self.none)["wait_over_limit"])
         find(r"a \*\*longer\*\* wait only takes effect after", APPROVALS, "approvals: only a longer wait needs a reinstall")
 
@@ -852,8 +852,10 @@ class ApprovalsDocsTest(unittest.TestCase):
         tell = section_of_function(js("app.js"), "gateTell")
         self.assertIn("popUp(", tell)
         self.assertNotIn("it.command", tell)
-        for said in ("**Bash only.**", "**Claude Code only.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
+        for said in ("**Shell tools only.**", "**Not every program.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
             self.assertIn(said, limits)
+        for name in gate_hook.SHELLS:  # every shell the hook knows is in "Other programs"
+            self.assertIn(f"`{name}`", section(APPROVALS, "Other programs"), name)
 
     def test_privacy_lines(self):
         privacy = section(APPROVALS, "Privacy")
@@ -900,10 +902,10 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertIn("`127.0.0.1` only", privacy)
         self.assertIn("the key itself is never sent", privacy)
         self.assertIn("a key only you can read", privacy)
-        # Known limits: Bash only, Claude Code only, this computer, danger level only, a quoted mention is held, never silently let through
-        limit = find(r"^- \*\*Approvals hold Bash commands from Claude Code, on this computer, at danger level only:\*\* ([^\n]+)", README,
+        # Known limits: shell tools only, this computer, danger level only, a quoted mention is held, never silently let through
+        limit = find(r"^- \*\*Approvals hold shell commands from Claude Code, on this computer, at danger level only\*\* ([^\n]+)", README,
                      "README Known limits: approvals").group(1)
-        for said in ("not Edit or Write", "not another AI helper", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
+        for said in ("not Edit or Write", "not Codex or Copilot CLI", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
                      "never let through silently", "Claude Code asks you in its terminal, or refuses"):
             self.assertIn(said, limit)
         self.assertTrue(risks.holds(risks.classify('grep -rn "sudo" notes')))

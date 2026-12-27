@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import unittest
+from unittest import mock
 
 from lunete import gate_hook
 from lunete import gate_install as gi
@@ -107,6 +109,38 @@ class OtherShells(unittest.TestCase):
         self.assertIn("mcp__iterm__terminal_send", out["systemMessage"])
         self.assertNotIn("\n", out["systemMessage"])
 
+    def test_an_unknown_shell_that_sends_a_list_is_held(self):
+        """mcp-shell-server's `shell_execute` takes `command` as an array (its server.py, read 26 December 2026)."""
+        for command in (["rm", "-rf", "build"], ["bash", "-c", RM], ["ls", "-l", "&&", "true"], ["cd /tmp", RM]):
+            with self.subTest(command=command):
+                self.asked.clear()
+                out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": {"command": command}}, "deny")
+                if command[0] == "ls":
+                    self.assertIsNone(out)
+                else:
+                    self.assertEqual(self.decision(out), "deny")
+        for command in (["rm", 1], [], {"run": RM}):
+            with self.subTest(command=command):
+                out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": {"command": command}})
+                self.assertEqual(list(out), ["systemMessage"])
+
+    def test_a_list_with_a_space_in_the_program_path_is_held(self):
+        calls = ({"command": ["/opt/my tools/git", "reset", "-q", "--hard"]},
+                 {"command": ["/opt/my tools/rm", "x", "-rf"]},
+                 {"command": ["/opt/my tools/git", "push", "origin", "main", "--force"]},
+                 {"command": ["/opt/my tools/git"], "args": ["reset", "--hard"]})
+        for tool_input in calls:
+            with self.subTest(tool_input=tool_input):
+                out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": tool_input}, "deny")
+                self.assertEqual(self.decision(out), "deny")
+
+    def test_a_skill_line_that_nobody_can_approve_is_not_run(self):
+        """The PreSkillShellCommand payload (hooks page, read 26 December 2026). Claude Code treats "ask" as "deny" there."""
+        call = {"hook_event_name": "PreSkillShellCommand", "tool_name": "Bash", "permission_mode": "default",
+                "tool_input": {"command": RM}, "command_name": "tidy", "command_source": "projectSettings"}
+        self.assertIn(self.decision(self.answer(call)), ("ask", "deny"))
+        self.assertEqual(self.decision(self.answer(call, "deny")), "deny")
+
     def test_tools_that_are_not_shells_are_left_alone(self):
         for name, tool_input in (("Edit", {"command": RM}), ("mcp__github__create_issue", {"title": RM}),
                                  ("Monitor", {"ws": {"url": "wss://example.invalid"}})):
@@ -149,6 +183,77 @@ class Matcher(unittest.TestCase):
         self.old_install()
         gi.status(self.path, self.home, out=self.lines.append)
         self.assertIn("PowerShell", "\n".join(self.lines))
+
+
+class SkillLines(unittest.TestCase):
+    """A skill's or slash command's !`command` lines fire PreSkillShellCommand, never PreToolUse (hooks page, read
+    26 December 2026), from Claude Code 2.1.332."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+        self.path = self.home / "settings.json"
+        self.lines: list[str] = []
+
+    def install(self, version: str | None = "2.1.358 (Claude Code)\n") -> dict:
+        ran = subprocess.CompletedProcess([], 0, stdout=version or "", stderr="")
+        with mock.patch.object(gi, "_claude_path", lambda: "claude" if version else None), \
+                mock.patch.object(gi.subprocess, "run", lambda *a, **kw: ran):
+            self.assertEqual(gi.install(self.path, self.home, yes=True, out=self.lines.append), 0)
+        return json.loads(self.path.read_text(encoding="utf-8"))["hooks"]
+
+    def said(self) -> str:
+        return "\n".join(self.lines)
+
+    def test_install_writes_the_hook_for_skill_lines(self):
+        hooks = self.install()
+        [group] = hooks["PreSkillShellCommand"]
+        [hook] = group["hooks"]
+        self.assertEqual(group["matcher"], "Bash|PowerShell")
+        self.assertEqual(hook, {**hooks["PreToolUse"][0]["hooks"][0], "onFailure": "block"})
+
+    def test_an_older_or_unknown_claude_code_gets_no_skill_hook_and_is_told(self):
+        for version in ("2.1.331 (Claude Code)\n", "something else", None):
+            with self.subTest(version=version):
+                self.lines.clear()
+                self.assertNotIn("PreSkillShellCommand", self.install(version))
+                self.assertIn("2.1.332", self.said())
+
+    def test_status_and_the_page_say_an_earlier_install_leaves_skill_lines_open(self):
+        self.install(None)
+        self.lines.clear()
+        gi.status(self.path, self.home, out=self.lines.append)
+        self.assertIn("skill", self.said())
+        self.assertIn("skill", gi.state(self.path, self.home, user_settings=self.home / "none.json")["missed"])
+
+    def test_the_page_says_an_earlier_matcher_is_narrow(self):
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        missed = gi.state(self.path, self.home, user_settings=self.home / "none.json")["missed"]
+        self.assertIn("may not be held", missed)
+        self.assertIn("gate install", missed)
+        self.assertNotIn("skill", missed)
+
+    def test_a_current_install_has_nothing_to_report(self):
+        self.install()
+        self.assertIsNone(gi.state(self.path, self.home, user_settings=self.home / "none.json")["missed"])
+        self.lines.clear()
+        self.install()
+        self.assertIn("Already installed", self.said())
+
+    def test_install_adds_the_skill_hook_to_an_earlier_install(self):
+        self.install(None)
+        self.assertIn("PreSkillShellCommand", self.install())
+
+    def test_remove_takes_the_skill_hook_out_too(self):
+        self.path.write_text('{"model": "x"}\n', encoding="utf-8")
+        self.install()
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["model"] = "y"  # edited since, so `remove` edits out its own entries
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(gi.remove(self.path, self.home, out=self.lines.append), 0)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")), {"model": "y"})
 
 
 if __name__ == "__main__":

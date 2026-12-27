@@ -723,7 +723,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("sessions", help="list saved sessions")
 
     gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command: install | remove | status",
-                        description="install: add Lunete's two Claude Code hooks, one before Bash commands and one for "
+                        description="install: add Lunete's two Claude Code hooks, one before shell commands and one for "
                                     "permission prompts (shows the change first, keeps a backup). "
                                     "remove: take out only those hooks. status: are they installed, does Lunete answer. "
                                     "check, notify: the hooks themselves, run by Claude Code with JSON on stdin; not for typing.")

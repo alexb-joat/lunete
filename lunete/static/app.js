@@ -4012,6 +4012,7 @@ function approvalsSection(draft, set) {
         h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),
         st.repair ? h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair)) : null) : null,
       st.old ? h("p", { class: "risk caution", "data-old": "", text: st.old.replaceAll("`", "") }) : null,
+      st.missed ? h("p", { class: "risk caution", "data-missed": "", text: st.missed.replaceAll("`", "") }) : null,
       kv([["Lunete waits", waitText(st.wait_seconds), "Then Claude Code takes over (it asks in the terminal, or refuses where it can't ask)."],
           ["Key", st.key ? "present" : "missing", st.key ? null : "Made by gate install, or the next time Lunete starts."]]),
       st.timeout_short ? h("p", { class: "risk caution", text: `The hook's own time limit (${st.timeout} s) is not longer than Lunete's wait. A hook that times out lets the command through. Run gate remove, then gate install.` }) : null,

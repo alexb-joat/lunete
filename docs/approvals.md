@@ -4,13 +4,13 @@ Lunete can stop a risky command before Claude Code runs it, and wait for you to 
 
 [← Back to the README](../README.md)
 
-[Switch it on and off](#switch-it-on-and-off) · [What gets held](#what-gets-held) · [What you see and do](#what-you-see-and-do) · [When nobody can answer](#when-nobody-can-answer) · [The wait](#the-wait) · [After updating Lunete](#after-updating-lunete) · [The Log](#the-log) · [Another tool that holds commands](#another-tool-that-holds-the-same-commands) · [Known limits](#known-limits) · [Privacy](#privacy)
+[Switch it on and off](#switch-it-on-and-off) · [What gets held](#what-gets-held) · [What you see and do](#what-you-see-and-do) · [When nobody can answer](#when-nobody-can-answer) · [The wait](#the-wait) · [After updating Lunete](#after-updating-lunete) · [The Log](#the-log) · [Another tool that holds commands](#another-tool-that-holds-the-same-commands) · [Other programs](#other-programs) · [Known limits](#known-limits) · [Privacy](#privacy)
 
 ---
 
 ## Switch it on and off
 
-Approvals work through two entries in Claude Code's settings file (`~/.claude/settings.json`): *hooks*, small commands Claude Code runs at set moments. One runs before every Bash command and holds the risky ones; the other runs when a permission prompt has waited about six seconds and writes it down, so Review can list it. Lunete never writes that file from the page. You do it with three commands:
+Approvals work through entries in Claude Code's settings file (`~/.claude/settings.json`): *hooks*, small commands Claude Code runs at set moments. One runs before every shell command and holds the risky ones. A second does the same for the commands written into a skill or slash command (the lines that start with `` ! ``), which Claude Code runs without the first; it needs Claude Code 2.1.332 or later. The last runs when a permission prompt has waited about six seconds and writes it down, so Review can list it. Lunete never writes that file from the page. You do it with three commands:
 
 ```bash
 python3 -m lunete gate install    # show the change, ask, back up the file, then write the hooks
@@ -18,8 +18,8 @@ python3 -m lunete gate remove     # take out Lunete's hooks, and only those
 python3 -m lunete gate status     # is it in, does Lunete answer, is the key there
 ```
 
-- **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hooks. If the file already has Lunete's Bash hook from an earlier version, it adds only the permission-prompt one, and shows that change. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
-- **`gate remove`** takes out only Lunete's two entries. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entries and keeps every value as you left it, but the layout of the file (line breaks, spaces, how a number or a letter is written) may change. `--dry-run` shows the change first.
+- **`gate install`** prints the exact change to the settings file first and asks `Write this change? [y/N]` (or add `--yes` to answer yes up front). On yes it saves a copy next to the file (`settings.json.lunete-backup-<date>-<time>`), then writes the hooks. If the file already has Lunete's hook from an earlier version, it widens a matcher that is only `Bash` to every shell tool, adds what else is missing, and shows that change. **After updating Lunete, run `gate install` once**: until then Claude Code's PowerShell tool, Devin CLI's shell and the commands in skills may not be held, and `gate status` and Settings say so. It writes the hook for skills only when the `claude` on your `PATH` says it is 2.1.332 or later, because an older one would warn at every start; if you use another Claude Code (the one inside an editor extension, say), check its version too. To only look, add `--dry-run`: it shows the change and writes nothing. Claude Code reads its hooks when a session starts, so a session already running may need a restart.
+- **`gate remove`** takes out only Lunete's entries. If nothing else in the file changed since `gate install`, the file comes back exactly as it was, byte for byte. If you changed it since, Lunete removes its entries and keeps every value as you left it, but the layout of the file (line breaks, spaces, how a number or a letter is written) may change. `--dry-run` shows the change first.
 - **`gate status`** says whether the hooks are in the file and can start, whether Lunete answers right now, and whether the key is there. Its **Commands:** line says whether commands are held in the folder you run it in, held, NOT held or can't tell, with the reason, the file and what to change: a project's or your organization's settings can switch the hook off (`disableAllHooks`, `allowManagedHooksOnly`, `strictPluginOnlyCustomization`). Settings shows the same for the watched folder. It reads settings files and changes none for this; what it can't see (another session's flags, policies sent from a server) it names.
 
 **Before you uninstall Lunete, run `gate remove`.** Otherwise the hooks stay in the file and point to a program that is gone: they hold nothing, and Claude Code goes on as if approvals were off. If that happened, `gate status` from another Lunete says **Hook: broken**, names what is gone and gives the one command that repairs it, and so does Settings. That command is `gate install`, which puts a working hook in the old one's place after showing you the change. If the program is only on a drive that isn't connected, connect it instead. A hook you edited to start through a variable or a script of your own can't be judged, so it is never called broken.
@@ -28,7 +28,7 @@ All three take `--settings FILE` if your Claude Code settings are somewhere else
 
 ## What gets held
 
-Only commands at the **danger** level, and only commands Claude Code runs through its Bash tool. These ten kinds:
+Only commands at the **danger** level, and only commands run by a shell tool: Claude Code's Bash, PowerShell and Monitor, the `` ! `` lines of a skill or slash command, and the ones listed under [Other programs](#other-programs). These ten kinds:
 
 | The command | In plain words |
 |---|---|
@@ -108,6 +108,8 @@ If Lunete isn't running, has no page open, doesn't accept the hook's key, doesn'
 
 `auto` is refused on purpose: in that mode Claude Code's own classifier would answer a question meant for you, and it was measured letting `rm -rf` through.
 
+For a command written into a skill or slash command there is no terminal prompt: in every mode it is not run, and the skill loads without its output.
+
 **With no Lunete page open the command doesn't wait**, because nobody would see it. A page on your phone or on another computer counts as open while it is connected, and so does one that isn't paired yet. A page that is only reloading, or a Lunete that has just started, gets 15 seconds to come back. Once a page has been open during the wait, the command keeps its whole wait, also if you then close the page or your phone locks. A phone that dropped off the network can count as open for some minutes more, and then the command waits as usual.
 
 ## The wait
@@ -135,17 +137,44 @@ Every outcome is a row in the **Log**, with who decided: **You** for an Allow or
 
 If another plugin or hook on your computer also holds risky Bash commands, Claude Code runs both and **both will ask for the same command**, one after the other. Use one. `gate install` tells you when another hook already runs before Bash commands in Claude Code's settings. If you list a plugin's name in `approvals.other_gates` in `~/.lunete/settings.json` (for example `"approvals": {"other_gates": ["my-guard"]}`, the part before `@`), `gate install`, `gate status` and Settings tell you whenever that plugin is switched on, print its name and the command that turns it off (`claude plugin disable <name>`), and say to pick one: turn that tool off, or take Lunete's hook out with `gate remove`. The list is empty until you fill it, so Lunete knows no other tool by itself. Lunete only reads these files and never changes the other tool.
 
+## Other programs
+
+Grok Build (formerly Cursor) and Devin CLI load hooks from Claude Code's settings file by default, so installing Lunete's hook for Claude Code puts it in front of them too. **What this table says about them comes from their documentation and source, read on 25 December 2026. Lunete has not been run in either.**
+
+| Program | Shell tools held | If the hook crashes or is killed |
+|---|---|---|
+| Claude Code | `Bash`, `PowerShell`, `Monitor` | the command runs |
+| [Grok Build, terminal](https://docs.grok.com/build/features/hooks) | `run_terminal_command`, `run_terminal_cmd`, `bash`, `monitor` | the command runs |
+| [Grok Build, Agents Window](https://docs.grok.com/build/agents-window/reference/third-party-hooks) | `Shell` | the command runs |
+| [Devin CLI](https://docs.devin.ai/cli/extensibility/hooks/overview) | `exec` | the command runs |
+| Codex CLI, Copilot CLI and every other program | **nothing** | |
+
+Grok Build and Devin CLI can't be relied on to ask you in the terminal, so where Claude Code would ask (nobody answers in Lunete), they are refused instead. Grok Build's third-party import setting and Devin's `read_config_from` setting can switch the loading off; then nothing is held there.
+
+**Check it in one minute**, in each program you use, with Lunete running and its page open. Ask the program to run this exact command, which deletes nothing because the folder does not exist:
+
+```bash
+rm -rf lunete-hold-check-no-such-folder
+```
+
+In a PowerShell tool, use `Remove-Item lunete-hold-check-no-such-folder -Recurse`. A card must appear in Lunete. Press **Deny**: the program must report that the command was refused. If there is no card, or the command runs anyway, Lunete is not holding commands there.
+
 ## Known limits
 
-- **Bash only.** Claude Code's Edit and Write tools are not held, and neither is anything outside Claude Code.
-- **Claude Code only.** Another AI helper isn't asked.
+Lunete reads the command an agent hands to a shell tool, not what that command goes on to do: a script, a Makefile, an `npm` or git hook, or anything the program runs by itself can delete files without a card, and so can the agent's file editor. It is a safety net for ordinary mistakes, not a sandbox.
+
+- **Shell tools only.** Claude Code's Edit and Write tools are not held. Text typed into a shell that is already open (Devin's `write_to_process`) isn't checked either.
+- **Not every program.** See [Other programs](#other-programs).
+- **Windows.** Do not rely on approvals there yet: the hook command may fail to start, and then the command runs.
+- **PowerShell is read by the same rules as Bash.** `Remove-Item … -Recurse` is held, but the same delete written as `del`, `rd`, `rmdir`, `ri` or `erase` with `-Recurse`, with a shortened `-r` or `-Rec`, piped into `Remove-Item`, or split over lines with a backtick is not. Most other PowerShell commands that do harm are not held either.
+- **A shell from an MCP server** is known only by its name. If the name contains shell, bash, terminal, exec or command and the call has a `command` (or `cmd`), as text or as a list, it goes through the same rules. If Lunete can't read which command it runs, it isn't held, and Claude Code shows one line saying so. A shell with another name is not seen at all.
 - **No teammate can answer for you.** The [team view](pairing-and-sync.md#team-view) doesn't show held commands, and only a browser paired with your own Lunete can allow or deny them.
 - **One computer.** The hook finds the Lunete on the same computer, on `127.0.0.1`. Nothing is sent to your phone; a page you have open there shows the wait like any other.
 - **A command that only mentions a risky one is held too.** The rules read the text of the command, not what it would do: `grep -rn "git reset --hard" docs/` is held, because the words are in it. Deny it, or run it yourself.
 - **Dangerous in other ways, not held:** the ten kinds above are a safety net, not a guarantee. A command that does the same harm in another way is not held.
 - **A long question line.** The waiting list shows what Claude asked and waits on. A waiting question that is followed in its session's transcript by a single line longer than 1 MiB is not listed.
 
-- **How it ended comes from the transcript.** Lunete reads it in the session's own file under `~/.claude/projects`, so it needs no second hook. A command with no result there after 24 hours stays without one, and so does one you allowed more than a day before updating to the first version that looks for it. "The same command again" is remembered until Lunete restarts.
+- **How it ended comes from the transcript.** Lunete reads it in the session's own file under `~/.claude/projects`, so it needs no second hook. A command with no result there after 24 hours stays without one, and so does one you allowed more than a day before updating to the first version that looks for it. "The same command again" is remembered until Lunete restarts. A command written into a skill has no tool call in the transcript, so its line never says how it ended.
 
 ## Privacy
 

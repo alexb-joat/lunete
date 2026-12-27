@@ -143,6 +143,29 @@ class RecognisedTest(unittest.TestCase):
         self.assertIsNone(gi.unstartable({"command": commands[0]}))
         self.assertIn("Git Bash", "\n".join(said))
 
+    def test_the_skill_hook_gets_the_same_line_and_an_old_one_is_renewed(self):
+        settings = self.home / "claude" / "settings.json"
+        settings.parent.mkdir()
+        with mock.patch.object(gi, "claude_version", lambda: gi.SKILL_SINCE), \
+                mock.patch.object(gi, "missing_part", lambda have: None), \
+                mock.patch.object(gi, "hook_command", lambda home, limit=None: "& 'C:\\Py 3\\python.exe' -Ic run_module('lunete') gate check"):
+            self.assertEqual(gi.install(settings, self.home, yes=True, out=lambda _: None,
+                                        user_settings=self.home / "none.json"), 0)
+            skill = json.loads(settings.read_text())["hooks"][gi.SKILL_EVENT][0]["hooks"][0]
+            self.assertEqual((skill.get("shell"), skill.get("onFailure")), ("powershell", "block"), skill)
+        old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check"])
+        data = json.loads(settings.read_text())
+        data["hooks"][gi.SKILL_EVENT][0]["hooks"][0] = {"type": "command", "command": old, "timeout": 450, "onFailure": "block"}
+        settings.write_text(json.dumps(data))
+        with mock.patch.object(gi, "missing_part", lambda have: None):
+            missed = gi.state(settings, self.home, user_settings=self.home / "none.json")["missed"]
+            self.assertIn("skill or slash command", missed or "")
+            self.assertEqual(gi.install(settings, self.home, yes=True, out=lambda _: None,
+                                        user_settings=self.home / "none.json"), 0)
+        renewed = json.loads(settings.read_text())["hooks"][gi.SKILL_EVENT][0]["hooks"][0]
+        self.assertIsNone(gi.unstartable(renewed), renewed)
+        self.assertEqual(renewed.get("onFailure"), "block")
+
 
 class ElsewhereTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "the Linux and macOS line")

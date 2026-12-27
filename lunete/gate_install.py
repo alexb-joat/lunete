@@ -34,6 +34,14 @@ HOOK_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\((?
 NOTIFY_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+notify(\s|$)""")
 NOTIFY_MATCHER = "permission_prompt"  # Claude Code's notification type for a permission prompt (hooks docs, 15 Dec 2026)
 NOTIFY_TIMEOUT_S = 10  # it appends one line; Claude Code doesn't wait for a Notification hook anyway
+# A skill's or slash command's !`command` lines run without PreToolUse; Claude Code gives them their own event (hooks
+# page, "PreSkillShellCommand", read 26 December 2026). "ask" counts as "deny" there. An older Claude Code shows a
+# warning at each start when a settings file names the event, so `install` writes it only for one that knows it.
+SKILL_EVENT = "PreSkillShellCommand"
+SKILL_MATCHER = "Bash|PowerShell"
+SKILL_SINCE = (2, 1, 332)
+SKILLS_OFF = ("Commands written into a skill or slash command (the lines that start with !) aren't held: this file has no "
+              "PreSkillShellCommand hook of Lunete's that can start. `gate install` adds it with Claude Code 2.1.332 or later.")
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
 
@@ -326,8 +334,52 @@ def missed_shells(data: dict, path: Path, have: dict | None) -> str | None:
     missed = [t for t in gate_hook.SHELLS if not matches_bash(group.get("matcher"), t)]
     if not missed:
         return None
-    return (f"Its matcher is {json.dumps(group.get('matcher'), ensure_ascii=False)}, so these shell tools aren't held: "
+    return (f"Its matcher is {json.dumps(group.get('matcher'), ensure_ascii=False)}, so these shell tools may not be held: "
             f"{', '.join(missed)} (PowerShell is Claude Code's on Windows, exec is Devin CLI's).")
+
+
+def gaps(data: dict, path: Path, have: dict | None) -> list[str]:
+    """What an approvals hook that runs still leaves open in this file, one sentence each: an earlier install."""
+    if have is None or _group_of(data, path, have)[1]:
+        return []
+    found = [missed] if (missed := missed_shells(data, path, have)) else []
+    try:
+        skill = installed(data, path, SKILL_EVENT)
+    except InstallError:
+        skill = None
+    if skill is None or missing_part(skill) or unstartable(skill):
+        found.append(SKILLS_OFF)
+    return found
+
+
+def _missed_words(data: dict, path: Path, have: dict | None) -> str | None:
+    """The gaps as the page shows them, with the command where `gate install` closes one (a matcher of the person's own
+    stays as it is, so the command would not help there)."""
+    found = gaps(data, path, have)
+    if found and (SKILLS_OFF in found or _group_of(data, path, have)[0].get("matcher") == "Bash"):
+        found.append(f"Run `{repair_command(path)}`.")
+    return " ".join(found) or None
+
+
+def _claude_path() -> str | None:
+    """The `claude` on the PATH; never one that lies in the current folder, which a project could have put there."""
+    found = shutil.which("claude")
+    if not found or not os.path.isabs(found) or os.path.dirname(found) == os.getcwd():
+        return None
+    return found
+
+
+def claude_version() -> tuple[int, int, int] | None:
+    """The version that `claude --version` reports; None when there is no such program or it can't be read."""
+    program = _claude_path()
+    if program is None:
+        return None
+    try:
+        said = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", said or "")
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
 
 
 def never_run(data: dict, path: Path, have: dict | None) -> str | None:
@@ -583,8 +635,15 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     try:
         text, data = _read(path)
         have, have_notify = installed(data, path), installed(data, path, "Notification")
-        gone, gone_notify = missing_part(have), missing_part(have_notify)
-        stale, stale_notify = unstartable(have), unstartable(have_notify)
+        have_skill = installed(data, path, SKILL_EVENT)
+        gone, gone_notify, gone_skill = missing_part(have), missing_part(have_notify), missing_part(have_skill)
+        stale, stale_notify, stale_skill = unstartable(have), unstartable(have_notify), unstartable(have_skill)
+        version = claude_version() if have_skill is None else None
+        add_skill = version is not None and version >= SKILL_SINCE
+        if have_skill is None and not add_skill:
+            found = f"is {'.'.join(map(str, version))}" if version else "couldn't be asked its version"
+            out(f"Commands written into a skill or slash command (!`command` lines) aren't held: the hook for them needs "
+                f"Claude Code 2.1.332 or later, and `claude` on your PATH {found}. After updating, run this again.")
         if data.get("disableAllHooks") is True:
             out(f'{path} has "disableAllHooks": true. Claude Code runs no hook, so nothing is held until you take that line out.')
         group, matcher = _group_of(data, path, have) if have is not None else (None, None)
@@ -602,7 +661,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             else:  # hooks of the person's own stand beside it, and theirs keep their matcher
                 group["hooks"] = [h for h in group["hooks"] if h is not have]
                 _groups(data, path).append({"matcher": gate_hook.MATCHER, "hooks": [have]})
-        if have is not None and have_notify is not None and not (gone or gone_notify or stale or stale_notify or change):
+        if have is not None and have_notify is not None and not (gone or gone_notify or gone_skill or stale or stale_notify
+                                                                or stale_skill or change or add_skill):
             out(f"Already installed in {path}; nothing to change.")
             if missed := missed_shells(data, path, have):
                 out(missed)
@@ -639,6 +699,18 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             if gone_notify and not gone:
                 out(f"The hook for permission prompts can't start: {gone_notify} is gone. This puts a working one in its place.")
             _renew(have_notify, notify_command(home), NOTIFY_TIMEOUT_S)
+        if add_skill or gone_skill or stale_skill:
+            line, limit = hook_command(home, hook_limit(home)), hook_timeout(home)
+            if add_skill:
+                out("This adds a hook for the commands written into skills and slash commands.")
+                have_skill = {}
+                _groups(data, path, create=True, event=SKILL_EVENT).append({"matcher": SKILL_MATCHER, "hooks": [have_skill]})
+            elif gone_skill:
+                out(f"The hook for commands in skills can't start: {gone_skill} is gone. This puts a working one in its place.")
+            else:
+                out(f"The hook for commands in skills in {path} is replaced. {stale_skill}")
+            _renew(have_skill, line, limit)
+            have_skill["onFailure"] = "block"  # a hook that fails must not run a skill's command (the page's advice)
         after = (_splice(text, data) if first else None) or _dump(data, text)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
@@ -691,7 +763,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     unsaved = _try_save_state(home, st)
-    out(f"{'Repaired' if gone or gone_notify or change else 'Installed'}. "
+    out(f"{'Repaired' if gone or gone_notify or gone_skill or stale or stale_notify or stale_skill or change else 'Installed'}. "
         f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
@@ -704,7 +776,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     path, home = Path(path), Path(home)
     try:
         text, data = _read(path)
-        if installed(data, path) is None and installed(data, path, "Notification") is None:
+        if all(installed(data, path, event) is None for event in ("PreToolUse", "Notification", SKILL_EVENT)):
             out(f"Lunete's hooks aren't in {path}; nothing to remove.")
             return 0
         st = _state(home)
@@ -719,7 +791,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         else:
             untouched = False
             was = copy.deepcopy(data["hooks"])
-            for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE)):  # edit out ours and nothing else
+            for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE), (SKILL_EVENT, HOOK_RE)):  # edit out ours and nothing else
                 groups = _groups(data, path, event=event)
                 if not groups:
                     continue
@@ -944,6 +1016,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     return {"hook": hook, "missing": gone, "never_run": off, "held": held, "held_lines": held_lines,
             "repair": repair_command(path) if hook == "broken" and (gone or data.get("disableAllHooks") is not True) else None,
             "old": OLD_LAUNCHER_LINE if old else None,  # the words of `gate status`
+            "missed": _missed_words(data, path, have_running),
             "settings_file": shown, "timeout": have.get("timeout") if have else None,
             "timeout_short": bool(have) and timeout_short(have, wait), "wait_seconds": int(wait),
             "limit": limit_of(have), "wait_over_limit": over_limit(have, wait),
@@ -1058,9 +1131,10 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
         else:
             out(f"Hook: {'installed in ' + str(path) if have else 'not installed in ' + str(path)}"
                 + (f" (timeout {have.get('timeout')} s)" if have else "") + ("" if have else "; `gate install` adds it"))
-        if missed := missed_shells(data, path, have):
-            out(f"  Warning: {missed[0].lower()}{missed[1:]}"
-                + (f" `{repair_command(path)}` widens it." if _group_of(data, path, have)[0].get("matcher") == "Bash" else ""))
+        for gap in gaps(data, path, have) if have else []:
+            narrow = gap != SKILLS_OFF and _group_of(data, path, have)[0].get("matcher") == "Bash"
+            out(f"  Warning: {gap[0].lower()}{gap[1:]}" + (f" `{repair_command(path)}` widens it." if narrow else
+                                                          f" Here: `{repair_command(path)}`." if gap == SKILLS_OFF else ""))
         wait = gate_hook.configured_wait(home)
         port = gate_hook.server_port(home)
         for line in holding(home, user_settings or user_settings_path(),

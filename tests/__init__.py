@@ -47,3 +47,8 @@ RUN_FOLDER = _run_folder()
 # the product's own servers keep the standard library's default.
 _serve_forever = socketserver.BaseServer.serve_forever
 socketserver.BaseServer.serve_forever = lambda self, poll_interval=0.01: _serve_forever(self, poll_interval)
+
+# `gate install` asks the `claude` on the PATH for its version. A test run must neither depend on nor start it.
+from lunete import gate_install  # noqa: E402  (after the folders above are set)
+
+gate_install._claude_path = lambda: None
