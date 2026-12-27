@@ -22,6 +22,16 @@ from tests.test_hunt_sync_round2 import PASS, Alerts, Owner
 FUTURE = "a-view-of-the-future"
 OWN = (("look", "brightness", 50), ("usage", "fresh_threshold", 150_000), ("approvals", "wait_seconds", 300))
 FULL = OSError(28, "No space left on device")
+# The model needs a third number that travels; approvals.wait_seconds stays put outside this file.
+TRAVELS = mock.patch.object(S, "MACHINE_ONLY", tuple(p for p in S.MACHINE_ONLY if p != ("approvals", "wait_seconds")))
+
+
+def setUpModule():
+    TRAVELS.start()
+
+
+def tearDownModule():
+    TRAVELS.stop()
 
 
 class Computer:

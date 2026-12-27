@@ -254,8 +254,9 @@ class Owner:
         self.mark_fresh(given)
         return True
 
-    def check(self, given) -> bool:
-        """True for a live session token; using it keeps the session alive."""
+    def check(self, given, use: bool = True) -> bool:
+        """True for a live session token; using it keeps the session alive. With use=False it is only looked at,
+        so that an open shell can ask whether its session stands without holding it open for ever."""
         if not isinstance(given, str) or not 20 <= len(given) <= 100:
             return False
         now = time.time()
@@ -264,6 +265,8 @@ class Owner:
             s = self._sessions.get(_digest(given))
             if s is None:
                 return False
+            if not use:
+                return True
             s["seen"] = now
             if now - self._saved > 30:  # the file only needs to be roughly right
                 self._save_sessions()

@@ -39,7 +39,7 @@ from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
 from .nodes import NodeError, Nodes, origin_of
-from .settings import Settings, SettingsError
+from .settings import SECURITY_CHOICES, Settings, SettingsError
 from .sso import SsoError
 from .sync import SyncError
 from .terminal import Terminal, WebSocket, accept_key
@@ -927,9 +927,15 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                                         "would need no password at all; refused until sudo asks for one"},
                                               HTTPStatus.BAD_REQUEST)
                 try:
-                    if body.get("reset") is True:
-                        return self._json({"settings": settings.reset(), "restart": True})
-                    data, again = settings.update(change)
+                    # What is watched for, how long a browser stays paired and whether there is a shell: a fresh code too.
+                    reset = body.get("reset") is True
+                    with settings.lock:  # looked at and saved in one go: a change between the two would be undone without a code
+                        refuse = (settings.would_change(None if reset else change, SECURITY_CHOICES)
+                                  and not owner.fresh_factor(given))
+                        if not refuse:
+                            data, again = (settings.reset(), True) if reset else settings.update(change)
+                    if refuse:
+                        return self._json({"error": "second-factor code needed", "step_up": True}, HTTPStatus.FORBIDDEN)  # sent outside the lock
                 except SettingsError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 except OSError:

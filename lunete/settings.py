@@ -225,6 +225,14 @@ def upgrade_layout(lay) -> None:
         lay.pop("default_view")  # it opens where this version opens
 
 
+# What this computer watches for, how long it trusts a paired browser, whether it offers a shell and how it holds risky
+# commands: each computer's own.
+# Sync neither sends nor takes these (sync.MACHINE_ONLY), and with two-factor on a change asks for a fresh code.
+SECURITY_CHOICES = (("features", "terminal"), ("security", "session_minutes"),
+                    ("approvals", "wait_seconds"), ("approvals", "other_gates"),
+                    *(("alerts", name) for name, spec in SCHEMA["alerts"].items() if spec[0] == "bool" and name not in ("notify", "sound")))
+
+
 def merge(current: dict, change: dict, schema: dict = SCHEMA, where: str = "") -> dict:
     """current + change, validated. Raises SettingsError on the first problem."""
     if not isinstance(change, dict):
@@ -325,6 +333,13 @@ class Settings:
             write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
             self.data, self.trouble = after, None
         return after, restart
+
+    def would_change(self, change: dict | None, paths) -> bool:
+        """Whether saving `change` (None: a reset) would alter any of these settings. Raises SettingsError as update does."""
+        with self.lock:
+            before = self._load(self.data)
+            after = defaults() if change is None else merge(before, change)
+        return any(before[a][b] != after[a][b] for a, b in paths)
 
     def refresh(self) -> bool:
         """Take up what another process saved (a second Lunete, `sync now`). True when something changed."""
