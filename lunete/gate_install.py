@@ -16,11 +16,13 @@ import copy
 import difflib
 import hashlib
 import json
+import math
 import ntpath
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,9 +32,11 @@ from pathlib import Path
 from . import ENV_NAMES, env, gate, gate_hook, me
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
-# The last form holds the name in double quotes (Linux, macOS, older Windows lines) or single ones (Windows).
-HOOK_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+check(\s|$)""")
-NOTIFY_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+notify(\s|$)""")
+# The last form holds the name in double quotes (Linux, macOS, older Windows lines) or single ones (Windows). Its middle
+# stops at a further launcher: with .* a line that repeats it took time by the square of its length.
+_LAUNCHER = r"""\brun_module\((?:\\?"|')lunete"""
+HOOK_RE, NOTIFY_RE = (re.compile(rf"""(^|\s)-m\s+lunete\s+gate\s+{word}(\s|$)|{_LAUNCHER}(?:\\?"|')(?:(?!{_LAUNCHER}).)*\sgate\s+{word}(\s|$)""")
+                      for word in ("check", "notify"))
 NOTIFY_MATCHER = "permission_prompt"  # Claude Code's notification type for a permission prompt (hooks docs, 15 Dec 2026)
 NOTIFY_TIMEOUT_S = 10  # it appends one line; Claude Code doesn't wait for a Notification hook anyway
 # A skill's or slash command's !`command` lines run without PreToolUse; Claude Code gives them their own event (hooks
@@ -45,6 +49,7 @@ SKILLS_OFF = ("Commands written into a skill or slash command (the lines that st
               "PreSkillShellCommand hook of Lunete's that can start. `gate install` adds it with Claude Code 2.1.332 or later.")
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
+LOOK_MOST = 1 << 20  # the largest settings file that a start or `gate status` reads, in bytes
 
 
 class InstallError(Exception):
@@ -76,8 +81,8 @@ def other_gate(home: Path, *files: Path) -> str | None:
         return None
     for path in files:
         try:
-            plugins = json.loads(Path(path).read_text(encoding="utf-8")).get("enabledPlugins")
-        except (OSError, ValueError, AttributeError, RecursionError):
+            plugins = _look(Path(path)).get("enabledPlugins")
+        except InstallError:
             continue
         if isinstance(plugins, dict):
             for key, on in plugins.items():
@@ -234,10 +239,26 @@ def _not_json(name: str):
     raise ValueError(f"{name} is not allowed")
 
 
-def _read(path: Path) -> tuple[str | None, dict]:
-    """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely."""
+def _look(path: Path) -> dict:
+    """The settings in a file that is only looked at, at a start for example. It may come from a stranger's project: a device or
+    a pipe, which may never end, isn't opened, and a file over LOOK_MOST isn't read whole. A link to a regular file is fine."""
     try:
-        text = path.read_bytes().decode("utf-8")  # not read_text: that turns the file's CRLF into LF
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise InstallError(f"{path} isn't a regular file, so Lunete didn't read it")
+    except OSError:
+        pass  # `_read` says why
+    return _read(path, LOOK_MOST)[1]
+
+
+def _read(path: Path, most: int | None = None) -> tuple[str | None, dict]:
+    """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely, and for
+    a file of more than `most` bytes."""
+    try:
+        with path.open("rb") as f:
+            raw = f.read() if most is None else f.read(most + 1)
+        if most is not None and len(raw) > most:
+            raise InstallError(f"{path} is larger than {most >> 20} MB, so Lunete didn't read it")
+        text = raw.decode("utf-8")  # not read_text: that turns the file's CRLF into LF
     except FileNotFoundError:
         return None, {}
     except (OSError, UnicodeDecodeError) as e:
@@ -285,15 +306,29 @@ def _is_ours(h, pattern: re.Pattern = HOOK_RE) -> bool:
     return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(pattern.search(h["command"]))
 
 
+def _tangled(matcher: str) -> bool:
+    """Whether trying this matcher could take very long: a project's file can hold one made for that. An upper bound of the ways
+    to try it on a tool's name (20 letters), from its repeats, groups and alternatives; a repeated group has no such bound."""
+    if re.search(r"\)\s*[*+?{]|\(\?[^:=!]", matcher):
+        return True
+    repeats, groups = len(re.findall(r"[*+?{]", matcher)), matcher.count("(")
+    if repeats > 3 or groups > 10:
+        return True
+    return math.comb(20 + repeats, repeats) * ((matcher.count("|") / groups + 1) ** groups if groups else 1) > 2_000  # Lunete's own: about 1,200
+
+
 def matches_bash(matcher, tool: str = "Bash") -> bool:
     """Whether a PreToolUse matcher covers the Bash tool, or another named `tool` (docs: empty or * is all; letters, digits, _ - space , | is
-    an exact list; anything else is an unanchored regular expression)."""
+    an exact list; anything else is an unanchored regular expression). One
+    that could take very long isn't tried and counts as not covering it, like one that can't be read."""
     if matcher in (None, "", "*"):
         return True
     if not isinstance(matcher, str):
         return False
     if re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
         return tool in [m.strip() for m in re.split(r"[|,]", matcher)]
+    if _tangled(matcher):
+        return False
     try:
         return re.search(matcher, tool) is not None
     except re.error:
@@ -412,9 +447,7 @@ FOLDER_RE = re.compile(r"""\] \+ \[("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]; """
                        r"""(?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module""")
 
 
-# Python's -I, alone or as in -Ic, with nothing but further options of Python's after it. An -I of a wrapper (`xargs -I {}`,
-# `env -I`) has the program after it.
-ISOLATED_RE = re.compile(r"\s-[bBdEiOPqRsSuvx]*I\w*(?:\s+(?:-[XW]\s+\S+|-\S+))*\s*$")
+ISOLATED_RE = re.compile(r"-[bBdEiOPqRsSuvx]*I\w*")  # Python's -I, alone or as in -Ic: one whole word
 # A command that starts Lunete's hook, wherever it stands in a shell line; quotes and backslashes are out by then (`_flat`).
 RUNS_RE = re.compile(r"(?:(?<!\S)-m\s*lunete|\brun_module\(lunete\b[^)]*\)|(?<![\w.-])lunete(?:\.exe|/__main__\.py)?)"
                      r"\s+gate\s+(?:check|notify)(?![\w-])")
@@ -430,9 +463,19 @@ def old_launcher(*hooks: dict | None) -> bool:
 
 
 def _isolated(before: str) -> bool:
-    """Whether the Python started here has -I, from the command up to Lunete's name (with the launcher's code, up to -c)."""
+    """Whether the Python started here has -I, from the command up to Lunete's name (with the launcher's code, up to -c).
+    Nothing but further options of Python's may follow it: an -I of a wrapper (`xargs -I {}`, `env -I`) has the program after
+    it. It reads word by word, once: a project's file can hold a line made to keep one long pattern busy for hours."""
     code = list(re.finditer(r"\s-[A-Za-z]*c(?=\s)", before))
-    return bool(ISOLATED_RE.search(before[:code[-1].end()] if code else before))
+    found = value = False  # value: this word belongs to the -X or -W before it
+    for word in (before[:code[-1].end()] if code else before).split()[1:]:
+        if value:
+            value = False
+        elif ISOLATED_RE.fullmatch(word):
+            found = True
+        elif found:
+            found, value = len(word) > 1 and word[0] == "-", word in ("-X", "-W")
+    return found
 
 
 def _flat(command: str) -> str:
@@ -1124,7 +1167,7 @@ def _held_in(folder: Path, user_file: Path, home: Path) -> tuple[bool | None, st
     read, unread = {}, []
     for f in files:
         try:
-            read[f] = _read(f)[1]
+            read[f] = _look(f)
         except (InstallError, OSError, RuntimeError) as e:
             unread.append(f"{f} can't be read ({e}). To change: repair that file.")
     hooks, broken = [], []
@@ -1207,7 +1250,7 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
     another tool also holding commands. Never writes anything and never contains the key itself."""
     path, home = Path(path), Path(home)
     try:
-        _, data = _read(path)
+        data = _look(path)
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
         hook = "broken" if gone or off else "installed" if have else "not installed"
@@ -1320,7 +1363,7 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
             if file.resolve() in seen:
                 continue
             seen.add(file.resolve())
-            data = _read(file)[1]
+            data = _look(file)
             if have := installed(data, file):
                 if gone := missing_part(have):
                     broken.append((file, f"{gone} is gone. {broken_line(file, gone)}"))
@@ -1338,7 +1381,7 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
 def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
-        _, data = _read(path)
+        data = _look(path)
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
     except InstallError as e:

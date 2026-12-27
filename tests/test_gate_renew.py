@@ -6,6 +6,7 @@ added without a yes typed by them, or say "Repaired." while an old command stays
 import json
 import os
 import shlex
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -419,6 +420,81 @@ class RenewTest(unittest.TestCase):
         self.assertNotIn(str(unknown), self.text())
         prints = [call.kwargs["fingerprint"] for call in alerter.raise_.call_args_list]
         self.assertEqual((prints[0], len(set(prints))), ("gate-old-hook", 3))
+
+    def in_time(self, code, *args, **kw):
+        """Runs this in a Python of its own, because a pattern that got stuck can't be stopped from inside. It takes well under a
+        second; the limit is for a slow machine."""
+        try:
+            done = subprocess.run([sys.executable, "-c", "import sys, pathlib; from unittest import mock\n"
+                                   "from lunete import gate_install as gi\n" + code, *map(str, args)],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=30, **kw)
+        except subprocess.TimeoutExpired:
+            self.fail("not done after 30 s")
+        self.assertEqual(done.returncode, 0, done.stderr[-500:])
+        return done.stdout
+
+    LOOK = ("gi.warn_old_hook(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), mock.Mock(), folder=pathlib.Path(sys.argv[3]))\n"
+            "gi.status(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))\nprint('done')")
+
+    def test_a_long_line_in_a_projects_file_does_not_hold_up_the_start(self):
+        for name, command, matcher in (
+                ("-X", "python3 -I " + "-X " * 60 + "x y -m lunete gate check", "Bash"),
+                ("-I", "python3 " + "-I " * 40000 + "x -m lunete gate check", "Bash"),
+                ("run_module", 'run_module("lunete" ' * 40000, "Bash"),
+                ("matcher, repeats", "python3 -m lunete gate check", "Bash|" + ".?" * 60 + "~"),
+                ("matcher, groups", "python3 -m lunete gate check", "(|)" * 40 + "~"),
+                ("matcher, nested", "python3 -m lunete gate check", "((((((((.*)*)*)*)*)*)*)*)*~")):
+            with self.subTest(name):
+                path = self.project()
+                path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [
+                    {"type": "command", "command": command}]}]}}), encoding="utf-8")
+                self.assertIn("done", self.in_time(self.LOOK, self.path, self.usual, path.parent.parent))
+
+    def test_an_odd_matcher_is_still_judged(self):
+        for matcher in (gate_hook.MATCHER, "Bash.*", "^(Bash|Edit|Write|MultiEdit|NotebookEdit)$", "mcp__.*|Bash", "(B|b)ash", "B.*h|x.*"):
+            self.assertTrue(gi.matches_bash(matcher), matcher)
+        for matcher in ("^(Edit|Write)$", "mcp__.*", "(", "(.*)*" * 20 + "~"):
+            self.assertFalse(gi.matches_bash(matcher), matcher)
+
+    def test_the_hook_is_found_behind_a_second_launcher_on_the_line(self):
+        for pattern, word in ((gi.HOOK_RE, "check"), (gi.NOTIFY_RE, "notify")):
+            both = shlex.join(["a", "-c", OLD]) + " gate status; " + self.command(word)
+            self.assertTrue(pattern.search(both))
+            self.assertFalse(pattern.search(both.replace(f" gate {word}", " gate status")))
+            self.assertFalse(pattern.search(both.replace(f" gate {word}", f"\n gate {word}")))
+
+    def test_a_projects_file_that_never_ends_is_not_read(self):
+        path = self.project()
+        path.unlink()
+        ends = os.pipe()  # nothing is ever written to it
+        self.addCleanup(os.close, ends[0])
+        self.addCleanup(os.close, ends[1])
+        for name, make in (("pipe", lambda: os.mkfifo(path)), ("link", lambda: path.symlink_to("/dev/stdin"))):
+            with self.subTest(name):
+                make()
+                self.assertIn("done", self.in_time(self.LOOK, self.path, self.usual, path.parent.parent, stdin=ends[0]))
+                self.said.clear()
+                with mock.patch.object(Path, "cwd", return_value=path.parent.parent):
+                    gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+                self.assertIn(f"{path} isn't a regular file", self.text())
+                path.unlink()
+
+    def test_a_projects_file_is_read_up_to_a_size_and_through_a_link(self):
+        path = self.project()
+        shared = path.with_name("shared.json")
+        path.rename(shared)
+        path.symlink_to("shared.json")
+        text = shared.read_text(encoding="utf-8")
+        for size, says in ((gi.LOOK_MOST, 1), (gi.LOOK_MOST + 1, 0)):
+            with self.subTest(size):
+                shared.write_text(text + " " * (size - len(text)), encoding="utf-8")
+                self.said.clear()
+                gi.warn_old_hook(self.path, self.usual, mock.Mock(), out=self.said.append, folder=path.parent.parent)
+                self.assertEqual(len(self.said), says, self.said)
+                self.said.clear()
+                with mock.patch.object(Path, "cwd", return_value=path.parent.parent):
+                    gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+                self.assertEqual("is larger than 1 MB" in self.text(), not says, self.text())
 
     def test_the_notice_never_leaves_a_moment_without_a_hook(self):
         for argv in ("/x/bin/lunete", "/x/lunete/__main__.py"):
