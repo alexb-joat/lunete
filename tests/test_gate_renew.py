@@ -310,6 +310,45 @@ class RenewTest(unittest.TestCase):
                 self.assert_refused(before, "didn't write", "can't tell which data folder")
                 self.assertNotIn("To keep the data folder", self.text())
 
+    def test_it_says_when_a_time_limit_set_by_hand_is_replaced(self):
+        self.write(self.command(limit=False) + " --limit 3000", self.command("notify"))
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 3600
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertIn(f"The old hook's timeout was 3600 s; the new one has {gi.hook_timeout(self.usual)} s.", self.text())
+        self.assertIn(f"The old hook's --limit was 3000 s; the new one has {gi.hook_limit(self.usual)} s.", self.text())
+        self.write(self.command(limit=False), self.command("notify"))  # nothing set by hand: nothing to say
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertNotIn("The old hook's", self.text())
+
+    def test_it_says_when_the_file_is_read_only(self):
+        self.write(self.command())
+        self.path.chmod(0o444)
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertIn("is read-only", self.text())
+        self.said.clear()
+        self.assertEqual(gi.remove(self.path, self.usual, out=self.said.append), 0)
+        self.assertIn("is read-only", self.text())
+        self.path.chmod(0o644)
+        self.assertEqual(self.install(), 0, self.text())
+        self.assertNotIn("is read-only", self.text())
+
+    def test_yes_does_not_add_a_hook_that_asks_another_folder(self):
+        os.environ["LUNETE_HOME"] = str(self.other_home)
+        with mock.patch.object(gi, "claude_version", return_value=(2, 1, 300)):
+            self.assertEqual(self.install(self.other_home), 0, self.text())
+        before = self.path.read_bytes()
+        del os.environ["LUNETE_HOME"]
+        for backup in self.path.parent.glob("*.lunete-backup-*"):
+            backup.unlink()
+        with mock.patch.object(gi, "claude_version", return_value=(2, 1, 332)):
+            self.assertEqual(self.install(), 1, self.text())
+            self.assert_refused(before, "The approvals hook uses Lunete's data in", f"--home {self.other_home}`")
+            os.environ["LUNETE_HOME"] = str(self.other_home)
+            self.assertEqual(self.install(self.other_home), 0, self.text())
+        self.assertEqual(sum(f"--home {self.other_home}" in c for c in self.commands()), 3, self.commands())
+
     def test_status_and_the_page_say_how_to_renew(self):
         self.write(self.command(), self.command("notify"))
         with mock.patch.object(gi.gate_hook, "answers", return_value=False):

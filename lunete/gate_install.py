@@ -507,21 +507,23 @@ def _data_given(command: str, data: dict) -> tuple[str | None, bool]:
     return None, lunetes_own(command)
 
 
-def _moves(was: str, new: str, data: dict) -> tuple[str, str | None] | None:
-    """What to say when this hook may ask another data folder once it is written anew, and its folder now when that is
-    certain. None when it stays, and when both commands leave the folder to the same settings."""
+def _moves(was: str, new: str, data: dict, added: bool = False) -> tuple[str, str | None] | None:
+    """What to say when this hook may ask another data folder once it is written anew (or, with `added`, when a hook that
+    is new here may ask another one than the approvals hook, which stays), and its folder now when that is certain. None
+    when it is the same one, and when both commands leave the folder to the same settings."""
     (old_home, sure), (new_home, new_sure) = _data_given(was, data), _data_given(new, data)
     named = [any(re.search(rf"(?:^|\s)(?:--home|{name}=)", c) for name in ENV_NAMES["HOME"]) for c in (was, new)]
     same = _folder(old_home) == _folder(new_home) and new_sure
     if not any(named) or same and (sure or not lunetes_own(was)):  # added parts are refused by themselves
         return None
-    then = f"the new one uses {new_home or 'the usual folder'}."
+    hook = "approvals" if added else "old"
+    then = f"the {'one this adds' if added else 'new one'} uses {new_home or 'the usual folder'}."
     if old_home is None and sure:
-        return ("The old hook names no data folder: it uses the usual one, or the one in LUNETE_HOME if Claude Code was started "
+        return (f"The {hook} hook names no data folder: it uses the usual one, or the one in LUNETE_HOME if Claude Code was started "
                 f"with that; {then}"), None
     if sure:
-        return f"The old hook used Lunete's data in {old_home}; {then}", _folder(old_home)
-    return f"Lunete can't tell which data folder the old hook uses; {then} The old hook's command: {was}", None
+        return f"The {hook} hook {'uses' if added else 'used'} Lunete's data in {old_home}; {then}", _folder(old_home)
+    return f"Lunete can't tell which data folder the {hook} hook uses; {then} That hook's command: {was}", None
 
 
 def _folder(given: str | None) -> str:
@@ -728,6 +730,13 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
+READ_ONLY = "{} is read-only. Lunete changes it all the same, and it stays read-only."
+
+
+def _read_only(path: Path) -> bool:
+    return path.exists() and not path.stat().st_mode & 0o222
+
+
 def _quote(arg: str) -> str:
     return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
 
@@ -776,7 +785,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         text, data = _read(path)
         have, have_notify = installed(data, path), installed(data, path, "Notification")
         have_skill = installed(data, path, SKILL_EVENT)
-        before_renewal = [(h, h["command"]) for h in (have, have_notify, have_skill) if h is not None]
+        before_renewal = [(h, h["command"], (h.get("timeout"), limit_of(h))) for h in (have, have_notify, have_skill) if h is not None]
         gone, gone_notify, gone_skill = missing_part(have), missing_part(have_notify), missing_part(have_skill)
         stale, stale_notify, stale_skill = unstartable(have), unstartable(have_notify), unstartable(have_skill)
         # Those that start and run Lunete, but without -I, so a project file can stop them: written anew as well
@@ -856,8 +865,15 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             _renew(have_skill, line, limit)
             have_skill["onFailure"] = "block"  # a hook that fails must not run a skill's command (the page's advice)
         after = (_splice(text, data) if first else None) or _dump(data, text)
-        renewed = [(was, h["command"]) for h, was in before_renewal if h["command"] != was]
+        renewed = [(was, h["command"]) for h, was, _ in before_renewal if h["command"] != was]
+        waits = [(what, a, b) for h, was, limits in before_renewal if h["command"] != was
+                 for what, a, b in zip(("timeout", "--limit"), limits, (h.get("timeout"), limit_of(h)), strict=True)
+                 if a is not None and a != b]
         moved = [move for was, new in renewed if (move := _moves(was, new, data))]
+        if have is not None and all(h is not have or h["command"] == was for h, was, _ in before_renewal):
+            beside = [h["command"] for h in (installed(data, path, "Notification") if have_notify is None else None,
+                                             have_skill if add_skill else None) if h is not None]
+            moved += [move for new in beside if (move := _moves(have["command"], new, data, added=True))]
         added_to = [was for was, _ in renewed if not lunetes_own(was)]
         left = _left(data, path)
     except InstallError as e:
@@ -869,6 +885,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         out(line)
     for was in added_to:
         out(f"A hook's command here has parts that Lunete didn't write, and the new one drops them. It was: {was}")
+    for what, a, b in dict.fromkeys(waits):
+        out(f"The old hook's {what} was {a} s; the new one has {b} s.")
     for a, b in dict.fromkeys((_source(was), _source(new)) for was, new in renewed):
         if a and b and _folder(a) != _folder(b) and os.path.isfile(os.path.join(a, "lunete", "__main__.py")):
             out(f"The old hook ran the Lunete in {a}; the new one runs the one in {b}.")
@@ -879,6 +897,8 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     if others:
         out("Another hook already runs before Bash commands: " + "; ".join(others).encode("utf-8", "backslashreplace").decode())  # half a pair
         out("Both will run, one after another; if they disagree, a deny beats an ask, and an ask beats an allow.")
+    if _read_only(path):
+        out(READ_ONLY.format(path))
     if dry_run:
         out("Dry run: nothing was written.")
         return 0
@@ -886,7 +906,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         old_folders = {folder for _, folder in moved}
         unsure = None in old_folders
         why = " or ".join(w for w, on in (("renew a hook when it can't tell that the data folder stays the same", unsure),
-                                          ("move a hook to another data folder", moved and not unsure),
+                                          ("move a hook to another data folder, or add one that asks another", moved and not unsure),
                                           ("drop what was added to a hook's command", added_to)) if on)
         out(f"Nothing was written: --yes doesn't {why}. To write this change, run `gate install` without --yes in a terminal "
             "and answer y.")
@@ -996,6 +1016,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     else:
         out(f"This is the change to {path}:")
         out(_diff(path, text, restore.decode("utf-8", "replace")).rstrip("\n"))
+    if restore is not None and _read_only(path):
+        out(READ_ONLY.format(path))
     if dry_run:
         out("Dry run: nothing was written.")
         return 0
