@@ -413,8 +413,7 @@ FOLDER_RE = re.compile(r"""\] \+ \[("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]; """
 
 ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
 OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version, or typed by hand: a file in your project named like one of "
-                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
-                     "`gate install`, to renew it.")
+                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. This replaces it.")
 
 
 def old_launcher(*hooks: dict | None) -> bool:
@@ -638,6 +637,9 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         have_skill = installed(data, path, SKILL_EVENT)
         gone, gone_notify, gone_skill = missing_part(have), missing_part(have_notify), missing_part(have_skill)
         stale, stale_notify, stale_skill = unstartable(have), unstartable(have_notify), unstartable(have_skill)
+        # Those that start and run Lunete, but without -I, so a project file can stop them: written anew as well
+        old, old_notify, old_skill = (old_launcher(h) and not (g or s) for h, g, s in (
+            (have, gone, stale), (have_notify, gone_notify, stale_notify), (have_skill, gone_skill, stale_skill)))
         version = claude_version() if have_skill is None else None
         add_skill = version is not None and version >= SKILL_SINCE
         if have_skill is None and not add_skill:
@@ -662,18 +664,16 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 group["hooks"] = [h for h in group["hooks"] if h is not have]
                 _groups(data, path).append({"matcher": gate_hook.MATCHER, "hooks": [have]})
         if have is not None and have_notify is not None and not (gone or gone_notify or gone_skill or stale or stale_notify
-                                                                or stale_skill or change or add_skill):
+                                                                or stale_skill or old or old_notify or old_skill or change
+                                                                or add_skill):
             out(f"Already installed in {path}; nothing to change.")
             if missed := missed_shells(data, path, have):
                 out(missed)
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
-            if old_launcher(have, have_notify):
-                out(OLD_LAUNCHER_LINE)
             _say_off(home, user_settings, out)
             return 0
-        old = old_launcher(None if gone else have, None if gone_notify else have_notify)  # those that stay as they are
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
         if have is None:
@@ -690,16 +690,22 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         elif stale:
             out(f"The approvals hook in {path} is replaced. {stale}")
             _renew(have, hook_command(home, hook_limit(home)), hook_timeout(home))
+        elif old:
+            was, new = have["command"], hook_command(home, hook_limit(home))
+            if _home_of(was) != _home_of(new):
+                out(f"The old hook used Lunete's data in {_home_of(was) or 'the usual folder'}; the new one uses "
+                    f"{_home_of(new) or 'the usual folder'}.")
+            _renew(have, new, hook_timeout(home))
         elif have_notify is None and not change:
             out("The approvals hook is already there; this adds the one for permission prompts.")
         if have_notify is None:
             _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
                 entry(notify_command(home), NOTIFY_TIMEOUT_S)]})
-        elif gone_notify or stale_notify:
+        elif gone_notify or stale_notify or old_notify:
             if gone_notify and not gone:
                 out(f"The hook for permission prompts can't start: {gone_notify} is gone. This puts a working one in its place.")
             _renew(have_notify, notify_command(home), NOTIFY_TIMEOUT_S)
-        if add_skill or gone_skill or stale_skill:
+        if add_skill or gone_skill or stale_skill or old_skill:
             line, limit = hook_command(home, hook_limit(home)), hook_timeout(home)
             if add_skill:
                 out("This adds a hook for the commands written into skills and slash commands.")
@@ -707,7 +713,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 _groups(data, path, create=True, event=SKILL_EVENT).append({"matcher": SKILL_MATCHER, "hooks": [have_skill]})
             elif gone_skill:
                 out(f"The hook for commands in skills can't start: {gone_skill} is gone. This puts a working one in its place.")
-            else:
+            elif stale_skill:
                 out(f"The hook for commands in skills in {path} is replaced. {stale_skill}")
             _renew(have_skill, line, limit)
             have_skill["onFailure"] = "block"  # a hook that fails must not run a skill's command (the page's advice)
@@ -715,7 +721,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
-    if old:
+    if old or old_notify or old_skill:
         out(OLD_LAUNCHER_LINE)
     if plugin := other_gate(home, path, user_settings or user_settings_path()):
         out(other_gate_line(plugin))
@@ -763,7 +769,9 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     unsaved = _try_save_state(home, st)
-    out(f"{'Repaired' if gone or gone_notify or gone_skill or stale or stale_notify or stale_skill or change else 'Installed'}. "
+    repaired = (gone or gone_notify or gone_skill or stale or stale_notify or stale_skill or old or old_notify or old_skill
+                or change)
+    out(f"{'Repaired' if repaired else 'Installed'}. "
         f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
