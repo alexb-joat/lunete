@@ -81,7 +81,7 @@ When a held command is asked about, **Review** shows it at the top, under **Wait
 
 Press **A** to allow or **D** to deny the card that has your focus. **Deny** tells Claude you refused, with your reason if you wrote one.
 
-The cards hold still for your mouse. While the pointer is on them, a card that ends (its wait ran out, or it was answered on another screen) leaves a blank, *This one is no longer waiting*, and new cards join at the bottom; the list closes up when the pointer leaves. The buttons of a card that has just come or moved stay off for 0.7 seconds. So a late click or a double click can't answer the next command.
+The cards hold still for your mouse. While the pointer is on them, a card that ends (its wait ran out, or it was answered on another screen) leaves a blank, *This one is no longer waiting*, and new cards join at the bottom; the list closes up when the pointer leaves. The buttons of a card that has just come or moved stay off for 0.7 seconds. So a late click or a double click on a resting mouse doesn't answer the next command. With the pointer elsewhere, or on a touch screen, cards move up as before and only the 0.7 seconds protect you.
 
 **Allow** means *Lunete won't stop it*. Claude Code's own checks still apply, so it may still be refused (for example its guard against deleting the folder you're working in).
 

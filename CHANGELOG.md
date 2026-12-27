@@ -1,9 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.8.5 (2026-12-27)
+
+Patch: fixes security and privacy faults in Approvals, Git history, masking, sign-in and sync, adds more held commands and tools, and Lunete gets its own window for Linux.
 
 **Security**
 
+- Approvals: PowerShell, Monitor, the shells of Grok Build and Devin CLI, shells from MCP servers known by their name, and the `!` lines of skills and slash commands are held too. Only Claude Code's Bash tool was. Grok Build and Devin CLI are untried, and the hook for skills needs Claude Code 2.1.332 or later. Run `gate install` once after updating.
+- Approvals on Windows: the hook's command was written so that Git Bash and PowerShell, which Claude Code uses there, likely couldn't start it, and commands may not have been held. `gate install` writes a form they can start. Not tried on a real Windows computer.
+- Approvals: a project's own files can't take the place of the hook's Python. A `types.py` or a `lunete/` folder in the project, also through `PYTHONPATH`, stopped the hook, and the command then ran. Run `gate install` once after updating: a hook installed earlier keeps the fault.
+- Approvals: a long command can no longer make the check so slow that the hook times out and the command runs unasked. The check now stops after 20 seconds and the command is asked about or refused (on Windows the check has no such limit).
+- Approvals: `gate status` and Settings have a line that says whether commands are held in this folder, and why not: a project's or your organization's settings can switch hooks off.
+- Terminal: a shell ends with the session it was opened under, on Log out, on `pair --rotate` and when the session runs out. It kept running. A program started with `nohup`, `setsid`, `tmux` or `disown` still outlives it.
+- Settings: the alert switches, the session length, the in-page terminal, the approval wait and the list of other approval tools stay on each computer, and with two-factor on, changing them asks for a fresh code. A copy from another computer could change them.
+- On Linux, another user of the computer can no longer pair with a code read from the list of running programs. A proxy or forwarder in front of Lunete is seen as whoever runs it. Lunete run as root, and WSL2's mirrored network, pair with a password.
 - Approvals, Review and Activity: the lines of a pasted private key are masked, also a short last line, and also when the key is indented, quoted, numbered or cut off at its start or end. A short last line of small letters only can still show.
 - Approvals: `gate status` and Settings say when the hook can't start because its Lunete or its Python is gone (after `pip uninstall`, for example), that it holds nothing until then, and which command repairs it. `gate install` puts a working hook in its place. Both used to say it was installed while no command was held.
 - Approvals: `gate status` and Settings also call the hook broken when Claude Code never runs it: its matcher was changed so that it leaves out Bash, the file has `"disableAllHooks": true`, or a hook written by hand can't find Lunete. `gate install` repairs the first and the last. The repair command names your data folder when you chose one, and `gate install --home` takes it.
@@ -16,7 +26,7 @@
 - Approvals: more spellings of commands that were already risky are held. Options before git's subcommand no longer hide it: a value after a space (`git --git-dir dir reset --hard`, and the same for `--work-tree`, `--namespace`, `--config-env`, `--attr-source` and `--shallow-file`), `-p`, `-P`, `--no-optional-locks`, `--no-lazy-fetch`, `--no-advice` and the options for pathspecs. Neither does a value with an escaped or partly quoted space (`git -C my\ dir push --force`), or one that comes from a command (`git -C $(dirname "$f") push --force`); the docs name the spellings that are still missed. A download piped into a shell with `|&` is held as with `|`. The page's risk marks follow.
 - Masking hides more passwords in what Lunete shows and saves: `redis://:password@host`, a password with an `@` in a URL, and quoted names as in JSON or Python (`"password": "…"`, also token, secret and API key, with escaped quotes inside). A long line written to slow the masking down no longer can.
 - Git history: a repository you got from someone else, with its `.git` folder, could make Lunete start a program or connect to another computer when a new commit appeared. Lunete's Git commands no longer start programs the repository names or fetch from a remote. In a partial clone, a commit whose old contents aren't on this computer reads `+0 −0` for its lines, though lines did change, and a file it renamed and edited counts as two. In a clone made without old folders (`--filter=tree:0`) it can read `0 files` too.
-- A click can no longer answer another command than the one you meant. When a card in Review ended by itself, or right after you answered it, the next one moved up and its Allow was under your pointer, so a late click or a double click allowed a command you hadn't read. Now nothing moves while the pointer is on the cards, and the buttons of a card that has just come or moved stay off for 0.7 seconds.
+- A late click or a double click is much less likely to answer a command you didn't mean. When a card in Review ended by itself, or right after you answered it, the next one moved up and its Allow was under your pointer, so a late click or a double click allowed a command you hadn't read. Now nothing moves while the pointer is on the cards, and the buttons of a card that has just come or moved stay off for 0.7 seconds. With the pointer elsewhere, or on a touch screen, a card can still move up; its buttons are off for 0.7 seconds, not longer.
 - System log alerts (Linux): a `sudo`, SSH or login entry raises its alert when its command holds a byte that isn't text or a Unicode line break, and when it is too long for `journalctl` to hand over (the alert then says how to read it). These raised none. Nor did any later entry, until Lunete's next start, when the log held no such entry as Lunete started or the newest one spoke of missing permissions.
 - A paired browser can no longer replace the authenticator app without switching two-factor off first, which takes a code.
 - A damaged or unreadable `totp.json` no longer switches two-factor off. It stays on and no code matches; `lunete 2fa off` removes it.
@@ -29,6 +39,7 @@
 
 **Added**
 
+- Approvals hold 19 more kinds of commands: ones that drop or rewrite data in a database, destroy infrastructure or things in a cloud, delete Docker volumes, or throw away uncommitted work with `git restore`, `checkout`, `switch -f`, `stash drop` or `worktree remove --force`. The docs list each, and what is still not held.
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says. To change the project, use Settings → This computer → **Pick another folder**, or type `lunete-app <folder>`.
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 - Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
@@ -44,6 +55,10 @@
 
 **Fixed**
 
+- Approvals: the card of a very long command shows its beginning and its end, with how much is left out, and says so. It showed the beginning only.
+- Review: a screen reader hears when a command starts to wait, the card is described by the whole command, and focus stays on the page after Allow or Deny.
+- A shown command is one Tab stop, so one Tab leads on to Allow and Deny; the arrow keys move between its words.
+- At 200% and 400% zoom the header no longer covers what has the focus, high-contrast mode shows which view and option are chosen, and screen readers find only views in the view bar.
 - Approvals: the card of a forced delete no longer names a folder that may be the wrong one. In `test -d x && cd sub; rm -rf data` it named `sub/data`, also when the `cd` had not run and `data` was deleted. The same goes for a folder or home that `eval`, `source` or `export HOME=` can change. When Lunete can't tell what a delete would take, the card now says that; it said nothing.
 - Approvals: the card says when a command may delete more than it lists. In `rm -rf build && nice -n 5 rm -rf keep` it listed `build` alone, as if that were all. It also says so for a delete inside `find`, `xargs`, `bash -c` or `git clean`, among others.
 - Approvals: a command that was waiting when Lunete stopped shows in the Log after the next start, as *No answer was saved for a command*. It was missing there, although Claude Code may have asked you about it in the terminal. The row looks the same when you did answer but the disk was full, and it says that Lunete can't tell the two apart.
@@ -114,6 +129,11 @@
 - Sync: the address of Ninshubur on Nodes stays on its computer. It replaced the one on your other computers.
 - Sync: a renamed computer is listed once under *Other computers*, and one where sync was switched off leaves the list.
 - Sync: joining a copy that a newer Lunete wrote, with settings this version doesn't know, is refused in words and leaves the copy alone. It said *Sync set up* and replaced the other computer's settings.
+
+**Upgrading**
+
+- Run `python3 -m lunete gate install` once. Until then an installed hook keeps the faults above and doesn't hold the newly covered tools.
+- A `safe.directory` set through `GIT_CONFIG_COUNT` no longer reaches Lunete's Git commands; set it in your Git configuration file.
 
 **Docs**
 

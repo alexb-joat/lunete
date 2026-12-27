@@ -9,7 +9,7 @@ You need Python 3.11 or newer and Rust 1.92 or newer (`rustc --version`; when yo
 ```
 sudo apt install libwebkit2gtk-4.1-dev build-essential
 python3 app/package.py
-sudo apt install ./app/bundle/lunete_0.8.4_amd64.deb
+sudo apt install ./app/bundle/lunete_0.8.5_amd64.deb
 ```
 
 `package.py` downloads one file, a 30 MB Python, and checks it against a fixed hash. `--dry-run` says what it would do. Build it on the computer it is for, or on one with the same system: the package needs the system libraries of the one it was built on. The bundled Python reads code from its own folders only, so another `lunete` installed on the computer can't take its place.
