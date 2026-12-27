@@ -3379,7 +3379,7 @@ VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI comman
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
    POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
    reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null,
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null, held: false, spots: new Map(), timer: 0,
   told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false, waitLines: [], waitNotes: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
@@ -3554,6 +3554,11 @@ function gateShell() {
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
     team: h("div", { class: "gate-questions gate-team" }) };
   fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.team);
+  s.cards.addEventListener("pointerleave", () => setTimeout(() => {
+    if (!GATE.held || gateHeld(s.cards)) return;
+    paintGate();
+    s.head.getBoundingClientRect();  // lays the shorter page out now: WebKit's sticky header else misses a press that follows at once
+  }));
   return s;
 }
 /* A session that waits, by the name you know it by: the one you gave it or the title Claude Code wrote (sources.session_title).
@@ -3599,22 +3604,57 @@ function paintWaiting(box, entries) {
   settle(list, next);
   if (was && !box.contains(document.activeElement)) next.find(el => el.dataset.key === was.key)?.querySelector(was.find)?.focus({ preventScroll: true });
 }
+/* A click must never answer another command than the one it was meant for. Two rules see to that:
+   - While a mouse rests on the cards, none of them moves: an ended one leaves a blank of its height, new ones join at the
+     bottom, and the list closes up when the pointer leaves.
+   - A card that came or moved takes no click for GATE_REST ms, for a pointer still on its way and for a touch, which has no
+     resting place. The keys A and D go to the card with the focus, so they need neither. */
+const GATE_REST = 700;
+const gateHeld = list => currentTab === "alerts" && matchMedia("(hover: hover)").matches && list.matches(":hover");
+const gateBlank = el => h("div", { class: "gate-ended muted", style: `height: ${el.offsetHeight}px` }, "This one is no longer waiting.");
+/* What the list shows while it is held: every group stays in its place, or leaves a blank there once its command ended. */
+function gateInPlace(now, next) {
+  const was = new Map([...GATE.groups].map(([sess, g]) => [g.el, [sess, g.headId]]));
+  const kept = now.map(el => {
+    const [sess, headId] = was.get(el) || [], g = next.get(sess);
+    return el.matches(".gate-ended") ? el : g && g.headId === headId ? g.el : gateBlank(el);
+  });
+  return [...kept, ...[...next.values()].filter(g => g.headId && !kept.includes(g.el)).map(g => g.el)];
+}
+function gateButtons() {
+  clearTimeout(GATE.timer);
+  const t = performance.now(), spots = new Map();
+  let wait = 0;
+  for (const el of GATE.shell.cards.querySelectorAll(".gate-card[data-id]")) {
+    const id = el.dataset.id, busy = GATE.busy.has(id), was = GATE.spots.get(id);
+    const top = el.querySelector("[data-role=allow]").getBoundingClientRect().top + scrollY;
+    const since = was && Math.abs(was.top - top) < 4 ? was.since : t;
+    const left = el.contains(document.activeElement) ? 0 : since + GATE_REST - t;  // a button that is switched off loses the focus
+    spots.set(id, { top, since });
+    el.querySelectorAll("button").forEach(b => { b.disabled = busy || left > 0; });
+    el.setAttribute("aria-busy", busy ? "true" : "false");
+    wait = Math.max(wait, left);
+  }
+  GATE.spots = spots;
+  if (wait > 0) GATE.timer = setTimeout(gateButtons, wait + 10);
+}
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
-  const s = gateShell();
+  const s = gateShell(), held = GATE.held = gateHeld(s.cards);  // asked before anything changes
   slot.hidden = GATE.state === "off";
   const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length + GATE.permissions.length : 0;
   const sessions = ready ? new Set([...GATE.items, ...GATE.questions, ...GATE.stalls, ...GATE.permissions].map(x => x.session)).size : 0;
   s.head.textContent = sessions ? `${many(sessions, "session")} ${sessions === 1 ? "waits" : "wait"} for you` : "Waiting on you";
-  s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
+  if (!held || n) s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
     : ready && !n && others ? ""
     : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
     : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
   s.lead.hidden = !s.lead.textContent;
-  s.cards.hidden = !n; s.notes.hidden = !GATE.notes.length;
-  // one group per session, oldest first; a group is redrawn only when its items change
+  s.notes.hidden = !GATE.notes.length;
+  // one group per session, oldest first; a group is redrawn only when its items change (while the list is held, and its
+  // command is the same, only the group under the pointer: another one that grew would push that one away)
   const bySession = new Map();
   for (const it of [...GATE.items].sort((a, b) => a.created - b.created)) bySession.set(it.session, [...(bySession.get(it.session) || []), it]);
   const had = slot.contains(document.activeElement) ? document.activeElement : null;
@@ -3624,22 +3664,21 @@ function paintGate() {
   const next = new Map();
   for (const [sess, items] of bySession) {
     const sig = JSON.stringify(items.map(x => [x.id, x.queued, x.preview]));
-    const old = GATE.groups.get(sess);
-    next.set(sess, old && old.sig === sig ? old : { sig, el: gateGroup(items), headId: (items.find(x => !x.queued) || {}).id });
+    const old = GATE.groups.get(sess), headId = (items.find(x => !x.queued) || {}).id;
+    const keep = old && (old.sig === sig || held && old.headId === headId && !old.el.matches(":hover"));
+    next.set(sess, keep ? old : { sig, el: gateGroup(items), headId });
   }
-  const shown = [...next.values()].map(g => g.el), now = [...s.cards.children];
-  if (shown.length !== now.length || shown.some((el, i) => el !== now[i])) s.cards.replaceChildren(...shown);  // untouched groups keep their focus
+  const now = [...s.cards.children], shown = held ? gateInPlace(now, next) : [...next.values()].map(g => g.el);
+  if (held) shown.forEach((el, i) => { if (!now[i]) s.cards.append(el); else if (now[i] !== el) now[i].replaceWith(el); });
+  else if (shown.length !== now.length || shown.some((el, i) => el !== now[i])) s.cards.replaceChildren(...shown);  // untouched groups keep their focus
+  s.cards.hidden = !shown.length;
   GATE.groups = next;
-  for (const [id, el] of [...slot.querySelectorAll(".gate-card[data-id]")].map(c => [c.dataset.id, c])) {
-    const busy = GATE.busy.has(id);
-    el.querySelectorAll("button").forEach(b => { b.disabled = busy; });
-    el.setAttribute("aria-busy", busy ? "true" : "false");
-  }
+  gateButtons();
   if (hadSession && !slot.contains(document.activeElement)) {
     // The card it was on was redrawn: keep the place. If the command was answered, go to the heading, never to the next card:
     // a second press of A would answer a command nobody has read.
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
-    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
+    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: held });
   }
   paintWaiting(s.questions, !ready ? [] : [
     ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),
