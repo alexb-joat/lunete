@@ -104,6 +104,57 @@ class GateStill(GateHarness):
         self.card(two).locator("[data-role=allow]").click(timeout=5000)  # waits until the button is on again
         self.page.wait_for_function("() => GATE.items.length === 0", timeout=10000)
 
+    def test_a_resting_card_stays_off_when_it_holds_the_focus_and_the_list_repaints(self):
+        self.ask((RM + " one", "sess-a"))
+        focused, off = self.page.evaluate("""() => {
+            const card = document.querySelector('.gate-card');
+            card.focus();
+            for (const spot of GATE.spots.values()) spot.since = performance.now();  // as if it had just moved
+            paintGate();
+            return [document.activeElement === card, card.querySelector('[data-role=allow]').disabled];
+        }""")
+        self.assertEqual((focused, off), (True, True))
+        self.page.wait_for_function("() => !document.querySelector('.gate-card [data-role=allow]').disabled", timeout=5000)
+
+    def test_a_card_shows_runs_of_spaces_or_says_how_long_they_were(self):
+        self.open_review()
+        FakeHook(self, command=RM + " one     two\n      three" + " " * 60 + "four", session="sess-a")
+        self.page.wait_for_function("() => document.querySelector('.gate-card .cmd')", timeout=15000)
+        lines = self.page.locator(".gate-card .cmd .ln")
+        self.assertIn("one     two", lines.nth(0).inner_text())
+        second = lines.nth(1).inner_text()
+        self.assertTrue(second.startswith("      three"), repr(second))
+        self.assertIn("(60 spaces or tabs)", second)
+
+    def test_the_label_of_a_waiting_command_is_readable_in_light_mode(self):
+        self.ask_queued()
+        ratio = self.page.evaluate("""() => {
+            document.documentElement.dataset.theme = 'dawn';
+            const label = document.querySelector('.gate-queued .muted');
+            const rgb = c => c.match(/[\\d.]+/g).map(Number);
+            let alpha = 1, under = null;
+            for (let el = label; el; el = el.parentElement) {
+                const style = getComputedStyle(el), bg = rgb(style.backgroundColor);
+                alpha *= Number(style.opacity);
+                if (!under && bg[3] !== 0) under = bg;
+            }
+            under = under || [255, 255, 255];
+            const text = rgb(getComputedStyle(label).color).slice(0, 3).map((v, i) => v * alpha + under[i] * (1 - alpha));
+            const light = c => c.slice(0, 3).map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+                .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+            const [hi, lo] = [light(under), light(text)].sort((a, b) => b - a);
+            return (hi + 0.05) / (lo + 0.05);
+        }""")
+        self.assertGreaterEqual(ratio, 4.5)
+
+    def ask_queued(self):
+        """Two commands of one session: the second waits behind the first, as one line."""
+        self.open_review()
+        FakeHook(self, command=RM + " one", session="sess-a")
+        self.page.wait_for_function("() => GATE.items.length === 1", timeout=15000)
+        FakeHook(self, command=RM + " two", session="sess-a")
+        self.page.wait_for_selector(".gate-queued", timeout=15000)
+
     def test_nothing_moves_under_the_pointer_while_requests_come(self):
         one, two = RM + " one", RM + " two"
         self.ask((one, "sess-a"), (two, "sess-b"))
