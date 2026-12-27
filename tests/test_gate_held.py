@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """`gate status` and Settings say whether commands are held, not only whether the hook is in a file. A project's or an
 organization's settings can switch the hook off (code.claude.com/docs/en/settings-reference, read 26 Dec 2026)."""
 import json

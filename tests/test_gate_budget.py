@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The hook's time budget for judging a command: a hook killed at its timeout lets the command run."""
 
 import json
