@@ -240,6 +240,17 @@ class RenewTest(unittest.TestCase):
         self.write(f"sh {self.person}; cat /dev/zero /nowhere/x.sh")  # a folder, a device, a file that isn't there
         self.assertEqual(self.install(), 0, self.text())
 
+    def test_remove_never_brings_an_older_hook_back(self):
+        for check in ("sh -c " + shlex.quote(self.command(limit=False)), "echo mine"):
+            with self.subTest(check[:8]):
+                self.write(check, self.command("notify"))  # the file as it was before `gate install` holds a hook of Lunete's
+                self.install()
+                self.said.clear()
+                self.assertEqual(gi.remove(self.path, self.usual, out=self.said.append), 0)
+                self.assertEqual(self.commands(), [check])
+                self.assertNotIn("exactly as it was", self.text())
+                self.assertNotIn("`gate install` looks after", self.text())
+
     def test_only_what_runs_lunetes_own_hook_is_reported(self):
         for line in ("python3 ~/lunete/scripts/my_gate check", "~/tools/gate check --project lunete", "mylunete gate check",
                      "lunete-extra gate check", "lunete gate check-all", "python3 -m lunete gate status", "cd ~/lunete && make gate"):

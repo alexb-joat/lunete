@@ -572,7 +572,7 @@ def _left(data: dict, path: Path, removing: bool = False) -> list[str]:
                 elif isinstance(h, dict) and isinstance(h.get("command"), str) and any(map(runs_old, [h["command"], *_scripts(h["command"])])):
                     inside.append(h["command"])
     said = []
-    if known:
+    if known and not removing:
         said.append(f"{path} still has an older hook of Lunete's beside the one `gate install` looks after, and it stays as it is. "
                     "A file in your project can stop it. Take this entry out of the file: " + "; ".join(known))
     if inside:
@@ -966,7 +966,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         return 1
     st = _state(home)
     rec = st["installs"].get(str(path.resolve()))
-    if have is None:
+    if not before_renewal:  # a file that held an older hook of Lunete's is no original for `remove` to bring back
         st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
                                                "existed": text is not None, "made_dir": made_dir, "at": time.time()}
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
