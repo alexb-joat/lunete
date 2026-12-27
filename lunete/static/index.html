@@ -142,6 +142,7 @@ html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names
 html.nav-labels .nav .lbl { display: inline; }
 .nav .badge-n { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--danger); color: var(--surface); font: var(--w-strong) calc(var(--u) * 10)/17px var(--sans); text-align: center; }
 .nav .sep { flex: 1; }
+.nav [role="tablist"] { display: contents; }  /* holds the views only; its buttons lay out as the bar's own */
 html.nav-left .nav, html.nav-right .nav {
   position: fixed; top: 0; bottom: 0; z-index: 30; width: var(--rail); flex-direction: column; align-items: stretch;
   border-radius: 0; padding: calc(10px + env(safe-area-inset-top, 0px)) 8px calc(10px + env(safe-area-inset-bottom, 0px));
@@ -608,6 +609,14 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 @keyframes rise { 0% { opacity: 0; transform: translate(-50%, 6px); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -26px); } }
 @keyframes slide { from { opacity: 0; transform: translateY(calc(var(--travel) * -1)); } to { opacity: 1; transform: none; } }
 @keyframes beam { to { transform: translateX(100%); } }
+/* A low window (200% and 400% zoom): a header that stays put would cover what has the focus, so it scrolls away. */
+@media (max-height: 520px) { .hud { position: static; } }
+/* High-contrast (forced colours) mode drops the fills that mark the chosen view and option: a border in the system's
+   highlight colour marks them instead, and leaves the focus outline alone. */
+@media (forced-colors: active) {
+  .nav button[aria-selected="true"]::after, button[aria-pressed="true"]::after { content: ""; position: absolute; inset: 0; border: 3px solid Highlight; border-radius: inherit; pointer-events: none; }
+  button[aria-pressed="true"] { position: relative; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 640px) {
   #nav-top-slot { margin-left: 0; width: 100%; } html.nav-top .nav button { flex: 1 1 0; min-width: 0; padding: 8px 2px; }
@@ -888,7 +897,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
   </div>
 </header>
 <div class="sky" id="sky"><div class="sky-in"></div><div class="band"></div></div>
-<nav class="nav" id="nav" role="tablist" aria-label="Views"></nav>
+<nav class="nav" id="nav" aria-label="Views"></nav>
 
 <main class="wrap">
   <section class="view" id="view-live" role="tabpanel" aria-labelledby="tab-live">
