@@ -381,6 +381,45 @@ class RenewTest(unittest.TestCase):
         self.assertIn("`gate install` replaces it", self.text())
         self.assertIn("`gate install` replaces it", gi.state(self.path, self.usual, user_settings=self.path)["old"])
 
+    def project(self, name="project", file="settings.json"):
+        """A project whose own settings file holds the hook of 0.8.4, as `gate install --settings` left it there."""
+        path, usual = temp_home(self) / name / ".claude" / file, self.path
+        path.parent.mkdir(parents=True)
+        self.path = path
+        self.write(self.command(), self.command("notify"))
+        self.path = usual
+        return path
+
+    def test_status_names_an_old_hook_in_the_projects_file(self):
+        for file in ("settings.json", "settings.local.json"):
+            with self.subTest(file):
+                path = self.project(file=file)
+                self.said.clear()
+                with mock.patch.object(Path, "cwd", return_value=path.parent.parent):
+                    gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+                [line] = [ln for ln in self.said if "from an earlier version" in ln]
+                self.assertIn(f"A Lunete hook in {path} is from an earlier version", line)
+                self.assertIn(gi.renew_command(path), line)
+                self.assertEqual(gi.install(path, self.usual, yes=True, out=self.said.append), 0)
+                self.said.clear()
+                with mock.patch.object(Path, "cwd", return_value=path.parent.parent):
+                    gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+                self.assertNotIn("from an earlier version", self.text())
+
+    def test_the_start_names_an_old_hook_in_the_projects_it_knows(self):
+        watched, installed, unknown = self.project("watched"), self.project("installed"), self.project("unknown")
+        gi._save_state(self.usual, {"installs": {str(installed): {}, str(self.path): {}, "/nowhere/.claude/settings.json": {}}})
+        self.write(self.command())
+        alerter = mock.Mock()
+        gi.warn_old_hook(self.path, self.usual, alerter, out=self.said.append, folder=watched.parent.parent)
+        self.assertEqual(len(self.said), 3, self.said)  # the usual file, the watched project and the one `gate install` wrote to
+        for path, line in zip((self.path, watched, installed), self.said, strict=True):
+            self.assertIn(f"A Lunete hook in {path} is", line)
+            self.assertIn(gi.renew_command(path), line)
+        self.assertNotIn(str(unknown), self.text())
+        prints = [call.kwargs["fingerprint"] for call in alerter.raise_.call_args_list]
+        self.assertEqual((prints[0], len(set(prints))), ("gate-old-hook", 3))
+
     def test_the_notice_never_leaves_a_moment_without_a_hook(self):
         for argv in ("/x/bin/lunete", "/x/lunete/__main__.py"):
             with self.subTest(argv), mock.patch.object(sys, "argv", [argv]):

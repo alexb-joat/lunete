@@ -1235,19 +1235,37 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
             "custom_home": bool(env("HOME"))}
 
 
-def warn_old_hook(path: Path, home: Path, alerter, out=print) -> None:
+def _old_notice(file: Path, home: Path, user_settings: Path | None = None) -> str | None:
+    """The words about an old hook in this settings file, with the line that renews it; None when there is none."""
+    old = state(file, home, user_settings)["old"]
+    return old and (old.split(" `gate install` replaces it.", 1)[0].replace("in this file", f"in {file}")
+                    + f" To renew it, run this in a terminal and answer y: {renew_command(file)}")
+
+
+def warn_old_hook(path: Path, home: Path, alerter, out=print, folder: Path | None = None) -> None:
     """At a start: somebody who only updated would not learn that the hook in Claude Code's settings file still has the old
-    fault, because such a hook ends before it can ask Lunete anything. Reads the file, never writes it."""
+    fault, because such a hook ends before it can ask Lunete anything. It looks in that file, in those of the watched project
+    (`folder`) and in those `gate install` wrote to; the disk isn't searched for more. Reads the files, never writes them."""
+    files = [path]
     try:
-        old = state(path, home)["old"]
-    except Exception:  # noqa: BLE001 -- a notice must never keep Lunete from starting
-        return
-    if old:
-        old = (old.split(" `gate install` replaces it.", 1)[0].replace("in this file", f"in {path}")
-               + f" To renew it, run this in a terminal and answer y: {renew_command(path)}")
-        out(f"  note: {old}")
-        # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
-        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook", masked=True)
+        files += [folder / ".claude" / name for name in ("settings.json", "settings.local.json")] if folder else []
+        files += map(Path, _state(home)["installs"])
+        once: dict[Path, Path] = {}
+        for file in files:
+            once.setdefault(file.resolve(), file)
+        files = list(once.values())
+    except (OSError, RuntimeError):  # a link that leads back to itself
+        pass
+    for file in files:
+        try:
+            old = _old_notice(file, home)
+        except Exception:  # noqa: BLE001, S112 -- a notice must never keep Lunete from starting
+            continue
+        if old:
+            out(f"  note: {old}")
+            # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
+            alerter.raise_("medium", "security", "Renew the approvals hook", old, masked=True,
+                           fingerprint="gate-old-hook" + ("" if file == path else f":{file}"))
 
 
 def managed_settings_files() -> list[Path]:
@@ -1375,6 +1393,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
     elsewhere, broken, unknown = hooked_elsewhere(path, home, mine)
     for file in elsewhere:
         out(f"  Also installed in {file}: commands of the sessions that read it are still held.")
+        if old := _old_notice(file, home, mine):
+            out(f"  Warning: {old}")
     for file, why in broken:
         out(f"  Also broken in {file}: {why}")
     for why in unknown:
