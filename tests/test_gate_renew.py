@@ -108,7 +108,8 @@ class RenewTest(unittest.TestCase):
         os.environ["LUNETE_HOME"] = str(self.other_home)
         before = self.write(self.command())
         self.assertEqual(self.install(self.other_home), 1)
-        self.assert_refused(before, f"gate install --home {self.usual.resolve()}")
+        self.assert_refused(before, "names no data folder", str(self.other_home))
+        self.assertNotIn("To keep the data folder", self.text())  # Claude Code may have this LUNETE_HOME too
 
     def test_the_folder_set_in_the_settings_file_is_the_one_a_hook_uses(self):
         os.environ["LUNETE_HOME"] = str(self.usual)
@@ -253,6 +254,61 @@ class RenewTest(unittest.TestCase):
             with self.subTest(options):
                 self.assertFalse(gi.old_launcher({"command": f"{py} {options} -m lunete gate check"}))
         self.assertFalse(gi.old_launcher({"command": self.command().replace(" -c ", " -X utf8 -I -c ")}))
+
+    def test_yes_refuses_when_it_cannot_tell_which_folder_the_hook_asks(self):
+        a, usual = str(self.other_home), str(self.usual)
+        inside = "/" + os.path.relpath(a, "/")
+        os.environ["LUNETE_HOME"] = a
+        for tail in (f" --home={a}", " --home A", " --home ./A", " --home ''", f" --home {usual} --home {a}", f" --home {a} --home {a}",
+                     ' --home "$HOME/A"', " --home $HOME/A", " --home `pwd`/A", ' --home "$(pwd)"', " --home /*" + inside[2:], " --home '~+/A'"):
+            for word in ("check", "notify"):
+                with self.subTest(tail, word=word):
+                    odd = self.command(word, limit=False) + tail
+                    before = self.write(odd) if word == "check" else self.write(self.command(home=a), odd)
+                    self.assertEqual(self.install(self.other_home), 1, self.text())
+                    self.assert_refused(before, "can't tell which data folder", "answer y")
+                    self.assertNotIn("To keep the data folder", self.text())
+                    self.assertEqual(self.install(self.other_home, yes=False, confirm=lambda _: True), 0, self.text())
+                    for backup in self.path.parent.glob("*.lunete-backup-*"):
+                        backup.unlink()
+
+    def test_the_odd_spellings_never_lead_to_a_suggested_folder(self):
+        for tail in (f" --home={self.other_home}", " --home A", f" --home {self.other_home} --home /x", ' --home "$HOME/A"'):
+            with self.subTest(tail):
+                before = self.write(self.command() + tail)
+                self.assertEqual(self.install(), 1, self.text())
+                self.assert_refused(before, "can't tell which data folder")
+                self.assertNotIn("To keep the data folder", self.text())
+
+    def test_a_folder_in_the_settings_file_that_no_one_can_place(self):
+        for value in ("~/A", "A", "$HOME/A"):  # Lunete takes LUNETE_HOME as it is, so ~ is a folder of that name in each project
+            with self.subTest(value):
+                before = self.write(self.command(home=self.usual), env={"LUNETE_HOME": value})
+                self.assertEqual(self.install(), 1, self.text())
+                self.assert_refused(before)
+                self.write(self.command(), env={"LUNETE_HOME": value})
+                self.assertEqual(self.install(), 0, self.text())  # neither names a folder: both ask the same one
+                for backup in self.path.parent.glob("*.lunete-backup-*"):
+                    backup.unlink()
+
+    def test_a_folder_lunete_quoted_itself_is_certain(self):
+        odd = self.other_home / "a $x [1] `b"
+        odd.mkdir()
+        self.write(self.command(home=odd), self.command("notify", home=odd))
+        self.assertEqual(self.install(), 1)
+        self.assertIn(f"--home {shlex.quote(str(odd))}`", self.text())
+        os.environ["LUNETE_HOME"] = str(odd)
+        self.assertEqual(self.install(odd), 0, self.text())
+        self.assert_renewed()
+
+    def test_no_folder_is_suggested_for_a_command_with_other_parts(self):
+        for line in (f"export LUNETE_HOME={self.other_home}; " + self.command(), self.command(home=self.other_home) + " >>log",
+                     "cd /tmp && " + self.command(home=self.other_home)):
+            with self.subTest(line[:30]):
+                before = self.write(line)
+                self.assertEqual(self.install(), 1, self.text())
+                self.assert_refused(before, "didn't write", "can't tell which data folder")
+                self.assertNotIn("To keep the data folder", self.text())
 
     def test_status_and_the_page_say_how_to_renew(self):
         self.write(self.command(), self.command("notify"))

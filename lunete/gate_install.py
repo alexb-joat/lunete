@@ -16,6 +16,7 @@ import copy
 import difflib
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -450,7 +451,7 @@ _WORD = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n;&|<>"'`])+"""
 # launcher's code (or -m lunete), then `gate check` or `gate notify` with at most --home and --limit.
 OWN_RE = re.compile(rf"""\s*(?:& )?{_WORD}[ \t]+(?:-I?c[ \t]+(?P<code>{_WORD})|-m[ \t]+lunete)[ \t]+gate[ \t]+(?:check|notify)"""
                     rf"""(?:[ \t]+--(?:home|limit)(?:=|[ \t]+){_WORD})*\s*""")
-HOME_RE = re.compile(rf"""(?:^|\s)--home(?:=|\s+)({_WORD})""")
+HOME_RE = re.compile(rf"""(?:^|\s)--home(=|\s+)({_WORD})""")
 
 
 def lunetes_own(command: str) -> bool:
@@ -474,22 +475,53 @@ def _unquote(word: str) -> str:
 
 def _home_of(command: str) -> str | None:
     """The data folder written into a hook's command (`--home`), if there is one."""
-    found = HOME_RE.findall(command)
-    return _unquote(found[-1]) if found else None
+    found = HOME_RE.search(command)
+    return _unquote(found.group(2)) if found else None
 
 
-def _data_given(command: str, data: dict) -> str | None:
-    """The data folder this hook's command is pointed at: its --home, else a LUNETE_HOME set in front of the command or
-    under "env" in the settings file. None for the usual folder."""
-    if (given := _home_of(command)) is not None:
-        return given
+def _names_one_folder(folder: str, word: str | None = None) -> bool:
+    """Whether this is one and the same folder wherever the hook runs: a full path, and in a command (`word`, as it is
+    spelled there) nothing that the shell would fill in."""
+    fixed = os.path.isabs(folder) or _windows() and ntpath.isabs(folder)
+    literal = word is None or not _windows() and word == shlex.quote(folder)  # as Lunete itself writes it
+    return fixed and (literal or not set(word) & set("$`*?[]{}%" if _windows() else "$`*?[]{}"))
+
+
+def _data_given(command: str, data: dict) -> tuple[str | None, bool]:
+    """The data folder this hook's command is pointed at (its --home, else a LUNETE_HOME set in front of the command or
+    under "env" in the settings file; None for the usual one), and whether that is certain. `gate check` takes the first
+    --home and passes over --home=X, `gate notify` takes the last and reads both, and a relative folder is another one in
+    each project: none of these is certain, nor is a command with parts that Lunete didn't write."""
+    homes = HOME_RE.findall(command)
+    if homes:
+        given = _unquote(homes[0][1])
+        return given, (lunetes_own(command) and len(homes) == 1 and homes[0][0] != "="
+                       and _names_one_folder(os.path.expanduser(given), homes[0][1]))
     block = data.get("env") if isinstance(data.get("env"), dict) else {}
     for name in ENV_NAMES["HOME"]:
-        if m := re.search(rf"(?:^|\s){name}=({_WORD})", command):
-            return _unquote(m.group(1))
+        if m := re.search(rf"(?:^|\s){name}=({_WORD})\s*", command):
+            given = _unquote(m.group(1))
+            return given, (m.start() == 0 and lunetes_own(command[m.end():]) and _names_one_folder(given, m.group(1)))
         if isinstance(block.get(name), str) and block[name]:
-            return block[name]
-    return None
+            return block[name], lunetes_own(command) and _names_one_folder(block[name])
+    return None, lunetes_own(command)
+
+
+def _moves(was: str, new: str, data: dict) -> tuple[str, str | None] | None:
+    """What to say when this hook may ask another data folder once it is written anew, and its folder now when that is
+    certain. None when it stays, and when both commands leave the folder to the same settings."""
+    (old_home, sure), (new_home, new_sure) = _data_given(was, data), _data_given(new, data)
+    named = [any(re.search(rf"(?:^|\s)(?:--home|{name}=)", c) for name in ENV_NAMES["HOME"]) for c in (was, new)]
+    same = _folder(old_home) == _folder(new_home) and new_sure
+    if not any(named) or same and (sure or not lunetes_own(was)):  # added parts are refused by themselves
+        return None
+    then = f"the new one uses {new_home or 'the usual folder'}."
+    if old_home is None and sure:
+        return ("The old hook names no data folder: it uses the usual one, or the one in LUNETE_HOME if Claude Code was started "
+                f"with that; {then}"), None
+    if sure:
+        return f"The old hook used Lunete's data in {old_home}; {then}", _folder(old_home)
+    return f"Lunete can't tell which data folder the old hook uses; {then} The old hook's command: {was}", None
 
 
 def _folder(given: str | None) -> str:
@@ -825,7 +857,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
             have_skill["onFailure"] = "block"  # a hook that fails must not run a skill's command (the page's advice)
         after = (_splice(text, data) if first else None) or _dump(data, text)
         renewed = [(was, h["command"]) for h, was in before_renewal if h["command"] != was]
-        moved = [(was, new) for was, new in renewed if _folder(_data_given(was, data)) != _folder(_data_given(new, data))]
+        moved = [move for was, new in renewed if (move := _moves(was, new, data))]
         added_to = [was for was, _ in renewed if not lunetes_own(was)]
         left = _left(data, path)
     except InstallError as e:
@@ -833,8 +865,7 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         return 1
     if old or old_notify or old_skill:
         out(OLD_LAUNCHER_LINE)
-    for line in dict.fromkeys(f"The old hook used Lunete's data in {_data_given(was, data) or 'the usual folder'}; the new "
-                              f"one uses {_data_given(new, data) or 'the usual folder'}." for was, new in moved):
+    for line in dict.fromkeys(line for line, _ in moved):
         out(line)
     for was in added_to:
         out(f"A hook's command here has parts that Lunete didn't write, and the new one drops them. It was: {was}")
@@ -852,12 +883,17 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         out("Dry run: nothing was written.")
         return 0
     if yes and (moved or added_to):
-        why = " or ".join(w for w, on in (("move a hook to another data folder", moved),
+        old_folders = {folder for _, folder in moved}
+        unsure = None in old_folders
+        why = " or ".join(w for w, on in (("renew a hook when it can't tell that the data folder stays the same", unsure),
+                                          ("move a hook to another data folder", moved and not unsure),
                                           ("drop what was added to a hook's command", added_to)) if on)
         out(f"Nothing was written: --yes doesn't {why}. To write this change, run `gate install` without --yes in a terminal "
             "and answer y.")
-        old_folders = {_folder(_data_given(was, data)) for was, _ in moved}
-        if len(old_folders) == 1:
+        if unsure:
+            out("The right data folder is the one your running Lunete uses. If that isn't the new hook's, add `--home` and that folder, "
+                "written out in full.")
+        elif moved and len(old_folders) == 1:
             keep = repair_command(path).removesuffix(_home_option())
             out(f"To keep the data folder the hook has now, run `{keep} --home {_quote(old_folders.pop())}`.")
         return 1
