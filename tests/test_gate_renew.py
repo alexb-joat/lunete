@@ -3,18 +3,23 @@
 """One `gate install` renews an old hook. What it must not do: move a hook to another data folder or drop what the person
 added without a yes typed by them, or say "Repaired." while an old command stays."""
 
+import http.client
 import json
 import os
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from lunete import gate_hook
+from lunete import gate, gate_hook
 from lunete import gate_install as gi
-from tests.test_gate import temp_home
+from lunete.auth import issue_pair_code
+from tests.test_gate import RM, hook_input, kind_of, temp_home, until
+from tests.test_lunete import free_port
 
 ROOT = Path(gi.__file__).resolve().parent.parent
 # The launcher as 0.8.4 wrote it (git show v0.8.4:lunete/gate_install.py)
@@ -495,6 +500,72 @@ class RenewTest(unittest.TestCase):
                 with mock.patch.object(Path, "cwd", return_value=path.parent.parent):
                     gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
                 self.assertEqual("is larger than 1 MB" in self.text(), not says, self.text())
+
+    def test_the_page_approvals_and_the_stop_do_not_wait_for_the_check_of_the_projects_files(self):
+        """The check is replaced by one that never ends and keeps the processor busy."""
+        project, port = temp_home(self), free_port()
+        env = {**os.environ, "LUNETE_HOME": str(self.usual), "PYTHONPATH": str(ROOT)}
+        code = ("import pathlib, sys\nfrom lunete import __main__, gate_install\n"
+                "def check(*a, **k):\n    pathlib.Path(sys.argv.pop()).touch()\n    while True:\n        pass\n"
+                "gate_install.warn_old_hook = check\n__main__.main(sys.argv[1:-1])")
+        began = self.person / "began"
+        p = subprocess.Popen([sys.executable, "-c", code, "watch", str(project), "--no-open", "--port", str(port), str(began)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=self.person)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+
+        def ask(method, path, body=None, key=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                c.request(method, path, json.dumps(body or {}), {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+                                                                 **({"X-Lunete-Key": key} if key else {})})
+                r = c.getresponse()
+                return r.status, r.read()
+            except OSError:
+                return 0, b""
+            finally:
+                c.close()
+        until(self, began.exists, 30)
+        until(self, lambda: ask("GET", "/")[0] == 200, 30)
+        key = json.loads(ask("POST", "/api/pair", {"code": issue_pair_code(self.usual)})[1])["token"]
+        out, call = {}, json.dumps(hook_input(RM))
+        t = threading.Thread(target=lambda: out.update(gate_hook.check(call, lambda: self.usual) or {"passed": True}), daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        until(self, lambda: b'"id"' in ask("GET", "/api/gate", key=key)[1], 10)
+        log = (self.usual / gate.LOG_FILE).read_text(encoding="utf-8")
+        rid = json.loads(log.splitlines()[0])["id"]
+        self.assertEqual(ask("POST", "/api/gate/decide", {"id": rid, "decision": "allow"}, key)[0], 200)
+        until(self, lambda: out, 10)
+        self.assertEqual(kind_of(out), "allow")
+        p.send_signal(signal.SIGINT)
+        self.assertEqual(p.wait(timeout=15), 0)
+
+    def many(self, n, command=lambda i: f"{shlex.quote(sys.executable)} -m lunete gate check --limit {i}"):
+        path = self.project()
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": command(i)}]} for i in range(n)]}}), encoding="utf-8")
+        return path
+
+    def test_many_entries_are_looked_at_once_each_and_up_to_a_number(self):
+        for name, path, python, each in (("same", self.many(500, lambda i: f"{shlex.quote(sys.executable)} -m lunete gate check"), 1, 1),
+                                         ("different", self.many(500), 1, 500), ("too many", self.many(501), 0, 0)):
+            for look in ("start", "status"):
+                self.said.clear()
+                with self.subTest(name, look=look), mock.patch.object(gi, "_finds_lunete", return_value=True) as finds, \
+                        mock.patch.object(gi, "_argv", side_effect=gi._argv) as words, \
+                        mock.patch.object(Path, "cwd", return_value=path.parent.parent):
+                    if look == "start":
+                        gi.warn_old_hook(self.path, self.usual, mock.Mock(), out=self.said.append, folder=path.parent.parent)
+                    else:
+                        gi.status(self.path, self.usual, out=self.said.append, user_settings=self.path)
+                        self.assertEqual(f"{path} has more than 500 hook entries" in self.text(), not each, self.text())
+                    self.assertEqual("from an earlier version" in self.text(), bool(each), self.text())
+                    self.assertEqual((finds.call_count, words.call_count), (python, each))
+
+    def test_thousands_of_entries_do_not_hold_up_the_look(self):
+        path = self.many(5000)
+        self.assertIn("done", self.in_time(self.LOOK, self.path, self.usual, path.parent.parent))
 
     def test_the_notice_never_leaves_a_moment_without_a_hook(self):
         for argv in ("/x/bin/lunete", "/x/lunete/__main__.py"):

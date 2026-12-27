@@ -12,8 +12,10 @@ other. `remove` takes out only Lunete's hooks, so edits made since survive; when
 from __future__ import annotations
 
 import ast
+import contextvars
 import copy
 import difflib
+import functools
 import hashlib
 import json
 import math
@@ -50,6 +52,33 @@ SKILLS_OFF = ("Commands written into a skill or slash command (the lines that st
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
 LOOK_MOST = 1 << 20  # the largest settings file that a start or `gate status` reads, in bytes
+LOOK_ENTRIES = 500  # and the most hook entries in it
+_ASKED: contextvars.ContextVar[dict | None] = contextvars.ContextVar("asked", default=None)
+
+
+def _one_look(fn):
+    """What this function finds out about a hook's command is asked once per distinct command, however many entries of a
+    file, or files, hold it; also when it calls another such function. The next look asks anew."""
+    @functools.wraps(fn)
+    def look(*args, **kw):
+        if _ASKED.get() is not None:
+            return fn(*args, **kw)
+        token = _ASKED.set({})
+        try:
+            return fn(*args, **kw)
+        finally:
+            _ASKED.reset(token)
+    return look
+
+
+def _once(key, ask):
+    """`ask()`, or its answer from earlier in this look."""
+    asked = _ASKED.get()
+    if asked is None:
+        return ask()
+    if key not in asked:
+        asked[key] = ask()
+    return asked[key]
 
 
 class InstallError(Exception):
@@ -241,13 +270,19 @@ def _not_json(name: str):
 
 def _look(path: Path) -> dict:
     """The settings in a file that is only looked at, at a start for example. It may come from a stranger's project: a device or
-    a pipe, which may never end, isn't opened, and a file over LOOK_MOST isn't read whole. A link to a regular file is fine."""
+    a pipe, which may never end, isn't opened, a file over LOOK_MOST isn't read whole, and one with more than LOOK_ENTRIES isn't
+    checked. A link to a regular file is fine."""
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise InstallError(f"{path} isn't a regular file, so Lunete didn't read it")
     except OSError:
         pass  # `_read` says why
-    return _read(path, LOOK_MOST)[1]
+    data = _read(path, LOOK_MOST)[1]
+    events = data["hooks"].values() if isinstance(data.get("hooks"), dict) else ()
+    groups = [g for event in events if isinstance(event, list) for g in event]
+    if max(len(groups), sum(len(_commands(g)) for g in groups)) > LOOK_ENTRIES:
+        raise InstallError(f"{path} has more than {LOOK_ENTRIES} hook entries, so Lunete didn't check it")
+    return data
 
 
 def _read(path: Path, most: int | None = None) -> tuple[str | None, dict]:
@@ -645,7 +680,12 @@ def missing_part(have: dict | None) -> str | None:
     """The path this hook of Lunete's needs and that isn't there: its Python, or the folder its Lunete was in. None when
     both are there, and also when it can't be told (a program found relative to the project, a variable, a wrapper script).
     It only looks: the hook may come from a project's file, so nothing named in it is run."""
-    argv = _argv(have["command"]) if have and isinstance(have.get("command"), str) else []
+    command = have.get("command") if have else None
+    return _once(command, lambda: _missing_part(command)) if isinstance(command, str) else None
+
+
+def _missing_part(command: str) -> str | None:
+    argv = _argv(command)
     if len(argv) < 3 or argv[1] not in ("-Ic", "-c", "-m"):  # -c: hooks from before 25 Dec 2026
         return None
     program = os.path.expanduser(argv[0])
@@ -659,7 +699,7 @@ def missing_part(have: dict | None) -> str | None:
     elif shutil.which(program) is None:
         return program
     if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
-        return None if _finds_lunete() else f"the package lunete for {program}"
+        return None if _once(None, _finds_lunete) else f"the package lunete for {program}"
     m = FOLDER_RE.search(argv[2]) if argv[1] in ("-Ic", "-c") else None
     if m is None:
         return None
@@ -1245,6 +1285,7 @@ def _say_off(home: Path, user_settings: Path | None, out) -> None:
                 out(line)
 
 
+@_one_look
 def state(path: Path, home: Path, user_settings: Path | None = None, wait: float | None = None, folders=None) -> dict:
     """What Settings shows, read only: is the hook in this settings file, what Lunete waits, is the key there, and is
     another tool also holding commands. Never writes anything and never contains the key itself."""
@@ -1285,6 +1326,7 @@ def _old_notice(file: Path, home: Path, user_settings: Path | None = None) -> st
                     + f" To renew it, run this in a terminal and answer y: {renew_command(file)}")
 
 
+@_one_look
 def warn_old_hook(path: Path, home: Path, alerter, out=print, folder: Path | None = None) -> None:
     """At a start: somebody who only updated would not learn that the hook in Claude Code's settings file still has the old
     fault, because such a hook ends before it can ask Lunete anything. It looks in that file, in those of the watched project
@@ -1378,6 +1420,7 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
     return found, broken, unknown
 
 
+@_one_look
 def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
