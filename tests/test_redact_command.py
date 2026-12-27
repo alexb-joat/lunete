@@ -38,6 +38,16 @@ NOTHING_TO_HIDE = [
     "echo a # don't\ngrep 'API_KEY=' f; echo MIDDLE; echo 'b'",
 ]
 HIDDEN = [  # (written, shown)
+    # A bash array is one assignment: each of its words is hidden, and nothing after the ")"
+    ("API_KEY=(pw) echo MIDDLE", f"API_KEY=({MASK}) echo MIDDLE"),
+    ('export TOKEN=("pw")', f'export TOKEN=("{MASK}")'),
+    ("API_KEY=(pw pw2) run && echo MIDDLE", f"API_KEY=({MASK} {MASK}) run && echo MIDDLE"),
+    ("TOKEN+=('a b' $'c'); echo MIDDLE", f"TOKEN+=('{MASK}' $'{MASK}'); echo MIDDLE"),
+    ('TOKEN=(\n  # it\'s MIDDLE\n  "pw"\n)\necho MIDDLE', f'TOKEN=(\n  # it\'s MIDDLE\n  "{MASK}"\n)\necho MIDDLE'),
+    ('bash -c "API_KEY=(pw) run; echo MIDDLE"', f'bash -c "API_KEY=({MASK}) run; echo MIDDLE"'),
+    ('TOKEN=("a$(echo MIDDLE)")', f'TOKEN=("{MASK}$(echo MIDDLE)")'),
+    ("TOKEN=($(echo MIDDLE)); echo b", "TOKEN=($(echo MIDDLE)); echo b"),
+    ("TOKEN=(pw; echo MIDDLE", f"TOKEN=({MASK}; echo MIDDLE"),
     ("TOKEN=x;echo MIDDLE", f"TOKEN={MASK};echo MIDDLE"),
     ("TOKEN=x&&echo MIDDLE", f"TOKEN={MASK}&&echo MIDDLE"),
     ("curl http://a:1;echo${IFS}MIDDLE;echo@h", "curl http://a:1;echo${IFS}MIDDLE;echo@h"),

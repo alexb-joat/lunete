@@ -215,6 +215,7 @@ _SHELL_INPUT = re.compile(  # ... | sh and sh <<< '...': what stands in quotes m
 _DOUBLE_ESCAPE = re.compile(r"\\([\\\"$`])")
 _ANSI_ESCAPE = re.compile(r"\\([\s\S])")
 _MAX_DEPTH = 8  # quotes in quotes in quotes; every level reads the text once more
+_ARRAY = re.compile(rf"(?i){_NAME}(?:\[[^\]\n]*\])?\+?=")  # NAME=( or NAME+=( opens a bash array under a secret name
 
 Span = tuple[int, int]
 
@@ -333,6 +334,43 @@ def _as_passed(text: str, part: Span) -> tuple[str, list[int]]:
     return "".join(out), at
 
 
+def _elements(text: str, pos: int) -> list[Span]:
+    """The secrets of the bash array whose "(" stands before `pos`: each of its words, inside the quotes of a quoted one. It
+    ends at the ")", or at anything else that no array holds, so that a mask never reaches a command."""
+    found: list[Span] = []
+    word: list[re.Match[str]] = []  # the parts of the word being read
+
+    def end_word() -> None:
+        if not word:
+            return
+        start, end = word[0].start(), word[-1].end()
+        if len(word) == 1 and word[0].lastgroup in ("quote", "ansi"):
+            start, end = start + (2 if word[0].lastgroup == "ansi" else 1), end - 1
+        for part in word:  # "$(...)" runs, so it is shown
+            if part[0].startswith('"') and (runs := _RUNS.search(text, part.start(), part.end())):
+                end = runs.start()
+                break
+        if end > start:
+            found.append((start, end))
+        word.clear()
+
+    while pos < len(text):
+        if not word and text[pos] == "#":  # a comment: it ends with its line
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end
+            continue
+        m = _TOKEN.match(text, pos)
+        pos = m.end()
+        if m.lastgroup == "gap" or m[0] == "\n":
+            end_word()
+        elif m.lastgroup in ("end", "here"):
+            break
+        else:
+            word.append(m)
+    end_word()
+    return found
+
+
 def _secrets(text: str, depth: int = 0, split: bool = True, runs: bool = False) -> list[Span]:
     """Where the secrets of a command are. Text in quotes may be a command itself (`bash -c '...'`) or a program, JSON, a
     header: it is read again by the same rules, without its quotes. With no space in it, it is one word (not `split`), so that
@@ -384,6 +422,8 @@ def _secrets(text: str, depth: int = 0, split: bool = True, runs: bool = False) 
         if split and kind == "gap":
             end_word(start)
         elif split and kind in ("end", "here"):
+            if m[0] == "(" and open_ and _ARRAY.fullmatch(text, word, start):
+                found.extend(_elements(text, pos))
             end_command(start)
             if kind == "here":
                 heres.append((m[0].lstrip("<-").strip(" \t\\'\""), not any(c in m[0] for c in "\\'\"")))
