@@ -270,7 +270,7 @@ class MaskTest(unittest.TestCase):
         self.shows("tool --password 'one TOKEN=two three' -v", f"tool --password {MASK} -v")
 
     def test_a_hash_inside_a_word_starts_no_comment(self):
-        self.shows("open page#top; PASSWORD='line one\nline two' run", f"open page#top; PASSWORD={MASK} run")
+        self.shows("open page#top; PASSWORD='line one\nline two' run", f"open page#top; PASSWORD={MASK}\n{MASK} run")
 
     def test_a_basic_authorization_header_is_hidden(self):
         self.shows("curl -H 'Authorization: Basic Ym9iOnB3MTIz' host", f"curl -H 'Authorization: Basic {MASK}' host")

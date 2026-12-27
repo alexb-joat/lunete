@@ -517,9 +517,16 @@ def _dangers(text: str) -> set[str]:
 def _masked(text: str, spans: list[Span]) -> str:
     out, pos = [], 0
     for start, end in spans:
-        out += [text[pos:start], MASK]
+        out += [text[pos:start], _per_line(text[start:end])]
         pos = end
     return "".join([*out, text[pos:]])
+
+
+def _per_line(found: str) -> str:
+    """The mask of one part of a command. No mask takes a line end: what stands on the next line may run."""
+    if "\n" not in found:
+        return MASK
+    return "\n".join(MASK * bool(line.strip("\r")) + "\r" * line.endswith("\r") for line in found.split("\n"))
 
 
 def _joined(spans: list[Span]) -> list[Span]:
@@ -603,12 +610,38 @@ def visible_command(text: str) -> str:
     return _BLANKS.sub(lambda m: f"\u27e8U+{ord(m[0]):04X}\u27e9", visible(text))
 
 
+# ---------------------------------------------------------------- the lines of a private key in a command
+# _KEY and _CUT read text. In a command a short line that looks like a key's may as well be a program that runs (`bin/Deploy2`)
+# or a file that is emptied (`>Thesis2`), and no list of programs says for sure which text never runs. So there only a run of
+# 40 or more key characters is masked, whatever stands around it, and the short last line of a key shows. The count starts at
+# the first letter or digit, or a row of slashes would hide the short path behind it (`//////bin/Deploy2`).
+_RUN = r"(?:(?<=\\[nr])|(?<![A-Za-z0-9+/])(?!(?<=\\)[nr]))[+/]*[A-Za-z0-9][A-Za-z0-9+/_-]{39,}={0,2}"  # the n of a written \n is no part of it
+_IN_KEY = re.compile(rf"()({_RUN})")
+_LEADS = re.compile(rf"(?m)((?:^|\\n)[^\w\n]*(?:\d+[\t:][ \t]*)?)({_RUN})")  # the first thing on its line, after a quote, #, //, - or number
+_MARKER = re.compile(rf"({_BEGIN})|{_END}")
+
+
+def _key_spans(text: str) -> list[Span]:
+    """The full lines of private keys in a command. Between a BEGIN and an END line that is every long run. Where one of the
+    two is missing it is only a run that its line starts with, so that `rm -rf` and a long path stay readable there."""
+    found = [run.span(2) for cut in _CUT.finditer(text) if cut[1] for run in _IN_KEY.finditer(text, cut.start(), cut.start(1))]
+    pos, begun = 0, False
+    for mark in [*_MARKER.finditer(text), None]:
+        ends = mark is not None and mark[1] is None
+        if begun or ends:
+            runs = _IN_KEY if begun and ends else _LEADS
+            found += [run.span(2) for run in runs.finditer(text, pos, mark.start() if mark else len(text))]
+        if mark:
+            pos, begun = mark.end(), not ends
+    return found
+
+
 def redact_command(text: str, limit: int | None = 500, paths: bool = False) -> str:
     """A shell command as it may be shown: `redact` for its secrets, while every other word and command stays readable, also
     after a secret; and `visible` for its hidden characters. With no limit it is not cut. `paths` is for the approval card: a
     long path is shown, because it can be what the command deletes. A bare key with a "/" in it looks the same, and shows too."""
     text = _masked(text, _spans(text)[0])
-    whole = _CUT.sub(lambda m: f"{MASK}\n{m[1]}" if m[1] else m[0], _KEY.sub(MASK, text))
+    whole = _masked(text, _joined(_key_spans(text)))
     if whole != text and (len(text) > risks.MAX_CHECKED or _dangers(text) <= _dangers(whole)):  # else a line of it is what Lunete holds
         text = whole
     for shape in [*_SHAPES, _LONG_NAME if paths else _LONG]:
