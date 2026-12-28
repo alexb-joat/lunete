@@ -55,6 +55,9 @@ class KeysCases(Dashboard):
           card.className = 'gate-card'; key.textContent = 'A'; card.append(key); document.body.append(card);
           const shown = key.offsetWidth > 0; card.remove(); return shown; }""")
 
+    def tour_on_cards(self) -> str:
+        return self.page.evaluate("(({ text }) => typeof text === 'function' ? text() : text)(TOUR.find(s => s.title === 'Waiting on you'))")
+
     def overlay(self) -> str:
         self.page.evaluate("showShortcuts()")
         text = self.page.locator(".modal-back").inner_text()
@@ -88,6 +91,7 @@ class OnCases(KeysCases):
         self.page.wait_for_function("s => document.activeElement.matches(s)", arg=SEARCH)
         self.assert_card_keys()
         self.assertTrue(self.button_key_shown())
+        self.assertIn("press A or D", self.tour_on_cards())
         self.assertIn("1 – 9", self.overlay())
         self.assertIn("Or press ?", self.help_menu())
 
@@ -169,6 +173,7 @@ class OffCases(KeysCases):
         self.assertIn("are off", text)
         self.assertIn("A and D", text)
         self.assertFalse(self.button_key_shown())
+        self.assertNotIn("A or D", self.tour_on_cards())
         self.assertNotIn("Or press ?", self.help_menu())
         self.assertNotIn("number keys", self.page.evaluate("TOUR[0].text()"))
 
