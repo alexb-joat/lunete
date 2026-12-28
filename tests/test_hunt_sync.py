@@ -343,9 +343,9 @@ class SyncHuntTest(unittest.TestCase):
 
     def test_a_join_that_cannot_write_leaves_the_settings_as_they_were(self):
         a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
-        a.settings.update({"look": {"font_size": 20}, "sources": {"claude_code": True}})
+        a.settings.update({"look": {"font_size": 20}, "layout": {"single_keys": True}})
         a.push()
-        b.settings.update({"look": {"font_size": 13}, "sources": {"claude_code": False, "skip_dirs": ["client-work"]}})
+        b.settings.update({"look": {"font_size": 13}, "layout": {"single_keys": False}, "sources": {"skip_dirs": ["client-work"]}})
         before, on_disk = b.settings.data, (b.home / "settings.json").read_text()
 
         def no_room(backend, text):
@@ -380,15 +380,15 @@ class SyncHuntTest(unittest.TestCase):
         self.assertEqual(b.alerter.titles, ["Settings arrived from 'A'"])
 
     def private_team(self):
-        """A is in the team and switched reading Claude Code off; B isn't in it yet and still has the defaults."""
+        """A is in the team and switched the single-key shortcuts off; B isn't in it yet and still has the defaults."""
         a, b = self.computer("a", "A"), self.computer("b", "B", setup=False)
-        a.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 450000}})
+        a.settings.update({"layout": {"single_keys": False}, "usage": {"fresh_threshold": 450000}})
         a.push()
         return a, b
 
     def assertPrivate(self, *computers):
         for s in computers:
-            self.assertEqual((s.settings.data["sources"]["claude_code"], s.settings.data["usage"]["fresh_threshold"]), (False, 450000))
+            self.assertEqual((s.settings.data["layout"]["single_keys"], s.settings.data["usage"]["fresh_threshold"]), (False, 450000))
 
     def answer_lost(self):
         """The next copy is saved, but this computer is told that it wasn't."""
@@ -403,7 +403,7 @@ class SyncHuntTest(unittest.TestCase):
         a, b = self.private_team()
         with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
             b.setup("folder", PASS, path=str(self.folder))
-        self.assertTrue(b.settings.data["sources"]["claude_code"])  # its own again: it isn't in the team
+        self.assertTrue(b.settings.data["layout"]["single_keys"])  # its own again: it isn't in the team
         b.setup("folder", PASS, path=str(self.folder))
         self.assertEqual(b.cfg["device"], "B")  # not "B 2"
         a.pull()
@@ -414,7 +414,7 @@ class SyncHuntTest(unittest.TestCase):
 
     def test_setting_up_again_that_fails_late_leaves_the_teams_settings(self):
         a, b = self.computer("a", "A"), self.computer("b", "B")
-        a.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 450000}})
+        a.settings.update({"layout": {"single_keys": False}, "usage": {"fresh_threshold": 450000}})
         a.push()
         with self.answer_lost(), self.assertRaisesRegex(S.SyncError, "answer was lost"):
             b.setup("folder", PASS, path=str(self.folder))
@@ -450,7 +450,7 @@ class SyncHuntTest(unittest.TestCase):
                     self.setUp()
                     a, b = self.apart(0)
                     with mock.patch.object(S.time, "time", return_value=self.T + 700):
-                        b.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 300000}})
+                        b.settings.update({"layout": {"single_keys": False}, "usage": {"fresh_threshold": 300000}})
                         with self.answer_lost(), self.assertRaises(S.SyncError):
                             b.push()
                         b.settings.update({"usage": {"fresh_threshold": 450000}})
@@ -472,21 +472,21 @@ class SyncHuntTest(unittest.TestCase):
     # ----- settings saved, but not where they came from
 
     def stopped_between(self, fail):
-        """A switches reading on, and B takes that; `fail` is how B's saves go. B starts again, and A switches it off."""
+        """A switches the single-key shortcuts on, and B takes that; `fail` is how B's saves go. B starts again, and A switches it off."""
         a, b = self.computer("a", "A"), self.computer("b", "B")
         for on in (False, True):
             if on:
                 b.pull()
-            a.settings.update({"sources": {"claude_code": on}})
+            a.settings.update({"layout": {"single_keys": on}})
             a.sync_now()
         with fail, self.assertRaises((S.SyncError, OSError)):
             b.pull()
         b = S.Syncer(b.home, Settings(b.home / "settings.json"), Alerts(), device="B")
-        a.settings.update({"sources": {"claude_code": False}})
+        a.settings.update({"layout": {"single_keys": False}})
         a.sync_now()
         b.sync_now()
         a.sync_now()
-        self.assertEqual([s.settings.data["sources"]["claude_code"] for s in (a, b)], [False, False])
+        self.assertEqual([s.settings.data["layout"]["single_keys"] for s in (a, b)], [False, False])
 
     def test_a_full_disk_while_settings_arrive_does_not_make_them_a_change_made_here(self):
         self.stopped_between(mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")))
@@ -545,7 +545,7 @@ class SyncHuntTest(unittest.TestCase):
     def broken(self, text=None, **change):
         """Two computers with the same settings; then B's settings.json is edited by hand, and B starts again."""
         a, b = self.apart(0)
-        a.settings.update({"sources": {"claude_code": False, "skip_dirs": ["client-work"]}, "look": {"font_size": 20}})
+        a.settings.update({"layout": {"single_keys": False}, "sources": {"skip_dirs": ["client-work"]}, "look": {"font_size": 20}})
         self.run_workers(((a, 0), (b, 0)), 700, 1100)
         file = b.home / "settings.json"
         saved = file.read_text()
@@ -568,7 +568,7 @@ class SyncHuntTest(unittest.TestCase):
                 before = self.copy()
                 self.assertIn("settings.json can't be read", b.status()["last_error"])  # `sync status`, with no Lunete running
                 self.assertEqual(b.settings.data["sources"]["skip_dirs"], ["client-work"])  # as last synced, not the defaults
-                self.assertFalse(b.settings.data["sources"]["claude_code"])
+                self.assertFalse(b.settings.data["layout"]["single_keys"])
                 self.run_workers(((b, 0),), 1100, 1800)
                 self.assertEqual((self.copy(), file.read_text()), (before, what))
                 self.assertIn("settings.json can't be read", b.status()["last_error"])
@@ -625,10 +625,10 @@ class SyncHuntTest(unittest.TestCase):
 
     # ----- a computer still on 0.8.3
 
-    def codex(self, s, value=None):
+    def newer(self, s, value=None):
         if value is not None:
-            s.settings.update({"sources": {"codex": value}})
-        return s.settings.data["sources"]["codex"]
+            s.settings.update({"layout": {"single_keys": value}})
+        return s.settings.data["layout"]["single_keys"]
 
     def sent(self, s):
         """The copy in the folder, opened."""
@@ -639,9 +639,9 @@ class SyncHuntTest(unittest.TestCase):
         self.copy(S.seal(base64.b64decode(s.cfg["key"]), header["salt"], device, payload, after=header["updated"], writer=device))
 
     def passed_on_by_083(self, s, brightness):
-        """What 0.8.3 sends after taking the copy: its own settings (no codex), and every other key as it found it."""
+        """What 0.8.3 sends after taking the copy: its own settings (no single_keys), and every other key as it found it."""
         payload = self.sent(s)
-        payload["settings"]["sources"].pop("codex", None)
+        payload["settings"]["layout"].pop("single_keys", None)
         payload["settings"]["look"]["brightness"] = brightness
         self.write_copy(s, payload, "old-one")
 
@@ -663,81 +663,79 @@ class SyncHuntTest(unittest.TestCase):
     def test_the_settings_in_a_copy_hold_only_what_083_knows(self):
         a = self.computer("a", "A")
         for value in (False, True):
-            self.codex(a, value)
+            self.newer(a, value)
             a.push()
             payload = self.sent(a)
-            self.assertNotIn("codex", payload["settings"]["sources"])
             self.assertNotIn("single_keys", payload["settings"]["layout"])
-            self.assertEqual(payload["later_settings"], {"sources": {"codex": value}, "layout": {"single_keys": True}})
+            self.assertEqual(payload["later_settings"], {"layout": {"single_keys": value}})
 
     def test_a_newer_setting_arrives_both_ways_also_back_to_its_default(self):
         a, b = self.computer("a", "A"), self.computer("b", "B")
         for writer, reader, value in ((a, b, False), (a, b, True), (b, a, False), (b, a, True)):
-            self.codex(writer, value)
+            self.newer(writer, value)
             writer.push()
             self.assertTrue(reader.pull())
-            self.assertIs(self.codex(reader), value)
+            self.assertIs(self.newer(reader), value)
 
     def test_a_newer_setting_survives_a_083_computer_in_the_middle(self):
         a, b = self.computer("a", "A"), self.computer("b", "B")
         for value, brightness in ((False, 31), (True, 32)):
-            self.codex(a, value)
+            self.newer(a, value)
             a.push()
             self.passed_on_by_083(a, brightness)
             self.assertTrue(b.pull())
-            self.assertEqual((self.codex(b), self.brightness(b)), (value, brightness))
+            self.assertEqual((self.newer(b), self.brightness(b)), (value, brightness))
 
     def test_a_copy_with_the_setting_among_the_others_is_still_read(self):
         a = self.computer("a", "A")
         payload = self.sent(a)
         del payload["later_settings"]
-        payload["settings"]["sources"]["codex"] = False
+        payload["settings"]["layout"]["single_keys"] = False
         self.write_copy(a, payload, "main")
         self.assertTrue(a.pull())
-        self.assertIs(self.codex(a), False)
-        payload["settings"]["sources"]["codex"] = True
-        payload["later_settings"] = {"sources": {"codex": False}}  # carried along unread by that computer: stale
+        self.assertIs(self.newer(a), False)
+        payload["settings"]["layout"]["single_keys"] = True
+        payload["later_settings"] = {"layout": {"single_keys": False}}  # carried along unread by that computer: stale
         self.write_copy(a, payload, "main")
         self.assertTrue(a.pull())
-        self.assertIs(self.codex(a), True)
+        self.assertIs(self.newer(a), True)
 
     def test_a_bad_value_beside_the_settings_is_refused_like_one_among_them(self):
         a = self.computer("a", "A")
         payload = self.sent(a)
-        payload["later_settings"] = {"sources": {"codex": "no"}}
+        payload["later_settings"] = {"layout": {"single_keys": "no"}}
         payload["settings"]["look"]["brightness"] = 12
         self.write_copy(a, payload, "other")
         a.pull()
-        self.assertEqual((self.codex(a), self.brightness(a)), (True, 50))
+        self.assertEqual((self.newer(a), self.brightness(a)), (True, 50))
         self.assertEqual(a.alerter.titles[-1], "Settings from another computer couldn't be applied")
 
     def test_a_setting_newer_than_this_version_is_passed_on(self):
         a = self.computer("a", "A")
         payload = self.sent(a)
-        payload["later_settings"]["sources"].update({"codex": False, "next_one": 7})
+        payload["later_settings"]["layout"].update({"single_keys": False, "next_one": 7})
         payload["later_settings"]["another"] = {"thing": True}
         self.write_copy(a, payload, "newer")
         a.pull()
-        self.assertIs(self.codex(a), False)
+        self.assertIs(self.newer(a), False)
         self.assertNotIn("Settings from another computer couldn't be applied", a.alerter.titles)
-        self.codex(a, True)
+        self.newer(a, True)
         a.push()
-        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": True, "next_one": 7}, "another": {"thing": True},
-                                                           "layout": {"single_keys": True}})
+        self.assertEqual(self.sent(a)["later_settings"], {"layout": {"single_keys": True, "next_one": 7}, "another": {"thing": True}})
 
     def test_after_an_upgrade_from_083_what_it_carried_is_taken_up_and_not_overwritten(self):
         a = self.computer("a", "A")
-        a.cfg["carried"] = {"later_settings": {"sources": {"codex": False}}}  # as 0.8.3 keeps it: unread
+        a.cfg["carried"] = {"later_settings": {"layout": {"single_keys": False}}}  # as 0.8.3 keeps it: unread
         a._save()
         a = S.Syncer(a.home, Settings(a.home / "settings.json"), Alerts(), device="A")
         a.adopt_carried()
-        self.assertIs(self.codex(a), False)
+        self.assertIs(self.newer(a), False)
         a.push()
-        self.assertEqual(self.sent(a)["later_settings"], {"sources": {"codex": False}, "layout": {"single_keys": True}})
-        self.codex(a, True)  # changed here: what was carried has no say any more
+        self.assertEqual(self.sent(a)["later_settings"], {"layout": {"single_keys": False}})
+        self.newer(a, True)  # changed here: what was carried has no say any more
         a.push()
         a.adopt_carried()
-        self.assertIs(self.codex(a), True)
+        self.assertIs(self.newer(a), True)
 
     def test_setting_sync_up_again_keeps_the_name_and_this_computers_settings(self):
         a = self.computer("a", "laptop")

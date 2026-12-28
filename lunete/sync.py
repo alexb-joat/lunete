@@ -183,10 +183,11 @@ def open_blob(key: bytes, text: str) -> dict | None:
 MACHINE_ONLY = (("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),  # never synced
                 ("runs", "remote_repos"),  # folder paths of this computer
                 ("nodes", "ninshubur_url"),  # an address, with a port, on this computer
+                ("sources", "claude_code"), ("sources", "codex"),  # which programs are watched: a shared copy could switch that off
                 *SECURITY_CHOICES)  # a shared copy never changes what another computer watches for or lets in
 # Settings added after 0.8.3, which refuses a whole copy over one key it doesn't know. They travel beside `settings`, in
 # "later_settings", which every version since 0.5 carries back unread. A new synced setting goes on this list.
-LATER = (("sources", "codex"), ("layout", "single_keys"))
+LATER = (("layout", "single_keys"),)
 JOINED = "joined-"  # starts the id of a copy a joining computer wrote: the settings and the name are the last writer's
 PULL_EVERY_S = 300
 PUSH_AFTER_S = 10  # quiet time after a local change before it is pushed
@@ -819,6 +820,8 @@ class Syncer(SharedConfig):
         carried = json.loads(json.dumps(self.cfg.get("carried") or {}))
         settings, later = _strip(self.settings.data), carried.get("later_settings")
         later = later if isinstance(later, dict) else {}  # with what a newer version put there, passed on as it is
+        for path in MACHINE_ONLY:  # 0.8.4 put Codex's switch there
+            _take(later, path)
         for path in LATER:
             found, value = _take(settings, path)
             if found:

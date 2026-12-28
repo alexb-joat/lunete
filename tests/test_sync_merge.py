@@ -87,20 +87,20 @@ class Merge(Base):
         self.assertEqual((self.get(laptop, "font_size"), self.get(desk, "font_size")), ((18,), (18,)))
 
     def offline_change(self, meanwhile):
-        """The laptop, without the folder, stops reading Claude Code and shortens the approval wait; `meanwhile` happens a day later."""
+        """The laptop, without the folder, switches the single-key shortcuts off and shortens the approval wait; `meanwhile` happens a day later."""
         desk, laptop = self.pair()
-        desk.settings.update({"sources": {"claude_code": True}, "usage": {"fresh_threshold": 900000}})
+        desk.settings.update({"layout": {"single_keys": True}, "usage": {"fresh_threshold": 900000}})
         self.run_for(700, desk, laptop)
         away = self.folder.with_name("away")
         self.folder.rename(away)
-        laptop.settings.update({"sources": {"claude_code": False}, "usage": {"fresh_threshold": 15000}})
+        laptop.settings.update({"layout": {"single_keys": False}, "usage": {"fresh_threshold": 15000}})
         self.run_for(30, laptop)
         away.rename(self.folder)
         self.now += DAY
         meanwhile(desk)
         self.now += DAY
         self.run_for(700, laptop, desk)
-        return [(s.settings.data["sources"]["claude_code"], s.settings.data["usage"]["fresh_threshold"], *self.get(s, "density"))
+        return [(s.settings.data["layout"]["single_keys"], s.settings.data["usage"]["fresh_threshold"], *self.get(s, "density"))
                 for s in (desk, laptop)]
 
     def test_an_offline_change_is_not_undone_by_a_change_to_another_setting(self):
