@@ -505,7 +505,8 @@ class RenewTest(unittest.TestCase):
         """The check is replaced by one that never ends and keeps the processor busy."""
         project, port = temp_home(self), free_port()
         env = {**os.environ, "LUNETE_HOME": str(self.usual), "PYTHONPATH": str(ROOT)}
-        code = ("import pathlib, sys\nfrom lunete import __main__, gate_install\n"
+        # A run started with & from a script ignores Ctrl+C, and so does all it starts; so the program asks for it again.
+        code = ("import pathlib, signal, sys\nsignal.signal(signal.SIGINT, signal.default_int_handler)\nfrom lunete import __main__, gate_install\n"
                 "def check(*a, **k):\n    pathlib.Path(sys.argv.pop()).touch()\n    while True:\n        pass\n"
                 "gate_install.warn_old_hook = check\n__main__.main(sys.argv[1:-1])")
         began = self.person / "began"

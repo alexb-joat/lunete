@@ -253,7 +253,7 @@ class DamagedFile(Served):
                 for password in (PASSWORD, "a wrong one") * 10:  # locked after the fifth, and that is a try too
                     self.assertEqual(self.post("/api/pair", {"password": password, "code": "123456"})[0], 403)
                 with self.subTest(minutes=minutes):
-                    self.assertEqual(log.getvalue().count("\n"), lines)
+                    self.assertEqual(log.getvalue().count("two-factor is on"), lines, log.getvalue())  # Python's own warnings can stand there too
 
     def test_tries_at_the_same_moment_write_one_line_too(self):
         self.file.write_text("{")
@@ -263,7 +263,7 @@ class DamagedFile(Served):
                 t.start()
             for t in threads:
                 t.join()
-        self.assertEqual(log.getvalue().count("\n"), 1)
+        self.assertEqual(log.getvalue().count("two-factor is on"), 1, log.getvalue())
 
     def test_an_empty_secret_is_damaged_and_its_code_is_refused(self):
         """Anyone can compute the code of an empty secret."""
