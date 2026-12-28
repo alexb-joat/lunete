@@ -23,7 +23,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 | **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
 | **Dashboard** | Everything your work leans on, one row each in four lanes (programs on this computer, agents' tools, outside services, your team): whether it is ok, slow or down, up to three numbers and the last hour as a line (see [Dashboard](#dashboard)) |
 
-Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. The single-key shortcuts (1 to 9 open the views, ? lists the shortcuts, / searches the alerts) can be switched off in Settings, Appearance; A and D answer only the approval card that has the focus, so they stay.
+Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. The single-key shortcuts (1 to 9 open the views, ? lists the shortcuts, / searches the alerts, A and D allow or deny the approval card that has the focus) can be switched off in Settings, Appearance.
 
 Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 

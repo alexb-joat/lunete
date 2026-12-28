@@ -79,7 +79,7 @@ When a held command is asked about, **Review** shows it at the top, under **Wait
 - for a forced delete, **what it would delete**: the names, how many items and how big, measured without running anything. When that can't be told from the command (a variable, a script it loads, a `cd` that may not have run), the card says so and names nothing;
 - **Allow** and **Deny** buttons, and a box for an optional reason on Deny that Claude reads.
 
-Press **A** to allow or **D** to deny the card that has your focus. **Deny** tells Claude you refused, with your reason if you wrote one.
+Press **A** to allow or **D** to deny the card that has your focus, unless you switched the single-key shortcuts off in Settings → Appearance. **Deny** tells Claude you refused, with your reason if you wrote one.
 
 The cards hold still for your mouse. While the pointer is on them, a card that ends (its wait ran out, or it was answered on another screen) leaves a blank, *This one is no longer waiting*, and new cards join at the bottom; the list closes up when the pointer leaves. The buttons of a card that has just come or moved stay off for 0.7 seconds. So a late click or a double click on a resting mouse doesn't answer the next command. With the pointer elsewhere, or on a touch screen, cards move up as before and only the 0.7 seconds protect you.
 

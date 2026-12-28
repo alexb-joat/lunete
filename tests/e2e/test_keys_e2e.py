@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""End-to-end: the page-wide single-character keys (1-9, ?, /) and their switch, in real Firefox and WebKit
+"""End-to-end: the single-character keys (1-9, ?, / on the whole page, A and D on a focused card) and their switch, in real Firefox and WebKit
 (WCAG 2.1.4 Character Key Shortcuts).
 
     LUNETE_E2E=1 python -m unittest tests.e2e.test_keys_e2e -v
@@ -49,6 +49,12 @@ class KeysCases(Dashboard):
         self.page.keyboard.press("d")
         self.assertEqual(self.page.evaluate("answered"), ["allow", "deny"])
 
+    def button_key_shown(self) -> bool:
+        """Whether the letter on a card's button shows, on a stand-in for that button."""
+        return self.page.evaluate("""() => { const card = document.createElement('article'), key = document.createElement('kbd');
+          card.className = 'gate-card'; key.textContent = 'A'; card.append(key); document.body.append(card);
+          const shown = key.offsetWidth > 0; card.remove(); return shown; }""")
+
     def overlay(self) -> str:
         self.page.evaluate("showShortcuts()")
         text = self.page.locator(".modal-back").inner_text()
@@ -81,6 +87,7 @@ class OnCases(KeysCases):
         self.page.keyboard.press("/")
         self.page.wait_for_function("s => document.activeElement.matches(s)", arg=SEARCH)
         self.assert_card_keys()
+        self.assertTrue(self.button_key_shown())
         self.assertIn("1 – 9", self.overlay())
         self.assertIn("Or press ?", self.help_menu())
 
@@ -147,14 +154,21 @@ class OffCases(KeysCases):
 
     def test_off_none_of_the_page_wide_keys_acts(self):
         self.assert_keys_off()
-        self.assert_card_keys()
+
+    def test_off_a_and_d_answer_no_card(self):
+        self.page.evaluate(CARD)
+        for key in ("a", "d", "A", "D"):
+            self.page.keyboard.press(key)
+        self.assertEqual(self.page.evaluate("answered"), [])
+        self.assertTrue(self.page.evaluate("document.activeElement.matches('.gate-card')"))  # so it was the switch, not the focus
 
     def test_off_nothing_advertises_them(self):
         text = self.overlay()
-        for key in ("1 – 9", "Search the alerts", "Show these shortcuts"):
+        for key in ("1 – 9", "Search the alerts", "Show these shortcuts", "Allow the command", "Deny the command"):
             self.assertNotIn(key, text)
         self.assertIn("are off", text)
-        self.assertIn("Allow the command", text)
+        self.assertIn("A and D", text)
+        self.assertFalse(self.button_key_shown())
         self.assertNotIn("Or press ?", self.help_menu())
         self.assertNotIn("number keys", self.page.evaluate("TOUR[0].text()"))
 

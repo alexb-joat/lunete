@@ -44,6 +44,7 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 - Lunete in its own window, for Linux: `app/` builds a `.deb` with the window, a Python of its own and Lunete. It shows the Lunete that is running, or starts one and stops it when the window closes. The packaged Python reads code from its own folders only, so a `lunete` installed with `pip install --user` can't take its place. Not part of the PyPI package; build it as [app/README.md](app/README.md) says. To change the project, use Settings → This computer → **Pick another folder**, or type `lunete-app <folder>`.
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 - Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
+- Settings → Appearance can switch the single-key shortcuts off: the number keys, `?` and `/`, and also A and D, which allow or deny the approval card that has the focus. The buttons then stop showing the two letters.
 
 **Changed**
 

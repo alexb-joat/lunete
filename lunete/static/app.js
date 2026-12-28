@@ -2242,7 +2242,8 @@ function showTab(name, move = true) {
 
 /* =========================================================== settings: load, save, apply */
 let PREFS = clone(DEFAULT_PREFS);
-function applyPrefs() { applyLook(PREFS); store.set("prefsCache", PREFS); }
+function applyKeys() { document.documentElement.toggleAttribute("data-keys-off", !PREFS.layout.single_keys); }  // the letters on Allow and Deny
+function applyPrefs() { applyLook(PREFS); applyKeys(); store.set("prefsCache", PREFS); }
 { const cached = store.get("prefsCache", null); if (cached) { try { PREFS = deepMerge(DEFAULT_PREFS, cached); } catch {} } }
 async function loadPrefs() {
   if (mode === "demo") PREFS = deepMerge(DEFAULT_PREFS, store.get("demoPrefs", {}));
@@ -2263,17 +2264,18 @@ async function savePrefs(change) {
 
 /* =========================================================== keyboard shortcuts */
 /* 1-9: the views in nav order; ?: this list; /: search alerts. Never while typing, in the terminal, with a
-   modifier key or with a dialog open, and not at all with layout.single_keys off. A and D stay: they act only on
-   the card that has focus. */
+   modifier key or with a dialog open, and not at all with layout.single_keys off. A and D act only on the
+   card that has focus, and the same switch turns them off. */
 /* Keys, then what they do. A key is its name, or the arrow drawn and named. */
 const SHORTCUTS = () => { const on = PREFS.layout.single_keys; return [...(on ? [[["1 – 9"], "Open the views, in the order of the navigation bar"]] : []),
   [[icon("back", "Left arrow"), icon("arrow", "Right arrow"), "Home", "End"], "Move between views while the view bar has focus"],
-  [["Enter", "Space"], "Open the details of a file, entry or chip"], ...(on ? [[["/"], "Search the alerts"]] : []), [["A"], "Allow the command in the focused card under Waiting on you (Review)"],
-  [["D"], "Deny the command in the focused card under Waiting on you (Review)"], ...(on ? [[["?"], "Show these shortcuts"]] : []), [["Esc"], "Close a dialog"]]; };
+  [["Enter", "Space"], "Open the details of a file, entry or chip"], ...(on ? [[["/"], "Search the alerts"],
+  [["A"], "Allow the command in the focused card under Waiting on you (Review)"], [["D"], "Deny the command in the focused card under Waiting on you (Review)"],
+  [["?"], "Show these shortcuts"]] : []), [["Esc"], "Close a dialog"]]; };
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
     h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what }))))),
-    PREFS.layout.single_keys ? null : h("p", { class: "muted", text: "Single-key shortcuts (the number keys, the question mark and the slash) are off. Settings, Appearance turns them on." })));
+    PREFS.layout.single_keys ? null : h("p", { class: "muted", text: "Single-key shortcuts (the number keys, the question mark, the slash, and A and D on a waiting command) are off. Settings, Appearance turns them on." })));
 }
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -2281,8 +2283,8 @@ document.addEventListener("keydown", e => {
   if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || el.closest(".xterm"))) return;
   if (document.querySelector(".modal-back, .help-menu, .setup:not([hidden])")) return;
   const card = el && el.closest && el.closest(".gate-card[data-id]");  // A and D answer the card that has focus, never another
-  if (card && /^[ad]$/i.test(e.key) && !e.shiftKey) { e.preventDefault(); gateKey(card, e.key.toLowerCase() === "a" ? "allow" : "deny"); return; }
   if (!PREFS.layout.single_keys) return;
+  if (card && /^[ad]$/i.test(e.key) && !e.shiftKey) { e.preventDefault(); gateKey(card, e.key.toLowerCase() === "a" ? "allow" : "deny"); return; }
   if (/^[1-9]$/.test(e.key)) {
     const v = visibleViews()[Number(e.key) - 1];
     if (v) { e.preventDefault(); showTab(v); }
@@ -2496,7 +2498,7 @@ function layoutSection(draft, set) {
   return [
     field("Navigation position", null, pos),
     field("Labels", "Icons only, or icons with their names.", segCtl([[false, "Icons only"], [true, "Icons + names"]], L.nav_labels, v => set("layout.nav_labels", v === true || v === "true"))),
-    field("Single-key shortcuts", "The number keys, ? and / act from anywhere on the page; turn them off if typing or voice control sets them off by accident.", namedToggle(toggleCtl(L.single_keys, v => set("layout.single_keys", v), "On"), "On: single-key shortcuts")),
+    field("Single-key shortcuts", "The number keys, ? and / act from anywhere on the page, A and D allow or deny the waiting command that has the focus. Turn them off if typing or voice control sets them off by accident.", namedToggle(toggleCtl(L.single_keys, v => set("layout.single_keys", v), "On"), "On: single-key shortcuts")),
     field("Views", "Tick to show, arrows to reorder.", order),
     field("Open on", null, h("select", { onchange: e => set("layout.default_view", e.target.value) },
       ...L.views.filter(v => VIEWS[v]).map(v => h("option", { value: v, text: VIEWS[v].label, selected: L.default_view === v })))),
@@ -3317,7 +3319,7 @@ addEventListener("storage", e => { if (e.key === STORE + "seenAt") readAcks(); }
 addEventListener("focus", () => readAcks());
 /* A tab that is already open learns the single-key switch: a tab of this browser from the saved settings, another browser
    or the app's window when it gets the focus. Only the switch is copied, so nothing else changes under the person. */
-const keysPref = s => { if (s && s.layout) PREFS.layout.single_keys = s.layout.single_keys !== false; };
+const keysPref = s => { if (s && s.layout) { PREFS.layout.single_keys = s.layout.single_keys !== false; applyKeys(); } };
 addEventListener("storage", e => { if (e.key === STORE + "prefsCache" && e.newValue) try { keysPref(JSON.parse(e.newValue)); } catch {} });
 addEventListener("focus", async () => { if (mode !== "demo") try { keysPref((await (await fetch("/api/settings", { cache: "no-store" })).json()).settings); } catch {} });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) readAcks(); });
