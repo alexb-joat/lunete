@@ -152,10 +152,20 @@ def decision(kind: str, reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+SHOWN_HEAD = SHOWN_COMMAND - SHOWN_END - 100  # and how much is its beginning
+
+
 def _ends(shown: str) -> str:
     """The beginning and the end of a command too long for a card, with how much is left out between them."""
-    head = SHOWN_COMMAND - SHOWN_END - 100
-    return f"{shown[:head]}\n… {len(shown) - head - SHOWN_END:,} characters are not shown …\n{shown[-SHOWN_END:]}"
+    return f"{shown[:SHOWN_HEAD]}\n… {len(shown) - SHOWN_HEAD - SHOWN_END:,} characters are not shown …\n{shown[-SHOWN_END:]}"
+
+
+def _masked_on_card(plain: str, shown: str) -> bool:
+    """Whether a ••• on the card stands for hidden text; one that the command itself holds doesn't. Up to the first mask, and
+    from the last one on, `shown` is the same as `plain`, the command with nothing hidden."""
+    if len(shown) <= SHOWN_COMMAND:
+        return shown != plain
+    return shown[:SHOWN_HEAD] != plain[:SHOWN_HEAD] or shown[-SHOWN_END:] != plain[-SHOWN_END:]
 
 
 def project_of(cwd: str) -> tuple[str, str | None]:
@@ -206,7 +216,9 @@ class Request:
         self.truncated = len(shown) > SHOWN_COMMAND
         self.command = _ends(shown) if self.truncated else shown  # for the card
         self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
-        self.hidden = visible_command(command) != command  # the command shown has labels for characters that can't be seen
+        plain = visible_command(command)
+        self.masked = _masked_on_card(plain, shown)  # the card has a ••• for text that is hidden
+        self.hidden = plain != command  # the command shown has labels for characters that can't be seen
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
@@ -226,7 +238,7 @@ class Request:
         """What a paired page may see. No token, no raw command, and no name with characters that can't be seen."""
         return {"id": self.id, "session": self.session_id, "cwd": visible(self.cwd), "project": visible(self.project),
                 "worktree": self.worktree and visible(self.worktree), "tool_use_id": self.tool_use_id, "command": self.command,
-                "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
+                "truncated": self.truncated, "hidden": self.hidden, "masked": self.masked, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "unmeasured": self.unmeasured, "earlier": self.earlier}

@@ -45,6 +45,7 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 - `lunete watch --until-stdin-closes`: Lunete stops when the program that started it is gone.
 - Approvals: after you press Allow, Review and the Log say how the command ended: it ran, it failed (with the exit code and the last line it printed, masked), it was refused after all, it was stopped, or it went on in the background. When the session asks for the same command again after a failure, the card says so. Lunete reads this in the session's own transcript, so there is nothing to reinstall. Before, Allow was the last thing you heard.
 - Settings → Appearance can switch the single-key shortcuts off: the number keys, `?` and `/`, and also A and D, which allow or deny the approval card that has the focus. The buttons then stop showing the two letters.
+- Approvals: when text on a card was hidden because it looks like a password or a key, a line under the command now says what the ••• stands for.
 
 **Changed**
 
