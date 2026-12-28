@@ -3581,15 +3581,17 @@ function gateCard(it) {
   const cut = it.truncated ? h("p", { class: "gate-cut", id: `gate-cut-${id}`, text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null;
   const unseen = it.hidden ? h("p", { class: "gate-cut", id: `gate-unseen-${id}`, text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null;
   const masked = it.masked ? h("p", { class: "gate-cut", id: `gate-masked-${id}`, text: "••• marks text Lunete hid because it looks like a password or a key. The command still has that text in it." }) : null;
+  const unread = it.unread && it.unread.length ? h("p", { class: "gate-cut", id: `gate-unread-${id}`, text: `Part of this call isn't shown: Lunete can't read its ${it.unread.map(p => `“${p}”`).join(" and ")}. It can change what runs.` }) : null;
   // The name is short and holds no part of the command; the description is the warnings and then the whole command.
   return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Command from Claude Code in ${gatePlace(it)}, session ${(it.session || "?").slice(0, 8)}`,
-    "aria-describedby": [cut, masked, unseen, line].filter(Boolean).map(el => el.id).join(" ") },
+    "aria-describedby": [cut, unread, masked, unseen, line].filter(Boolean).map(el => el.id).join(" ") },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
       h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
       it.worktree ? worktreeChip(it.worktree) : null,
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
     cut,
+    unread,
     masked,
     unseen,
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,

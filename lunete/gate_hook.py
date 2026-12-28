@@ -219,6 +219,15 @@ def command_of(name: str, tool_input) -> str | None:
     return command
 
 
+def unread_parts(name: str, tool_input) -> list[str]:
+    """Which parts of an unknown shell's call `command_of` passes over: `args` that is no list of text, and any `script`."""
+    if name in SHELLS or not isinstance(tool_input, dict):
+        return []
+    args, script = tool_input.get("args"), tool_input.get("script")
+    read = isinstance(args, list) and all(isinstance(a, str) for a in args)
+    return [part for part, missed in (("args", args and not read), ("script", script)) if missed]
+
+
 def asks_claude(call) -> bool:
     """Whether this call can be answered with "ask". Devin CLI has no such answer and Grok Build's Agents Window doesn't
     enforce it, so a command of theirs would just run: they get a yes or a no."""
@@ -236,17 +245,17 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
     if isinstance(tool_input, str) and tool_input.endswith(" [truncated]"):  # Grok Build sends an input over 128 KB as one cut string
         from . import gate
         return gate.decision("deny", UNREADABLE)
-    command = command_of(name, tool_input)
+    command, unread = command_of(name, tool_input), unread_parts(name, tool_input)
+    shown = "".join(c for c in name[:80] if c.isprintable())
     if command is None:
         if name in SHELLS:
             return None
-        shown = "".join(c for c in name[:80] if c.isprintable())
         return {"systemMessage": f"Lunete didn't check {shown}: it can't read which command this tool runs."}
-    if not holds(_judge(command)):
-        return None  # harmless, or only a caution rule: no network, no wait
+    if not holds(_judge(command)):  # harmless, or only a caution rule: no network, no wait
+        return {"systemMessage": f"Lunete checked only a part of {shown}: it can't read its {' and '.join(unread)}."} if unread else None
     mode = call.get("permission_mode") if asks_claude(call) else None
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
-            "permission_mode": mode, "command": command}
+            "permission_mode": mode, "command": command, **({"unread": unread} if unread else {})}
     try:
         return asker(home_fn(), body) if limit is None else asker(home_fn(), body, limit=limit)
     except Unanswered as e:

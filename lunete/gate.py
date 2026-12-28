@@ -50,6 +50,7 @@ UNCHECKED = ("Too slow to read for Lunete to check what the ••• hide ({:,}
              "Deny it.")
 FOLLOW_S = 24 * 3600  # an allowed command with no result after this long is no longer looked for
 MAX_FOLLOWED = 200
+UNREAD_PARTS = ("args", "script")  # of a call, the parts the hook can say it didn't read (gate_hook.unread_parts)
 PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
 
 # Modes where a person sits at the terminal and Claude Code's own prompt shows the hook's reason: `ask` is safe there.
@@ -219,12 +220,15 @@ class Request:
         plain = visible_command(command)
         self.masked = _masked_on_card(plain, shown)  # the card has a ••• for text that is hidden
         self.hidden = plain != command  # the command shown has labels for characters that can't be seen
+        unread = body.get("unread")
+        self.unread = [part for part in UNREAD_PARTS if isinstance(unread, list) and part in unread]  # the card names them
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
         if any(text == RM_RULE for _, text in self.rules):
             try:
-                self.preview = preview(command, cwd) if cwd == self.cwd else None  # a folder cut short can be another one
+                # a folder cut short can be another one, and a part nobody read can name more to delete
+                self.preview = preview(command, cwd) if cwd == self.cwd and not self.unread else None
             except Exception:
                 self.preview = None
         self.unmeasured = self.preview is None and any(text == RM_RULE for _, text in self.rules)  # a delete the card can't name
@@ -238,7 +242,7 @@ class Request:
         """What a paired page may see. No token, no raw command, and no name with characters that can't be seen."""
         return {"id": self.id, "session": self.session_id, "cwd": visible(self.cwd), "project": visible(self.project),
                 "worktree": self.worktree and visible(self.worktree), "tool_use_id": self.tool_use_id, "command": self.command,
-                "truncated": self.truncated, "hidden": self.hidden, "masked": self.masked, "mode": self.mode,
+                "truncated": self.truncated, "hidden": self.hidden, "masked": self.masked, "unread": self.unread, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "unmeasured": self.unmeasured, "earlier": self.earlier}
