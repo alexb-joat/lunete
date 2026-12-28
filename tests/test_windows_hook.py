@@ -116,7 +116,7 @@ class RecognisedTest(unittest.TestCase):
         self.assertIn("no", gi.missing_part(gone))
 
     def test_an_older_windows_line_is_called_unstartable_and_renewed(self):
-        old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check"])
+        old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check", "--home", str(self.home.resolve())])
         self.assertTrue(gi.unstartable({"command": old}))
         settings = self.home / "claude" / "settings.json"
         settings.parent.mkdir()
@@ -153,7 +153,7 @@ class RecognisedTest(unittest.TestCase):
                                         user_settings=self.home / "none.json"), 0)
             skill = json.loads(settings.read_text())["hooks"][gi.SKILL_EVENT][0]["hooks"][0]
             self.assertEqual((skill.get("shell"), skill.get("onFailure")), ("powershell", "block"), skill)
-        old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check"])
+        old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check", "--home", str(self.home.resolve())])
         data = json.loads(settings.read_text())
         data["hooks"][gi.SKILL_EVENT][0]["hooks"][0] = {"type": "command", "command": old, "timeout": 450, "onFailure": "block"}
         settings.write_text(json.dumps(data))

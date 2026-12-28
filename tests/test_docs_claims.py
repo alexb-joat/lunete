@@ -756,7 +756,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertFalse(gate.verify_request(token, token, body))
         self.assertFalse(gate.verify_request(token, "1.2." + "0" * 64, body))
         update = section(APPROVALS, "After updating Lunete")
-        self.assertEqual(len(re.findall(r"python3 -m lunete gate (remove|install)", update)), 2)
+        self.assertEqual(re.findall(r"python3 -m lunete gate (remove|install)", update), ["install"])  # one command, no gap
 
     def test_the_card_the_page_draws_is_the_card_the_page_describes(self):
         src = js("app.js")

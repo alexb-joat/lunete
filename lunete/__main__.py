@@ -367,7 +367,9 @@ def watch(args, argv: list[str]) -> None:
     elif args.terminal or prefs["features"]["terminal"]:
         print("  note: the in-browser terminal needs Linux, macOS or Windows 10 (1809+); it stays off on this system")
     from . import gate_install
-    gate_install.warn_old_hook(gate_install.default_settings_path(), home, alerter)
+    # beside the page, never before it: a project's file, which may be a stranger's, can take long to check
+    threading.Thread(target=gate_install.warn_old_hook, args=(gate_install.default_settings_path(), home, alerter),
+                     kwargs={"out": lambda line: print(line, flush=True), "folder": root}, daemon=True).start()
     if settings.trouble:  # said here too: without sync nothing else did
         kept = "Defaults stand in for what can't be used, and a save from the page first keeps a copy of the file."
         print(f"  note: {settings.trouble}. {kept}")

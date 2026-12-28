@@ -1057,6 +1057,53 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.remove(), 0)
         self.assertEqual(self.path.read_bytes(), original)  # still untouched since install: the original comes back
 
+    def test_one_install_renews_a_hook_that_a_project_file_can_stop(self):
+        self.install()
+        data = json.loads(self.path.read_text())
+        for event in ("PreToolUse", "Notification"):  # as 0.8.4 wrote them: without -I
+            [hook] = data["hooks"][event][0]["hooks"]
+            self.assertIn(" -Ic ", hook["command"])
+            hook["command"] = hook["command"].replace(" -Ic ", " -c ")
+        older = (json.dumps(data, indent=2) + "\n").encode()
+        self.path.write_bytes(older)
+        self.said.clear()
+        self.assertEqual(self.install(dry_run=True), 0)
+        self.assertIn(gi.OLD_LAUNCHER_LINE, self.text())
+        self.assertEqual(self.path.read_bytes(), older)  # shown, and nothing written
+        self.assertEqual(self.install(yes=False), 1)
+        self.assertEqual(self.path.read_bytes(), older)
+        self.said.clear()
+        self.assertEqual(self.install(), 0)
+        said = self.text()
+        self.assertIn("Repaired.", said)
+        self.assertLess(said.index("This is the change to"), said.index("Repaired."))
+        hooks = json.loads(self.path.read_text())["hooks"]
+        for event in ("PreToolUse", "Notification"):
+            [group] = hooks[event]
+            [hook] = group["hooks"]
+            self.assertIn(" -Ic ", hook["command"])
+        self.said.clear()
+        self.assertEqual(self.install(), 0)
+        self.assertIn("Already installed", self.text())
+        self.assertNotIn(gi.OLD_LAUNCHER_LINE, self.text())
+
+    def test_renewing_an_old_hook_says_when_the_data_folder_changes(self):
+        elsewhere = str(temp_home(self))
+        self.install()
+        data = json.loads(self.path.read_text())
+        [hook] = data["hooks"]["PreToolUse"][0]["hooks"]
+        self.assertIn(str(self.home.resolve()), hook["command"])
+        hook["command"] = hook["command"].replace(" -Ic ", " -c ").replace(str(self.home.resolve()), elsewhere)
+        self.path.write_text(json.dumps(data))
+        self.said.clear()
+        self.assertEqual(self.install(), 1)  # --yes doesn't move a hook to another data folder
+        self.assertIn(elsewhere, json.loads(self.path.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.said.clear()
+        self.assertEqual(self.install(yes=False, confirm=lambda _: True), 0)
+        self.assertIn(f"The old hook used Lunete's data in {elsewhere}", self.text())
+        [group] = self.hooks()
+        self.assertIn(" -Ic ", group["hooks"][0]["command"])
+
     def test_install_twice_is_one_hook_and_remove_dry_run_writes_nothing(self):
         self.install()
         before = self.path.read_bytes()

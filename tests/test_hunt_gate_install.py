@@ -249,12 +249,15 @@ class WhatAHookNeedsTest(Base):
 
     @unittest.skipIf(os.name == "nt", "a POSIX command line")
     @mock.patch.object(gi, "_finds_lunete", lambda: True)
-    def test_an_older_hook_whose_python_is_there_is_left_alone(self):
-        old = f"{gi.shlex.quote(gi.sys.executable)} -m lunete gate check"
+    def test_an_older_hook_whose_python_is_there_is_renewed_not_called_broken(self):
+        old = f"{gi.shlex.quote(gi.sys.executable)} -m lunete gate check --home {gi.shlex.quote(str(self.home.resolve()))}"
         data = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [self.hook(old)]}]}}
         self.path.write_text(json.dumps(data), encoding="utf-8")
-        self.assertEqual(self.install(), 0)  # adds the permission-prompt hook, as before
-        self.assertIn(old, self.path.read_text(encoding="utf-8"))
+        with mock.patch.object(gi, "_finds_lunete", return_value=True):
+            self.assertEqual(self.install(), 0)
+        self.assertNotIn("can't start", "\n".join(self.lines))
+        [group] = json.loads(self.path.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        self.assertFalse(gi.old_launcher(*group["hooks"]), group)
 
     @unittest.skipIf(os.name == "nt", "a POSIX command line")
     def test_what_cannot_be_told_is_not_called_broken(self):

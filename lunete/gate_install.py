@@ -12,26 +12,33 @@ other. `remove` takes out only Lunete's hooks, so edits made since survive; when
 from __future__ import annotations
 
 import ast
+import contextvars
 import copy
 import difflib
+import functools
 import hashlib
 import json
+import math
+import ntpath
 import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from . import env, gate, gate_hook, me
+from . import ENV_NAMES, env, gate, gate_hook, me
 
 # How Lunete's own entry is recognised, and only it: the form this version writes, and the older `-m lunete` form.
-# The last form holds the name in double quotes (Linux, macOS, older Windows lines) or single ones (Windows).
-HOOK_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+check(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+check(\s|$)""")
-NOTIFY_RE = re.compile(r"""(^|\s)-m\s+lunete\s+gate\s+notify(\s|$)|\brun_module\((?:\\?"|')lunete(?:\\?"|').*\sgate\s+notify(\s|$)""")
+# The last form holds the name in double quotes (Linux, macOS, older Windows lines) or single ones (Windows). Its middle
+# stops at a further launcher: with .* a line that repeats it took time by the square of its length.
+_LAUNCHER = r"""\brun_module\((?:\\?"|')lunete"""
+HOOK_RE, NOTIFY_RE = (re.compile(rf"""(^|\s)-m\s+lunete\s+gate\s+{word}(\s|$)|{_LAUNCHER}(?:\\?"|')(?:(?!{_LAUNCHER}).)*\sgate\s+{word}(\s|$)""")
+                      for word in ("check", "notify"))
 NOTIFY_MATCHER = "permission_prompt"  # Claude Code's notification type for a permission prompt (hooks docs, 15 Dec 2026)
 NOTIFY_TIMEOUT_S = 10  # it appends one line; Claude Code doesn't wait for a Notification hook anyway
 # A skill's or slash command's !`command` lines run without PreToolUse; Claude Code gives them their own event (hooks
@@ -44,6 +51,34 @@ SKILLS_OFF = ("Commands written into a skill or slash command (the lines that st
               "PreSkillShellCommand hook of Lunete's that can start. `gate install` adds it with Claude Code 2.1.332 or later.")
 TIMEOUT_EXTRA_S = 120  # the hook's timeout in Claude Code's settings: Lunete's wait plus this (a timed-out hook lets the call through)
 STATE = "gate-install.json"
+LOOK_MOST = 1 << 20  # the largest settings file that a start or `gate status` reads, in bytes
+LOOK_ENTRIES = 500  # and the most hook entries in it
+_ASKED: contextvars.ContextVar[dict | None] = contextvars.ContextVar("asked", default=None)
+
+
+def _one_look(fn):
+    """What this function finds out about a hook's command is asked once per distinct command, however many entries of a
+    file, or files, hold it; also when it calls another such function. The next look asks anew."""
+    @functools.wraps(fn)
+    def look(*args, **kw):
+        if _ASKED.get() is not None:
+            return fn(*args, **kw)
+        token = _ASKED.set({})
+        try:
+            return fn(*args, **kw)
+        finally:
+            _ASKED.reset(token)
+    return look
+
+
+def _once(key, ask):
+    """`ask()`, or its answer from earlier in this look."""
+    asked = _ASKED.get()
+    if asked is None:
+        return ask()
+    if key not in asked:
+        asked[key] = ask()
+    return asked[key]
 
 
 class InstallError(Exception):
@@ -75,8 +110,8 @@ def other_gate(home: Path, *files: Path) -> str | None:
         return None
     for path in files:
         try:
-            plugins = json.loads(Path(path).read_text(encoding="utf-8")).get("enabledPlugins")
-        except (OSError, ValueError, AttributeError, RecursionError):
+            plugins = _look(Path(path)).get("enabledPlugins")
+        except InstallError:
             continue
         if isinstance(plugins, dict):
             for key, on in plugins.items():
@@ -233,10 +268,32 @@ def _not_json(name: str):
     raise ValueError(f"{name} is not allowed")
 
 
-def _read(path: Path) -> tuple[str | None, dict]:
-    """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely."""
+def _look(path: Path) -> dict:
+    """The settings in a file that is only looked at, at a start for example. It may come from a stranger's project: a device or
+    a pipe, which may never end, isn't opened, a file over LOOK_MOST isn't read whole, and one with more than LOOK_ENTRIES isn't
+    checked. A link to a regular file is fine."""
     try:
-        text = path.read_bytes().decode("utf-8")  # not read_text: that turns the file's CRLF into LF
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise InstallError(f"{path} isn't a regular file, so Lunete didn't read it")
+    except OSError:
+        pass  # `_read` says why
+    data = _read(path, LOOK_MOST)[1]
+    events = data["hooks"].values() if isinstance(data.get("hooks"), dict) else ()
+    groups = [g for event in events if isinstance(event, list) for g in event]
+    if max(len(groups), sum(len(_commands(g)) for g in groups)) > LOOK_ENTRIES:
+        raise InstallError(f"{path} has more than {LOOK_ENTRIES} hook entries, so Lunete didn't check it")
+    return data
+
+
+def _read(path: Path, most: int | None = None) -> tuple[str | None, dict]:
+    """(text or None when the file doesn't exist, parsed settings). Raises InstallError for what can't be edited safely, and for
+    a file of more than `most` bytes."""
+    try:
+        with path.open("rb") as f:
+            raw = f.read() if most is None else f.read(most + 1)
+        if most is not None and len(raw) > most:
+            raise InstallError(f"{path} is larger than {most >> 20} MB, so Lunete didn't read it")
+        text = raw.decode("utf-8")  # not read_text: that turns the file's CRLF into LF
     except FileNotFoundError:
         return None, {}
     except (OSError, UnicodeDecodeError) as e:
@@ -284,15 +341,29 @@ def _is_ours(h, pattern: re.Pattern = HOOK_RE) -> bool:
     return isinstance(h, dict) and isinstance(h.get("command"), str) and bool(pattern.search(h["command"]))
 
 
+def _tangled(matcher: str) -> bool:
+    """Whether trying this matcher could take very long: a project's file can hold one made for that. An upper bound of the ways
+    to try it on a tool's name (20 letters), from its repeats, groups and alternatives; a repeated group has no such bound."""
+    if re.search(r"\)\s*[*+?{]|\(\?[^:=!]", matcher):
+        return True
+    repeats, groups = len(re.findall(r"[*+?{]", matcher)), matcher.count("(")
+    if repeats > 3 or groups > 10:
+        return True
+    return math.comb(20 + repeats, repeats) * ((matcher.count("|") / groups + 1) ** groups if groups else 1) > 2_000  # Lunete's own: about 1,200
+
+
 def matches_bash(matcher, tool: str = "Bash") -> bool:
     """Whether a PreToolUse matcher covers the Bash tool, or another named `tool` (docs: empty or * is all; letters, digits, _ - space , | is
-    an exact list; anything else is an unanchored regular expression)."""
+    an exact list; anything else is an unanchored regular expression). One
+    that could take very long isn't tried and counts as not covering it, like one that can't be read."""
     if matcher in (None, "", "*"):
         return True
     if not isinstance(matcher, str):
         return False
     if re.fullmatch(r"[A-Za-z0-9_\- ,|]*", matcher):
         return tool in [m.strip() for m in re.split(r"[|,]", matcher)]
+    if _tangled(matcher):
+        return False
     try:
         return re.search(matcher, tool) is not None
     except re.error:
@@ -411,17 +482,185 @@ FOLDER_RE = re.compile(r"""\] \+ \[("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]; """
                        r"""(?:import runpy(?:, site; sys\.path\.append\(site\.getusersitepackages\(\)\))?; )?runpy\.run_module""")
 
 
-ISOLATED_RE = re.compile(r"\s-[A-Za-z]*I[A-Za-z]*\s")  # Python's -I among the options before Lunete's name, as in -Ic
+ISOLATED_RE = re.compile(r"-[bBdEiOPqRsSuvx]*I\w*")  # Python's -I, alone or as in -Ic: one whole word
+# A command that starts Lunete's hook, wherever it stands in a shell line; quotes and backslashes are out by then (`_flat`).
+RUNS_RE = re.compile(r"(?:(?<!\S)-m\s*lunete|\brun_module\(lunete\b[^)]*\)|(?<![\w.-])lunete(?:\.exe|/__main__\.py)?)"
+                     r"\s+gate\s+(?:check|notify)(?![\w-])")
 OLD_LAUNCHER_LINE = ("A Lunete hook in this file is from an earlier version, or typed by hand: a file in your project named like one of "
-                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. Run `gate remove`, then "
-                     "`gate install`, to renew it.")
+                     "Python's own (types.py, for example) can stop it, and then risky commands run unasked. `gate install` replaces it.")
 
 
 def old_launcher(*hooks: dict | None) -> bool:
     """Whether one of these hooks of Lunete's starts Python without `-I`, so that a project file can still be loaded in
     place of a module it needs: every hook written before 25 Dec 2026, and `-m lunete`."""
     found = [(h["command"], HOOK_RE.search(h["command"]) or NOTIFY_RE.search(h["command"])) for h in hooks if h is not None]
-    return any(m is not None and not ISOLATED_RE.search(command[:m.start() + 1]) for command, m in found)
+    return any(m is not None and not _isolated(command[:m.start()]) for command, m in found)
+
+
+def _isolated(before: str) -> bool:
+    """Whether the Python started here has -I, from the command up to Lunete's name (with the launcher's code, up to -c).
+    Nothing but further options of Python's may follow it: an -I of a wrapper (`xargs -I {}`, `env -I`) has the program after
+    it. It reads word by word, once: a project's file can hold a line made to keep one long pattern busy for hours."""
+    code = list(re.finditer(r"\s-[A-Za-z]*c(?=\s)", before))
+    found = value = False  # value: this word belongs to the -X or -W before it
+    for word in (before[:code[-1].end()] if code else before).split()[1:]:
+        if value:
+            value = False
+        elif ISOLATED_RE.fullmatch(word):
+            found = True
+        elif found:
+            found, value = len(word) > 1 and word[0] == "-", word in ("-X", "-W")
+    return found
+
+
+def _flat(command: str) -> str:
+    return re.sub(r"""\\*["']""", "", command.replace("\\\n", " ")).replace("\\", "/").replace(",", " ")  # a Python list's commas too
+
+
+def runs_old(command: str) -> bool:
+    """Whether a hook of Lunete's that a project file can stop is started anywhere in this shell line or script."""
+    flat = _flat(command)
+    return any(not _isolated(flat[:m.start()]) for m in RUNS_RE.finditer(flat))
+
+
+# One word of a shell line: quoted parts, and characters that neither end nor redirect a command.
+_WORD = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^ \t\r\n;&|<>"'`])+"""
+# A hook's command as Lunete writes it, in any version, or as its docs had people type it: a program, -c or -Ic with the
+# launcher's code (or -m lunete), then `gate check` or `gate notify` with at most --home and --limit.
+OWN_RE = re.compile(rf"""\s*(?:& )?{_WORD}[ \t]+(?:-I?c[ \t]+(?P<code>{_WORD})|-m[ \t]+lunete)[ \t]+gate[ \t]+(?:check|notify)"""
+                    rf"""(?:[ \t]+--(?:home|limit)(?:=|[ \t]+){_WORD})*\s*""")
+HOME_RE = re.compile(rf"""(?:^|\s)--home(=|\s+)({_WORD})""")
+
+
+def lunetes_own(command: str) -> bool:
+    """Whether writing this hook's command anew loses nothing: no redirect, second command, wrapper or option of the
+    person's own stands in it."""
+    m = OWN_RE.fullmatch(command)
+    if m is None:
+        return False
+    code = m.group("code")
+    return code is None or (code.lstrip("\"'").startswith("import sys") and code.rstrip("\"'").endswith("alter_sys=True)"))
+
+
+def _unquote(word: str) -> str:
+    if _windows():
+        return word[1:-1] if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'" else word
+    try:
+        return "".join(shlex.split(word))
+    except ValueError:
+        return word
+
+
+def _home_of(command: str) -> str | None:
+    """The data folder written into a hook's command (`--home`), if there is one."""
+    found = HOME_RE.search(command)
+    return _unquote(found.group(2)) if found else None
+
+
+def _names_one_folder(folder: str, word: str | None = None) -> bool:
+    """Whether this is one and the same folder wherever the hook runs: a full path, and in a command (`word`, as it is
+    spelled there) nothing that the shell would fill in."""
+    fixed = os.path.isabs(folder) or _windows() and ntpath.isabs(folder)
+    literal = word is None or not _windows() and word == shlex.quote(folder)  # as Lunete itself writes it
+    return fixed and (literal or not set(word) & set("$`*?[]{}%" if _windows() else "$`*?[]{}"))
+
+
+def _data_given(command: str, data: dict) -> tuple[str | None, bool]:
+    """The data folder this hook's command is pointed at (its --home, else a LUNETE_HOME set in front of the command or
+    under "env" in the settings file; None for the usual one), and whether that is certain. `gate check` takes the first
+    --home and passes over --home=X, `gate notify` takes the last and reads both, and a relative folder is another one in
+    each project: none of these is certain, nor is a command with parts that Lunete didn't write."""
+    homes = HOME_RE.findall(command)
+    if homes:
+        given = _unquote(homes[0][1])
+        return given, (lunetes_own(command) and len(homes) == 1 and homes[0][0] != "="
+                       and _names_one_folder(os.path.expanduser(given), homes[0][1]))
+    block = data.get("env") if isinstance(data.get("env"), dict) else {}
+    for name in ENV_NAMES["HOME"]:
+        if m := re.search(rf"(?:^|\s){name}=({_WORD})\s*", command):
+            given = _unquote(m.group(1))
+            return given, (m.start() == 0 and lunetes_own(command[m.end():]) and _names_one_folder(given, m.group(1)))
+        if isinstance(block.get(name), str) and block[name]:
+            return block[name], lunetes_own(command) and _names_one_folder(block[name])
+    return None, lunetes_own(command)
+
+
+def _moves(was: str, new: str, data: dict, added: bool = False) -> tuple[str, str | None] | None:
+    """What to say when this hook may ask another data folder once it is written anew (or, with `added`, when a hook that
+    is new here may ask another one than the approvals hook, which stays), and its folder now when that is certain. None
+    when it is the same one, and when both commands leave the folder to the same settings."""
+    (old_home, sure), (new_home, new_sure) = _data_given(was, data), _data_given(new, data)
+    named = [any(re.search(rf"(?:^|\s)(?:--home|{name}=)", c) for name in ENV_NAMES["HOME"]) for c in (was, new)]
+    same = _folder(old_home) == _folder(new_home) and new_sure
+    if not any(named) or same and (sure or not lunetes_own(was)):  # added parts are refused by themselves
+        return None
+    hook = "approvals" if added else "old"
+    then = f"the {'one this adds' if added else 'new one'} uses {new_home or 'the usual folder'}."
+    if old_home is None and sure:
+        return (f"The {hook} hook names no data folder: it uses the usual one, or the one in LUNETE_HOME if Claude Code was started "
+                f"with that; {then}"), None
+    if sure:
+        return f"The {hook} hook {'uses' if added else 'used'} Lunete's data in {old_home}; {then}", _folder(old_home)
+    return f"Lunete can't tell which data folder the {hook} hook uses; {then} That hook's command: {was}", None
+
+
+def _folder(given: str | None) -> str:
+    """One spelling per data folder, so that two can be compared."""
+    return os.path.normcase(os.path.realpath(os.path.expanduser(given or os.path.join("~", ".lunete"))))
+
+
+def _source(command: str) -> str | None:
+    """The folder the hook's launcher loads Lunete from, when it can be read."""
+    m = FOLDER_RE.search(command)
+    if m is None:
+        return None
+    try:
+        return ast.literal_eval(m.group(1)) if m.group(1)[0] == "'" else json.loads(m.group(1))
+    except (ValueError, SyntaxError):
+        return None
+
+
+def _scripts(command: str) -> list[str]:
+    """The text of the small files that this shell line names by a full path: a script of the person's own may start Lunete's
+    hook. It only reads them, and a file named through a variable or a relative path isn't found."""
+    try:
+        words = shlex.split(command, posix=not _windows())
+    except ValueError:
+        words = []
+    texts = []
+    for word in dict.fromkeys([*words, *_flat(command).split()]):
+        file = os.path.expanduser(word.strip("\"'();"))
+        try:
+            if os.path.isabs(file) and os.path.isfile(file) and os.path.getsize(file) <= 65536:
+                texts.append(Path(file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # not a text, or not ours to read
+            continue
+    return texts
+
+
+def _left(data: dict, path: Path, removing: bool = False) -> list[str]:
+    """What to say of every older hook of Lunete's that stays in this file, not only the one `installed` picks: those it
+    recognises, and those inside another shell line, which it can't change without guessing."""
+    known, inside = [], []
+    for event, pattern in (("PreToolUse", HOOK_RE), ("Notification", NOTIFY_RE), (SKILL_EVENT, HOOK_RE)):
+        for g in _groups(data, path, event=event):
+            for h in g["hooks"] if isinstance(g, dict) and isinstance(g.get("hooks"), list) else []:
+                if _is_ours(h, pattern):
+                    known += [h["command"]] if old_launcher(h) else []
+                elif isinstance(h, dict) and isinstance(h.get("command"), str) and any(map(runs_old, [h["command"], *_scripts(h["command"])])):
+                    inside.append(h["command"])
+    said = []
+    if known and not removing:
+        said.append(f"{path} still has an older hook of Lunete's beside the one `gate install` looks after, and it stays as it is. "
+                    "A file in your project can stop it. Take this entry out of the file: " + "; ".join(known))
+    if inside:
+        said.append(f"{path} has an entry that seems to run a hook of Lunete's from inside another command or a script. `gate "
+                    + ("remove` can't take it out, so it stays. " if removing else
+                       "install` can't renew it, so it stays as it is. A file in your project may stop it, and while it works, both "
+                       "hooks ask. The hook that `gate install` writes does the same work. ")
+                    + "If the entry only mentions Lunete, leave it. If it runs Lunete's hook, take it out of the file: "
+                    + "; ".join(inside))
+    return said
 
 
 def _argv(command: str) -> list[str]:
@@ -441,7 +680,12 @@ def missing_part(have: dict | None) -> str | None:
     """The path this hook of Lunete's needs and that isn't there: its Python, or the folder its Lunete was in. None when
     both are there, and also when it can't be told (a program found relative to the project, a variable, a wrapper script).
     It only looks: the hook may come from a project's file, so nothing named in it is run."""
-    argv = _argv(have["command"]) if have and isinstance(have.get("command"), str) else []
+    command = have.get("command") if have else None
+    return _once(command, lambda: _missing_part(command)) if isinstance(command, str) else None
+
+
+def _missing_part(command: str) -> str | None:
+    argv = _argv(command)
     if len(argv) < 3 or argv[1] not in ("-Ic", "-c", "-m"):  # -c: hooks from before 25 Dec 2026
         return None
     program = os.path.expanduser(argv[0])
@@ -455,7 +699,7 @@ def missing_part(have: dict | None) -> str | None:
     elif shutil.which(program) is None:
         return program
     if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
-        return None if _finds_lunete() else f"the package lunete for {program}"
+        return None if _once(None, _finds_lunete) else f"the package lunete for {program}"
     m = FOLDER_RE.search(argv[2]) if argv[1] in ("-Ic", "-c") else None
     if m is None:
         return None
@@ -587,6 +831,13 @@ def _write(path: Path, data: bytes) -> None:
         raise
 
 
+READ_ONLY = "{} is read-only. Lunete changes it all the same, and it stays read-only."
+
+
+def _read_only(path: Path) -> bool:
+    return path.exists() and not path.stat().st_mode & 0o222
+
+
 def _quote(arg: str) -> str:
     return subprocess.list2cmdline([arg]) if os.name == "nt" else shlex.quote(arg)
 
@@ -616,16 +867,15 @@ def _remove_command(path: Path) -> str:
 
 
 def renew_command(path: Path) -> str:
-    """One line that takes the old hooks out of this file and puts new ones in, typed in any terminal. `gate install` alone
-    leaves a hook that is there as it is. The file is always named, because that terminal may lack CLAUDE_CONFIG_DIR, and a
-    Lunete that isn't on the PATH is started from its own folder, where `-m lunete` finds it."""
+    """One line that renews the old hooks in this file, typed in any terminal; there is no moment without a hook. The file is
+    always named, because that terminal may lack CLAUDE_CONFIG_DIR, and a Lunete that isn't on the PATH is started from its
+    own folder, where `-m lunete` finds it."""
     start = repair_command(path).split(" gate install", 1)[0]
-    tail = f" --settings {_quote(str(path))}{_home_option()}"
-    steps = [f"{start} gate remove{tail}", f"{start} gate install{tail}"]
-    if start != "lunete":
-        steps.insert(0, f"cd {_quote(str(Path(__file__).resolve().parents[1]))}")
+    step = f"{start} gate install --settings {_quote(str(path))}{_home_option()}"
+    if start == "lunete":
+        return step
     # Windows PowerShell 5 has no `&&`
-    return ", then ".join(steps) if os.name == "nt" else " && ".join(steps)
+    return f"cd {_quote(str(Path(__file__).resolve().parents[1]))}" + (", then " if os.name == "nt" else " && ") + step
 
 
 def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False, confirm=None, out=print,
@@ -636,8 +886,12 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         text, data = _read(path)
         have, have_notify = installed(data, path), installed(data, path, "Notification")
         have_skill = installed(data, path, SKILL_EVENT)
+        before_renewal = [(h, h["command"], (h.get("timeout"), limit_of(h))) for h in (have, have_notify, have_skill) if h is not None]
         gone, gone_notify, gone_skill = missing_part(have), missing_part(have_notify), missing_part(have_skill)
         stale, stale_notify, stale_skill = unstartable(have), unstartable(have_notify), unstartable(have_skill)
+        # Those that start and run Lunete, but without -I, so a project file can stop them: written anew as well
+        old, old_notify, old_skill = (old_launcher(h) and not (g or s) for h, g, s in (
+            (have, gone, stale), (have_notify, gone_notify, stale_notify), (have_skill, gone_skill, stale_skill)))
         version = claude_version() if have_skill is None else None
         add_skill = version is not None and version >= SKILL_SINCE
         if have_skill is None and not add_skill:
@@ -662,18 +916,20 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 group["hooks"] = [h for h in group["hooks"] if h is not have]
                 _groups(data, path).append({"matcher": gate_hook.MATCHER, "hooks": [have]})
         if have is not None and have_notify is not None and not (gone or gone_notify or gone_skill or stale or stale_notify
-                                                                or stale_skill or change or add_skill):
+                                                                or stale_skill or old or old_notify or old_skill or change
+                                                                or add_skill):
+            if left := _left(data, path):
+                out("Not repaired: " + "\n".join(left))
+                _say_off(home, user_settings, out)
+                return 1
             out(f"Already installed in {path}; nothing to change.")
             if missed := missed_shells(data, path, have):
                 out(missed)
             if have.get("timeout") != hook_timeout(home) or over_limit(have, gate_hook.configured_wait(home)):
                 out(f"Its timeout is {have.get('timeout')} s; Lunete's wait now needs {hook_timeout(home)} s. "
                     "Run `gate remove`, then `gate install`, to update it.")
-            if old_launcher(have, have_notify):
-                out(OLD_LAUNCHER_LINE)
             _say_off(home, user_settings, out)
             return 0
-        old = old_launcher(None if gone else have, None if gone_notify else have_notify)  # those that stay as they are
         others = others_on_bash(data, path) if have is None else []
         first = "hooks" not in data
         if have is None:
@@ -682,24 +938,22 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         elif gone:
             out(f"The approvals hook in {path} can't start: {gone} is gone, so it holds nothing. This puts a working one in "
                 "its place. If that is on a drive that isn't connected now, you can connect it instead.")
-            was, new = have["command"], hook_command(home, hook_limit(home))
-            if _home_of(was) != _home_of(new):
-                out(f"The old hook used Lunete's data in {_home_of(was) or 'the usual folder'}; the new one uses "
-                    f"{_home_of(new) or 'the usual folder'}.")
-            _renew(have, new, hook_timeout(home))
+            _renew(have, hook_command(home, hook_limit(home)), hook_timeout(home))
         elif stale:
             out(f"The approvals hook in {path} is replaced. {stale}")
+            _renew(have, hook_command(home, hook_limit(home)), hook_timeout(home))
+        elif old:
             _renew(have, hook_command(home, hook_limit(home)), hook_timeout(home))
         elif have_notify is None and not change:
             out("The approvals hook is already there; this adds the one for permission prompts.")
         if have_notify is None:
             _groups(data, path, create=True, event="Notification").append({"matcher": NOTIFY_MATCHER, "hooks": [
                 entry(notify_command(home), NOTIFY_TIMEOUT_S)]})
-        elif gone_notify or stale_notify:
+        elif gone_notify or stale_notify or old_notify:
             if gone_notify and not gone:
                 out(f"The hook for permission prompts can't start: {gone_notify} is gone. This puts a working one in its place.")
             _renew(have_notify, notify_command(home), NOTIFY_TIMEOUT_S)
-        if add_skill or gone_skill or stale_skill:
+        if add_skill or gone_skill or stale_skill or old_skill:
             line, limit = hook_command(home, hook_limit(home)), hook_timeout(home)
             if add_skill:
                 out("This adds a hook for the commands written into skills and slash commands.")
@@ -707,16 +961,36 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
                 _groups(data, path, create=True, event=SKILL_EVENT).append({"matcher": SKILL_MATCHER, "hooks": [have_skill]})
             elif gone_skill:
                 out(f"The hook for commands in skills can't start: {gone_skill} is gone. This puts a working one in its place.")
-            else:
+            elif stale_skill:
                 out(f"The hook for commands in skills in {path} is replaced. {stale_skill}")
             _renew(have_skill, line, limit)
             have_skill["onFailure"] = "block"  # a hook that fails must not run a skill's command (the page's advice)
         after = (_splice(text, data) if first else None) or _dump(data, text)
+        renewed = [(was, h["command"]) for h, was, _ in before_renewal if h["command"] != was]
+        waits = [(what, a, b) for h, was, limits in before_renewal if h["command"] != was
+                 for what, a, b in zip(("timeout", "--limit"), limits, (h.get("timeout"), limit_of(h)), strict=True)
+                 if a is not None and a != b]
+        moved = [move for was, new in renewed if (move := _moves(was, new, data))]
+        if have is not None and all(h is not have or h["command"] == was for h, was, _ in before_renewal):
+            beside = [h["command"] for h in (installed(data, path, "Notification") if have_notify is None else None,
+                                             have_skill if add_skill else None) if h is not None]
+            moved += [move for new in beside if (move := _moves(have["command"], new, data, added=True))]
+        added_to = [was for was, _ in renewed if not lunetes_own(was)]
+        left = _left(data, path)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
-    if old:
+    if old or old_notify or old_skill:
         out(OLD_LAUNCHER_LINE)
+    for line in dict.fromkeys(line for line, _ in moved):
+        out(line)
+    for was in added_to:
+        out(f"A hook's command here has parts that Lunete didn't write, and the new one drops them. It was: {was}")
+    for what, a, b in dict.fromkeys(waits):
+        out(f"The old hook's {what} was {a} s; the new one has {b} s.")
+    for a, b in dict.fromkeys((_source(was), _source(new)) for was, new in renewed):
+        if a and b and _folder(a) != _folder(b) and os.path.isfile(os.path.join(a, "lunete", "__main__.py")):
+            out(f"The old hook ran the Lunete in {a}; the new one runs the one in {b}.")
     if plugin := other_gate(home, path, user_settings or user_settings_path()):
         out(other_gate_line(plugin))
     out(f"This is the change to {path}:" + ("" if text is not None else " (the file doesn't exist yet; it will be made)"))
@@ -724,11 +998,29 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
     if others:
         out("Another hook already runs before Bash commands: " + "; ".join(others).encode("utf-8", "backslashreplace").decode())  # half a pair
         out("Both will run, one after another; if they disagree, a deny beats an ask, and an ask beats an allow.")
+    if _read_only(path):
+        out(READ_ONLY.format(path))
     if dry_run:
         out("Dry run: nothing was written.")
         return 0
+    if yes and (moved or added_to):
+        old_folders = {folder for _, folder in moved}
+        unsure = None in old_folders
+        why = " or ".join(w for w, on in (("renew a hook when it can't tell that the data folder stays the same", unsure),
+                                          ("move a hook to another data folder, or add one that asks another", moved and not unsure),
+                                          ("drop what was added to a hook's command", added_to)) if on)
+        out(f"Nothing was written: --yes doesn't {why}. To write this change, run `gate install` without --yes in a terminal "
+            "and answer y.")
+        if unsure:
+            out("The right data folder is the one your running Lunete uses. If that isn't the new hook's, add `--home` and that folder, "
+                "written out in full.")
+        elif moved and len(old_folders) == 1:
+            keep = repair_command(path).removesuffix(_home_option())
+            out(f"To keep the data folder the hook has now, run `{keep} --home {_quote(old_folders.pop())}`.")
+        return 1
     if not yes and not (confirm and confirm("Write this change? [y/N] ")):
-        out("Nothing was written. Run again with --yes to write it.")
+        out("Nothing was written. " + ("To write it, run this in a terminal and answer y." if moved or added_to
+                                       else "Run again with --yes to write it."))
         return 1
     backup, made_dir, wrote = None, not path.parent.exists(), False
     try:
@@ -757,19 +1049,23 @@ def install(path: Path, home: Path, *, yes: bool = False, dry_run: bool = False,
         return 1
     st = _state(home)
     rec = st["installs"].get(str(path.resolve()))
-    if have is None:
+    if not before_renewal:  # a file that held an older hook of Lunete's is no original for `remove` to bring back
         st["installs"][str(path.resolve())] = {"after_sha256": _sha(path.read_bytes()), "backup": str(backup) if backup else None,
                                                "existed": text is not None, "made_dir": made_dir, "at": time.time()}
     elif rec is not None and before is not None and _sha(before) == rec.get("after_sha256"):
         rec["after_sha256"] = _sha(path.read_bytes())  # still only Lunete's changes: `remove` can still restore the original
     unsaved = _try_save_state(home, st)
-    out(f"{'Repaired' if gone or gone_notify or gone_skill or stale or stale_notify or stale_skill or change else 'Installed'}. "
-        f"{'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
+    repaired = (gone or gone_notify or gone_skill or stale or stale_notify or stale_skill or old or old_notify or old_skill
+                or change)
+    done = "Written, but not repaired" if left else "Repaired" if repaired else "Installed"
+    out(f"{done}. {'Backup: ' + str(backup) + '. ' if backup else ''}Undo it with `{_remove_command(path)}`.")
+    for line in left:
+        out(line)
     if unsaved:
         out(unsaved + " The hooks work. `gate remove` will take them out and leave the rest of the file, but not bring the backup back by itself.")
     out("Claude Code normally reloads a changed settings file in running sessions; Lunete can't see whether one has.")
     _say_off(home, user_settings, out)
-    return 0
+    return 1 if left else 0
 
 
 def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
@@ -778,6 +1074,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
         text, data = _read(path)
         if all(installed(data, path, event) is None for event in ("PreToolUse", "Notification", SKILL_EVENT)):
             out(f"Lunete's hooks aren't in {path}; nothing to remove.")
+            for line in _left(data, path, removing=True):
+                out(line)
             return 0
         st = _state(home)
         rec = st["installs"].get(str(path.resolve()))
@@ -810,6 +1108,7 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
             if "hooks" in data and not data["hooks"]:
                 del data["hooks"]
             restore = (_unsplice(text, was, data) or _dump(data, text)).encode("utf-8")
+        stays = _left(json.loads(restore) if restore and restore.strip() else {}, path, removing=True)
     except InstallError as e:
         out(f"Nothing changed. {e}.")
         return 1
@@ -818,6 +1117,8 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     else:
         out(f"This is the change to {path}:")
         out(_diff(path, text, restore.decode("utf-8", "replace")).rstrip("\n"))
+    if restore is not None and _read_only(path):
+        out(READ_ONLY.format(path))
     if dry_run:
         out("Dry run: nothing was written.")
         return 0
@@ -839,18 +1140,11 @@ def remove(path: Path, home: Path, *, dry_run: bool = False, out=print) -> int:
     unsaved = _try_save_state(home, st)
     out("Removed Lunete's hooks. " + ("The file is exactly as it was before `gate install`." if untouched else
                                      "Everything else in the file is as you left it."))
+    for line in stays:
+        out(line)
     if unsaved:
         out(unsaved + " The hooks are out all the same.")
     return 0
-
-
-def _home_of(command: str) -> str | None:
-    """The data folder written into a hook's command (`--home`), if there is one."""
-    if _windows():
-        m = re.search(r'\s--home\s+(?:"([^"]+)"|(\S+))', command)
-        return (m.group(1) or m.group(2)) if m else None
-    argv = _argv(command)
-    return argv[argv.index("--home") + 1] if "--home" in argv[:-1] else None
 
 
 LIMIT_RE = re.compile(r"(?:^|\s)--limit\s+(\d+)(?:\s|$)")
@@ -913,7 +1207,7 @@ def _held_in(folder: Path, user_file: Path, home: Path) -> tuple[bool | None, st
     read, unread = {}, []
     for f in files:
         try:
-            read[f] = _read(f)[1]
+            read[f] = _look(f)
         except (InstallError, OSError, RuntimeError) as e:
             unread.append(f"{f} can't be read ({e}). To change: repair that file.")
     hooks, broken = [], []
@@ -991,12 +1285,13 @@ def _say_off(home: Path, user_settings: Path | None, out) -> None:
                 out(line)
 
 
+@_one_look
 def state(path: Path, home: Path, user_settings: Path | None = None, wait: float | None = None, folders=None) -> dict:
     """What Settings shows, read only: is the hook in this settings file, what Lunete waits, is the key there, and is
     another tool also holding commands. Never writes anything and never contains the key itself."""
     path, home = Path(path), Path(home)
     try:
-        _, data = _read(path)
+        data = _look(path)
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
         hook = "broken" if gone or off else "installed" if have else "not installed"
@@ -1024,19 +1319,38 @@ def state(path: Path, home: Path, user_settings: Path | None = None, wait: float
             "custom_home": bool(env("HOME"))}
 
 
-def warn_old_hook(path: Path, home: Path, alerter, out=print) -> None:
+def _old_notice(file: Path, home: Path, user_settings: Path | None = None) -> str | None:
+    """The words about an old hook in this settings file, with the line that renews it; None when there is none."""
+    old = state(file, home, user_settings)["old"]
+    return old and (old.split(" `gate install` replaces it.", 1)[0].replace("in this file", f"in {file}")
+                    + f" To renew it, run this in a terminal and answer y: {renew_command(file)}")
+
+
+@_one_look
+def warn_old_hook(path: Path, home: Path, alerter, out=print, folder: Path | None = None) -> None:
     """At a start: somebody who only updated would not learn that the hook in Claude Code's settings file still has the old
-    fault, because such a hook ends before it can ask Lunete anything. Reads the file, never writes it."""
+    fault, because such a hook ends before it can ask Lunete anything. It looks in that file, in those of the watched project
+    (`folder`) and in those `gate install` wrote to; the disk isn't searched for more. Reads the files, never writes them."""
+    files = [path]
     try:
-        old = state(path, home)["old"]
-    except Exception:  # noqa: BLE001 -- a notice must never keep Lunete from starting
-        return
-    if old:
-        old = (old.split(" Run `gate remove`", 1)[0].replace("in this file", f"in {path}")
-               + f" To renew it, run this in a terminal and answer y: {renew_command(path)}")
-        out(f"  note: {old}")
-        # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
-        alerter.raise_("medium", "security", "Renew the approvals hook", old, fingerprint="gate-old-hook", masked=True)
+        files += [folder / ".claude" / name for name in ("settings.json", "settings.local.json")] if folder else []
+        files += map(Path, _state(home)["installs"])
+        once: dict[Path, Path] = {}
+        for file in files:
+            once.setdefault(file.resolve(), file)
+        files = list(once.values())
+    except (OSError, RuntimeError):  # a link that leads back to itself
+        pass
+    for file in files:
+        try:
+            old = _old_notice(file, home)
+        except Exception:  # noqa: BLE001, S112 -- a notice must never keep Lunete from starting
+            continue
+        if old:
+            out(f"  note: {old}")
+            # Lunete's own words and paths: `redact` would take a long folder name for a secret and the command would not run
+            alerter.raise_("medium", "security", "Renew the approvals hook", old, masked=True,
+                           fingerprint="gate-old-hook" + ("" if file == path else f":{file}"))
 
 
 def managed_settings_files() -> list[Path]:
@@ -1091,7 +1405,7 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
             if file.resolve() in seen:
                 continue
             seen.add(file.resolve())
-            data = _read(file)[1]
+            data = _look(file)
             if have := installed(data, file):
                 if gone := missing_part(have):
                     broken.append((file, f"{gone} is gone. {broken_line(file, gone)}"))
@@ -1106,10 +1420,11 @@ def hooked_elsewhere(path: Path, home: Path, user_settings: Path) -> tuple[list[
     return found, broken, unknown
 
 
+@_one_look
 def status(path: Path, home: Path, out=print, user_settings: Path | None = None) -> int:
     path, home = Path(path), Path(home)
     try:
-        _, data = _read(path)
+        data = _look(path)
         have = installed(data, path)
         gone, off = missing_part(have), never_run(data, path, have)
     except InstallError as e:
@@ -1164,6 +1479,8 @@ def status(path: Path, home: Path, out=print, user_settings: Path | None = None)
     elsewhere, broken, unknown = hooked_elsewhere(path, home, mine)
     for file in elsewhere:
         out(f"  Also installed in {file}: commands of the sessions that read it are still held.")
+        if old := _old_notice(file, home, mine):
+            out(f"  Warning: {old}")
     for file, why in broken:
         out(f"  Also broken in {file}: {why}")
     for why in unknown:

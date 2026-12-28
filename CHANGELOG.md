@@ -6,11 +6,11 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 
 **Security**
 
-- Approvals: PowerShell, Monitor, the shells of Grok Build and Devin CLI, shells from MCP servers known by their name, and the `!` lines of skills and slash commands are held too. Only Claude Code's Bash tool was. Grok Build and Devin CLI are untried, and the hook for skills needs Claude Code 2.1.332 or later. After updating, run `gate remove`, then `gate install`.
+- Approvals: PowerShell, Monitor, the shells of Grok Build and Devin CLI, shells from MCP servers known by their name, and the `!` lines of skills and slash commands are held too. Only Claude Code's Bash tool was. Grok Build and Devin CLI are untried, and the hook for skills needs Claude Code 2.1.332 or later. Run `gate install` once after updating.
 - Approvals on Windows: the hook's command was written so that Git Bash and PowerShell, which Claude Code uses there, likely couldn't start it, and commands may not have been held. `gate install` writes a form they can start. Not tried on a real Windows computer.
-- Approvals: a project's own files can't take the place of the hook's Python. A `types.py` or a `lunete/` folder in the project, also through `PYTHONPATH`, stopped the hook, and the command then ran. A hook installed by 0.8.4 or earlier is replaced by `gate remove`, then `gate install`; one `gate install` alone leaves it on Linux and macOS, with the fault.
+- Approvals: a project's own files can't take the place of the hook's Python. A `types.py` or a `lunete/` folder in the project, also through `PYTHONPATH`, stopped the hook, and the command then ran. Run `gate install` once after updating: until then a hook installed earlier keeps the fault. That one run shows the change and replaces the hook. `gate install --yes` writes nothing when the new hook would ask another data folder, when Lunete can't tell which one the old hook asks, or when something you added to its command would be lost. `Repaired.` is printed only when Lunete finds no older hook of its own left in the file, also not inside another shell command or a script that the command names by its full path. `gate status` in a project, and Lunete's start for the project it watches and those `gate install` wrote to, name an old hook in the project's own settings file.
 - Approvals: a long command can no longer make the check so slow that the hook times out and the command runs unasked. The check now stops after 20 seconds and the command is asked about or refused (on Windows the check has no such limit).
-- Approvals: `gate status` and Settings have a line that says whether commands are held in this folder, and why not: a project's or your organization's settings can switch hooks off.
+- Approvals: `gate status` and Settings have a line that says whether commands are held in this folder, and why not: a project's or your organization's settings can switch hooks off. In a project it checks no settings file that is over 1 MB, has more than 500 hook entries or isn't a regular file (a pipe or a device, also through a link), and says so. Lunete's start doesn't wait for this check: the note about an old hook can come after the page opens.
 - Terminal: a shell ends with the session it was opened under, on Log out, on `pair --rotate` and when the session runs out. It kept running. A program started with `nohup`, `setsid`, `tmux` or `disown` still outlives it.
 - Settings: the alert switches, the session length, the in-page terminal, the approval wait and the list of other approval tools stay on each computer, and with two-factor on, changing them asks for a fresh code. A copy from another computer could change them.
 - On Linux, another user of the computer can no longer pair with a code read from the list of running programs. A proxy or forwarder in front of Lunete is seen as whoever runs it. Lunete run as root, and WSL2's mirrored network, pair with a password.
@@ -135,7 +135,7 @@ Patch: fixes security and privacy faults in Approvals, Git history, masking, sig
 
 **Upgrading**
 
-- Run `python3 -m lunete gate remove`, then `python3 -m lunete gate install`. A hook installed by 0.8.4 or earlier is replaced only by the two together: on Linux and macOS one `gate install` alone leaves it in place. Until then an installed hook keeps the faults above and doesn't hold the newly covered tools.
+- Run `python3 -m lunete gate install` once: it also replaces a hook installed by 0.8.4 or earlier, and shows the change first. Until then an installed hook keeps the faults above and doesn't hold the newly covered tools.
 - A `safe.directory` set through `GIT_CONFIG_COUNT` no longer reaches Lunete's Git commands; set it in your Git configuration file.
 
 **Docs**
