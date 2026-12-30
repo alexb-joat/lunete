@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.5 (2026-12-27)
+## 0.8.5 (2026-12-30)
 
 Patch: fixes security and privacy faults in Approvals, Git history, masking, sign-in and sync, adds more held commands and tools, and Lunete gets its own window for Linux.
 
