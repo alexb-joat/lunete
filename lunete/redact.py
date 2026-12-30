@@ -19,11 +19,12 @@ _DOUBLE = r"\"(?:[^\"\\]|\\[\s\S])*\""  # "..." with escaped quotes inside
 # A private key with its lines, also in a "..." with \n in it, quoted with ">", in a diff, numbered or as a list of strings.
 # A short last line needs a sign that it is no plain word. It is hidden before the end line also when the start was cut off
 _EOL = r"(?:[ \t]*(?:[\"'],)?(?:\r?\n|(?:\\r)?\\n)[ \t]*(?:(?:>|\d+[\t:])[ \t]*)?[\"']?)"
+_WHOLE = r"(?!(?<=[ \t])[ \t])"  # not in the middle of a gap: from there a long gap would be read once per blank
 _BEGIN = r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
 _END = r"-----END [A-Z ]*PRIVATE KEY"
 _LAST = r"(?=[a-z/]*[A-Z0-9+=])[A-Za-z0-9+/=]+"
 _KEY = re.compile(
-    rf"{_BEGIN}(?:{_EOL}\+?(?:Proc-Type|DEK-Info|Version|Comment):[\w ,.:()/+-]*)*(?:{_EOL}\+?(?={_EOL}))?"
+    rf"{_BEGIN}(?:{_EOL}\+?(?:Proc-Type|DEK-Info|Version|Comment):[\w ,.:()/+-]*)*(?:{_EOL}{_WHOLE}\+?(?={_EOL}))?"
     rf"(?:(?:{_EOL}[A-Za-z0-9+/=]{{40,}})*(?:{_EOL}{_LAST}(?=(?:{_EOL}\+?)?(?:-----END|\Z)|[\"']))?)"
     rf"|(?<![A-Za-z0-9+/=]){_LAST}(?={_EOL}\+?{_END})")
 # Whole lines before an end line, for a key whose start was cut off. A run without one is read once too, and left alone

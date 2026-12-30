@@ -8,6 +8,7 @@ import unittest
 
 from lunete.redact import MASK, redact
 
+BEGIN = "-----BEGIN PRIVATE KEY-----"
 HIDDEN = [  # (written, shown)
     ("redis-cli -u redis://:pw@host:6379/0", f"redis-cli -u redis://{MASK}@host:6379/0"),
     ("curl https://bob:a@b@host/x", f"curl https://{MASK}@host/x"),
@@ -86,7 +87,9 @@ class ShapesTest(unittest.TestCase):
                     took = min(self._time(line) for _ in range(2))
                     self.assertLess(took, 0.2)
         for name, line in {"one gap": '"token"' + " " * n, "gap after": '"token":' + " " * n, "KEY gap": "KEY" + " " * n + "x",
-                           "KEY= gap": "KEY=" + " " * n}.items():
+                           "KEY= gap": "KEY=" + " " * n, "gap under a key's first line": f"{BEGIN}\n" + " " * (n // 4),
+                           "gap in a quoted key": f'"{BEGIN}\\n' + " " * (n // 4), "gap in a cited key": f"> {BEGIN}\n> " + " " * (n // 4),
+                           "tabs under a key's first line": f"{BEGIN}\r\n" + "\t" * (n // 4)}.items():
             with self.subTest(name):
                 self.assertLess(min(self._time(line) for _ in range(2)), 0.2)
 
