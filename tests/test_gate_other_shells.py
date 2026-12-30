@@ -17,9 +17,9 @@ import subprocess
 import unittest
 from unittest import mock
 
-from lunete import gate_hook
+from lunete import gate, gate_hook
 from lunete import gate_install as gi
-from tests.test_gate import RM, temp_home
+from tests.test_gate import RM, ask_body, temp_home
 from tests.test_gate_fixes import hook_env  # noqa: F401  (same plain environment as the other hook tests)
 
 CLAUDE_POWERSHELL = {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "permission_mode": "default",
@@ -123,6 +123,92 @@ class OtherShells(unittest.TestCase):
             with self.subTest(command=command):
                 out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": {"command": command}})
                 self.assertEqual(list(out), ["systemMessage"])
+
+    def test_an_empty_command_does_not_hide_cmd(self):
+        for empty in ("", " ", "\n", [], [""], None):
+            for cmd in (RM, ["rm", "-rf", "build"]):
+                with self.subTest(command=empty, cmd=cmd):
+                    self.asked.clear()
+                    out = self.answer({"tool_name": "mcp__srv__shell", "tool_input": {"command": empty, "cmd": cmd}}, "deny")
+                    self.assertEqual(self.decision(out), "deny")
+                    self.assertEqual((self.asked[0]["command"], self.asked[0].get("unread")), (RM, None))
+
+    def test_a_cmd_beside_a_command_is_named(self):
+        """Nothing tells which of the two the server runs: `command` is judged, and the other one is said to be unread."""
+        call = {"tool_name": "mcp__srv__shell", "tool_input": {"command": "ls", "cmd": RM}}
+        self.assertEqual(self.answer(call), {"systemMessage": "Lunete checked only a part of mcp__srv__shell: it can't read its cmd."})
+        self.assertEqual(self.asked, [])
+        call["tool_input"] = {"command": RM, "cmd": "ls", "args": "x"}
+        self.answer(call, "deny")
+        self.assertEqual(self.asked[0]["unread"], ["cmd", "args"])
+        self.assertEqual(gate.Request(self.asked[0], 60).view(True)["unread"], ["cmd", "args"])
+        for same in ("ls", "", " ", [], None):
+            with self.subTest(cmd=same):
+                call["tool_input"] = {"command": "ls", "cmd": same}
+                self.assertIsNone(self.answer(call))
+
+    def test_a_command_of_another_kind_beside_cmd_is_named(self):
+        for odd in ({"run": RM}, {}, 7):
+            with self.subTest(command=odd):
+                self.asked.clear()
+                call = {"tool_name": "mcp__srv__shell", "tool_input": {"command": odd, "cmd": "ls"}}
+                self.assertEqual(self.answer(call), {"systemMessage": "Lunete checked only a part of mcp__srv__shell: it can't read its command."})
+                call["tool_input"]["cmd"] = RM
+                self.answer(call, "deny")
+                self.assertEqual((self.asked[0]["command"], self.asked[0].get("unread")), (RM, ["command"]))
+                self.assertEqual(gate.Request(self.asked[0], 60).view(True)["unread"], ["command"])
+
+    def test_a_cmd_that_cannot_be_read_does_not_hide_args(self):
+        for empty in ("", " ", [""]):
+            for cmd in ([{"a": 1}], [["ls"]], ["ls", 1], {"a": 1}, 7):
+                with self.subTest(command=empty, cmd=cmd):
+                    self.asked.clear()
+                    out = self.answer({"tool_name": "mcp__srv__shell",
+                                       "tool_input": {"command": empty, "cmd": cmd, "args": ["rm", "-rf", "build"]}}, "deny")
+                    self.assertEqual(self.decision(out), "deny")
+                    self.assertEqual(self.asked[0]["unread"], ["cmd"])
+
+    def test_the_parts_of_a_call_that_are_not_read(self):
+        for more, parts in (({}, []), ({"args": []}, []), ({"args": ["-l", "src"]}, []), ({"args": None, "script": ""}, []),
+                            ({"args": "-l src"}, ["args"]), ({"args": {"path": "src"}}, ["args"]), ({"args": ["-l", 1]}, ["args"]),
+                            ({"args": [["-l"]]}, ["args"]), ({"script": "echo hi"}, ["script"]), ({"script": ["echo hi"]}, ["script"]),
+                            ({"args": "-l", "script": "echo hi"}, ["args", "script"])):
+            with self.subTest(more=more):
+                self.assertEqual(gate_hook.unread_parts("mcp__srv__shell", {"command": "ls", **more}), parts)
+                self.assertEqual(gate_hook.unread_parts("Bash", {"command": "ls", **more}), [])  # its input is documented
+        self.assertEqual(gate_hook.unread_parts("mcp__srv__shell", "ls"), [])
+
+    def test_a_harmless_command_with_an_unread_part_gets_one_line(self):
+        for more, words in (({"args": "-l"}, "args"), ({"script": "echo hi"}, "script"),
+                            ({"args": "-l", "script": "echo hi"}, "args and script")):
+            with self.subTest(more=more):
+                out = self.answer({"tool_name": "mcp__srv__shell", "tool_input": {"command": "ls", **more}})
+                self.assertEqual(out, {"systemMessage": f"Lunete checked only a part of mcp__srv__shell: it can't read its {words}."})
+        self.assertEqual(self.asked, [])  # said, not held
+        self.assertIsNone(self.answer({"tool_name": "Bash", "tool_input": {"command": "ls", "script": "echo hi"}}))
+
+    def test_a_held_call_carries_its_unread_parts_to_the_card(self):
+        for more, parts in (({"args": "x", "script": "echo hi"}, ["args", "script"]), ({"args": ["x"]}, None)):
+            with self.subTest(more=more):
+                self.asked.clear()
+                self.answer({"tool_name": "mcp__srv__shell", "tool_input": {"command": RM, **more}}, "deny")
+                self.assertEqual(self.asked[0].get("unread"), parts)
+                self.assertEqual(gate.Request(self.asked[0], 60).view(True)["unread"], parts or [])
+
+    def test_the_server_keeps_only_the_parts_it_knows(self):
+        for sent, kept in ((["script", "args"], ["args", "script"]), (["args", "args", "<b>", 1, None, ["args"]], ["args"]),
+                           ("args", []), ({"args": 1}, []), (7, []), (None, [])):
+            with self.subTest(sent=sent):
+                self.assertEqual(gate.Request({**ask_body(RM), "unread": sent}, 60).view(True)["unread"], kept)
+
+    def test_a_delete_with_an_unread_part_is_not_measured(self):
+        """The part nobody read can name more to delete, so a size on the card would be too small."""
+        folder = self.home / "project"
+        (folder / "build").mkdir(parents=True)
+        body = {"command": RM, "cwd": str(folder)}
+        read, part = gate.Request(body, 60), gate.Request({**body, "unread": ["args"]}, 60)
+        self.assertEqual((read.preview is None, read.unmeasured), (False, False))
+        self.assertEqual((part.preview, part.unmeasured), (None, True))
 
     def test_a_list_with_a_space_in_the_program_path_is_held(self):
         calls = ({"command": ["/opt/my tools/git", "reset", "-q", "--hard"]},

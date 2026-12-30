@@ -189,9 +189,9 @@ class RandomOrders(unittest.TestCase):
                 self.go(seed)
 
     def test_joins_that_fail_late_change_nothing_for_the_team(self):
-        """Found by a random run on 25 Dec 2026. Each computer raises a setting of its own, and one switches reading Claude
-        Code off, once. Between that: the answer to a send is lost, sync is set up again, settings.json is deleted, a restart.
-        No copy may ever hold an older value, or reading switched on again."""
+        """Found by a random run on 25 Dec 2026. Each computer raises a setting of its own, and one switches the
+        animations off, once. Between that: the answer to a send is lost, sync is set up again, settings.json is deleted, a restart.
+        No copy may ever hold an older value, or the animations switched on again."""
         derive = functools.lru_cache(None)(S.derive_key)  # the slow part; the passphrase is always the same
         with mock.patch.object(S, "derive_key", derive):
             for seed in range(5, 17):
@@ -203,7 +203,7 @@ class RandomOrders(unittest.TestCase):
         write, now, log, newest, lose = S.FolderBackend.write, [time.time()], [], {}, [False]
 
         def values(d):
-            return {**{k: d[g][k] for g, k, _ in OWN}, "reading off": not d["sources"]["claude_code"]}
+            return {**{k: d[g][k] for g, k, _ in OWN}, "motion off": not d["look"]["animations"]}
 
         def carried(backend, text):
             write(backend, text)
@@ -240,7 +240,7 @@ class RandomOrders(unittest.TestCase):
                 log.append((n, what, "answer lost" if lose[0] else ""))
                 s, (group, key, _) = pcs[n], OWN[n]
                 if what == "change" and s.configured:
-                    s.settings.update({group: {key: s.settings.data[group][key] + 1}, **({"sources": {"claude_code": False}} if n == 0 else {})})
+                    s.settings.update({group: {key: s.settings.data[group][key] + 1}, **({"look": {"animations": False}} if n == 0 else {})})
                     send(s, s.sync_now)
                 elif what == "off and on":
                     s.disconnect()

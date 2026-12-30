@@ -50,6 +50,7 @@ UNCHECKED = ("Too slow to read for Lunete to check what the ••• hide ({:,}
              "Deny it.")
 FOLLOW_S = 24 * 3600  # an allowed command with no result after this long is no longer looked for
 MAX_FOLLOWED = 200
+UNREAD_PARTS = ("command", "cmd", "args", "script")  # of a call, the parts the hook can say it didn't read (gate_hook.unread_parts)
 PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
 
 # Modes where a person sits at the terminal and Claude Code's own prompt shows the hook's reason: `ask` is safe there.
@@ -152,10 +153,20 @@ def decision(kind: str, reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+SHOWN_HEAD = SHOWN_COMMAND - SHOWN_END - 100  # and how much is its beginning
+
+
 def _ends(shown: str) -> str:
     """The beginning and the end of a command too long for a card, with how much is left out between them."""
-    head = SHOWN_COMMAND - SHOWN_END - 100
-    return f"{shown[:head]}\n… {len(shown) - head - SHOWN_END:,} characters are not shown …\n{shown[-SHOWN_END:]}"
+    return f"{shown[:SHOWN_HEAD]}\n… {len(shown) - SHOWN_HEAD - SHOWN_END:,} characters are not shown …\n{shown[-SHOWN_END:]}"
+
+
+def _masked_on_card(plain: str, shown: str) -> bool:
+    """Whether a ••• on the card stands for hidden text; one that the command itself holds doesn't. Up to the first mask, and
+    from the last one on, `shown` is the same as `plain`, the command with nothing hidden."""
+    if len(shown) <= SHOWN_COMMAND:
+        return shown != plain
+    return shown[:SHOWN_HEAD] != plain[:SHOWN_HEAD] or shown[-SHOWN_END:] != plain[-SHOWN_END:]
 
 
 def project_of(cwd: str) -> tuple[str, str | None]:
@@ -206,13 +217,18 @@ class Request:
         self.truncated = len(shown) > SHOWN_COMMAND
         self.command = _ends(shown) if self.truncated else shown  # for the card
         self.saved = redact_command(command, SHOWN_COMMAND)  # for the log and the results: long paths masked
-        self.hidden = visible_command(command) != command  # the command shown has labels for characters that can't be seen
+        plain = visible_command(command)
+        self.masked = _masked_on_card(plain, shown)  # the card has a ••• for text that is hidden
+        self.hidden = plain != command  # the command shown has labels for characters that can't be seen
+        unread = body.get("unread")
+        self.unread = [part for part in UNREAD_PARTS if isinstance(unread, list) and part in unread]  # the card names them
         self.created = time.time()
         self.deadline = self.created + wait_s
         self.preview = None  # what a destructive rm would delete, measured read only (gate_preview.py); other rules have none
         if any(text == RM_RULE for _, text in self.rules):
             try:
-                self.preview = preview(command, cwd) if cwd == self.cwd else None  # a folder cut short can be another one
+                # a folder cut short can be another one, and a part nobody read can name more to delete
+                self.preview = preview(command, cwd) if cwd == self.cwd and not self.unread else None
             except Exception:
                 self.preview = None
         self.unmeasured = self.preview is None and any(text == RM_RULE for _, text in self.rules)  # a delete the card can't name
@@ -226,7 +242,7 @@ class Request:
         """What a paired page may see. No token, no raw command, and no name with characters that can't be seen."""
         return {"id": self.id, "session": self.session_id, "cwd": visible(self.cwd), "project": visible(self.project),
                 "worktree": self.worktree and visible(self.worktree), "tool_use_id": self.tool_use_id, "command": self.command,
-                "truncated": self.truncated, "hidden": self.hidden, "mode": self.mode,
+                "truncated": self.truncated, "hidden": self.hidden, "masked": self.masked, "unread": self.unread, "mode": self.mode,
                 "rules": [{"level": lv, "text": tx} for lv, tx in self.rules], "severity": self.severity,
                 "danger": self.danger, "created": round(self.created, 3), "deadline": round(self.deadline, 3),
                 "queued": not head, "preview": self.preview, "unmeasured": self.unmeasured, "earlier": self.earlier}

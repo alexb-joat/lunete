@@ -193,6 +193,23 @@ def _judge(command: str) -> list[tuple[str, str]]:
         signal.signal(signal.SIGALRM, before)
 
 
+def _says(part) -> bool:
+    """Whether a field of a call holds anything: not when it is missing, empty, blank, or a list of nothing else."""
+    if isinstance(part, str):
+        return bool(part.strip())
+    return any(map(_says, part)) if isinstance(part, list) else part is not None
+
+
+def _takes_cmd(tool_input: dict) -> bool:
+    """Whether an unknown shell's command is read from `cmd`: `command` is no text or list, or is empty and `cmd`
+    is text or a list of text that isn't."""
+    command, cmd = tool_input.get("command"), tool_input.get("cmd")
+    if not isinstance(command, (str, list)):
+        return True
+    text = isinstance(cmd, str) or (isinstance(cmd, list) and all(isinstance(c, str) for c in cmd))
+    return text and _says(cmd) and not _says(command)
+
+
 def command_of(name: str, tool_input) -> str | None:
     """The command a shell tool is about to run; None when the input names none."""
     if not isinstance(tool_input, dict):
@@ -200,7 +217,7 @@ def command_of(name: str, tool_input) -> str | None:
     command = tool_input.get("command")
     if name in SHELLS:
         return command if isinstance(command, str) else None
-    command = command if isinstance(command, (str, list)) else tool_input.get("cmd")  # an unknown shell: the usual other name
+    command = tool_input.get("cmd") if _takes_cmd(tool_input) else command  # an unknown shell: the usual other name
     args = tool_input.get("args")
     args = args if isinstance(args, list) and all(isinstance(a, str) for a in args) else []
     if isinstance(command, list) and command and all(isinstance(c, str) for c in command):
@@ -217,6 +234,19 @@ def command_of(name: str, tool_input) -> str | None:
         import shlex
         command = f"{command} {shlex.join(args)}".strip()
     return command
+
+
+def unread_parts(name: str, tool_input) -> list[str]:
+    """Which parts of an unknown shell's call `command_of` passes over: a `command` that is no text or list, a `cmd`
+    that differs from the `command` it read, `args` that is no list of text, and any `script`."""
+    if name in SHELLS or not isinstance(tool_input, dict):
+        return []
+    cmd, args, script = tool_input.get("cmd"), tool_input.get("args"), tool_input.get("script")
+    command, takes_cmd = tool_input.get("command"), _takes_cmd(tool_input)
+    odd, other = takes_cmd and _says(command), not takes_cmd and _says(cmd) and cmd != command
+    read = isinstance(args, list) and all(isinstance(a, str) for a in args)
+    missed = (("command", odd), ("cmd", other), ("args", args and not read), ("script", script))
+    return [part for part, yes in missed if yes]
 
 
 def asks_claude(call) -> bool:
@@ -236,17 +266,17 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
     if isinstance(tool_input, str) and tool_input.endswith(" [truncated]"):  # Grok Build sends an input over 128 KB as one cut string
         from . import gate
         return gate.decision("deny", UNREADABLE)
-    command = command_of(name, tool_input)
+    command, unread = command_of(name, tool_input), unread_parts(name, tool_input)
+    shown = "".join(c for c in name[:80] if c.isprintable())
     if command is None:
         if name in SHELLS:
             return None
-        shown = "".join(c for c in name[:80] if c.isprintable())
         return {"systemMessage": f"Lunete didn't check {shown}: it can't read which command this tool runs."}
-    if not holds(_judge(command)):
-        return None  # harmless, or only a caution rule: no network, no wait
+    if not holds(_judge(command)):  # harmless, or only a caution rule: no network, no wait
+        return {"systemMessage": f"Lunete checked only a part of {shown}: it can't read its {' and '.join(unread)}."} if unread else None
     mode = call.get("permission_mode") if asks_claude(call) else None
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
-            "permission_mode": mode, "command": command}
+            "permission_mode": mode, "command": command, **({"unread": unread} if unread else {})}
     try:
         return asker(home_fn(), body) if limit is None else asker(home_fn(), body, limit=limit)
     except Unanswered as e:
