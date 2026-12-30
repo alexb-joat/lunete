@@ -201,9 +201,13 @@ def _says(part) -> bool:
 
 
 def _takes_cmd(tool_input: dict) -> bool:
-    """Whether an unknown shell's command is read from `cmd`: `command` is no text or list, or is empty and `cmd` isn't."""
+    """Whether an unknown shell's command is read from `cmd`: `command` is no text or list, or is empty and `cmd`
+    is text or a list of text that isn't."""
     command, cmd = tool_input.get("command"), tool_input.get("cmd")
-    return not isinstance(command, (str, list)) or (not _says(command) and isinstance(cmd, (str, list)) and _says(cmd))
+    if not isinstance(command, (str, list)):
+        return True
+    text = isinstance(cmd, str) or (isinstance(cmd, list) and all(isinstance(c, str) for c in cmd))
+    return text and _says(cmd) and not _says(command)
 
 
 def command_of(name: str, tool_input) -> str | None:

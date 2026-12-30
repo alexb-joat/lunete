@@ -147,6 +147,16 @@ class OtherShells(unittest.TestCase):
                 call["tool_input"] = {"command": "ls", "cmd": same}
                 self.assertIsNone(self.answer(call))
 
+    def test_a_cmd_that_cannot_be_read_does_not_hide_args(self):
+        for empty in ("", " ", [""]):
+            for cmd in ([{"a": 1}], [["ls"]], ["ls", 1], {"a": 1}, 7):
+                with self.subTest(command=empty, cmd=cmd):
+                    self.asked.clear()
+                    out = self.answer({"tool_name": "mcp__srv__shell",
+                                       "tool_input": {"command": empty, "cmd": cmd, "args": ["rm", "-rf", "build"]}}, "deny")
+                    self.assertEqual(self.decision(out), "deny")
+                    self.assertEqual(self.asked[0]["unread"], ["cmd"])
+
     def test_the_parts_of_a_call_that_are_not_read(self):
         for more, parts in (({}, []), ({"args": []}, []), ({"args": ["-l", "src"]}, []), ({"args": None, "script": ""}, []),
                             ({"args": "-l src"}, ["args"]), ({"args": {"path": "src"}}, ["args"]), ({"args": ["-l", 1]}, ["args"]),
