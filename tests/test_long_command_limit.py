@@ -5,84 +5,92 @@
 The commands here are texts that are read and masked. None of them is ever run.
 """
 
+import tempfile
 import time
-
-import pytest
+import unittest
+from pathlib import Path
+from unittest import mock
 
 from lunete import gate, redact, risks
 
 SECRET = "pw-made-up-4471"
 
 
-@pytest.fixture
-def no_time(monkeypatch):
-    """As for a command made to be slow to read: there is no time to try the masks one by one."""
-    monkeypatch.setattr(redact, "_MOST_READING", 0)
-    redact._spans.cache_clear()
-    yield
-    redact._spans.cache_clear()
-
-
 def body(command):
     return {"session_id": "s", "cwd": "/nowhere", "command": command}
 
 
-@pytest.mark.parametrize("start, unit", [("sudo chmod ", "a"), ("sudo chmod ", "o")])
-def test_one_long_word_after_chmod_is_checked_at_once(start, unit):
-    """Two parts of the rule could each take any of these letters, so it tried every way to share them out."""
-    command = start + unit * (risks.MAX_CHECKED - len(start))
-    began = time.perf_counter()
-    risks.classify(command)
-    assert time.perf_counter() - began < 1.0
+class LongCommandLimit(unittest.TestCase):
+    def gate(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        g = gate.Gate(Path(folder.name))
+        self.addCleanup(g.close)
+        return g
 
+    def no_time(self):
+        """As for a command made to be slow to read: there is no time to try the masks one by one."""
+        patch = mock.patch.object(redact, "_MOST_READING", 0)
+        patch.start()
+        self.addCleanup(redact._spans.cache_clear)
+        self.addCleanup(patch.stop)
+        redact._spans.cache_clear()
 
-@pytest.mark.parametrize("mode, found", [("o+w", True), ("a=rw", True), ("ugo+w", True), ("u+w", False), ("go-w", False),
-                                         ("u=r,o=w", True), ("aaa+x", False), ("oaw", False), ("+w", False)])
-def test_the_chmod_rule_still_finds_the_same_modes(mode, found):
-    assert any("every user" in text for _, text in risks.classify(f"chmod {mode} notes.txt")) is found
+    def test_one_long_word_after_chmod_is_checked_at_once(self):
+        """Two parts of the rule could each take any of these letters, so it tried every way to share them out."""
+        for unit in "ao":
+            with self.subTest(unit=unit):
+                command = "sudo chmod " + unit * (risks.MAX_CHECKED - len("sudo chmod "))
+                began = time.perf_counter()
+                risks.classify(command)
+                self.assertLess(time.perf_counter() - began, 1.0)
 
+    def test_the_chmod_rule_still_finds_the_same_modes(self):
+        for mode, found in (("o+w", True), ("a=rw", True), ("ugo+w", True), ("u+w", False), ("go-w", False),
+                            ("u=r,o=w", True), ("aaa+x", False), ("oaw", False), ("+w", False)):
+            with self.subTest(mode=mode):
+                rules = risks.classify(f"chmod {mode} notes.txt")
+                self.assertIs(any("every user" in text for _, text in rules), found)
 
-def test_a_secret_stays_masked_when_the_masks_cannot_be_checked(no_time):
-    command = f"sudo id; TOKEN={SECRET} true"
-    assert SECRET not in redact.redact_command(command, None, paths=True)
-    assert redact.unchecked(command) == 0  # the mask covers nothing Lunete holds a command for
+    def test_a_secret_stays_masked_when_the_masks_cannot_be_checked(self):
+        self.no_time()
+        command = f"sudo id; TOKEN={SECRET} true"
+        self.assertNotIn(SECRET, redact.redact_command(command, None, paths=True))
+        self.assertEqual(redact.unchecked(command), 0)  # the mask covers nothing Lunete holds a command for
 
-
-def test_a_mask_that_may_hide_what_runs_takes_allow_away(tmp_path, no_time):
-    g = gate.Gate(tmp_path)
-    try:
+    def test_a_mask_that_may_hide_what_runs_takes_allow_away(self):
+        self.no_time()
+        g = self.gate()
         req = g.submit(body(f"sudo id; TOKEN='sudo {SECRET}' true"))
-        assert SECRET not in req.command and SECRET not in req.saved
-        assert req.unchecked == len(f"'sudo {SECRET}'")
-        assert f"({req.unchecked:,} characters)" in req.rules[-1][1]
-        with pytest.raises(gate.GateError) as refused:
+        self.assertNotIn(SECRET, req.command)
+        self.assertNotIn(SECRET, req.saved)
+        self.assertEqual(req.unchecked, len(f"'sudo {SECRET}'"))
+        self.assertIn(f"({req.unchecked:,} characters)", req.rules[-1][1])
+        with self.assertRaises(gate.GateError) as refused:
             g.decide(req.id, "allow")
-        assert refused.value.status == 409
-        assert g.decide(req.id, "deny")["decision"] == "deny"
-    finally:
-        g.close()
+        self.assertEqual(refused.exception.status, 409)
+        self.assertEqual(g.decide(req.id, "deny")["decision"], "deny")
 
-
-def test_an_ordinary_held_command_can_still_be_allowed(tmp_path):
-    g = gate.Gate(tmp_path)
-    try:
+    def test_an_ordinary_held_command_can_still_be_allowed(self):
+        g = self.gate()
         req = g.submit(body(f"sudo id; TOKEN='sudo {SECRET}' true"))
-        assert req.unchecked == 0 and [lv for lv, _ in req.rules].count("danger") == 1
-        assert g.decide(req.id, "allow")["decision"] == "allow"
-    finally:
-        g.close()
+        self.assertEqual(req.unchecked, 0)
+        self.assertEqual([lv for lv, _ in req.rules].count("danger"), 1)
+        self.assertEqual(g.decide(req.id, "allow")["decision"], "allow")
 
-
-@pytest.mark.parametrize("length", [gate.SHOWN_COMMAND + 100, 5_000, 30_000])
-def test_a_command_too_long_for_the_card_shows_its_beginning_and_its_end(length):
-    start, end = "sudo id; echo first ", f" ; TOKEN={SECRET} echo last"
-    command = start + "word " * ((length - len(start) - len(end)) // 5) + end
-    command += "x" * (length - len(command))
-    req = gate.Request(body(command), 60)
-    assert req.truncated and len(req.command) <= gate.SHOWN_COMMAND
-    assert req.command.startswith(start) and "echo last" in req.command[-200:]
-    assert SECRET not in req.command
-    left_out = int(req.command.split("… ")[1].split(" characters")[0].replace(",", ""))
-    shown = redact.redact_command(command, None, paths=True)
-    head, tail = gate.SHOWN_COMMAND - gate.SHOWN_END - 100, gate.SHOWN_END
-    assert left_out == len(shown) - head - tail
+    def test_a_command_too_long_for_the_card_shows_its_beginning_and_its_end(self):
+        for length in (gate.SHOWN_COMMAND + 100, 5_000, 30_000):
+            with self.subTest(length=length):
+                start, end = "sudo id; echo first ", f" ; TOKEN={SECRET} echo last"
+                command = start + "word " * ((length - len(start) - len(end)) // 5) + end
+                command += "x" * (length - len(command))
+                req = gate.Request(body(command), 60)
+                self.assertTrue(req.truncated)
+                self.assertLessEqual(len(req.command), gate.SHOWN_COMMAND)
+                self.assertTrue(req.command.startswith(start))
+                self.assertIn("echo last", req.command[-200:])
+                self.assertNotIn(SECRET, req.command)
+                left_out = int(req.command.split("… ")[1].split(" characters")[0].replace(",", ""))
+                shown = redact.redact_command(command, None, paths=True)
+                head, tail = gate.SHOWN_COMMAND - gate.SHOWN_END - 100, gate.SHOWN_END
+                self.assertEqual(left_out, len(shown) - head - tail)

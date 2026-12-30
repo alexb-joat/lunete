@@ -7,9 +7,8 @@ The commands here are texts that are read and masked. None of them is ever run.
 
 import signal
 import time
+import unittest
 from contextlib import contextmanager
-
-import pytest
 
 from lunete import gate, redact, risks
 
@@ -86,16 +85,18 @@ STEPS = {
 }
 
 
-@pytest.mark.parametrize("name", UNITS)
-def test_every_step_grows_with_the_length(name):
-    slow = []
-    for step, work in STEPS.items():
-        full = seconds(work, command(name, FULL))
-        if full < FLOOR_S:
-            continue
-        part = seconds(work, command(name, PART))
-        if full >= LIMIT_S or full > GROWTH * max(part, FLOOR_S / GROWTH * 4):
-            slow.append(f"{step}: {part:.2f}s at {PART}, {full:.2f}s at {FULL}")
-        elif full > 2.0:
-            slow.append(f"{step}: {full:.2f}s at {FULL}")
-    assert not slow, "; ".join(slow)
+class LongCommand(unittest.TestCase):
+    def test_every_step_grows_with_the_length(self):
+        for name in UNITS:
+            with self.subTest(name=name):
+                slow = []
+                for step, work in STEPS.items():
+                    full = seconds(work, command(name, FULL))
+                    if full < FLOOR_S:
+                        continue
+                    part = seconds(work, command(name, PART))
+                    if full >= LIMIT_S or full > GROWTH * max(part, FLOOR_S / GROWTH * 4):
+                        slow.append(f"{step}: {part:.2f}s at {PART}, {full:.2f}s at {FULL}")
+                    elif full > 2.0:
+                        slow.append(f"{step}: {full:.2f}s at {FULL}")
+                self.assertFalse(slow, "; ".join(slow))
