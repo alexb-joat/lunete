@@ -207,6 +207,6 @@ Lunete reads the command an agent hands to a shell tool, not what that command g
 
 ## Privacy
 
-- The hook sends the command only to the Lunete on this computer (`127.0.0.1`); nothing leaves the computer. Lunete masks secrets in it before showing or saving it.
+- The hook sends the command only to the Lunete on this computer (`127.0.0.1`); nothing leaves the computer. Lunete masks the secrets it recognizes before showing or saving it; a password right after `-p`, `-a` or `-u` can stay readable.
 - The hook and Lunete share a key in `~/.lunete/gate-token`, readable only by you. The key itself is never sent: the hook signs each request with it and Lunete signs each answer, and an answer without the right signature is not believed.
 - Lunete keeps the masked commands and their outcomes in `~/.lunete/gate.jsonl`. For a command you allowed that failed, that includes its exit code and the last line it printed, masked and cut to 200 characters. What a command printed when it worked is not kept.
