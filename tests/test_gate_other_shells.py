@@ -17,7 +17,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from lunete import gate_hook
+from lunete import gate, gate_hook
 from lunete import gate_install as gi
 from tests.test_gate import RM, temp_home
 from tests.test_gate_fixes import hook_env  # noqa: F401  (same plain environment as the other hook tests)
@@ -123,6 +123,29 @@ class OtherShells(unittest.TestCase):
             with self.subTest(command=command):
                 out = self.answer({"tool_name": "mcp__shell__shell_execute", "tool_input": {"command": command}})
                 self.assertEqual(list(out), ["systemMessage"])
+
+    def test_an_empty_command_does_not_hide_cmd(self):
+        for empty in ("", " ", "\n", [], [""], None):
+            for cmd in (RM, ["rm", "-rf", "build"]):
+                with self.subTest(command=empty, cmd=cmd):
+                    self.asked.clear()
+                    out = self.answer({"tool_name": "mcp__srv__shell", "tool_input": {"command": empty, "cmd": cmd}}, "deny")
+                    self.assertEqual(self.decision(out), "deny")
+                    self.assertEqual((self.asked[0]["command"], self.asked[0].get("unread")), (RM, None))
+
+    def test_a_cmd_beside_a_command_is_named(self):
+        """Nothing tells which of the two the server runs: `command` is judged, and the other one is said to be unread."""
+        call = {"tool_name": "mcp__srv__shell", "tool_input": {"command": "ls", "cmd": RM}}
+        self.assertEqual(self.answer(call), {"systemMessage": "Lunete checked only a part of mcp__srv__shell: it can't read its cmd."})
+        self.assertEqual(self.asked, [])
+        call["tool_input"] = {"command": RM, "cmd": "ls", "args": "x"}
+        self.answer(call, "deny")
+        self.assertEqual(self.asked[0]["unread"], ["cmd", "args"])
+        self.assertEqual(gate.Request(self.asked[0], 60).view(True)["unread"], ["cmd", "args"])
+        for same in ("ls", "", " ", [], None):
+            with self.subTest(cmd=same):
+                call["tool_input"] = {"command": "ls", "cmd": same}
+                self.assertIsNone(self.answer(call))
 
     def test_a_list_with_a_space_in_the_program_path_is_held(self):
         calls = ({"command": ["/opt/my tools/git", "reset", "-q", "--hard"]},
