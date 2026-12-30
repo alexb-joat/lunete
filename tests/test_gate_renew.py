@@ -534,8 +534,9 @@ class RenewTest(unittest.TestCase):
         t.start()
         self.addCleanup(t.join, 5)
         until(self, lambda: b'"id"' in ask("GET", "/api/gate", key=key)[1], 10)
-        log = (self.usual / gate.LOG_FILE).read_text(encoding="utf-8")
-        rid = json.loads(log.splitlines()[0])["id"]
+        log = self.usual / gate.LOG_FILE  # the card shows a moment before its line is in the file
+        until(self, lambda: log.exists() and log.read_text(encoding="utf-8").endswith("\n"), 10)
+        rid = json.loads(log.read_text(encoding="utf-8").splitlines()[0])["id"]
         self.assertEqual(ask("POST", "/api/gate/decide", {"id": rid, "decision": "allow"}, key)[0], 200)
         until(self, lambda: out, 10)
         self.assertEqual(kind_of(out), "allow")
