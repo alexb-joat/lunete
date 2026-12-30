@@ -31,7 +31,8 @@ def _run_folder() -> str:
                 shutil.rmtree(old, ignore_errors=True)
         except OSError:
             pass
-    run = tempfile.mkdtemp(prefix=_PREFIX)
+    # Resolved, as Lunete prints it: macOS spells its temporary folder through a link, Windows sometimes in short form
+    run = os.path.realpath(tempfile.mkdtemp(prefix=_PREFIX))
     atexit.register(shutil.rmtree, run, True)
     tempfile.tempdir = run
     for name in ("TMPDIR", "TEMP", "TMP"):
