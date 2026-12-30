@@ -6,13 +6,15 @@ How Lunete is built to resist misuse, what it deliberately does not cover, and h
 
 Lunete runs on your computer as you, watches one project folder, and serves a web page on `127.0.0.1`. It reads
 file names and line counts, your Git history, terminal commands you chose to record, the logs of Claude Code, Codex
-and Trioditis (commands, titles and counts among them, not your prompts), and some system files to raise alerts. Optionally it opens a shell in the page. It has no
+and Trioditis (commands, titles and counts among them, and a question Claude is waiting on, but not your prompts), and some system files to raise alerts. Optionally it opens a shell in the page. It has no
 server of its own and no accounts. The design assumes:
 
 - **Other websites can reach `127.0.0.1`.** Any page open in your browser can send requests to it. Defences: it
   binds `127.0.0.1` only; every request must carry a `Host` of this computer (`127.0.0.1`, `localhost` or
   `lunete.localhost` with the port), which stops DNS rebinding; changes need a paired browser's session key
-  *and* an `Origin` of the page itself; the terminal's WebSocket checks the same. Refusals are logged in Review.
+  *and* an `Origin` of the page itself; the terminal's WebSocket checks the same. The old
+  name `hlidskjalv.localhost` is still accepted for now. Refusals show up in Review, repeats within five minutes as one
+  alert, unless you switched that kind of alert off.
 - **Injected script is the main browser risk**, since a paired browser keeps a session key in localStorage. The page's
   script is a served file and the CSP is `script-src 'self'` without `'unsafe-inline'`, so an injected inline
   script or handler does not run. Styles still allow inline for now (a known gap, listed under [Scope and limits](#scope-and-limits)).
@@ -64,11 +66,11 @@ There is no server of its own and no telemetry. These are the only connections t
 
 | Connection | When | What leaves your computer |
 |---|---|---|
-| GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, encrypted on your computer first (plus, unread, any XP or Learn progress an older Lunete left in the copy) |
+| GitHub Gist (`api.github.com`; `gist.githubusercontent.com` for a large copy) | Only after you set up [Sync](pairing-and-sync.md#sync-between-your-computers) with a Gist | Your settings, encrypted on your computer first (plus, unread, any XP or Learn progress an older Lunete left in the copy). Readable beside them: this computer's name, when the copy was written, and an id that tells two computers with one name apart |
 | GitHub or Google sign-in | Only after you set up [sign-in](pairing-and-sync.md#pairing-a-browser) | That you use Lunete, at each sign-in, via an OAuth app registered under your own name |
 | GitHub Actions on the [Dashboard](guide.md#dashboard) (`gh run list`, through the GitHub CLI and its own login) | Only for the repo folders you list in `runs.remote_repos`, at most once every two minutes per folder | The GitHub CLI's request for that repo's last 5 runs, under your own `gh` login; Lunete doesn't read or keep the token |
 
-Sync to a folder and the [team view](pairing-and-sync.md#team-view) make no connection themselves: they write sealed files into a folder you chose, and whatever already syncs that folder carries them. The team view's file holds your name and, for each stop that lasted ten minutes, the project folder's name (unless hidden), the kind of stop and its times, plus four counts from your Dashboard (the worst state and how many rows are down, slow and in all), never which rows.
+Sync to a folder and the [team view](pairing-and-sync.md#team-view) make no connection themselves: they write sealed files into a folder you chose, and whatever already syncs that folder carries them. The team view's file holds your name and, for each stop that lasted ten minutes, the project folder's name (unless hidden), the kind of stop, since when, a limit's reset time and your "I know"; also your offers of "I'll help", and four counts from your Dashboard (the worst state and how many rows are down, slow and in all), never which rows.
 
 ## Scope and limits
 
@@ -93,7 +95,9 @@ What Lunete does not try to do, so you can plan around it:
 - Leave "Root in the terminal" off unless you need it.
 - Keep `~/.lunete` private (the program sets `0700`); do not sync it with a service you do not trust, because
   it holds the owner key and session records.
-- If a pairing link, owner key or recovery code was ever pasted anywhere, rotate it: `python3 -m lunete pair --rotate`.
+- If a pairing link or the owner key was ever pasted anywhere, run `python3 -m lunete pair --rotate`. That doesn't change
+  recovery codes. If one of those was pasted, run `python3 -m lunete 2fa off` and then `python3 -m lunete 2fa setup`: you
+  get a new key for your app and eight new codes.
 
 ## Browsers and systems
 

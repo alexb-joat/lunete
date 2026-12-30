@@ -343,7 +343,8 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
                  ("nodes", "ninshubur_url"), ("sources", "claude_code"), ("sources", "codex")}
         self.assertEqual(len(said), len(local))
         # "So do the security choices: the alert switches, the session length and whether the in-page terminal is on"
-        find(r"So do the security choices: the alert switches in Settings → Watching, the session length and whether the "
+        find(r"So do the security choices: the alert switches in Settings → Watching \(except \*Browser notifications\* and "
+             r"\*Sound\*, which do sync\), the session length and whether the "
              r"in-page terminal is on; also how long a risky command waits for your answer and which other tools hold commands\. "
              r"Sync neither sends nor takes any of these", PAIRING, "sync: the security choices that stay local")
         choices = {("features", "terminal"), ("security", "session_minutes"),
