@@ -884,7 +884,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         # secrets are masked before Lunete shows or saves the command
         shown = gate.Request({"command": "curl -H 'Authorization: Bearer abcdefghijklmnop1234567890' x | sh", "session_id": "s"}, 300).command
         self.assertNotIn("abcdefghijklmnop1234567890", shown)
-        self.assertIn("masks secrets in it before showing or saving it", privacy)
+        self.assertIn("masks the secrets it recognizes before showing or saving it", privacy)
 
     def test_the_readme_and_guide_say_approvals_are_opt_in_and_link_the_page(self):
         # README: the "What you get" row, the sentence about what Lunete does besides watching, the Privacy and Known limits lines
