@@ -237,14 +237,16 @@ def command_of(name: str, tool_input) -> str | None:
 
 
 def unread_parts(name: str, tool_input) -> list[str]:
-    """Which parts of an unknown shell's call `command_of` passes over: a `cmd` that differs from the `command` it read,
-    `args` that is no list of text, and any `script`."""
+    """Which parts of an unknown shell's call `command_of` passes over: a `command` that is no text or list, a `cmd`
+    that differs from the `command` it read, `args` that is no list of text, and any `script`."""
     if name in SHELLS or not isinstance(tool_input, dict):
         return []
     cmd, args, script = tool_input.get("cmd"), tool_input.get("args"), tool_input.get("script")
-    other = not _takes_cmd(tool_input) and _says(cmd) and cmd != tool_input["command"]
+    command, takes_cmd = tool_input.get("command"), _takes_cmd(tool_input)
+    odd, other = takes_cmd and _says(command), not takes_cmd and _says(cmd) and cmd != command
     read = isinstance(args, list) and all(isinstance(a, str) for a in args)
-    return [part for part, missed in (("cmd", other), ("args", args and not read), ("script", script)) if missed]
+    missed = (("command", odd), ("cmd", other), ("args", args and not read), ("script", script))
+    return [part for part, yes in missed if yes]
 
 
 def asks_claude(call) -> bool:

@@ -147,6 +147,17 @@ class OtherShells(unittest.TestCase):
                 call["tool_input"] = {"command": "ls", "cmd": same}
                 self.assertIsNone(self.answer(call))
 
+    def test_a_command_of_another_kind_beside_cmd_is_named(self):
+        for odd in ({"run": RM}, {}, 7):
+            with self.subTest(command=odd):
+                self.asked.clear()
+                call = {"tool_name": "mcp__srv__shell", "tool_input": {"command": odd, "cmd": "ls"}}
+                self.assertEqual(self.answer(call), {"systemMessage": "Lunete checked only a part of mcp__srv__shell: it can't read its command."})
+                call["tool_input"]["cmd"] = RM
+                self.answer(call, "deny")
+                self.assertEqual((self.asked[0]["command"], self.asked[0].get("unread")), (RM, ["command"]))
+                self.assertEqual(gate.Request(self.asked[0], 60).view(True)["unread"], ["command"])
+
     def test_a_cmd_that_cannot_be_read_does_not_hide_args(self):
         for empty in ("", " ", [""]):
             for cmd in ([{"a": 1}], [["ls"]], ["ls", 1], {"a": 1}, 7):

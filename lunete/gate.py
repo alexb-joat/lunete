@@ -50,7 +50,7 @@ UNCHECKED = ("Too slow to read for Lunete to check what the ••• hide ({:,}
              "Deny it.")
 FOLLOW_S = 24 * 3600  # an allowed command with no result after this long is no longer looked for
 MAX_FOLLOWED = 200
-UNREAD_PARTS = ("cmd", "args", "script")  # of a call, the parts the hook can say it didn't read (gate_hook.unread_parts)
+UNREAD_PARTS = ("command", "cmd", "args", "script")  # of a call, the parts the hook can say it didn't read (gate_hook.unread_parts)
 PERSON = "A person"  # who decided, in the words Claude reads; Lunete's pairings have no names
 
 # Modes where a person sits at the terminal and Claude Code's own prompt shows the hook's reason: `ask` is safe there.
