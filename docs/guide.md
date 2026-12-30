@@ -196,6 +196,8 @@ py -3 -m lunete hook powershell | Add-Content $PROFILE
 
 Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). The file holds your commands as typed, secrets included. Lunete masks common forms of secrets (`API_KEY=…`, tokens, passwords in URLs) when it reads the file, before it shows them or saves them anywhere else. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
 
+**To stop recording,** delete those lines from the same startup file and open a new terminal. Uninstalling Lunete does not do it: the hook works without Lunete and goes on writing.
+
 ## Terminal in the page
 
 ```bash

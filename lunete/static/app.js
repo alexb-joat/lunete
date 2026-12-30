@@ -4045,8 +4045,8 @@ function alertsSection(draft, set) {
    read only) and shows the commands the person runs themselves. The wait is Lunete's own setting; the hook's time limit in
    Claude Code's settings is fixed when it is installed, so a changed wait needs `gate remove` and then `gate install`. */
 const GATE_COMMANDS = [
-  ["Switch it on", "python3 -m lunete gate install", "Shows the exact change to Claude Code's settings first, keeps a backup, writes one hook."],
-  ["Take it out", "python3 -m lunete gate remove", "Takes out only Lunete's hook; everything else in the file stays as you left it."],
+  ["Switch it on", "python3 -m lunete gate install", "Shows the exact change to Claude Code's settings first, keeps a backup, writes Lunete's hooks."],
+  ["Take it out", "python3 -m lunete gate remove", "Takes out only Lunete's hooks; everything else in the file stays as you left it."],
   ["See where it stands", "python3 -m lunete gate status", "Is the hook in, does Lunete answer, is the key there."],
 ];
 const waitText = v => v >= 120 ? `${+(v / 60).toFixed(1)} minutes` : `${v} seconds`;
