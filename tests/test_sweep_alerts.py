@@ -158,7 +158,7 @@ class Persistence(Case):
         (folder / "job.service").write_text("x")
         w.poll()
         self.assertEqual("Login services: added job.service", self.out[0]["title"])
-        self.assertTrue(self.out[0]["data"]["path"].endswith("/a-folder/job.service"))
+        self.assertEqual(("a-folder", "job.service"), Path(self.out[0]["data"]["path"]).parts[-2:])
 
     @unittest.skipIf(os.name == "nt", "links need a right on Windows")
     def test_a_linked_git_hook_is_watched_by_what_it_says(self):

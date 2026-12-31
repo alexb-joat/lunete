@@ -698,7 +698,7 @@ def _missing_part(command: str) -> str | None:
         return None
     elif shutil.which(program) is None:
         return program
-    if argv[1] == "-m" and argv[2] == "lunete" and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
+    if argv[1] == "-m" and argv[2].split()[:1] == ["lunete"] and os.path.abspath(shutil.which(program) or program) == os.path.abspath(sys.executable):
         return None if _once(None, _finds_lunete) else f"the package lunete for {program}"
     m = FOLDER_RE.search(argv[2]) if argv[1] in ("-Ic", "-c") else None
     if m is None:

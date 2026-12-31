@@ -43,8 +43,9 @@ class GitSettingsTest(unittest.TestCase):
         self.git("config", "commit.gpgsign", "false")
 
     def git(self, *args, stdin=None):
-        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True,
-                              input=stdin).stdout.strip()
+        # bytes in: as text, Windows would end the lines with \r\n, and git takes no commit written that way
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True,
+                              input=stdin and stdin.encode()).stdout.decode().strip()
 
     def commit(self, text):
         (self.root / "d").mkdir(exist_ok=True)

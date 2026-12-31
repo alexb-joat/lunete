@@ -1088,12 +1088,12 @@ class InstallTest(unittest.TestCase):
         self.assertNotIn(gi.OLD_LAUNCHER_LINE, self.text())
 
     def test_renewing_an_old_hook_says_when_the_data_folder_changes(self):
-        elsewhere = str(temp_home(self))
+        elsewhere = temp_home(self).as_posix()  # the hook's line has forward slashes on Windows too
         self.install()
         data = json.loads(self.path.read_text())
         [hook] = data["hooks"]["PreToolUse"][0]["hooks"]
-        self.assertIn(str(self.home.resolve()), hook["command"])
-        hook["command"] = hook["command"].replace(" -Ic ", " -c ").replace(str(self.home.resolve()), elsewhere)
+        self.assertIn(self.home.resolve().as_posix(), hook["command"])
+        hook["command"] = hook["command"].replace(" -Ic ", " -c ").replace(self.home.resolve().as_posix(), elsewhere)
         self.path.write_text(json.dumps(data))
         self.said.clear()
         self.assertEqual(self.install(), 1)  # --yes doesn't move a hook to another data folder
@@ -1227,7 +1227,7 @@ class InstallTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
             command = gi.hook_command(self.home, gi.hook_limit(self.home))
             self.assertIn("gate check --home", command)
-            self.assertIn(str(self.home.resolve()), command)
+            self.assertIn(self.home.resolve().as_posix(), command)
             self.assertNotIn("LUNETE_HOME=", command)  # no VAR=value prefix: that is no command on Windows
             self.assertEqual(self.install(), 0)
             written = self.hooks()[0]["hooks"][0]["command"]

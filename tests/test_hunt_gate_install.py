@@ -76,7 +76,7 @@ class HookOfARemovedLuneteTest(Base):
 
     def setUp(self):
         super().setUp()
-        self.gone = str(self.dir / "old-lunete" / "bin" / "python3")
+        self.gone = (self.dir / "old-lunete" / "bin" / "python3").as_posix()  # as the hook's line spells it
         with mock.patch.object(gi.sys, "executable", self.gone):
             self.assertEqual(self.install(), 0, "\n".join(self.lines))
         self.lines.clear()
@@ -216,7 +216,7 @@ class HookThatNeverRunsTest(Base):
                              cwd=Path(gi.__file__).parents[1], env={**env, "HOME": str(self.dir)}, capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         hook = json.loads(fresh.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        self.assertEqual(gi._home_of(hook), str(self.home.resolve()))
+        self.assertEqual(gi._home_of(hook), self.home.resolve().as_posix())
 
 
 class WhatAHookNeedsTest(Base):
@@ -236,7 +236,7 @@ class WhatAHookNeedsTest(Base):
             command = gi.hook_command(self.home, 330)
         self.assertIsNone(gi.missing_part(self.hook(command)))
         (site / "lunete" / "__main__.py").rename(site / "elsewhere.py")
-        self.assertEqual(gi.missing_part(self.hook(command)), str(site / "lunete"))
+        self.assertEqual(Path(gi.missing_part(self.hook(command))), site / "lunete")
 
     @unittest.skipIf(os.name == "nt", "links need a right on Windows")
     def test_a_path_with_spaces(self):

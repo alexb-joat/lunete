@@ -115,6 +115,12 @@ class RecognisedTest(unittest.TestCase):
         gone = {"command": command.replace("] + ['", "] + ['/no/such/place")}
         self.assertIn("no", gi.missing_part(gone))
 
+    def test_a_hand_written_hook_whose_lunete_is_gone_is_told(self):
+        have = {"command": f"{sys.executable} -m lunete gate check"}
+        for found in (True, False):
+            with self.subTest(found), mock.patch.object(gi, "_finds_lunete", return_value=found):
+                self.assertEqual(gi.missing_part(have), None if found else f"the package lunete for {sys.executable}")
+
     def test_an_older_windows_line_is_called_unstartable_and_renewed(self):
         old = subprocess.list2cmdline([PY, "-Ic", gi.launcher_code(r"C:\x", windows=False), "gate", "check", "--home", str(self.home.resolve())])
         self.assertTrue(gi.unstartable({"command": old}))
@@ -182,9 +188,11 @@ class OnWindowsTest(unittest.TestCase):
     """The installed line, started the two ways Claude Code starts a hook there."""
 
     def deny(self, argv: list[str], home: Path):
-        p = subprocess.run(argv, input=RM, capture_output=True, text=True, timeout=120, cwd=home, env=hook_env(home),
-                           check=False)
-        self.assertIn('"deny"', p.stdout, p.stderr)
+        # Windows' own variables stay, as in Claude Code: without PATHEXT, PowerShell likely opens a program in a window of
+        # its own and hands back none of its output.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")} | hook_env(home)
+        p = subprocess.run(argv, input=RM, capture_output=True, text=True, timeout=120, cwd=home, env=env, check=False)
+        self.assertIn('"deny"', p.stdout, f"exit {p.returncode}: {p.stderr}")
 
     def test_git_bash_and_powershell_both_start_it(self):
         home = temp_home(self)
