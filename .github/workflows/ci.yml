@@ -20,7 +20,7 @@ jobs:
         os: [ubuntu-latest, windows-2022, windows-2025]
         python: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15  # Windows took 5.6-8.6 min (31 Dec)
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
