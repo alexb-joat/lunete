@@ -204,7 +204,7 @@ const OPS = {
   ";": "Then: run the next command regardless.", "<": "Read input from a file.",
 };
 const RISKS = [
-  [/\brm\b(?:(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-[^\Wr]*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\]|\"[^\"]*\"|'[^']*'|\\[^\n]|>&|&>)*\s(?:-[^\Wf]*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
+  [/\brm\b(?:(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\>]|\"[^\"]*\"|'[^']*'|\\[^\n]|>(?!&)|>&|&>)*\s(?:-[^\Wr]*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\>]|\"[^\"]*\"|'[^']*'|\\[^\n]|>(?!&)|>&|&>)*\s(?:-[^\Wf]*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
   [/\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
