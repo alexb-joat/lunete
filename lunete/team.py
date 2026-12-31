@@ -32,15 +32,19 @@ import threading
 import time
 from pathlib import Path
 
-from .auth import write_private
-from .sync import derive_key, open_blob, peek, read_shared, seal, write_fresh
+from .redact import redact_path
+from .sync import SharedConfig, derive_key, open_blob, peek, read_shared, seal, write_fresh
 
 SHARE_AFTER_S = 600  # a stop answered within ten minutes never reaches the team
 STALE_AFTER_S = 1800  # a computer not heard from for half an hour (its Lunete is off): its stops aren't shown
+WINDOW_S = 660  # another Lunete here writes its stops at least every HEARTBEAT_S: after two it is taken for closed
+WINDOW_KEPT_S = 86400  # but its "I know" marks are kept for a day: the computer may have slept
+HELP_KEPT_S = 86400
 HEARTBEAT_S = 300  # written at least this often while Lunete runs, so a long stop stays fresh
 CLOCK_SKEW_S = 300  # how far a teammate's clock may run ahead of ours, or a stop of theirs ahead of its own file
 MOVE_S = 60  # an old-looking file has moved when its time is this much later than the last one counted
 MOVED_WITHIN_S = 900  # it counts as still moving for three heartbeats after its last move
+NEARLY_STALE_S = STALE_AFTER_S - 2 * HEARTBEAT_S  # from here a file is watched for a clock that runs behind
 TICK_S = 30
 MAX_FILE = 64 * 1024
 MAX_NAME = 40
@@ -114,28 +118,38 @@ def _board(v) -> dict | None:
     return {"worst": v["worst"], **n}
 
 
-class Team:
+class Team(SharedConfig):
     """Holds team.json, writes this computer's file, reads the others'. `stalls` and `permissions` are the watcher's
     waiting_stalls and waiting_permissions (each takes `now=`); `board` gives this computer's Dashboard count
-    (board.Board.summary), set once the Dashboard exists."""
+    (board.Board.summary), set once the Dashboard exists. `folder` is the watched one: with a second Lunete on another
+    project, each keeps its stops in team.json under its own folder, and either writes them all to the team."""
 
-    def __init__(self, home: Path, stalls=None, permissions=None, alerter=None, board=None):
+    def __init__(self, home: Path, stalls=None, permissions=None, alerter=None, board=None, folder: Path | None = None):
         self.home, self.stalls, self.permissions, self.alerter, self.board = home, stalls, permissions, alerter, board
         self.file = home / "team.json"
         self.lock = threading.RLock()
         self.cfg: dict = {}
+        self._window = hashlib.sha256(str(folder).encode("utf-8", "replace")).hexdigest()[:16] if folder else secrets.token_hex(8)
+        self.folder = folder
         self._written_sig: str | None = None
+        self._written_at: float | None = None  # by this Lunete; last_write may be another's
         self._old_files: dict[str, tuple[float, int, float]] = {}  # member -> (its time, moves seen, when the last one was)
-        try:
-            cfg = json.loads(self.file.read_text(encoding="utf-8"))
-            if isinstance(cfg, dict) and cfg.get("path") and _ID.fullmatch(str(cfg.get("member"))) and cfg.get("key") and cfg.get("salt"):
-                self.cfg = cfg
-        except (OSError, ValueError):
-            self.cfg = {}
+        self._behind: set[str] = set()  # members judged to have a clock that runs behind, until their file looks new again
+        self._reload()
 
     # ----- configuration
+    def _load(self, text: str | None) -> None:
+        self.cfg = {}
+        try:
+            cfg = json.loads(text) if text else None
+            if isinstance(cfg, dict) and cfg.get("path") and _ID.fullmatch(str(cfg.get("member"))) and cfg.get("key") and cfg.get("salt"):
+                self.cfg = cfg
+        except (ValueError, RecursionError):
+            pass
+
     @property
     def configured(self) -> bool:
+        self._glance()
         return bool(self.cfg)
 
     def key(self) -> bytes:
@@ -150,21 +164,19 @@ class Team:
     def _mine(self) -> Path:
         return self._dir() / f"lunete-team-{self.cfg['member']}.json"
 
-    def _save(self) -> None:
-        write_private(self.file, json.dumps(self.cfg))
-
     def _alert(self, severity: str, title: str, detail: str = "", fp: str | None = None, expected: bool = True) -> None:
         if self.alerter:
             self.alerter.raise_(severity, "sync", title, detail, fingerprint=fp, expected=expected)
 
     def status(self, now: float | None = None) -> dict:
+        self._glance()
         c = self.cfg
         if not c:
             return {"configured": False}
         now = time.time() if now is None else now
         error = c.get("last_error")
         ahead: list[str] = []  # teammates left out because their file is dated in our future
-        behind: list[str] = []  # or looks old although it keeps changing
+        behind: list[str] = []  # teammates whose file looks old although it keeps changing
         try:
             teammates = len(self._others(now, ahead=ahead, behind=behind))
         except TeamError as e:  # the page may ask before the worker has looked
@@ -214,6 +226,7 @@ class Team:
         if key is None:
             salt = os.urandom(16)
             key = derive_key(passphrase, salt)
+        self._glance()
         mine = self.cfg.get("member")  # this computer joining again may keep its name
         for f in files:
             m = _FILE.fullmatch(f.name)
@@ -225,7 +238,7 @@ class Team:
                 old = h and (time.time() if now is None else now) - h["updated"] > STALE_AFTER_S
                 raise NameTaken(f"A teammate already uses the name '{taken}'. Choose another, for example with your surname initial."
                                 + (f" If that was you on an earlier setup, delete {f.name} from the folder and join again." if old else ""))
-        with self.lock:
+        with self._turn():
             before, sig = self.cfg, self._written_sig
             old_file = self._mine() if before else None
             self.cfg = {"path": str(folder), "member": secrets.token_hex(8), "name": name, "hide_project": bool(hide_project),
@@ -249,7 +262,7 @@ class Team:
         return self.status(now)
 
     def leave(self) -> None:
-        with self.lock:
+        with self._turn():
             if not self.cfg:
                 return
             removed = self._remove_mine()
@@ -274,8 +287,11 @@ class Team:
         return True
 
     def set_hide(self, hide: bool, now: float | None = None) -> dict:
-        with self.lock:
+        with self._turn():
+            if not self.cfg:
+                raise TeamError("the team view isn't set up here")
             self.cfg["hide_project"] = bool(hide)
+            self._save()  # first: the choice holds for every Lunete here, also when the team folder is away
             self.write(now=now)
         return self.status(now)
 
@@ -291,14 +307,27 @@ class Team:
                         "cwd": p.get("cwd"), "since": float(p["at"]), "resets": None})
         return out
 
+    def _name(self, cwd: str) -> str | None:
+        """The watched folder's name, as the docs promise: a worktree or a subfolder can name a branch or a client."""
+        return _project(redact_path(str(self.folder), 500)) if self.folder else _project(cwd)
+
     def _payload(self, now: float, others: list[dict]) -> dict:
-        own = self._own(now)
-        ids = {s["id"] for s in own}
+        own = [{**{k: v for k, v in s.items() if k != "cwd"}, "project": self._name(s["cwd"])} for s in self._own(now)]
+        windows = self.cfg.get("windows") if isinstance(self.cfg.get("windows"), dict) else {}
+        windows = {k: w for k, w in windows.items() if k != self._window and 0 <= now - w["at"] < WINDOW_KEPT_S}
+        mine = list(own)
+        ids = {s["id"] for s in own}.union(*({s["id"] for s in w["stops"]} for w in windows.values()))
+        for w in windows.values():  # what another Lunete on this computer shares; a stop both see is listed once
+            if now - w["at"] < WINDOW_S:
+                own += [s for s in w["stops"] if s["id"] not in {o["id"] for o in own}]
+        self.cfg["windows"] = {**windows, self._window: {"at": now, "stops": mine}}
         self.cfg["known"] = {k: v for k, v in (self.cfg.get("known") or {}).items() if k in ids}
         live = {f"{m['member']}:{s['id']}" for m in others for s in m["stops"]}
-        self.cfg["helping"] = {k: v for k, v in (self.cfg.get("helping") or {}).items() if k in live}
+        heard = {m["member"] for m in others}  # who isn't may be asleep: an offer to them waits for a day
+        self.cfg["helping"] = {k: now if k in live else v for k, v in (self.cfg.get("helping") or {}).items()
+                               if k in live or (k.split(":")[0] not in heard and now - v < HELP_KEPT_S)}
         hide = bool(self.cfg.get("hide_project"))
-        stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else _project(s["cwd"]),
+        stops = [{"id": s["id"], "kind": s["kind"], "reason": s["reason"], "project": None if hide else s["project"],
                   "since": s["since"], "resets": s["resets"], "known": s["id"] in self.cfg["known"]}
                  for s in sorted(own, key=lambda s: s["since"]) if now - s["since"] >= SHARE_AFTER_S][:MAX_STOPS]
         out = {"name": self.cfg["name"], "stops": stops, "helping": sorted(self.cfg["helping"])[:MAX_HELPING]}
@@ -313,7 +342,7 @@ class Team:
     def write(self, now: float | None = None, others: list[dict] | None = None) -> bool:
         """Seal and write this computer's file. True when it was written."""
         now = time.time() if now is None else now
-        with self.lock:
+        with self._turn():
             if not self.cfg:
                 return False
             if others is None:
@@ -332,7 +361,7 @@ class Team:
                     tmp.unlink()
                 raise TeamError(f"can't write into {folder}: {e.strerror or e}") from e
             self._written_sig = json.dumps(payload, sort_keys=True)
-            self.cfg["last_write"] = now
+            self.cfg["last_write"] = self._written_at = now
             self.cfg["last_error"] = None
             self._save()
             return True
@@ -360,7 +389,7 @@ class Team:
         """Every other member heard from in the last half hour, checked and cut: {member, name, updated, stops, helping}.
         `ahead` collects the names of members left out because their file is dated further ahead than a clock may run; only
         files the team key opens count. An old file may just be an absent teammate, so `behind` collects only those whose old
-        file keeps changing."""
+        file keeps changing; they are listed all the same."""
         folder = self._dir()
         try:
             files = sorted(folder.iterdir())
@@ -376,13 +405,22 @@ class Team:
             h = peek(text) if text else None
             if not h or h["device"] != m.group(1):
                 continue
-            if now - h["updated"] > STALE_AFTER_S:
-                if self._keeps_moving(m.group(1), h["updated"], now) and behind is not None:
+            age, member = now - h["updated"], m.group(1)
+            # Watched from well before the half hour: a clock 28 minutes behind goes over it and back at every heartbeat.
+            moving = age > NEARLY_STALE_S and self._keeps_moving(member, h["updated"], now)
+            if moving and age > STALE_AFTER_S:
+                self._behind.add(member)
+            elif not moving:
+                self._behind.discard(member)
+            if age > STALE_AFTER_S or member in self._behind:
+                if moving and behind is not None:
                     p = open_blob(key, text)
                     if isinstance(p, dict):
                         behind.append(_text(p.get("name"), MAX_NAME) or "a teammate")
-                continue
-            self._old_files.pop(m.group(1), None)
+                if not moving:
+                    continue  # a computer that is off; one whose file moves is on, and what waits there is still shown
+            if age <= NEARLY_STALE_S:
+                self._old_files.pop(member, None)
             if now - h["updated"] < -CLOCK_SKEW_S:
                 p = open_blob(key, text) if ahead is not None else None
                 if isinstance(p, dict):
@@ -413,6 +451,7 @@ class Team:
         """For the Dashboard's Team lane: each teammate heard from in the last half hour, with their Dashboard count
         (None from a Lunete that doesn't send one). Raises TeamError when the folder can't be read."""
         now = time.time() if now is None else now
+        self._glance()
         with self.lock:
             if not self.cfg:
                 return {"configured": False, "members": []}
@@ -423,6 +462,7 @@ class Team:
         """What the page shows: the teammates' stops, oldest first, each with who offered help, and a note on each of
         this computer's own stops (does the team see it yet, from when, "I know", who offered help)."""
         now = time.time() if now is None else now
+        self._glance()
         with self.lock:
             if not self.cfg:
                 return {"stops": [], "mine": {}}
@@ -439,8 +479,8 @@ class Team:
                     target = f"{m['member']}:{s['id']}"
                     stops.append({**s, "member": m["member"], "name": m["name"], "helping": target in mine_helping,
                                   "helpers": [n for n in helpers.get(target, [])]})
-            known = self.cfg.get("known") or {}
-            mine = {s["id"]: {"shared": now - s["since"] >= SHARE_AFTER_S, "from": s["since"] + SHARE_AFTER_S,
+            known, works = self.cfg.get("known") or {}, not self.cfg.get("last_error")
+            mine = {s["id"]: {"shared": works and now - s["since"] >= SHARE_AFTER_S, "from": s["since"] + SHARE_AFTER_S,
                               "known": s["id"] in known, "helpers": helpers.get(f"{me}:{s['id']}", [])}
                     for s in self._own(now)}
             return {"stops": sorted(stops, key=lambda s: (s["since"], s["name"])), "mine": mine}
@@ -456,7 +496,7 @@ class Team:
     # ----- actions
     def help(self, member: str, stop: str, on: bool, now: float | None = None) -> dict:
         now = time.time() if now is None else now
-        with self.lock:
+        with self._turn():
             if not self.cfg:
                 raise TeamError("the team view isn't set up here")
             target = f"{member}:{stop}"
@@ -473,7 +513,7 @@ class Team:
 
     def know(self, stop: str, on: bool, now: float | None = None) -> dict:
         now = time.time() if now is None else now
-        with self.lock:
+        with self._turn():
             if not self.cfg:
                 raise TeamError("the team view isn't set up here")
             if on and stop not in {s["id"] for s in self._own(now)}:
@@ -490,20 +530,23 @@ class Team:
     def tick(self, now: float | None = None) -> None:
         """Write this computer's file when what it shares changed, and every few minutes anyway."""
         now = time.time() if now is None else now
-        with self.lock:
+        if not self.cfg and not self.file.exists():
+            return
+        with self._turn():
             if not self.cfg:
                 return
             try:
                 others = self._others(now)
                 sig = json.dumps(self._payload(now, others), sort_keys=True)
-                since_write = now - float(self.cfg.get("last_write") or 0)
+                since_write = now - (self._written_at or 0)
                 # a clock stepped back makes the last write look like it is in the future: then it is due, not never
                 if sig != self._written_sig or self.cfg.get("last_error") or not 0 <= since_write < HEARTBEAT_S:
                     self.write(now=now, others=others)
             except TeamError as e:
                 if self.cfg.get("last_error") != str(e):
                     self.cfg["last_error"] = str(e)
-                    self._save()
+                    with contextlib.suppress(OSError):  # a full disk: the error is still shown, and the worker lives
+                        self._save()
                     self._alert("medium", "Team view isn't working", f"{e}. Your team doesn't see your stops until it works again.",
                                 "team-error", expected=False)
             except Exception as e:  # never let the worker die

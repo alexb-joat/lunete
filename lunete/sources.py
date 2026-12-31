@@ -21,8 +21,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import permission_prompts, risks
-from .programs import which
-from .redact import redact, redact_path
+from .programs import git_environment, which
+from .redact import redact, redact_command, redact_path
 
 SKIP_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "env", "node_modules", "__pycache__",
@@ -95,6 +95,7 @@ class FileWatcher:
         self.cache: OrderedDict[str, list[str]] = OrderedDict()
         self.truncated = False
         self.raw: dict[str, str] = {}  # shown name -> real name, for the few names that aren't valid UTF-8
+        self.unread: list[str] = []  # folders and files the last scan could not look at, though they are there
         self.total = 0  # files seen by the last full count (the snapshot), cap or not
 
     def _scan(self, count: bool = False) -> dict[str, tuple[int, int]]:
@@ -103,8 +104,9 @@ class FileWatcher:
         found: dict[str, tuple[int, int]] = {}
         total = 0
         self.truncated = False
+        self.unread = []
         worktrees_parent = os.path.join(self.root, ".claude")
-        for dirpath, dirnames, filenames in os.walk(self.root):  # never follows symlinks
+        for dirpath, dirnames, filenames in os.walk(self.root, onerror=self._out_of_reach):  # never follows symlinks
             dirnames[:] = sorted(d for d in dirnames if d not in self.skip_dirs)
             if dirpath == worktrees_parent and "worktrees" in dirnames:
                 # <root>/.claude/worktrees holds full copies of the project (Claude Code's git
@@ -125,7 +127,8 @@ class FileWatcher:
                     continue
                 try:
                     st = os.stat(full)
-                except OSError:
+                except OSError as e:
+                    self._out_of_reach(e)
                     continue
                 rel = Path(full).relative_to(self.root).as_posix()
                 shown = _shown(rel)
@@ -137,6 +140,18 @@ class FileWatcher:
         if count:
             self.total = total
         return found
+
+    def _out_of_reach(self, e: OSError) -> None:
+        if not isinstance(e, (FileNotFoundError, NotADirectoryError)) and e.filename:
+            self.unread.append(_shown(Path(e.filename).relative_to(self.root).as_posix()))
+
+    def _keep_unread(self, now: dict[str, tuple[int, int]]) -> None:
+        """What the scan could not look at stays as it was: a folder that is closed for a moment is no deletion."""
+        closed = set(self.unread)
+        for rel in self.state.keys() - now.keys() if closed else ():
+            # its own path and each folder above it, so thousands of closed folders cost no more than one
+            if "." in closed or rel in closed or any(rel[:i] in closed for i, c in enumerate(rel) if c == "/"):
+                now[rel] = self.state[rel]
 
     def _remember(self, rel: str) -> tuple[bytes, int, list[str] | None] | None:
         """Read a file, record its digest and line count, cache its lines if small."""
@@ -175,6 +190,7 @@ class FileWatcher:
 
     def poll(self) -> list[dict]:
         now = self._scan()
+        self._keep_unread(now)
         events = []
         for rel, sig in now.items():
             old = self.state.get(rel)
@@ -214,9 +230,16 @@ class GitWatcher:
     """Reports new commits, branch switches and other moves of HEAD (reset, rebase, checkout).
     Runs only read-only git commands."""
 
-    # Repo-local config can name programs for git to run (fsmonitor, hooks).
-    # Switch those off so a cloned repo can't execute anything through us.
-    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
+    # A repository's own settings can name programs for git to run (fsmonitor, hooks, the program that checks a
+    # signature) and places to fetch missing objects from. Switch those off so a cloned repo can't execute anything
+    # or connect anywhere through us. Every git command goes through _run, which applies both, in a small environment of
+    # its own (programs.git_environment).
+    SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, "-c", "log.showSignature=false",
+            "-c", "fetch.bundleURI=",  # a bundle address is downloaded before git looks at the allowed transports
+            "-c", "log.diffMerges=first-parent"]  # "remerge" would redo a merge with the repository's merge drivers
+    # Environment variables, because no setting in the repository can override them. GIT_ALLOW_PROTOCOL lists the
+    # only transports git may use and "none" isn't one: that covers gits that don't know GIT_NO_LAZY_FETCH.
+    SAFE_ENV = {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 
     def __init__(self, root: Path, folder_only: bool = False):
         self.root = root
@@ -235,7 +258,7 @@ class GitWatcher:
         try:
             r = subprocess.run([self.git, *self.SAFE, "-C", str(self.root), *args],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
-                               env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"})
+                               env={**git_environment(), **self.SAFE_ENV})
         except (OSError, subprocess.SubprocessError):
             return None
         return r.stdout.strip() if r.returncode == 0 else None
@@ -303,7 +326,7 @@ class GitWatcher:
             else:
                 # Back or sideways (reset, rebase, amend, checkout of another commit): a move, not a save point
                 events.append({"type": "checkout", "sha": head[:7], "previous": old[:7],
-                               "message": redact(self._run("show", "-s", "--format=%s", head) or "", 140)})
+                               "message": redact(self._run("log", "--no-walk", "--format=%s", head) or "", 140)})
             self.head = head
         self.branch = branch or self.branch
         return events
@@ -314,9 +337,14 @@ class GitWatcher:
         return redact(branch or "?", 80)
 
     def _commit(self, sha: str, first: bool = False) -> dict:
-        info = (self._run("show", "-s", "--format=%s%x00%ae", sha) or "").split("\0")
-        stat = self._run("show", "--no-ext-diff", "--no-textconv", "--shortstat", "--format=", sha) or ""
-        nums = {k: int(v) for v, k in re.findall(r"(\d+) (file|insertion|deletion)", stat)}
+        # `log --no-walk`, not `show -s`: show wants the commit's folders even to print its message
+        info = (self._run("log", "--no-walk", "--format=%s%x00%ae", sha) or "").split("\0")
+        stat = self._run("show", "--no-ext-diff", "--no-textconv", "--shortstat", "--format=", sha)
+        nums = {k: int(v) for v, k in re.findall(r"(\d+) (file|insertion|deletion)", stat or "")}
+        if stat is None:  # a partial clone without the old contents: the files can still be counted, the lines can't
+            names = self._run("show", "--no-ext-diff", "--no-textconv", "--find-renames=100%", "--first-parent",
+                              "--name-only", "--format=", sha)  # a merge counts against its first parent, like --shortstat
+            nums = {"file": len((names or "").splitlines())}
         ev = {"type": "commit", "sha": sha[:7], "message": redact(info[0], 140),
               "files_changed": nums.get("file", 0), "insertions": nums.get("insertion", 0),
               "deletions": nums.get("deletion", 0), "first": first}
@@ -328,15 +356,23 @@ class GitWatcher:
 
 
 class Tail:
-    """Reads lines appended to a file since it was opened (survives truncation/rotation)."""
+    """Reads lines appended to a file since it was opened (survives truncation/rotation). A file replaced by another
+    is told by its first bytes: the new one may already be longer than the old one was."""
+
+    HEAD = 256
 
     def __init__(self, path: Path | None):
         self.path = path
         self.offset = 0
+        self.restarted = False  # went back to the start, so old lines come again
         self.skipping = False  # inside a line longer than one read: drop it
+        self.head = b""  # the first bytes of the file being read, as far as they were there
         if path:
             try:
                 self.offset = path.stat().st_size  # only new lines
+                if self.offset and path.is_file():
+                    with path.open("rb") as f:
+                        self.head = f.read(min(self.offset, self.HEAD))
             except OSError:
                 pass  # no file yet, or it went away just now: read from the start when it comes
 
@@ -348,10 +384,14 @@ class Tail:
         try:
             size = self.path.stat().st_size
             if size < self.offset:
-                self.offset, self.skipping = 0, False
+                self.offset, self.skipping, self.restarted = 0, False, True
             if size == self.offset:
                 return []
             with self.path.open("rb") as f:
+                head = f.read(self.HEAD)
+                if not head.startswith(self.head):  # another file under the same name
+                    self.offset, self.skipping, self.restarted = 0, False, True
+                self.head = head
                 f.seek(self.offset)
                 data = f.read(READ_MAX)
         except OSError:
@@ -393,7 +433,7 @@ class CommandWatcher:
                 rel = Path(cwd).resolve().relative_to(self.root)
             except (ValueError, OSError):
                 continue  # typed somewhere else: not part of this project
-            events.append({"type": "command", "cmd": redact(cmd.strip(), 400),
+            events.append({"type": "command", "cmd": redact_command(cmd.strip(), 400),
                            "cwd": rel.as_posix() if str(rel) != "." else "."})
         return events
 
@@ -420,7 +460,7 @@ class TrioditisWatcher:
         for line in self.tail.lines():
             try:
                 r = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 continue
             if not isinstance(r, dict):
                 continue
@@ -437,7 +477,7 @@ class TrioditisWatcher:
         attempts, reasons, sensitive = (x if isinstance(x, list) else [] for x in
                                         (r.get("failed_attempts"), r.get("reasons"), r.get("sensitive")))
         cost = None
-        if r.get("local"):
+        if r.get("local") is True:
             cost = 0.0
         elif isinstance(model, str) and model in self.prices and isinstance(tin, int) and isinstance(tout, int):
             cost = price_call(self.prices[model], tin, tout)
@@ -445,9 +485,9 @@ class TrioditisWatcher:
             "type": "ai_call",
             "route": str(r.get("route") or "?")[:40],
             "model": str(model or "none")[:60],
-            "local": r.get("local"),
-            "status": r.get("status"),
-            "latency_ms": r.get("latency_ms"),
+            "local": r.get("local") if isinstance(r.get("local"), bool) else None,
+            "status": _finite(r.get("status")),
+            "latency_ms": _finite(r.get("latency_ms")),
             "tokens_in": tin if isinstance(tin, int) else None,
             "tokens_out": tout if isinstance(tout, int) else None,
             "cost": cost,
@@ -465,6 +505,11 @@ _CLIENT = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}")
 # Why a call failed, as Trioditis writes it: no model answered (rate_limited, budget_exceeded, upstream_error), the
 # answer broke off halfway (stream_broken, 0.9.0+), or the router refused before asking a model (refused, after 0.9.2).
 _ERRORS = {"rate_limited", "budget_exceeded", "upstream_error", "stream_broken", "refused"}
+
+
+def _finite(v) -> int | float | None:
+    """A number the page can parse, else None: NaN and Infinity aren't JSON."""
+    return v if isinstance(v, int) or (isinstance(v, float) and math.isfinite(v)) else None
 
 
 def price_call(p: dict, tin: int, tout: int) -> float | None:
@@ -536,10 +581,13 @@ _TITLE_LINE = re.compile(rb'"type"\s*:\s*"(?:custom-title|ai-title)"')
 _SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
-def _epoch(v) -> float | None:
+def _epoch(v, zoned: bool = False) -> float | None:
+    """Epoch seconds of a written time, None when it isn't one. `zoned`: also None without a zone, since a guess could be
+    hours off."""
     if isinstance(v, str):
         try:
-            return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+            at = datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return None if zoned and at.tzinfo is None else at.timestamp()
         except (ValueError, OverflowError, OSError):  # a date no clock can hold: no time, not a failed poll
             return None
     return None
@@ -575,7 +623,7 @@ def session_title(path: Path) -> str | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict):
             continue
@@ -607,7 +655,7 @@ def stopped_turn(path: Path) -> dict | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict) or r.get("type") not in ("user", "assistant"):
             continue
@@ -634,7 +682,7 @@ def moved_on_since(path: Path, at: float) -> bool:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(r, dict) and r.get("type") in ("user", "assistant"):
             t = _epoch(r.get("timestamp"))
@@ -646,7 +694,8 @@ def moved_on_since(path: Path, at: float) -> bool:
 def unanswered_question(path: Path) -> dict | None:
     """The question a Claude Code session is waiting on, from the end of its transcript: an AskUserQuestion tool call
     with no tool result after it. {"question": text, "cwd": folder or None, "at": epoch or None}, the latest if several;
-    None when everything asked was answered, or the file can't be read. The last QUESTION_TAIL bytes are read first; if
+    None when everything asked was answered, or the file can't be read. A later turn doesn't end the wait: the same session
+    may be open in two windows, and then the first still asks. The last QUESTION_TAIL bytes are read first; if
     no whole line in them holds a question (a long line after it can push it out) the window doubles, up to
     QUESTION_TAIL_MAX. A line that doesn't parse is skipped, and nothing but the question's own words is returned."""
     lines = _tail_lines(path, _ASK_CALL)
@@ -659,7 +708,7 @@ def unanswered_question(path: Path) -> dict | None:
             continue
         try:
             r = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(r, dict):
             continue
@@ -692,7 +741,7 @@ def raise_risk(alerter, tool_id: str, raw_cmd: str, ev: dict) -> None:
         return
     alerter.raise_(risks.severity(found), "ai_commands", f"{ev['agent']} ran a risky command",
                    ev["cmd"] + "\n" + "\n".join("• " + text for _, text in found),
-                   fingerprint="ai-cmd-" + str(tool_id)[:80],
+                   fingerprint="ai-cmd-" + str(tool_id)[:80], masked=True,
                    data={"cwd": ev["cwd"], "why": ev["why"], **({"worktree": ev["worktree"]} if "worktree" in ev else {}),
                          "actor": {"kind": "ai", "name": ev["agent"], **({"model": ev["model"]} if "model" in ev else {})}})
 
@@ -722,6 +771,8 @@ class ClaudeCodeWatcher:
         self.dir = claude_code_project_dir(root, claude_home)
         self.worktrees_dir = root / ".claude" / "worktrees"
         self.tails: dict[Path, Tail] = {}
+        self._started = time.time(), time.monotonic()
+        self._late: set[Path] = set()  # transcripts that appeared after the start, read from their first line
         self.seen: dict[str, None] = {}  # insertion-ordered, so trimming drops the oldest
         self.alerter = None  # set by watch(): risky commands the AI runs become alerts (risks.py)
         self.prompts_file: Path | None = None  # set by watch(): permission prompts the `gate notify` hook wrote down
@@ -729,6 +780,11 @@ class ClaudeCodeWatcher:
         self._untimed: dict[tuple[Path, str], float] = {}  # stops whose line has no readable time -> when first seen
         for p, _ in self._transcripts():
             self.tails[p] = Tail(p)  # skip transcript history predating this watch
+
+    def _since(self) -> float:
+        """When this watch began, on the wall clock as it is now: one set back since then must not make new lines look old."""
+        wall, mono = self._started
+        return min(wall, time.time() - (time.monotonic() - mono)) - 1
 
     def available(self) -> bool:
         return self.dir.is_dir() or any(d.is_dir() for d in self.worktrees().values())
@@ -753,14 +809,17 @@ class ClaudeCodeWatcher:
         """The transcript files this watcher tails, for the Dashboard's Agents' tools lane (board.AgentTools)."""
         return [p for p, _ in self._transcripts()]
 
-    def _events(self, line: str, subagent: bool, worktree: str | None = None) -> list[dict]:
+    def _events(self, line: str, subagent: bool, worktree: str | None = None, since: float | None = None) -> list[dict]:
         if '"assistant"' not in line:  # cheap pre-filter: most lines are tool results
             return []
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         if not isinstance(r, dict) or r.get("type") != "assistant":
+            return []
+        at = _epoch(r.get("timestamp"), zoned=True) if since is not None else None
+        if at is not None and at < since:  # copied by a fork or a resume, or read again after a rewrite: that work isn't new
             return []
         msg = r.get("message") if isinstance(r.get("message"), dict) else {}
         model = msg.get("model")
@@ -792,7 +851,7 @@ class ClaudeCodeWatcher:
             except (ValueError, OSError):
                 home = str(Path.home())
                 where = "~" + cwd[len(home):] if cwd.startswith(home) else cwd
-        ev = {"type": "command", "cmd": redact(cmd, 1000), "cwd": where[:300], "actor": "ai",
+        ev = {"type": "command", "cmd": redact_command(cmd, 1000), "cwd": where[:300], "actor": "ai",
               "agent": "Claude Code" + (" (subagent)" if subagent else ""),
               "why": redact(str(inp.get("description") or ""), 200) or None}
         if worktree:
@@ -803,8 +862,9 @@ class ClaudeCodeWatcher:
         return ev
 
     def _stall_alert(self, r: dict, content: list, subagent: bool, worktree: str | None) -> None:
-        """Claude Code gave up a turn on its own and waits for a person: it writes a "<synthetic>" line marked
-        isApiErrorMessage, with the kind in apiError (usage_limit_reached carries the reset time in its text).
+        """Claude Code gave up a turn on its own (a session then waits for a person,
+        a subagent reports to Claude): it writes a "<synthetic>" line marked isApiErrorMessage, with the
+        kind in apiError (usage_limit_reached carries the reset time in its text).
         One alert per line: the fingerprint is the line's uuid, so reading the transcript again never repeats it."""
         if self.alerter is None:
             return
@@ -858,7 +918,9 @@ class ClaudeCodeWatcher:
 
     def waiting_questions(self, now: float | None = None) -> list[dict]:
         """Sessions of this project (and its worktrees) that wait on a question Claude asked, newest first. Read only:
-        the question is masked and cut, and a session whose transcript hasn't moved for a day isn't waiting, it was left."""
+        the question is masked and cut, and a session whose transcript hasn't moved for a day isn't waiting, it was left.
+        A forked session holds a copy of the question it was made from, and nothing in the transcripts says which of the
+        two waits, so both are listed: a row too many is better than a hidden wait."""
         now = time.time() if now is None else now
         out = []
         for p, worktree in self._transcripts():
@@ -933,10 +995,12 @@ class ClaudeCodeWatcher:
         for line in self._prompts_tail.lines():
             try:
                 r = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what the parser can hold
                 continue
             if not isinstance(r, dict) or not isinstance(r.get("transcript"), str):
                 continue
+            if isinstance(r.get("at"), (int, float)) and r["at"] < self._since():
+                continue  # from before this watch: the file was trimmed, so the tail began again at its start
             mine, worktree = self._owner(r["transcript"])
             key = f"perm-{r.get('session')}-{r.get('at')}"[:120]
             if not mine or key in self.seen:
@@ -974,16 +1038,20 @@ class ClaudeCodeWatcher:
         current = self._transcripts()
         live = {p for p, _ in current}
         for gone in [p for p in self.tails if p not in live]:
+            self._late.discard(gone)
             del self.tails[gone]  # its worktree was removed (or the file deleted): stop tailing it
         for p, worktree in current:
             if p not in self.tails:
                 t = Tail(p)
-                t.offset = 0  # a transcript that started after we began watching: read it all
+                t.offset = 0  # a transcript that started after we began watching: read it all (but see _events)
+                self._late.add(p)
                 self.tails[p] = t
             sub = p.parent.name == "subagents"
-            for line in self.tails[p].lines():
+            lines = self.tails[p].lines()  # first: it notices a rewritten file
+            since = self._since() if p in self._late or self.tails[p].restarted else None
+            for line in lines:
                 try:
-                    events.extend(self._events(line, sub, worktree))
+                    events.extend(self._events(line, sub, worktree, since))
                 except (TypeError, AttributeError, ValueError):
                     continue  # a line of the wrong shape: skip it, keep the turns after it
         return events

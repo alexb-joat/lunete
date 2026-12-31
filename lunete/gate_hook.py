@@ -4,7 +4,7 @@
 
 Claude Code sends the call as JSON on stdin. This prints Claude Code's answer as JSON on stdout and always exits 0:
 a hook that crashes or times out lets the call through, so every failure here becomes `gate.fallback()` instead.
-- Not Bash, or no danger rule matches by `risks.classify` (a caution rule runs, and shows in Review after): prints
+- Not a shell tool (SHELLS, or a name like one), or no danger rule matches by `risks.classify` (a caution rule runs and shows in Review after): prints
   nothing and opens no connection (the normal flow runs).
 - Danger: asks the running Lunete (port from `server.json`, key from `gate-token`) and waits for a person.
 """
@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import signal
 import socket
 import sys
 import threading
@@ -21,6 +23,19 @@ from pathlib import Path
 
 from .risks import classify, holds
 
+# The shell tools that are documented, by the program that has them (docs/approvals.md, "Other programs"). Their command
+# is `tool_input.command`, and it goes through the same rules as Bash.
+CLAUDE_SHELLS = ("Bash", "PowerShell", "Monitor")  # Claude Code. Monitor can also watch a WebSocket: no command then
+SHELLS = (*CLAUDE_SHELLS, "Shell",  # Grok Build's Agents Window (formerly Cursor)
+          "run_terminal_command", "run_terminal_cmd", "bash", "monitor",  # Grok Build's terminal
+          "exec")  # Devin CLI
+# A name that reads like a shell's. An MCP server's shell is only known by it.
+SHELL_WORDS = "[Ss]hell|[Bb]ash|[Tt]erminal|[Ee]xec|[Cc]ommand"
+# The hook's matcher in the settings file. One regular expression that Claude Code, Grok Build and Devin CLI all read.
+MATCHER = f"^({'|'.join(SHELLS)})$|^mcp__.*({SHELL_WORDS})"
+UNREADABLE = ("Lunete couldn't read this command (it arrived cut short or in a form Lunete doesn't know), so nobody "
+              "could approve it; run it yourself.")
+
 # Claude Code runs this before every Bash command, so a harmless one must cost almost nothing: the heavier modules
 # (`gate`, `http.client`, the data folder lookup in __main__) are imported only on the path that needs them.
 
@@ -28,10 +43,12 @@ from .risks import classify, holds
 # import, is what broke). A deny, because a hook that crashes exits 1 and Claude Code lets the command run
 # (docs/design/gate-facts.md rows A and D: a deny blocks, even in bypass mode). The same text sits in __main__.py.
 LAST_RESORT = ('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", '
-               '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')
+               '"permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}, '
+               '"decision": "block", "reason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}')
 
 MAX_WAIT_S = 1800  # the longest wait Settings allows
 CLIENT_MARGIN_S = 30  # the hook waits this much longer than Lunete does, so Lunete's own answer always arrives first
+JUDGE_BUDGET_S = 20  # the longest the rules may take: a hook killed at its timeout lets the command run
 KEY_HEADER = "X-Lunete-Gate"  # carries the signature of the request, never the key
 REPLY_HEADER = "X-Lunete-Gate-Reply"  # Lunete's signature of its reply: without it the reply is not believed
 
@@ -158,18 +175,108 @@ def ask(home: Path, body: dict, limit: float | None = None) -> dict | None:
     raise Unanswered("error")
 
 
+def _judge(command: str) -> list[tuple[str, str]]:
+    """`classify` with a time budget. Running out raises, which run() answers with the fallback (never allow). The
+    regex engine lets a signal in between its steps, a thread can't. Without SIGALRM (Windows) there is no budget."""
+    if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+        return classify(command)
+
+    def late(*_):
+        raise TimeoutError("judging the command took too long")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, JUDGE_BUDGET_S)
+    try:
+        return classify(command)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def _says(part) -> bool:
+    """Whether a field of a call holds anything: not when it is missing, empty, blank, or a list of nothing else."""
+    if isinstance(part, str):
+        return bool(part.strip())
+    return any(map(_says, part)) if isinstance(part, list) else part is not None
+
+
+def _takes_cmd(tool_input: dict) -> bool:
+    """Whether an unknown shell's command is read from `cmd`: `command` is no text or list, or is empty and `cmd`
+    is text or a list of text that isn't."""
+    command, cmd = tool_input.get("command"), tool_input.get("cmd")
+    if not isinstance(command, (str, list)):
+        return True
+    text = isinstance(cmd, str) or (isinstance(cmd, list) and all(isinstance(c, str) for c in cmd))
+    return text and _says(cmd) and not _says(command)
+
+
+def command_of(name: str, tool_input) -> str | None:
+    """The command a shell tool is about to run; None when the input names none."""
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    if name in SHELLS:
+        return command if isinstance(command, str) else None
+    command = tool_input.get("cmd") if _takes_cmd(tool_input) else command  # an unknown shell: the usual other name
+    args = tool_input.get("args")
+    args = args if isinstance(args, list) and all(isinstance(a, str) for a in args) else []
+    if isinstance(command, list) and command and all(isinstance(c, str) for c in command):
+        import shlex
+        # Program and arguments, as mcp-shell-server takes them; or, when the first item holds a space, whole command
+        # lines. A program path can hold a space too and nothing tells the two apart, so then the list is judged both ways.
+        tail = f" {shlex.join(args)}" if args else ""
+        if " " in command[0].strip():
+            return " ".join(command + args) + "\n" + "\n".join(command) + tail
+        return (shlex.join(command) + tail).strip()
+    if not isinstance(command, str):
+        return None
+    if args:
+        import shlex
+        command = f"{command} {shlex.join(args)}".strip()
+    return command
+
+
+def unread_parts(name: str, tool_input) -> list[str]:
+    """Which parts of an unknown shell's call `command_of` passes over: a `command` that is no text or list, a `cmd`
+    that differs from the `command` it read, `args` that is no list of text, and any `script`."""
+    if name in SHELLS or not isinstance(tool_input, dict):
+        return []
+    cmd, args, script = tool_input.get("cmd"), tool_input.get("args"), tool_input.get("script")
+    command, takes_cmd = tool_input.get("command"), _takes_cmd(tool_input)
+    odd, other = takes_cmd and _says(command), not takes_cmd and _says(cmd) and cmd != command
+    read = isinstance(args, list) and all(isinstance(a, str) for a in args)
+    missed = (("command", odd), ("cmd", other), ("args", args and not read), ("script", script))
+    return [part for part, yes in missed if yes]
+
+
+def asks_claude(call) -> bool:
+    """Whether this call can be answered with "ask". Devin CLI has no such answer and Grok Build's Agents Window doesn't
+    enforce it, so a command of theirs would just run: they get a yes or a no."""
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    return isinstance(name, str) and (name in CLAUDE_SHELLS or name.startswith("mcp__"))
+
+
 def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> dict | None:
     """The hook's answer for one call as JSON on stdin, or None for 'no opinion'. May raise: run() catches."""
     call = json.loads(raw)
-    if not isinstance(call, dict) or call.get("tool_name") != "Bash":
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    if not isinstance(name, str) or not (name in SHELLS or re.search(SHELL_WORDS, name)):
         return None
     tool_input = call.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not holds(classify(command)):
-        return None  # harmless, or only a caution rule: no network, no wait
-    mode = call.get("permission_mode")
+    if isinstance(tool_input, str) and tool_input.endswith(" [truncated]"):  # Grok Build sends an input over 128 KB as one cut string
+        from . import gate
+        return gate.decision("deny", UNREADABLE)
+    command, unread = command_of(name, tool_input), unread_parts(name, tool_input)
+    shown = "".join(c for c in name[:80] if c.isprintable())
+    if command is None:
+        if name in SHELLS:
+            return None
+        return {"systemMessage": f"Lunete didn't check {shown}: it can't read which command this tool runs."}
+    if not holds(_judge(command)):  # harmless, or only a caution rule: no network, no wait
+        return {"systemMessage": f"Lunete checked only a part of {shown}: it can't read its {' and '.join(unread)}."} if unread else None
+    mode = call.get("permission_mode") if asks_claude(call) else None
     body = {"session_id": call.get("session_id"), "cwd": call.get("cwd"), "tool_use_id": call.get("tool_use_id"),
-            "permission_mode": mode, "command": command}
+            "permission_mode": mode, "command": command, **({"unread": unread} if unread else {})}
     try:
         return asker(home_fn(), body) if limit is None else asker(home_fn(), body, limit=limit)
     except Unanswered as e:
@@ -177,21 +284,35 @@ def check(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None 
         return gate.fallback(mode, e.cause)
 
 
+def heard(call, out: dict) -> dict:
+    """The same answer in the words the calling program acts on. Devin CLI documents only a top-level `decision`:
+    "block" (its shell is `exec`); an "ask" that the program can't ask becomes a refusal."""
+    answer = out.get("hookSpecificOutput")
+    if not isinstance(answer, dict):
+        return out
+    name = call.get("tool_name") if isinstance(call, dict) else None
+    if answer["permissionDecision"] == "ask" and name is not None and not asks_claude(call):
+        answer["permissionDecision"] = "deny"
+    if answer["permissionDecision"] == "deny" and (name == "exec" or str(name).startswith("mcp__")):
+        out.update(decision="block", reason=answer["permissionDecisionReason"])
+    return out
+
+
 def run(raw: str, home_fn: Callable[[], Path], asker=ask, limit: float | None = None) -> str:
     """What the hook prints: '' for no opinion, else one line of JSON. Never raises."""
-    mode = None
+    call = mode = None
     try:
         try:
             call = json.loads(raw)
-            mode = call.get("permission_mode") if isinstance(call, dict) else None
+            mode = call.get("permission_mode") if asks_claude(call) else None
         except ValueError:
             pass
         out = check(raw, home_fn, asker, limit)
-        return "" if out is None else json.dumps(out)
+        return "" if out is None else json.dumps(heard(call, out))
     except Exception:  # a crash would let the call through: answer as if nobody could be asked
         try:
             from . import gate
-            return json.dumps(gate.fallback(mode, "error"))
+            return json.dumps(heard(call, gate.fallback(mode, "error")))
         except Exception:  # even the fallback can't be built
             return LAST_RESORT
 

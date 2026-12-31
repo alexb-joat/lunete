@@ -9,11 +9,14 @@ Experimental: tested on Windows CI only, never on a Windows desktop yet.
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import os
 import shutil
 import subprocess
 import threading
 from ctypes import wintypes
+
+from .programs import which
 
 EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -84,8 +87,19 @@ def available() -> bool:
 
 
 def default_shell() -> list[str]:
-    ps = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
-    return [ps, "-NoLogo"] if ps else [os.environ.get("COMSPEC") or "cmd.exe"]
+    """PowerShell, or else cmd, by its full path: Windows searches the current folder first, and Lunete may have been
+    started in a project that holds a file of that name."""
+    for name in ("pwsh.exe", "powershell.exe"):
+        ps = shutil.which(name)
+        if ps and ntpath.isabs(ps):
+            return [ps, "-NoLogo"]
+        ps = which(name)
+        if ps:
+            return [ps, "-NoLogo"]
+    cmd = os.environ.get("COMSPEC") or ""
+    if not ntpath.isabs(cmd):
+        cmd = ntpath.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "cmd.exe")
+    return [cmd]
 
 
 def _coord(size) -> COORD:

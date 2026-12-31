@@ -254,7 +254,7 @@ class GistFailing(Base):
             for later in range(0, 300, S.TICK_S):
                 self.tick(s, t + later)
         self.assertLessEqual(read.call_count, 5)
-        self.assertEqual(s.cfg["last_error"], "GitHub refused")
+        self.assertIn("GitHub refused. Nothing is sent from here until", s.cfg["last_error"])
 
 
 class Worker(Base):
@@ -264,7 +264,7 @@ class Worker(Base):
         with mock.patch.object(S.FolderBackend, "read", side_effect=S.SyncError("away")), \
                 mock.patch.object(S, "write_private", side_effect=OSError(28, "No space left on device")):
             self.tick(s, t)
-        self.assertEqual(s.cfg["last_error"], "away")
+        self.assertIn("away. Nothing is sent from here until", s.cfg["last_error"])
 
 
 class DamagedKey(Base):

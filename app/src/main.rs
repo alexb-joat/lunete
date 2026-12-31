@@ -4,9 +4,10 @@
 //! The page is Lunete's own, from 127.0.0.1, and gets no access to the app: no commands are defined and none are allowed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use lunete_app_core::{data_home, pair, Failure, Instance, Lunete, Setup, Stops, PORT};
+use lunete_app_core::{asked, data_home, pair, refused, Asked, Failure, Instance, Lunete, Setup, Stops, PORT};
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionKind, PermissionResponse};
 use tauri::window::Color;
@@ -16,14 +17,48 @@ type Shown = Arc<Mutex<Option<Lunete>>>;
 
 const HOME: [&str; 3] = ["LUNETE_HOME", "HLIDSKJALV_HOME", "ARCADE_HOME"];
 
+const HELP: &str = "\
+Lunete in its own window.
+
+usage: lunete-app [folder]
+
+  folder     the project to watch. Without it: the one Lunete watched last, or a question the first time.
+             If the window is open already, it changes to this project.
+  --version  the version
+  --help     this text";
+
+/// The link behind Settings > This computer > Pick another folder. The window takes it instead of following it, and all it
+/// can do is ask the person for a folder.
+const PICK: &str = "lunete-app:pick";
+
+/// A wish for another project, from the page or from a later launch.
+enum Want {
+    Pick,
+    Folder(PathBuf),
+}
+
 fn main() {
+    let folder = match asked(std::env::args_os().skip(1)) {
+        Ok(Asked::Open(folder)) => folder,
+        Ok(Asked::Help) => return println!("{HELP}"),
+        Ok(Asked::Version) => return println!("lunete-app {}", env!("CARGO_PKG_VERSION")),
+        Err(why) => {
+            eprintln!("lunete-app: {why}");
+            std::process::exit(2);
+        }
+    };
+    let (want, wants) = mpsc::channel();
+    let typed = want.clone();
     let app_handle: Arc<OnceLock<AppHandle>> = Arc::default();
     let to_show = app_handle.clone();
     let given = first_env(&HOME); // by the same names `python -m lunete` reads
     let named = given.is_some();
     let home = data_home(given, &std::env::home_dir().unwrap_or_default(), &python());
     let token = first_env(&["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]).and_then(|t| t.into_string().ok());
-    let instance = match Instance::first(&home, token.as_deref(), move |token| {
+    let instance = match Instance::first(&home, token.as_deref(), folder.as_deref(), move |token, folder| {
+        if let Some(folder) = folder {
+            let _ = typed.send(Want::Folder(folder));
+        }
         if let Some(app) = to_show.get() {
             come_forward(app, token);
         }
@@ -38,9 +73,9 @@ fn main() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let _ = app_handle.set(handle.clone());
-            let window = window(app)?;
+            let window = window(app, want)?;
             std::thread::spawn(move || match instance {
-                Ok(_held) => run(&handle, &window, setup(home, named), &ours),
+                Ok(_held) => run(&handle, &window, setup(home, named, folder), &ours, &wants),
                 Err(f) => give_up(&handle, &f),
             });
             Ok(())
@@ -57,7 +92,8 @@ fn main() {
 }
 
 /// Opens Lunete's page, then watches over a Lunete the app started for as long as the window is open.
-fn run(app: &AppHandle, window: &WebviewWindow, setup: Setup, shown: &Shown) {
+fn run(app: &AppHandle, window: &WebviewWindow, setup: Setup, shown: &Shown, wants: &Receiver<Want>) {
+    let waiting = window.url().ok(); // the app's own page, "Starting…"
     let log = setup.home.join("app.log");
     let lunete = match setup.open(|why| pick_folder(app, window, why)) {
         Ok(Some(l)) => l,
@@ -65,18 +101,22 @@ fn run(app: &AppHandle, window: &WebviewWindow, setup: Setup, shown: &Shown) {
         Err(f) => return give_up(app, &f),
     };
     let port = lunete.port();
+    let kept = setup.folder.as_ref().filter(|f| !lunete.watches(f)).and_then(|_| lunete.cant_change(&setup));
     *shown.lock().unwrap() = Some(lunete);
-    // Unpaired, the page still shows everything; only changes need the link, and Settings > Pairing can do it too.
-    let url = pair(&setup, port).unwrap_or_else(|f| {
-        eprintln!("lunete-app: {} {}", f.what, f.details);
-        format!("http://127.0.0.1:{port}/")
-    });
-    if let Err(e) = window.navigate(url.parse().expect("a link made from a port number")) {
-        eprintln!("lunete-app: the page couldn't be opened: {e}");
+    open_page(window, &setup, port);
+    if let Some(f) = kept {
+        tell(app, &f);
     }
     let mut stops = Stops::default();
     loop {
-        std::thread::sleep(Duration::from_secs(1));
+        let mut want = wants.recv_timeout(Duration::from_secs(1)).ok();
+        while let Some(w) = want {
+            if let Err(f) = change(app, window, &setup, shown, waiting.as_ref(), w) {
+                return give_up(app, &f);
+            }
+            // A second press while the question was open asks nothing new; a folder typed in a terminal meanwhile does.
+            want = wants.try_iter().filter(|w| matches!(w, Want::Folder(_))).last();
+        }
         let mut shown = shown.lock().unwrap();
         let Some(l) = shown.as_mut() else { return }; // quitting
         if l.died() {
@@ -92,12 +132,74 @@ fn run(app: &AppHandle, window: &WebviewWindow, setup: Setup, shown: &Shown) {
     }
 }
 
-fn window(app: &tauri::App) -> tauri::Result<WebviewWindow> {
+/// Opens Lunete's page, paired. Unpaired, the page still shows everything; only changes need the link, and Settings >
+/// Pairing can do it too.
+fn open_page(window: &WebviewWindow, setup: &Setup, port: u16) {
+    let url = pair(setup, port).unwrap_or_else(|f| {
+        eprintln!("lunete-app: {} {}", f.what, f.details);
+        format!("http://127.0.0.1:{port}/")
+    });
+    if let Err(e) = window.navigate(url.parse().expect("a link made from a port number")) {
+        eprintln!("lunete-app: the page couldn't be opened: {e}");
+    }
+}
+
+/// Watches another project, or says why not. An error means that nothing runs any more.
+fn change(app: &AppHandle, window: &WebviewWindow, setup: &Setup, shown: &Shown, waiting: Option<&Url>, want: Want) -> Result<(), Failure> {
+    // The lock is never held while a question is open: closing the window needs it.
+    let ask_lunete = |f: &dyn Fn(&Lunete) -> Option<Failure>| shown.lock().unwrap().as_ref().and_then(f);
+    let folder = match want {
+        Want::Folder(folder) => folder,
+        Want::Pick => {
+            if let Some(f) = ask_lunete(&|l| l.cant_change(setup)) {
+                tell(app, &f);
+                return Ok(());
+            }
+            let mut answer = ask_folder(app, None);
+            while let Some(why) = answer.as_deref().and_then(refused) {
+                answer = ask_folder(app, Some(why));
+            }
+            let Some(folder) = answer else { return Ok(()) };
+            folder
+        }
+    };
+    if shown.lock().unwrap().as_ref().is_none_or(|l| l.watches(&folder)) {
+        return Ok(()); // watched already, or the window is closing
+    }
+    if let Some(f) = ask_lunete(&|l| l.cant_change(setup)) {
+        tell(app, &f);
+        return Ok(());
+    }
+    if let Some(page) = waiting {
+        let _ = window.navigate(page.clone());
+    }
+    let (done, port) = {
+        let mut shown = shown.lock().unwrap();
+        let Some(l) = shown.as_mut() else { return Ok(()) };
+        let done = l.change(setup, &folder);
+        if l.died() {
+            return done;
+        }
+        (done, l.port())
+    };
+    open_page(window, setup, port);
+    if let Err(f) = done {
+        tell(app, &f);
+    }
+    Ok(())
+}
+
+fn window(app: &tauri::App, want: Sender<Want>) -> tauri::Result<WebviewWindow> {
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Lunete")
         .inner_size(1280.0, 840.0)
         .min_inner_size(360.0, 480.0)
-        .on_navigation(|url| {
+        .initialization_script(format!("window.luneteApp = {{ pick: \"{PICK}\" }};")) // Settings shows its row by this
+        .on_navigation(move |url| {
+            if url.as_str() == PICK {
+                let _ = want.send(Want::Pick);
+                return false;
+            }
             let inside = url.scheme() == "tauri" || is_lunete(url);
             if !inside {
                 open_outside(url);
@@ -191,16 +293,28 @@ fn pick_folder(app: &AppHandle, window: &WebviewWindow, why: Option<&str>) -> Op
         page.set_fragment(Some("pick")); // ui/index.html says what to do instead of "Starting…"
         let _ = window.navigate(page);
     }
+    let folder = ask_folder(app, why);
+    if let (Some(_), Ok(mut page)) = (&folder, window.url()) {
+        page.set_fragment(Some("start"));
+        let _ = window.navigate(page);
+    }
+    folder
+}
+
+fn ask_folder(app: &AppHandle, why: Option<&str>) -> Option<PathBuf> {
     if let Some(why) = why.map(str::to_owned) {
         ask(app, move || rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Info).set_title("Pick a project folder").set_description(why).show());
     }
     let start = std::env::home_dir().unwrap_or_default();
     let folder = ask(app, move || rfd::AsyncFileDialog::new().set_title("Which project should Lunete watch?").set_directory(start).pick_folder())?;
-    if let Ok(mut page) = window.url() {
-        page.set_fragment(Some("start"));
-        let _ = window.navigate(page);
-    }
     folder.map(|f| f.path().to_owned())
+}
+
+/// Says why the project stays as it is; the window goes on.
+fn tell(app: &AppHandle, f: &Failure) {
+    eprintln!("lunete-app: {}\n{}", f.what, f.details);
+    let (title, text) = (f.what.clone(), f.details.clone());
+    ask(app, move || rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Info).set_title(title).set_description(text).show());
 }
 
 fn give_up(app: &AppHandle, f: &Failure) {
@@ -225,8 +339,8 @@ fn python() -> std::ffi::OsString {
 }
 
 /// `named`: the environment names the data folder, so Lunete gets it as a full path.
-fn setup(home: PathBuf, named: bool) -> Setup {
+fn setup(home: PathBuf, named: bool, folder: Option<PathBuf>) -> Setup {
     let port = first_env(&["LUNETE_PORT", "HLIDSKJALV_PORT", "ARCADE_PORT"]).and_then(|p| p.to_str()?.parse().ok()).unwrap_or(PORT);
     let env = if named { vec![(HOME[0].into(), home.clone().into())] } else { vec![] };
-    Setup { home, python: vec![python(), "-m".into(), "lunete".into()], env, port, patience: Duration::from_secs(60) }
+    Setup { home, python: vec![python(), "-m".into(), "lunete".into()], env, port, folder, patience: Duration::from_secs(60) }
 }

@@ -35,6 +35,7 @@ TEXT_MARKS = (
     ("app.js", 'f.edits > 1 ? `edited ${f.edits}×`', "×"),       # "edited 3×": a count
     ("app.js", '${f.edits > 1 ? `, ${f.edits}×` : ""}', "×"),
     ("app.js", 'risks.map(r => "• " + r.text).join("\\n")', "•"),  # bullets in an alert's plain-text detail
+    *[("app.js", 'text: "••• marks text Lunete hid', "•")] * 3,    # the mask itself, named in an approval card's notice
     ("index.html", 'data-s="1" aria-pressed="true">1×<', "×"),     # Replay's speeds
     ("index.html", 'data-s="3" aria-pressed="false">3×<', "×"),
 )

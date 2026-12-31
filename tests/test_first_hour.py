@@ -22,6 +22,7 @@ from unittest import mock
 
 import lunete
 from lunete import __main__ as cli
+from lunete import gate_install
 from lunete.settings import Settings
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -194,7 +195,7 @@ class GateStatus(FirstHour):
 
     def hook_in(self, file: Path) -> Path:
         file.parent.mkdir(parents=True, exist_ok=True)
-        hook = {"type": "command", "command": "python3 -m lunete gate check", "timeout": 600}
+        hook = {"type": "command", "command": gate_install.hook_command(), "timeout": 600}
         file.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}), encoding="utf-8")
         return file
 
@@ -252,6 +253,15 @@ class Docs(unittest.TestCase):
     def test_the_guide_links_a_file_the_package_does_not_have(self):
         self.assertIn("/blob/main/prices.example.json)", self.guide)
         self.assertTrue((ROOT / "prices.example.json").is_file())
+
+    def test_no_sample_price_is_zero(self):
+        # A cloud model at $0 counts nothing, so its calls pass every cap; people copy the sample as it is.
+        sample = json.loads((ROOT / "prices.example.json").read_text(encoding="utf-8"))
+        models = {name: price for name, price in sample.items() if not name.startswith("_")}
+        self.assertTrue(models)
+        for name, price in models.items():
+            for side in ("input", "output"):
+                self.assertGreater(price[side], 0, f"{name}: {side}")
 
     def test_the_guides_settings_example_is_a_whole_file(self):
         block = re.search(r"```json\n(\{\"runs\".*?)\n```", self.guide, re.S)

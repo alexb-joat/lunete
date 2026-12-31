@@ -116,6 +116,42 @@ class FallbackTest(unittest.TestCase):
         self.assertTrue(gate.fallback("auto", "token")["hookSpecificOutput"]["permissionDecisionReason"].startswith("Lunete didn't accept"))
 
 
+class ProjectNameTest(unittest.TestCase):
+    """What an alert calls the project a command is for: the repo's folder, and the worktree when it is one."""
+
+    def test_the_repo_not_the_folder_inside_it_and_the_worktree_by_name(self):
+        tmp = temp_home(self)
+        shop = tmp / "shop"
+        (shop / ".git" / "worktrees" / "cart").mkdir(parents=True)
+        (shop / "src" / "api").mkdir(parents=True)
+        inside = shop / ".claude" / "worktrees" / "fix-cart"
+        inside.mkdir(parents=True)
+        (inside / ".git").write_text(f"gitdir: {(shop / '.git' / 'worktrees' / 'fix-cart').as_posix()}\n")
+        beside = tmp / "elsewhere"
+        (beside / "deep").mkdir(parents=True)
+        (beside / ".git").write_text(f"gitdir: {(shop / '.git' / 'worktrees' / 'cart').as_posix()}\n")
+        loose = tmp / "loose"
+        loose.mkdir()
+        for cwd, want in ((shop, ("shop", None)), (shop / "src" / "api", ("shop", None)), (inside, ("shop", "fix-cart")),
+                          (beside / "deep", ("shop", "cart")), (loose, ("loose", None)), (tmp / "gone" / "app", ("app", None))):
+            self.assertEqual(gate.project_of(str(cwd)), want, cwd)
+
+    def test_odd_folders_give_a_name_and_never_an_error(self):
+        tmp = temp_home(self)
+        (tmp / "sub").mkdir()
+        (tmp / "sub" / ".git").write_bytes(b"\xff\xfe not a git file")
+        self.assertEqual(gate.project_of(str(tmp / "sub")), ("sub", None))
+        for cwd in ("", "relative/dir", "/", "a\0b", "\udcff", "/x" * 400):
+            name, worktree = gate.project_of(cwd)
+            self.assertIsInstance(name, str)
+            self.assertIsNone(worktree)
+
+    def test_the_page_gets_both_names(self):
+        g = gate.Gate(temp_home(self))
+        g.submit(ask_body(RM))
+        self.assertEqual([(p["project"], p["worktree"]) for p in g.pending()], [gate.project_of(ask_body(RM)["cwd"])])
+
+
 class StoreTest(unittest.TestCase):
     def setUp(self):
         self.home = temp_home(self)
@@ -875,13 +911,13 @@ class InstallTest(unittest.TestCase):
         original = '{\n  "model": "haiku",\n  "permissions": {"allow": ["Bash(ls)"]}\n}\n'
         self.path.write_text(original)
         self.assertEqual(self.install(), 0)
-        self.assertIn('+        "matcher": "Bash"', self.text())  # the exact diff was printed first ...
+        self.assertIn('+        "matcher": ' + json.dumps(gate_hook.MATCHER), self.text())  # the exact diff was printed first ...
         self.assertNotIn('-  "model"', self.text())  # ... and shows only the hook: the rest of the file isn't reformatted
         self.assertIn('+  "permissions": {"allow": ["Bash(ls)"]},', self.text())  # (a comma is the only thing that changes)
         self.assertIn("gate check", self.text())
         groups = self.hooks()
         self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0]["matcher"], "Bash")
+        self.assertEqual(groups[0]["matcher"], gate_hook.MATCHER)
         hook = groups[0]["hooks"][0]
         self.assertEqual(hook["type"], "command")
         self.assertTrue(gi.HOOK_RE.search(hook["command"]))
@@ -1021,6 +1057,53 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.remove(), 0)
         self.assertEqual(self.path.read_bytes(), original)  # still untouched since install: the original comes back
 
+    def test_one_install_renews_a_hook_that_a_project_file_can_stop(self):
+        self.install()
+        data = json.loads(self.path.read_text())
+        for event in ("PreToolUse", "Notification"):  # as 0.8.4 wrote them: without -I
+            [hook] = data["hooks"][event][0]["hooks"]
+            self.assertIn(" -Ic ", hook["command"])
+            hook["command"] = hook["command"].replace(" -Ic ", " -c ")
+        older = (json.dumps(data, indent=2) + "\n").encode()
+        self.path.write_bytes(older)
+        self.said.clear()
+        self.assertEqual(self.install(dry_run=True), 0)
+        self.assertIn(gi.OLD_LAUNCHER_LINE, self.text())
+        self.assertEqual(self.path.read_bytes(), older)  # shown, and nothing written
+        self.assertEqual(self.install(yes=False), 1)
+        self.assertEqual(self.path.read_bytes(), older)
+        self.said.clear()
+        self.assertEqual(self.install(), 0)
+        said = self.text()
+        self.assertIn("Repaired.", said)
+        self.assertLess(said.index("This is the change to"), said.index("Repaired."))
+        hooks = json.loads(self.path.read_text())["hooks"]
+        for event in ("PreToolUse", "Notification"):
+            [group] = hooks[event]
+            [hook] = group["hooks"]
+            self.assertIn(" -Ic ", hook["command"])
+        self.said.clear()
+        self.assertEqual(self.install(), 0)
+        self.assertIn("Already installed", self.text())
+        self.assertNotIn(gi.OLD_LAUNCHER_LINE, self.text())
+
+    def test_renewing_an_old_hook_says_when_the_data_folder_changes(self):
+        elsewhere = temp_home(self).as_posix()  # the hook's line has forward slashes on Windows too
+        self.install()
+        data = json.loads(self.path.read_text())
+        [hook] = data["hooks"]["PreToolUse"][0]["hooks"]
+        self.assertIn(self.home.resolve().as_posix(), hook["command"])
+        hook["command"] = hook["command"].replace(" -Ic ", " -c ").replace(self.home.resolve().as_posix(), elsewhere)
+        self.path.write_text(json.dumps(data))
+        self.said.clear()
+        self.assertEqual(self.install(), 1)  # --yes doesn't move a hook to another data folder
+        self.assertIn(elsewhere, json.loads(self.path.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.said.clear()
+        self.assertEqual(self.install(yes=False, confirm=lambda _: True), 0)
+        self.assertIn(f"The old hook used Lunete's data in {elsewhere}", self.text())
+        [group] = self.hooks()
+        self.assertIn(" -Ic ", group["hooks"][0]["command"])
+
     def test_install_twice_is_one_hook_and_remove_dry_run_writes_nothing(self):
         self.install()
         before = self.path.read_bytes()
@@ -1127,6 +1210,7 @@ class InstallTest(unittest.TestCase):
         status_(self.path, self.home, out=self.out)
         self.assertIn("Warning: the hook's timeout is not longer than Lunete's wait", self.text())
 
+    @mock.patch.object(gi, "env", lambda name: None)  # the usual data folder: with a chosen one the hint names it too
     def test_the_undo_hint_names_the_settings_file_it_acted_on(self):
         self.install()
         self.assertIn(f"Undo it with `{me()} gate remove --settings {self.path}`", self.text())
@@ -1143,7 +1227,7 @@ class InstallTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LUNETE_HOME": str(self.home)}):
             command = gi.hook_command(self.home, gi.hook_limit(self.home))
             self.assertIn("gate check --home", command)
-            self.assertIn(str(self.home.resolve()), command)
+            self.assertIn(self.home.resolve().as_posix(), command)
             self.assertNotIn("LUNETE_HOME=", command)  # no VAR=value prefix: that is no command on Windows
             self.assertEqual(self.install(), 0)
             written = self.hooks()[0]["hooks"][0]["command"]

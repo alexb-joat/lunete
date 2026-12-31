@@ -7,7 +7,9 @@ The paths are worked out the way the shell would: `cd` words move the folder, `~
 unquoted `*` `?` `[` is globbed. When the paths can't be told without running something, the preview is none at all,
 never a guess. That is the case for: a newline, a redirect, a subshell or group, backticks, a variable other than exactly
 `$HOME` or `${HOME}`, a quoted glob character, a brace list, a `cd` that may not reach the `rm` (`||`, a pipe, `&`),
-and no absolute working folder.
+a name whose folder depends on a `cd` that may not have run (`test -d x && cd x; rm -rf y`) or on what `eval` or `source`
+did, a home folder the command changes, no absolute working folder, a pattern that shells or Python read differently
+(`**`, `[[:digit:]]`, `*/..`), and a link with a slash after it. The card then says that it can't tell.
 
 One budget covers the whole preview, glob expansion included: MAX_SECONDS and MAX_ENTRIES. When it runs out the numbers
 are "at least" (`partial`). The work runs on a thread that is waited for only JOIN_SECONDS, so a hung network mount gives
@@ -23,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-from .redact import redact
+from .redact import redact, visible
 from .risks import RULES
 
 RM_RULE = RULES[0][3]  # the one rule this preview belongs to: "Deletes files and folders for good. ..."
@@ -36,6 +38,16 @@ RESERVED = {"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "wh
             "select", "function", "[[", "coproc"}  # a word like these first in a command changes what runs: no guessing
 CD_LIKE = {"cd", "pushd", "popd", "chdir"}
 KEEPS_CD = {"&&", ";"}  # the only separators after which a `cd` still holds for the next command
+RUNS_HERE = {"command", "builtin", "time"}  # the wrappers behind which a `cd` still moves this shell
+ALWAYS_WORKS = {"echo", "true", ":", "pwd", "export"}  # what follows one of these and `&&` runs for sure
+RUNS_TEXT = {"eval", "source", "."}  # they can move the folder and the home, and the command doesn't show how
+SETS_VARIABLES = {"export", "declare", "typeset", "readonly", "local", "unset", "read"}
+SETS_HOME = re.compile(r"HOME(\+?=|$)")
+SETS_CDPATH = re.compile(r"CDPATH\+?=")  # with it, `cd name` may land in another folder than the one here
+DELETES = re.compile(r"(?<![\w.-])(?:rm|rmdir|unlink|shred)(?![\w.-])|(?<!\S)-delete(?!\S)")
+NESTED_SET = re.compile(r"\[[^\]]*\[")  # `[[:digit:]]` and the like, which Python's glob reads as something else
+ONLY_TEXT = {"echo", "printf", "grep"}  # a delete in their words is only text, unless a pipe hands it on
+FROM_HOME = "home"  # in a Word, in place of True: a character that came from `$HOME`
 
 
 class Unknown(Exception):
@@ -59,7 +71,7 @@ class Budget:
         return True
 
 
-Word = list[tuple[str, bool]]  # (character, quoted): a quoted character is literal, never globbed or expanded
+Word = list[tuple[str, bool | str]] # (character, quoted): a quoted character is literal, never globbed or expanded
 
 
 def _home() -> str:
@@ -136,13 +148,13 @@ def _tokens(command: str) -> list[tuple[str, object]]:
                     i += 2
                 elif d == "$":
                     text, i = _variable(command, i)
-                    word += [(ch, True) for ch in text]
+                    word += [(ch, FROM_HOME) for ch in text]
                 else:
                     word.append((d, True))
                     i += 1
         elif c == "$":
             text, i = _variable(command, i)
-            word += [(ch, True) for ch in text]
+            word += [(ch, FROM_HOME) for ch in text]
             started = True
         else:
             word.append((c, False))
@@ -187,14 +199,53 @@ def _through_link(joined: str) -> bool:
     return False
 
 
-def _segments(toks) -> list[list[Word]]:
-    segments: list[list[Word]] = [[]]
+def _expand(here: str, target: str, budget: Budget) -> list[str]:
+    """What the shell makes of the pattern `target` in the folder `here`: only the command's own words are a pattern, never
+    the folder's name (`app/[id]`). Raises Unknown for a pattern that shells, or Python, read differently."""
+    parts = target.split("/")
+    first = next(i for i, part in enumerate(parts) if any(c in part for c in "*?["))
+    if "**" in target:  # any depth in zsh and with bash's globstar, one level without it
+        raise Unknown("**")
+    if NESTED_SET.search(target):
+        raise Unknown("a set inside a set")
+    if ".." in parts[first:]:  # the pattern may match a link, and `..` goes on from where the link leads
+        raise Unknown("a `..` after a pattern")
+    pattern = os.path.normpath(os.path.join(glob.escape(here), target.replace("[^", "[!")))  # Python knows only [!
+    matches = []
+    for m in glob.iglob(pattern):
+        if not budget.spend():
+            break
+        if target.endswith("/"):  # only folders match, and a link to one does too
+            if os.path.islink(m) and os.path.isdir(m):
+                raise Unknown("a link with a slash after it")
+            if not os.path.isdir(m):
+                continue
+        matches.append(m)
+    return sorted(matches)
+
+
+def _segments(toks) -> list[tuple[str, list[Word]]]:
+    """Each command of the list, with the separator before it (";" for the first)."""
+    segments: list[tuple[str, list[Word]]] = [(";", [])]
     for kind, value in toks:
         if kind == "op":
-            segments.append([])
+            segments.append((value, []))
         else:
-            segments[-1].append(value)
-    return [s for s in segments if s]
+            segments[-1][1].append(value)
+    return [s for s in segments if s[1]]
+
+
+def _program_at(seg: list[Word]) -> int:
+    """Where the program's own name is in a command, past `sudo`, `env`, `A=1` and the like; len(seg) when there is none."""
+    i = 0
+    while i < len(seg) and (_text(seg[i]) in WRAPPERS or ("=" in _text(seg[i]) and not _text(seg[i]).startswith(("-", "/", ".")))):
+        i += 1
+    return i
+
+
+def _program(seg: list[Word]) -> str:
+    i = _program_at(seg)
+    return os.path.basename(_text(seg[i])) if i < len(seg) else ""
 
 
 def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
@@ -205,34 +256,64 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
     budget = budget or Budget()
     toks = _tokens(command)
     segments = _segments(toks)
-    if any(kind == "op" and value not in KEEPS_CD for kind, value in toks) and any(
-            os.path.basename(_text(s[0])) in CD_LIKE for s in segments if s):
+    if any(kind == "op" and value not in KEEPS_CD for kind, value in toks) and any(_program(s) in CD_LIKE for _, s in segments):
         raise Unknown("a cd that may not reach the rm")
-    here = Path(cwd)
+    here: str | None = cwd  # None: it can't be told which folder the shell is in, so only absolute names are known
+    home_known = patterns_known = True
+    runs = True  # whether this command runs for sure, as far as the `&&` before it go
+    maybe_moved = False  # a `cd` that may not have run: its `&&` lead on in its folder, what comes after `;` may be elsewhere
     found: list[str] = []
-    for seg in segments:
-        i = 0
-        while i < len(seg) and (_text(seg[i]) in WRAPPERS or ("=" in _text(seg[i]) and not _text(seg[i]).startswith(("-", "/", ".")))):
-            if _text(seg[i]).startswith("HOME="):
-                raise Unknown("HOME is changed")
-            i += 1
+
+    def place(word: Word) -> tuple[str, str]:
+        """(the absolute path, the word itself when it is a pattern or "")."""
+        target, is_pattern = _resolve(word)
+        if not home_known and (word[:1] == [("~", False)] or any(q == FROM_HOME for _, q in word)):
+            raise Unknown("the home folder was changed")
+        if here is None and not os.path.isabs(target):
+            raise Unknown("the folder can't be told")
+        if is_pattern and not patterns_known:
+            raise Unknown("shopt or set changes what a pattern takes")
+        joined = os.path.join(here or "", target)
+        if _through_link(joined):
+            raise Unknown("a `..` after a link")
+        return joined, target if is_pattern else ""
+
+    for op, seg in segments:
+        if op != "&&":
+            runs = True
+            if maybe_moved:
+                here, maybe_moved = None, False
+        i = _program_at(seg)
+        before = [_text(w) for w in seg[:i]]
+        if any(SETS_HOME.match(w) for w in before):
+            raise Unknown("HOME is changed")
+        if any(SETS_CDPATH.match(_text(w)) for w in seg):
+            raise Unknown("CDPATH is changed")
         if i >= len(seg):
             continue
         if _text(seg[i]) in RESERVED:
             raise Unknown("a shell keyword")
         prog, args = os.path.basename(_text(seg[i])), seg[i + 1:]
         if prog in CD_LIKE:
-            if prog != "cd" or len(args) != 1 or _text(args[0]) == "-":
+            if prog != "cd" or len(args) != 1 or _text(args[0]) == "-" or any(w in WRAPPERS - RUNS_HERE for w in before):
                 raise Unknown("cd")
-            target, is_pattern = _resolve(args[0])
-            if is_pattern:
+            if here is None and not os.path.isabs(_resolve(args[0])[0]):
+                runs = False
+                continue  # from an unknown folder to an unknown folder: only a later name in it can't be told
+            joined, pattern = place(args[0])
+            if pattern:
                 raise Unknown("cd to a pattern")
-            joined = os.path.join(here, target)
             if not os.path.isdir(joined):  # a failed cd leaves a `;` list running in the folder it started in
                 raise Unknown("a cd to a folder that isn't there")
-            if _through_link(joined):
-                raise Unknown("a `..` after a link")
-            here = Path(os.path.normpath(joined))
+            here = os.path.normpath(joined)
+            maybe_moved = maybe_moved or not runs
+            continue  # the folder is there, so what follows this cd and `&&` is as sure to run as the cd
+        if prog in RUNS_TEXT:
+            here, home_known = None, False
+        elif prog in SETS_VARIABLES and any(SETS_HOME.match(_text(a)) for a in args):
+            home_known = False
+        elif prog == "shopt" or prog == "set" and any("noglob" in t or t.startswith("-") and "f" in t for t in map(_text, args)):
+            patterns_known = False
         elif prog == "rm":
             flags_done = False
             for a in args:
@@ -242,20 +323,31 @@ def operands(command: str, cwd: str, budget: Budget | None = None) -> list[str]:
                 elif not flags_done and text.startswith("-") and text != "-":
                     continue
                 else:
-                    target, is_pattern = _resolve(a)
-                    if _through_link(os.path.join(here, target)):
-                        raise Unknown("a `..` after a link")
-                    path = os.path.normpath(os.path.join(here, target))
-                    if is_pattern:
-                        matches = []
-                        for m in glob.iglob(path):
-                            if not budget.spend():
-                                break
-                            matches.append(m)
-                        found += sorted(matches) or ([] if budget.partial else [path])  # no match: the shell passes the pattern itself
+                    joined, pattern = place(a)
+                    path = os.path.normpath(joined)
+                    if pattern:  # with no match the shell passes the pattern itself
+                        found += _expand(here or "", pattern, budget) or ([] if budget.partial else [path])
+                    elif joined.endswith("/") and os.path.islink(path):  # the link, the folder behind it or an error, by system
+                        raise Unknown("a link with a slash after it")
                     else:
                         found.append(path)
+        runs = runs and prog in ALWAYS_WORKS
     return list(dict.fromkeys(found))
+
+
+def deletes_unseen(command: str) -> bool:
+    """Whether the command has a delete besides the ones `operands` reads: behind a wrapper with options, `xargs`, `find`,
+    a quoted script, or by another program than rm. The words decide, so a file called rm counts too: the card says "may"."""
+    segments = _segments(_tokens(command))
+    for n, (_, seg) in enumerate(segments):
+        prog, piped = _program(seg), n + 1 < len(segments) and segments[n + 1][0] in ("|", "|&")
+        words = [_text(w) for w in seg]
+        if prog == "rm" or (not piped and (prog in ONLY_TEXT or (prog == "git" and "commit" in words))):
+            continue
+        plain = " ".join(re.sub(r"[\\'\"]", "", w) for w in words)  # a script inside quotes can have quotes of its own
+        if DELETES.search(plain) or (prog == "git" and "clean" in words):
+            return True
+    return False
 
 
 def _shown(path: str, cwd: str) -> str:
@@ -270,19 +362,25 @@ def _shown(path: str, cwd: str) -> str:
     # One folder or file name at a time: the redactor takes any 40 characters of letters, digits, "/" and "-" for a key, so
     # a long path like macOS's /var/folders/xx/<random>/T/... would otherwise show as "/•••". A key in a name is still masked.
     shown = "".join(part if part in ("/", "\\") else redact(part, limit=10_000) for part in re.split(r"([/\\])", shown))
+    shown = visible(shown)
     return shown if len(shown) <= 200 else shown[:199] + "…"
 
 
 def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES,
             budget: Budget | None = None) -> dict:
-    """{names, more, items, bytes, partial, missing}: up to MAX_NAMES of the things named, how many more, and everything
-    inside them (files, folders and links each count one; bytes are file sizes, links count their own length)."""
+    """{names, more, items, bytes, partial, missing, unseen}: up to MAX_NAMES of the things named, how many more, and everything
+    inside them (files, folders and links each count one; bytes are file sizes, links count their own length). `unseen`: one of
+    the paths is where this account can't look, so nobody can say it is missing. A folder that can't be opened makes it `partial`."""
     budget = budget or Budget(seconds, entries)
     items, size = 0, 0
+    unseen = shut = False
     names, missing, total = [], [], 0
     for p in paths:
         try:
             st = os.lstat(p)
+        except PermissionError:  # with sudo the command may well reach it
+            unseen = True
+            continue
         except OSError:
             missing.append(_shown(p, cwd))
             continue
@@ -309,10 +407,12 @@ def measure(paths: list[str], cwd: str, *, seconds: float = MAX_SECONDS, entries
                                 size += e.stat(follow_symlinks=False).st_size
                         except OSError:
                             pass
+            except PermissionError:
+                shut = True
             except OSError:
                 pass
-    return {"names": names, "more": max(0, total - len(names)), "items": items, "bytes": size, "partial": budget.partial,
-            "missing": missing[:5]}
+    return {"names": names, "more": max(0, total - len(names)), "items": items, "bytes": size, "partial": budget.partial or shut,
+            "missing": missing[:5], "unseen": unseen}
 
 
 def _preview(command: str, cwd: str, seconds: float, entries: int) -> dict | None:
@@ -321,7 +421,11 @@ def _preview(command: str, cwd: str, seconds: float, entries: int) -> dict | Non
         paths = operands(command, cwd, budget)
     except (Unknown, ValueError, OSError):
         return None
-    return measure(paths, cwd, budget=budget) if paths else None
+    measured = measure(paths, cwd, budget=budget)
+    # With no name to show, the card says "Nothing there": only when every path was looked at and is missing.
+    if not measured["names"] and (not measured["missing"] or measured["partial"] or measured["unseen"]):
+        return None
+    return measured | {"unseen": measured["unseen"] or deletes_unseen(command)}
 
 
 def preview(command: str, cwd: str, *, seconds: float = MAX_SECONDS, entries: int = MAX_ENTRIES,

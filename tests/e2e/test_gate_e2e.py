@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 
 from lunete import gate
 from tests.e2e.test_e2e import ROOT, Dashboard
@@ -129,6 +131,42 @@ class GateActivity(GateHarness):
 
 @harness
 class GateCards(GateHarness):
+    def test_a_card_hides_no_command_and_no_character(self):
+        self.open_review()
+        rest = " && grep -c 'API_KEY=' .env && echo MIDDLE && echo 'done' && TOKEN="
+        FakeHook(self, command=RM + " \u202e# gpj.sotohp\u202c" + rest + "pw next")
+        self.wait_cards(1)
+        text = self.page.locator(".gate-card").inner_text()
+        self.assertIn(RM + " \u27e8U+202E\u27e9# gpj.sotohp\u27e8U+202C\u27e9" + rest + "\u2022\u2022\u2022 next", text)
+        self.assertIn("It has characters you can't see", text)
+        self.assertNotIn("\u202e", self.page.content())
+
+    def test_a_long_path_wraps_on_the_card_beside_the_project_and_the_worktree(self):
+        long = "/srv/customers/north-harbour/bookings/archive/2026/december/exports/for-the-accountant"
+        shop = self.tmp / "corner\u202eshop"
+        tree = shop / ".claude" / "worktrees" / ("fix-cart-" * 9 + "x")
+        tree.mkdir(parents=True)
+        (tree / ".git").write_text(f"gitdir: {shop}/.git/worktrees/x\n", encoding="utf-8")
+        self.open_review()
+        FakeHook(self, command=f"{RM} {long} \u202e && TOKEN=pw next", cwd=str(tree))
+        self.wait_cards(1)
+        card = self.page.locator(".gate-card")
+        for width in (1360, 390):
+            self.page.set_viewport_size({"width": width, "height": 844})
+            text = card.inner_text()
+            self.assertIn(f"{long} \u27e8U+202E\u27e9 && TOKEN=\u2022\u2022\u2022 next", text)
+            self.assertIn("corner\u27e8U+202E\u27e9shop", text)
+            left, right, cut, widest = card.evaluate(
+                "c => { const b = c.getBoundingClientRect(); return [b.left, b.right, c.scrollWidth - c.clientWidth,"
+                " Math.max(...[...c.querySelectorAll('*')].map(e => e.getBoundingClientRect().right))]; }")
+            self.assertGreaterEqual(left, 0)
+            self.assertLessEqual(right, width)
+            self.assertLessEqual(cut, 1)  # nothing is cut off at its side
+            self.assertLessEqual(widest, right + 1)
+            if folder := os.environ.get("LUNETE_E2E_SHOTS"):
+                card.screenshot(path=str(Path(folder) / f"{self.engine}-card-{width}.png"))
+        self.assertNotIn("\u202e", self.page.content())
+
     def test_a_card_shows_the_command_in_plain_words_at_the_top_of_review(self):
         shop = self.tmp / "shop"
         (shop / "build" / "deep").mkdir(parents=True)
@@ -143,6 +181,7 @@ class GateCards(GateHarness):
                      "This session is paused until you answer.", "If nobody answers, Claude Code takes over", "shop",
                      "It would delete", "build/", "3 items", "Allow means Lunete won't stop it"):
             self.assertIn(want, text)
+        self.assertNotIn("characters you can't see", text)
         self.assertTrue((shop / "build" / "a.txt").exists())  # measuring deleted nothing
         top = self.page.evaluate("() => ({ card: document.querySelector('.gate-card').getBoundingClientRect().top,"
                                  " alerts: document.querySelector('#alerts-slot').getBoundingClientRect().top })")
@@ -227,13 +266,13 @@ class GateCards(GateHarness):
         self.assertIn("waiting behind", self.page.locator(".gate-queued").inner_text())
         texts = self.page.evaluate(f"[...{CARDS}].map(c => c.innerText)")
         self.assertTrue(any("rm -rf build" in t for t in texts) and any("systemctl stop nginx" in t for t in texts), texts)
-        self.page.click(".gate-card[aria-label*='rm -rf build'] [data-role=deny]")  # answering the first brings the queued one forward
+        self.page.locator(".gate-card", has_text="rm -rf build").locator("[data-role=deny]").click()  # answering the first brings the queued one forward
         self.assertEqual(a1.wait()["decision"], "deny")
         self.page.wait_for_function("() => !document.querySelector('.gate-queued') && document.querySelectorAll('.gate-card').length === 2", timeout=15000)
         self.assertIn("rm -rf dist", self.page.locator("#gate-slot").inner_text())
-        self.page.click(".gate-card[aria-label*='rm -rf dist'] [data-role=allow]")
+        self.page.locator(".gate-card", has_text="rm -rf dist").locator("[data-role=allow]").click()
         self.assertEqual(a2.wait()["decision"], "allow")
-        self.page.click(".gate-card[aria-label*='nginx'] [data-role=deny]")
+        self.page.locator(".gate-card", has_text="nginx").locator("[data-role=deny]").click()
         self.assertEqual(b1.wait()["decision"], "deny")
         self.wait_cards(0)
 
@@ -241,7 +280,7 @@ class GateCards(GateHarness):
         self.open_review()
         first, second = FakeHook(self, session="sess-a"), FakeHook(self, command="rm -rf dist", session="sess-b")
         self.wait_cards(2)
-        self.page.locator(".gate-card[aria-label*='rm -rf dist']").focus()
+        self.page.locator(".gate-card", has_text="rm -rf dist").focus()
         self.page.keyboard.press("d")
         self.assertEqual(second.wait()["decision"], "deny")
         self.wait_cards(1)
@@ -252,6 +291,25 @@ class GateCards(GateHarness):
         self.page.locator(".gate-card").focus()
         self.page.keyboard.press("a")
         self.assertEqual(first.wait()["decision"], "allow")
+
+    def test_one_tab_leaves_the_command_and_arrows_walk_its_words(self):
+        self.open_review()
+        hook = FakeHook(self, command="npm publish --access public\nrm -rf build")
+        self.wait_cards(1)
+        words = self.page.locator(".gate-card .cmd .tok")
+        here = "() => [...document.querySelectorAll('.gate-card .cmd .tok')].indexOf(document.activeElement)"
+        last = words.count() - 1
+        words.first.focus()
+        for key, at in (("ArrowLeft", 0), ("ArrowRight", 1), ("End", last), ("ArrowRight", last), ("Home", 0), ("ArrowRight", 1)):
+            self.page.keyboard.press(key)
+            self.assertEqual(self.page.evaluate(here), at, key)
+        self.assertIn("Arrow keys", self.page.locator("#tip").inner_text())
+        self.page.keyboard.press("Tab")
+        self.assertEqual(self.page.evaluate(here), -1, "one Tab leaves the command")
+        self.page.keyboard.press("Shift+Tab")
+        self.assertEqual(self.page.evaluate(here), 1, "and Shift+Tab comes back to the word it left")
+        self.page.keyboard.press("d")
+        self.assertEqual(hook.wait()["decision"], "deny")
 
     def test_typing_a_reason_with_a_or_d_in_it_answers_nothing(self):
         self.open_review()
@@ -375,6 +433,130 @@ class GateCards(GateHarness):
         time.sleep(0.5)
         self.assertEqual(self.page.evaluate(f"{CARDS}.length"), 0)
         self.assertFalse((self.data / "gate.jsonl").exists() and "git add" in (self.data / "gate.jsonl").read_text())
+
+
+@harness
+class GateAlerts(GateHarness):
+    """Each command that starts to wait is told once, with its project's name."""
+
+    # Stands in for the computer's notifications: keeps each one, whether it was closed, and lets the test click it.
+    NOTES = """(() => { window.__notes = []; window.__toasts = [];
+      window.Notification = class { static permission = 'granted';
+        constructor(title, o) { Object.assign(this, { title, body: o.body, tag: o.tag, closed: false }); window.__notes.push(this); }
+        close() { this.closed = true; } };
+      new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => n.classList?.contains('toast') && window.__toasts.push(n.textContent))))
+        .observe(document, { childList: true, subtree: true }); })()"""
+    TOLD = "() => ({ notes: window.__notes.map(n => [n.title, n.body, n.closed]), toasts: window.__toasts })"
+
+    def start(self, view):
+        self.page.add_init_script(self.NOTES)
+        self.pair(view)
+        self.page.wait_for_function("() => GATE.state === 'ready'", timeout=15000)
+        self.page.evaluate("PREFS.alerts.notify = true")
+
+    def wait_notes(self, n):
+        self.page.wait_for_function("n => window.__notes.length === n", arg=n, timeout=15000)
+
+    def worktree(self):
+        shop = self.tmp / "corner-shop"
+        tree = shop / ".claude" / "worktrees" / "fix-cart"
+        if not tree.exists():
+            (shop / ".git").mkdir(parents=True)
+            tree.mkdir(parents=True)
+            (tree / ".git").write_text(f"gitdir: {shop / '.git' / 'worktrees' / 'fix-cart'}\n")
+        return tree
+
+    def test_one_alert_names_the_project_and_ends_with_the_wait(self):
+        self.start("live")
+        FakeHook(self, cwd=str(self.worktree()))
+        self.wait_notes(1)
+        told = self.page.evaluate(self.TOLD)
+        self.assertEqual(told["toasts"], ["corner-shop (worktree fix-cart): a risky command waits for you in Review"])
+        self.assertEqual(told["notes"], [["Lunete · corner-shop (worktree fix-cart)",
+                                          "A risky command waits for your Allow or Deny. Deletes files and folders for good. There's no recycle bin.", False]])
+        self.page.evaluate("async () => { await loadGate(); await loadGate(); }")  # looked at again: nothing new to tell
+        self.assertEqual(self.page.evaluate("window.__notes.length"), 1)
+        self.page.evaluate("window.__notes[0].onclick()")  # a click opens the card it is about, and answers nothing
+        self.assertTrue(self.page.evaluate("document.activeElement.classList.contains('gate-card')"))
+        text = self.page.locator(".gate-card").inner_text()
+        self.assertIn("corner-shop", text)
+        self.assertIn("worktree fix-cart", text)
+        self.page.reload()
+        self.page.wait_for_function("() => GATE.state === 'ready' && GATE.items.length === 1", timeout=15000)
+        self.assertEqual(self.page.evaluate("window.__notes.length + window.__toasts.length"), 0)  # told before the reload
+
+    def test_the_notification_goes_away_with_the_answer_and_the_next_in_line_is_told_then(self):
+        self.start("live")
+        first = FakeHook(self, cwd="/work/shop")
+        self.wait_notes(1)
+        FakeHook(self, cwd="/work/shop", command=RM + " two")
+        self.page.wait_for_function("() => GATE.items.length === 2", timeout=15000)
+        self.assertEqual(self.page.evaluate("window.__notes.length"), 1)  # it isn't being asked yet
+        self.api("POST", "/api/gate/decide", {"id": self.api("GET", "/api/gate")[1]["pending"][0]["id"], "decision": "deny"})
+        first.wait()
+        self.wait_notes(2)
+        self.assertEqual(self.page.evaluate("window.__notes.map(n => n.closed)"), [True, False])
+
+    def test_review_in_front_shows_the_card_and_no_alert(self):
+        self.start("review")
+        FakeHook(self)
+        self.wait_cards(1)
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [], "toasts": []})
+
+    def test_the_line_shows_in_front_of_an_open_dialog_and_no_key_answers_the_card_behind_it(self):
+        self.start("live")
+        self.page.evaluate("openSettings('pairing')")
+        FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_selector(".toast")
+        depth = "s => +getComputedStyle(document.querySelector(s)).zIndex"
+        self.assertGreater(self.page.evaluate(depth, ".toasts"), self.page.evaluate(depth, ".modal-back"))
+        self.page.evaluate("window.__notes[0].onclick()")
+        self.page.keyboard.press("a")
+        self.page.keyboard.press("d")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(len(self.api("GET", "/api/gate")[1]["pending"]), 1)
+        self.assertEqual(self.page.locator(".modal").count(), 1)
+
+    def test_several_waiting_commands_share_one_line_and_it_goes_away_in_review(self):
+        self.start("live")
+        hooks = [FakeHook(self, cwd=f"/work/shop-{i}", session=f"many-{i}") for i in range(4)]
+        self.page.wait_for_function("() => GATE.items.length === 4", timeout=15000)
+        self.page.wait_for_function("() => [...document.querySelectorAll('.toast')].at(-1)?.textContent === '4 risky commands wait for you in Review'",
+                                    timeout=5000)
+        self.assertEqual(self.page.locator(".toast").count(), 1)
+        one = next(p for p in self.api("GET", "/api/gate")[1]["pending"] if p["session"] == "many-0")
+        self.api("POST", "/api/gate/decide", {"id": one["id"], "decision": "deny"})
+        hooks[0].wait()
+        self.page.wait_for_function("() => GATE.items.length === 3", timeout=15000)
+        self.assertEqual(self.page.locator(".toast").all_inner_texts(), ["3 risky commands wait for you in Review"])
+        self.page.evaluate("showTab('alerts')")
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
+    def test_the_line_ends_with_its_command(self):
+        self.start("live")
+        hook = FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_selector(".toast")
+        self.api("POST", "/api/gate/decide", {"id": self.api("GET", "/api/gate")[1]["pending"][0]["id"], "decision": "deny"})
+        hook.wait()
+        self.page.wait_for_function("() => GATE.items.length === 0", timeout=15000)
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
+    def test_commands_read_together_share_one_notification_until_the_last_one_ends(self):
+        self.start("live")
+        self.page.evaluate("""() => { GATE.items = [0, 1, 2].map(i => ({ id: "made-up-" + i, session: "s" + i, cwd: "/work/shop-" + i, project: "shop-" + i,
+          command: "made up", mode: "default", rules: [], severity: "high", queued: false })); gateTell(); }""")
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [["Lunete", "3 risky commands wait for your Allow or Deny.", False]],
+                                                         "toasts": ["3 risky commands wait for you in Review"]})
+        closed = "id => { gateRemove(id); return window.__notes[0].closed; }"
+        self.assertEqual([self.page.evaluate(closed, f"made-up-{i}") for i in range(3)], [False, False, True])
+        self.assertEqual(self.page.locator(".toast").count(), 0)
+
+    def test_with_the_switch_off_only_the_line_on_the_page_shows(self):
+        self.start("live")
+        self.page.evaluate("PREFS.alerts.notify = false")
+        FakeHook(self, cwd="/work/shop")
+        self.page.wait_for_function("() => window.__toasts.length === 1", timeout=15000)
+        self.assertEqual(self.page.evaluate(self.TOLD), {"notes": [], "toasts": ["shop: a risky command waits for you in Review"]})
 
 
 @harness
@@ -517,6 +699,21 @@ class GateSettings(GateHarness):
         self.assertEqual(self.gate_cli("remove").returncode, 0)
         self.assertFalse((self.home / ".claude" / "settings.json").exists())  # put back as it was: there was no file
 
+    def test_3_a_hook_whose_program_is_gone_is_shown_as_broken_with_its_repair(self):
+        self.assertEqual(self.gate_cli("install", "--yes").returncode, 0)
+        path = self.home / ".claude" / "settings.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        hook = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        hook["command"] = "/opt/old-lunete/bin/python3" + hook["command"][hook["command"].index(" -Ic "):]
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.pair()
+        self.open_approvals()
+        self.assertEqual(self.page.get_attribute(f"{self.BLOCK} [data-hook]", "data-hook"), "broken")
+        text = self.page.locator(f"{self.BLOCK} [data-broken]").inner_text()
+        for want in ("/opt/old-lunete/bin/python3", "holds nothing until it is repaired", "gate install"):
+            self.assertIn(want, text)
+        self.assertIn("Hook: broken", self.gate_cli("status").stdout)
+
 
 class GateTeam(GateHarness):
     """Step 4 of the stall alarm: join a team folder from Settings, see a teammate's stop under Review, offer help, say "I know"."""
@@ -604,13 +801,14 @@ class GateTeam(GateHarness):
         mei.setup(str(folder), PASS, "Mei")
         named = []
         for age in (4000, 3700, 3400):  # three heartbeats from a computer whose clock is about an hour behind this one
-            with mock.patch.object(S, "time", SimpleNamespace(time=lambda: 0.0)):  # seal() stamps the time given, not ours
+            stopped = SimpleNamespace(time=lambda: 0.0, monotonic=time.monotonic, sleep=time.sleep)
+            with mock.patch.object(S, "time", stopped):  # seal() stamps the time given, not ours
                 mei.write(now=time.time() - age)
             named.append(self.api("GET", "/api/team")[1]["clock_behind"])
         self.assertEqual(named, [[], [], ["Mei"]])
         self.page.click("#open-settings")
         self.page.click(".set-nav button:has-text('Team')")
-        self.shows("1 teammate is left out: their file looks more than half an hour old but keeps changing, so a clock is wrong: Mei.")
+        self.shows("1 teammate's file looks about half an hour old or older but keeps changing, so a clock is wrong: Mei.")
         self.page.keyboard.press("Escape")
 
     def test_join_then_help_and_i_know_from_review(self):
@@ -699,6 +897,14 @@ class FirefoxGateActivityTest(GateActivity, unittest.TestCase):
 
 
 class WebKitGateActivityTest(GateActivity, unittest.TestCase):
+    engine = "webkit"
+
+
+class FirefoxGateAlertsTest(GateAlerts, unittest.TestCase):
+    engine = "firefox"
+
+
+class WebKitGateAlertsTest(GateAlerts, unittest.TestCase):
     engine = "webkit"
 
 

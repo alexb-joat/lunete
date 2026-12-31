@@ -180,7 +180,7 @@ const FORCE_PUSH = "Replaces what is on GitHub with your copy. Save points that 
 const FORCE_FLAG = /^(--force(-with-lease)?(=.*)?|-[A-Za-z]*f[A-Za-z]*|\+\S+)$/;
 /* {branch} of the first force push in a command ("" when it names none), or null. */
 function forcePush(cmd) {
-  const toks = tokenize(asTheShellReadsIt(cmd));
+  const toks = tokenize(asTheShellReadsIt(cmd), true);
   for (let i = 0; i + 1 < toks.length; i++) {
     if (!/(^|[\\/])git(\.exe)?$/.test(toks[i].t) || toks[i + 1].t !== "push") continue;
     const rest = [];
@@ -204,16 +204,35 @@ const OPS = {
   ";": "Then: run the next command regardless.", "<": "Read input from a file.",
 };
 const RISKS = [
-  [/\brm\b(?=.*\s(?:-\w*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-\w*f\w*|--force)(?:\s|$))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
+  [/\brm\b(?:(?=.*\s(?:-[^\Wr]*r\w*|--recursive)(?:\s|$))(?=.*\s(?:-[^\Wf]*f\w*|--force)(?:\s|$))|(?=(?:[^;&|\n\"'\\>]|\"[^\"]*\"|'[^']*'|\\[^\n]|>(?!&)|>&|&>)*\s(?:-[^\Wr]*r\w*|--recursive)(?:[\s;&|)`]|$))(?=(?:[^;&|\n\"'\\>]|\"[^\"]*\"|'[^']*'|\\[^\n]|>(?!&)|>&|&>)*\s(?:-[^\Wf]*f\w*|--force)(?:[\s;&|)`]|$)))/i, "danger", "Deletes files and folders for good. There's no recycle bin."],
   [/remove-item\b.*-recurse/i, "danger", "Deletes a folder and everything in it."],
-  [/\b(rd|rmdir)\s+\/s/i, "danger", "Deletes a folder and everything in it."],
+  [/\b(rd|rmdir)(\s+\/s|\b[^;&|\n]*\s(\/{1,2}\w)*\/{1,2}s\b(?!\/\w{2}))/i, "danger", "Deletes a folder and everything in it."],
   [/\bsudo\b/, "danger", "Runs as administrator: it can change anything on the computer. Only approve it if you know why it's needed."],
-  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sudo\s+(-\S+\s+)*)?((\S*\/)?env\s+(-\S+\s+)*)?(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|&?\s*(sudo\s+(-\S+\s+)*)?(([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?env\s+(-\S+\s+)*)?([a-z_][a-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\[^\n|]|[^\s\"'\\|])*\s+)*(\S*\/)?((ba|z|da|k|mk|a)?sh|fish)\b|\b((ba|z|da|k|mk|a)?sh|fish|source)\s+(-\S+\s+)*[\"']?[<$]\(\s*(curl|wget|iwr|invoke-webrequest)\b|\|\s*iex\b/i, "danger", "Downloads a script and runs it straight away, unseen."],
   [/\bgit\s+push\b[^;&|\n]*\s(--force\b|-\w*f|\+\S)/, "danger", "Overwrites history on GitHub. Other people's work can be lost."],
   [/\bgit\s+reset\b[^;&|\n]*\s--hard\b/, "danger", "Throws away every unsaved change."],
   [/\bgit\s+clean\b[^;&|\n]*\s(-\w*f|--force\b)/, "danger", "Deletes files Git isn't tracking, which may include your work."],
-  [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ugoa]*[ao][ugoa]*[+=][rwxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
+  [/\bchmod\s+(-\S+\s+)*([0-7]?[0-7]{2}[2367]|(\S*,)?[ug]*[ao][ugoa]*[+=][rxXst]*w[rwxXst]*)\b/, "danger", "Lets every user on the computer change these files."],
   [/--privileged\b/, "danger", "Gives a container full control of your computer."],
+  [/^(?=[\s\S]*?\b(?:psql|mysql|mariadb|sqlite3|mongosh|mongo|cqlsh|clickhouse-client|sqlcmd)\b(?![-.\/]))(?=[\s\S]*?(?:\bdrop\s+(?:table|database|schema|keyspace|view|materialized\s+view)\b|\btruncate\s+(?!-)[\w.]|\bdelete\s+from\b|\bupdate\s+[\w.]+\s+set\b|\.(?:dropDatabase|dropCollection|drop|deleteMany|remove)\s*\())/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:dropdb\b|mysqladmin\b[^;&|\n]*[ \t]drop\b|redis-cli\b[^;&|\n]*[ \t](?:flushall|flushdb)\b)/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:(?:php|sail)[ \t]+(?:[\w.~-]*\/)*)?artisan[ \t]+(?:migrate:(?:fresh|reset)|db:wipe)\b/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:rails|rake)\b[^;&|\n]*[ \t]db:(?:drop|reset|purge)\b/, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:(?:python[\d.]*|poetry|uv)[ \t]+(?:[\w.~-]*\/)*)?(?:manage\.py|django-admin)[ \t]+(?:flush|reset_db)\b/, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:prisma\b(?:[^;&|\n]*[ \t]migrate[ \t]+reset\b|(?=[^;&|\n]*[ \t]db[ \t]+push\b)(?=[^;&|\n]*--(?:force-reset|accept-data-loss)))|drizzle-kit[ \t]+push\b[^;&|\n]*--force|(?:sequelize|sequelize-cli|typeorm)\b[^;&|\n]*[ \t](?:db:drop|schema:drop)\b|supabase\b[^;&|\n]*[ \t]db[ \t]+reset\b|flyway\b[^;&|\n]*[ \t]clean\b|liquibase\b[^;&|\n]*[ \t]drop-?all\b|alembic\b[^;&|\n]*[ \t]downgrade[ \t]+base\b)/i, "danger", "Deletes or rewrites data in a database. Lunete can't tell a test database from the real one."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:terraform|tofu|terragrunt)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}(?:[ \t]+run-all|[ \t]+run)?[ \t]+(?:destroy\b|apply\b[^;&|\n]*[ \t]--?(?:destroy|auto-approve)\b|state[ \t]+rm\b|workspace[ \t]+delete\b)/, "danger", "Destroys or changes real infrastructure without asking again."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:pulumi\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}[ \t]+(?:destroy|stack[ \t]+rm)\b|(?:cdk|cdktf|vagrant)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}[ \t]+destroy\b|(?:serverless|sls)[ \t]+remove\b|nomad[ \t]+job[ \t]+stop\b[^;&|\n]*[ \t]-purge\b|ansible(?:-playbook)?\b[^;&|\n]*[ \t]state=absent\b)/, "danger", "Destroys or changes real infrastructure without asking again."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*aws\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}[ \t]+(?:s3[ \t]+(?:rm\b|rb\b|sync\b[^;&|\n]*[ \t]--delete\b)|[\w-]+[ \t]+(?:delete|terminate)(?:-[\w-]+)?(?![\w-]))/, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:gcloud|gsutil|az|fly|flyctl|doctl|vercel|railway|wrangler|firebase|supabase)\b(?:[ \t]+[^\s;&|]+){0,7}?(?:[ \t]+|:)(?:delete|destroy|remove|rm|rb|purge)(?![\w=.\/-])/, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:heroku\b(?:[ \t]+[^\s;&|]+){0,3}?(?:[ \t]+|:)(?:reset|destroy|delete)(?![\w=.\/-])|firebase\b[^;&|\n]*:disable\b|gh[ \t]+(?:repo|release|secret|variable|ssh-key|gist|project)[ \t]+delete\b)/, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:kubectl|oc)\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}[ \t]+(?:delete(?![\w-])(?![ \t]+(?:pods?|po)(?![\w-])(?![^;&|\n]*--all))|drain\b)/, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*helm\b(?:[ \t]+-[^\s=;&|]{1,100}(?:(?:=|[ \t]+)[^-\s=;&|][^\s;&|]{0,200})?){0,12}[ \t]+(?:uninstall|delete)\b/, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/\b(?:curl|gh[ \t]+api|wget)\b[^;|\n]*[ \t](?:-X|--request|--method)[ \t=]*DELETE\b/i, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/^(?=[\s\S]*?\b(?:curl|gh[ \t]+api)\b)(?=[\s\S]*?\bmutation\b[\s\S]{0,200}?(?:delete|destroy)\w{0,40}\s*\()/i, "danger", "Deletes or destroys something outside this computer, such as a server, a bucket or a project."],
+  [/(?:^|[;&|(\n`{]|\b(?:do|then|else|exec|xargs|nohup|time|sudo|env|npx|bunx|run|yarn|pnpm)[ \t]|[ \t](?:-c|--)[ \t]|\btimeout[ \t]+[^\s;&|]{1,40}[ \t]|\bssh[ \t]+(?:-[^\s;&|]{1,100}[ \t]+){0,8}[^\s;&|-][^\s;&|]{0,200}[ \t])[ \t]*(?:\w+=[^\s;&|]{0,200}[ \t]+){0,8}(?:[\w.~-]*\/)*(?:docker(?:-compose|[ \t]+compose)\b(?=([^;&|\n]*?[ \t]down\b))\1[^;&|\n]*[ \t](?:-v|--volumes)\b|docker\b(?=[^;&|\n]*[ \t]system[ \t]+prune\b)(?=[^;&|\n]*[ \t]--volumes\b)|docker\b[^;&|\n]*[ \t]volume[ \t]+(?:rm|prune)\b)/, "danger", "Deletes Docker volumes: the data in them, such as a database, is gone."],
+  [/\bgit\s+restore\b(?!(?![^;&|\n]*[ \t](?:--worktree|-W)\b)[^;&|\n]*[ \t](?:--staged|-S)\b)/, "danger", "Throws away work that isn't committed. Git can't bring it back."],
+  [/\bgit\s+checkout\b[^;&|\n]*[ \t](?:--[ \t]+[^\s;&|]|\.\/?(?=$|[\s;&|)])|(?:-f|--force)(?![\w-]))/, "danger", "Throws away work that isn't committed. Git can't bring it back."],
+  [/\bgit\s+(?:switch\b[^;&|\n]*[ \t](?:-f|--force|--discard-changes)(?![\w-])|stash[ \t]+(?:drop|clear)\b|worktree[ \t]+remove\b[^;&|\n]*[ \t](?:-f|--force)(?![\w-]))/, "danger", "Throws away work that isn't committed. Git can't bring it back."],
   [/\b(cat|type|get-content|more|less|echo)\b.*\.env\b(?!\.example)/i, "caution", "Prints secret values on screen, where they can end up in logs or AI chats."],
   [/\bgit\s+add\s+(\.|-A|--all)(\s|$)/, "caution", "Adds everything. Check that .gitignore keeps .env and other secrets out."],
   [/\b(pip3?|npm)\s+(install|i)\s+(?!-r\b)(?!-e\b)[a-z]/i, "caution", "Installs from the internet. Check the name is spelled exactly right: look-alike packages exist."],
@@ -225,92 +244,361 @@ const RISKS = [
 const SHELL_CONTINUED = /\\\r?\n/g;
 const SHELL_DOLLAR_QUOTE = /\$(?=['\"])/g;  // $'..' and $".." are quotes too
 const SHELL_ESCAPED = /\\([\s\S])/g;
-// Options that come before git's subcommand: `-C dir`, `-c a=b`, `--no-pager` and a few more
-const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:-[Cc][ \t]+(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:git-dir|work-tree|namespace|exec-path)=(?:"[^"]*"|'[^']*'|[^\s"']\S*)|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs)))+(?=[ \t])/g;
+// The options git takes before its subcommand; how a value is read is explained in risks.py
+const SHELL_GIT_OPTIONS = /\bgit(?:[ \t]+(?:(?:-[Cc]|--shallow-file)[ \t]+(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--(?:git-dir|work-tree|namespace|config-env|attr-source)(?:=|[ \t]+)(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|--exec-path=(?:"[^"]*"|'[^']*'|\\[ \t](?![ \t-]|(?:add|clean|push|reset)\b)|\\(?!["'])|[^\s"'\\])+|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|(?:no-)?literal-pathspecs|(?:no)?glob-pathspecs|icase-pathspecs)))+(?=[ \t])/g;
+const SHELL_COMMAND_INSIDE = /`[^`]*`|\$?\([^()]*\)/g;  // $(…) or backticks: part of one word, whatever spaces it holds
+function commandsAsWords(cmd) {
+  for (let turn = 0, before = null; turn < 5 && cmd !== before; turn++) {
+    before = cmd; cmd = cmd.replace(SHELL_COMMAND_INSIDE, "_");
+  }
+  return cmd;
+}
+// Every step from the inside out, for a risky command that stands in brackets or backticks itself; explained in risks.py
+const SHELL_BRACKETS_INSIDE = /\$?\([^()`]*\)/g;
+const SHELL_BACKTICKS_INSIDE = /`[^`]*`/g;
+const SHELL_BRACKETS_AROUND = /\$?\([^()]*\)/g;
+function fromTheInsideOut(cmd) {
+  const five = re => Array(5).fill(re);
+  return [...five(SHELL_BRACKETS_INSIDE), SHELL_BACKTICKS_INSIDE, ...five(SHELL_BRACKETS_AROUND)].map(re => cmd = cmd.replace(re, "_"));
+}
 function asTheShellReadsIt(cmd) {
   cmd = cmd.replace(SHELL_CONTINUED, " ").replace(SHELL_DOLLAR_QUOTE, "").replace(SHELL_GIT_OPTIONS, "git");
   return cmd.replace(SHELL_ESCAPED, "$1").replace(/['"]/g, "").replace(SHELL_GIT_OPTIONS, "git");
 }
 function risksOf(cmd) {
-  const plain = asTheShellReadsIt(cmd), texts = plain === cmd ? [cmd] : [cmd, plain];
+  if (cmd.length > 20_000 && [...cmd].length > 20_000)  // risks.py MAX_CHECKED, in characters: JS counts an emoji as two
+    return [{ level: "danger", text: "Too long for Lunete to check, so it is held. Read it before you approve it." }];
+  const inner = new Set([cmd, commandsAsWords(cmd), ...fromTheInsideOut(cmd)]);
+  const texts = [...new Set([cmd, ...[...inner].map(asTheShellReadsIt)])];
   return RISKS.filter(([re]) => texts.some(t => re.test(t))).map(([, level, text]) => ({ level, text }));
 }
-function tokenize(s) {
-  const out = []; let i = 0;
+/* Where the text that $( opens ends: the index after its ")". Quotes, comments and heredocs inside are stepped over, so a
+   ")" or an apostrophe in them ends nothing. s[i] is the "(". */
+function insideEnd(s, i) {
+  let depth = 0, q = null; const docs = [], math = s[i + 1] === "(";  // in $(( )) and (( )), << shifts a number
+  for (let j = i; j < s.length; j++) {
+    const c = s[j];
+    if (c === "\\" && q !== "'") { j++; continue; }
+    if (q) { if (c === q) q = null; continue; }
+    if (c === '"' || c === "'" || c === "`") q = c;
+    else if (c === "#" && /\s/.test(s[j - 1])) { while (j + 1 < s.length && s[j + 1] !== "\n") j++; }
+    else if (c === "<" && s[j + 1] === "<") {
+      if (s[j + 2] === "<") { j += 2; continue; }  // <<< hands over a word, not lines
+      const dash = s[j + 2] === "-", end = endWord(s.slice(j + (dash ? 3 : 2)));
+      if (!math && end.word !== null) docs.push({ dash, ...end });
+      j++;  // the word itself is read on as any other, so its quotes pair up
+    } else if (c === "\n" && docs.length) {
+      for (const doc of docs.splice(0)) {
+        const lines = s.slice(j + 1).split("\n"), end = docEnd(lines, doc, true);
+        if (end < 0) break;
+        j += lines.slice(0, end).join("\n").length + (end ? 1 : 0) + lines[end].indexOf(doc.word) + doc.word.length;
+      }
+    } else if (c === "(") depth++;
+    else if (c === ")" && !--depth) return j + 1;
+  }
+  return s.length;
+}
+/* The end word of a here-document, read as bash reads it: quotes and backslashes come out of it and nothing in it is
+   expanded. `s` is what follows << or <<-. `word` is null where the reading isn't certain; `literal` says it was quoted. */
+function endWord(s) {
+  let i = 0, word = "", literal = false, sure = true, q = null;
+  while (s[i] === " " || s[i] === "\t") i++;
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (!q && " \t\n;&|<>()".includes(c)) break;
+    if (c === "\\" && q !== "'") {
+      const n = s[i + 1] || "";
+      if (n === "\n") { i++; continue; }  // a split line: bash joins it, and the word stays unquoted
+      if (!q || '"\\$`'.includes(n)) { word += n; literal = true; i++; continue; }
+    }
+    if (c === q) { q = null; continue; }
+    if (!q && (c === "'" || c === '"')) { sure = sure && !word.endsWith("$"); q = c; literal = true; continue; }  // $'..' is rewritten
+    word += c;
+  }
+  // "(" after the word belongs to it, as in $(x). A carriage return, a space, a bracket or a letter outside ASCII is not guessed at.
+  sure = sure && !q && s[i] !== "(" && /^[\w.,:+@%\/=$!^~*?-][\w.,:+@%\/=$!^~*?#-]*$/.test(word);
+  return { word: sure ? word : null, literal };
+}
+/* Which of `lines` ends the here-document, or -1 where that isn't certain: none does, or a line before it ends in a
+   backslash, which joins two lines when the word was not quoted. Inside $( ) the ")" may follow the word. */
+function docEnd(lines, doc, inside = false) {
+  const end = lines.findIndex(l => {
+    const line = doc.dash ? l.replace(/^\t+/, "") : l;
+    return line === doc.word || inside && line.startsWith(`${doc.word})`);
+  });
+  if (end < 0 || !doc.literal && lines.slice(0, end).some(l => /(^|[^\\])(\\\\)*\\$/.test(l))) return -1;
+  return end;
+}
+/* Where the backtick that s[i] opens is closed; an escaped one closes nothing. */
+function backEnd(s, i) {
+  for (let j = i + 1; j < s.length; j++) if (s[j] === "\\") j++; else if (s[j] === "`") return j;
+  return -1;
+}
+/* Inside $[ ], ${ } or a subscript, << shifts a number and starts no here-document. */
+function inBrackets(before) {
+  let square = 0, brace = 0;
+  for (const [m] of before.replace(/\\[\s\S]|'[^']*'|"(\\.|[^"\\])*"|(^|\s)#[^\n]*/g, " ").matchAll(/\$\{|[[\]}]/g))
+    if (m === "[") square++; else if (m === "]") square = Math.max(0, square - 1);
+    else if (m === "${") brace++; else brace = Math.max(0, brace - 1);
+  return square > 0 || brace > 0;
+}
+/* The words of a command as the shell splits them. A space or a tab ends a word and a new line ends a command, so both are
+   kept: `gap` is what stood before a word, `nl` a line break, `comment` and `doc` the text the shell doesn't run as words.
+   `plain` reads a text whose quotes were already taken out (asTheShellReadsIt): there a "#" or "$(" may have been quoted,
+   so nothing is read as a comment, a heredoc or a command inside. */
+function tokenize(s, plain = false) {
+  const out = [], docs = []; let i = 0, gap = "";
+  const push = (t, more) => { out.push({ t, gap, ...more }); gap = ""; };
   while (i < s.length) {
     const c = s[i];
-    if (/\s/.test(c)) { i++; continue; }
-    const two = s.slice(i, i + 2);
-    if (["&&", "||", ">>"].includes(two)) { out.push({ t: two, op: true }); i += 2; continue; }
-    if ("|><;".includes(c)) { out.push({ t: c, op: true }); i++; continue; }
-    let j = i, q = null, t = "";
+    if (c === "\n") {
+      const last = out[out.length - 1];
+      push("\n", { nl: true, op: true, cont: !!(last && last.cont) }); i++;
+      /* A heredoc's lines follow the line that names it. Where its closing line isn't certain they are read as commands,
+         never hidden, each by itself so that a quote in one can't take in the next; `unsure` makes the card say so. */
+      for (const doc of last && last.cont ? [] : docs.splice(0)) {  // a split line isn't over yet
+        const lines = s.slice(i).split("\n"), end = doc.word === null ? -1 : docEnd(lines, doc);
+        if (end < 0) {
+          lines.forEach((line, n) => {
+            if (n) push("\n", { nl: true, op: true });
+            out.push(...tokenize(line));
+          });
+          out.unsure = true;
+          return out;
+        }
+        lines.slice(0, end + 1).forEach((line, n) => {
+          if (n) push("\n", { nl: true, cont: true });
+          if (line) push(line, { doc: true, literal: doc.literal || n === end });
+          i += line.length + (n < end ? 1 : 0);
+        });
+      }
+      continue;
+    }
+    if (c === " " || c === "\t" || c === "\r") { gap += c; i++; continue; }
+    const joins = ch => !!ch && !/[\s;&|()<>]/.test(ch);
+    if (s.startsWith("\\\n", i)) {
+      if (joins(s[i - 1]) && joins(s[i + 2])) out.split = true;  // one word over two lines: it is read here as two
+      push("\\", { cont: true }); i++; continue;
+    }
+    if (c === "#" && !plain && !(s.startsWith("\\\n", i - 2) && joins(s[i - 3]))) {  // a#b is no comment, split or not
+      const end = s.indexOf("\n", i), t = s.slice(i, end < 0 ? s.length : end);
+      push(t, { comment: true }); i += t.length; continue;
+    }
+    const rest = s.slice(i);
+    const op = !/^[<>]\(/.test(rest) && !rest.startsWith("((")
+      && /^(&&|\|\||\|&|;;|&>>|&>|(\d+(?=[<>]))?(<<<|<<-|<<|>>|>&|<&|>\||<>|>|<)|\||&|;|\(|\))/.exec(rest);
+    if (op) {
+      if (!plain && /^\d*<<-?$/.test(op[0])) {
+        const end = endWord(s.slice(i + op[0].length)), open = inBrackets(s.slice(0, i));
+        docs.push({ dash: op[0].endsWith("-"), literal: end.literal, word: open ? null : end.word });
+      }
+      push(op[0], { op: true, redirect: /[<>]/.test(op[0]) }); i += op[0].length; continue;
+    }
+    let j = i, q = null;
+    if (rest.startsWith("((")) j = insideEnd(s, i);
     while (j < s.length) {
       const d = s[j];
-      if (q) { if (d === q) q = null; t += d; j++; continue; }
-      if (d === '"' || d === "'") { q = d; t += d; j++; continue; }
-      if (/\s/.test(d) || "|><;".includes(d) || s.slice(j, j + 2) === "&&") break;
-      t += d; j++;
+      if (d === "\\" && q !== "'") { if (!q && s[j + 1] === "\n") break; j += 2; continue; }
+      if (!plain && q !== "'" && q !== "$'") {
+        if (d === "`") { const end = backEnd(s, j); j = end < 0 ? s.length : end + 1; continue; }
+        if (s[j + 1] === "(" && (d === "$" || (!q && (d === "<" || d === ">")))) { j = insideEnd(s, j + 1); continue; }
+      }
+      if (q) { if (d === q.slice(-1)) q = null; j++; continue; }
+      if (d === '"' || d === "'") { q = d === "'" && s[j - 1] === "$" ? "$'" : d; j++; continue; }
+      if (" \t\r\n|<>;".includes(d) || (d === "&") || (d === "(" || d === ")") && !plain) break;
+      j++;
     }
-    out.push({ t }); i = j;
+    j = Math.min(Math.max(j, i + 1), s.length);
+    push(s.slice(i, j)); i = j;
   }
   return out;
 }
-function explainCommand(cmd) {
-  const toks = tokenize(cmd), parts = [], summaries = [];
+/* The commands inside $( ), backticks and <( ): each runs although it stands inside a word of another. */
+function commandsInside(text, quoted = true) {
+  const found = []; let q = null;
+  for (let j = 0; j < text.length; j++) {
+    const c = text[j];
+    if (c === "\\" && q !== "'") { j++; continue; }
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (quoted && c === "'" && !q) { q = c; continue; }
+    if (quoted && c === '"') { q = q ? null : c; continue; }
+    if (c === "`") {
+      const end = backEnd(text, j);
+      found.push(text.slice(j + 1, end < 0 ? text.length : end).replace(/\\([`\\$])/g, "$1")); j = end < 0 ? text.length : end;
+    } else if (text[j + 1] === "(" && (c === "$" || (!q && (c === "<" || c === ">")))) {
+      const end = insideEnd(text, j + 1), inner = text.slice(j + 2, text[end - 1] === ")" ? end - 1 : end);
+      // $(( )) is arithmetic only when its two brackets close together: $((a) | b) runs a
+      if (c === "$" && inner.startsWith("(") && insideEnd(inner, 0) === inner.length) found.push(...commandsInside(inner));
+      else found.push(inner);
+      j = end - 1;
+    }
+  }
+  return found;
+}
+/* The shell's own words: the command follows them. */
+const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time", "esac"]);
+const LISTS = new Set(["for", "case", "select"]);  // what follows them is a list of values, not a command
+/* Programs that run what a heredoc hands them. */
+const RUNS_INPUT = /^(ba|z|da|k)?sh$|^(python[0-9.]*|py|node|perl|ruby|ssh|fish|pwsh|powershell)$/;
+const SCRIPT_RUNNERS = /^((ba|z|da|k)?sh|python[0-9.]*|py|node|perl|ruby)$/;
+const capital = s => s.charAt(0).toUpperCase() + s.slice(1);
+/* What the card can't follow: programs that run a command handed to them, a shell given one as text, and `case` inside
+   $( ), whose ")" looks like the end. It then says that it couldn't read all of the command. */
+const RUNS_OTHERS = /^(eval|trap|coproc|function|xargs|env|command|builtin|exec|nohup|nice|ionice|timeout|stdbuf|setsid|watch|flock|parallel|chroot|unshare|su|doas|strace|ltrace|ssh)$|[$`]/;
+const SHELLS = /^(ba|z|da|k)?sh$/;
+const CASE_INSIDE = /(^|[;&|(\n{!]|\b(then|do|else|elif|if|while|until|time)\s)\s*case\s/;
+/* Every command in the text: {name, says}, the parts to show, and the names of the commands inside others. */
+function readCommand(cmd, depth = 0) {
+  const toks = tokenize(cmd), parts = [], said = [], inside = [];
   let prog = null, spec = null, sawSub = false, afterM = false, module = null, idx = 0;
+  let target = false, list = false, sets = [], script = false, fed = 0, unsure = !!toks.unsure;
+  let partly = !!toks.split, piped = false;
+  const say = text => { if (said.length) said[said.length - 1].says = text; };
+  const look = text => {
+    const found = commandsInside(...text);
+    if (depth > 3) { partly = partly || found.length > 0; return; }
+    for (const c of found) {
+      const r = readCommand(c, depth + 1); inside.push(...r.said.map(x => x.name), ...r.inside);
+      unsure = unsure || r.unsure; partly = partly || r.partly || CASE_INSIDE.test(c);
+    }
+  };
+  const end = () => {
+    if (prog) { if (piped && !script && SHELLS.test(prog)) partly = true; piped = false; }  // a shell that reads a pipe
+    if (!prog && sets.length) said.push({ name: sets.join(", "), says: `Sets ${sets.join(", ")}` });
+    prog = null; spec = null; sawSub = false; afterM = false; module = null; list = false; sets = []; script = false; target = false;
+  };
   for (const tk of toks) {
-    const t = tk.t, low = t.toLowerCase();
-    if (tk.op) { parts.push({ t, cls: "op", tip: { title: t, body: OPS[t] || "Connects commands." } }); prog = null; spec = null; sawSub = false; continue; }
+    const t = tk.t, low = t.toLowerCase(), add = (cls, tip) => parts.push({ t, gap: tk.gap, cls, tip });
+    if (tk.nl) { parts.push({ t, nl: true }); if (!tk.cont) end(); continue; }
+    if (tk.comment) { add("note", { title: "Comment", body: "The shell ignores it, up to the end of this line. The next line still runs." }); continue; }
+    if (tk.doc) {
+      add("str", { title: "Input text", body: "Handed to the command that asked for it with <<. A shell or a language runs it as code." });
+      if (!tk.literal) look([t, false]);
+      continue;
+    }
+    if (tk.cont) { add("op", { title: "\\", body: "The command goes on in the next line." }); continue; }
+    if (tk.op) {
+      add("op", { title: t, body: OPS[t] || (tk.redirect ? "Redirects input or output." : t === "&" ? "Runs what is before it in the background and goes on." : "Connects commands.") });
+      if (!tk.redirect) { end(); piped = piped || t === "|" || t === "|&"; continue; }
+      target = true;
+      if (t.endsWith("<<<") && RUNS_INPUT.test(prog || "")) partly = true;
+      if (/<<-?$/.test(t) && !/<<<$/.test(t) && RUNS_INPUT.test(prog || "")) fed++;
+      continue;
+    }
+    look([t]);
+    if (target) { target = false; add("path", { title: t, body: "Where the input comes from or the output goes." }); continue; }
+    if (list) { add("unk", { title: t, body: "A value in the list the commands run over." }); continue; }
     if (!prog) {
-      if (low === "sudo") { parts.push({ t, cls: "prog", tip: { title: "sudo", body: COMMANDS.sudo.d, tone: "danger" } }); continue; }
+      if (KEYWORDS.has(low)) { add("op", { title: t, body: "A word of the shell itself: it decides whether or how often commands run." }); continue; }
+      if (LISTS.has(low)) { list = true; add("op", { title: t, body: "Runs the commands that follow for each value or case." }); continue; }
+      if (/^\{[A-Za-z_]\w*\}$/.test(t)) { add("op", { title: t, body: "A name for the file that the redirect after it opens." }); continue; }
+      if (/^-/.test(t)) { partly = true; add("flag", { title: `Option ${t}`, body: "An option of the word before it." }); continue; }  // sudo -E, time -p
+      const set = /^([A-Za-z_]\w*)\+?=/.exec(t);
+      if (set) { sets.push(t); add("flag", { title: t, body: `Sets ${set[1]}. With a command after it, only that command sees it, and it can change what the command runs.` }); continue; }
+      if (low === "sudo") { add("prog", { title: "sudo", body: COMMANDS.sudo.d, tone: "danger" }); continue; }
       const p = /^(\.\/|\.\\)?\.?venv[\\/](bin|scripts)[\\/]activate(\.ps1)?$/i.test(t) ? "source"
         : low.replace(/^.*[\\/]/, "").replace(/\.exe$/, "");
-      prog = p; spec = COMMANDS[p] || null;
+      prog = p; spec = COMMANDS[p] || null; idx = 0;
+      if (RUNS_OTHERS.test(p)) partly = true;
       if (/activate(\.ps1)?$/i.test(t)) {
-        parts.push({ t, cls: "prog", tip: { title: "Activate the virtual environment", body: "Switches this terminal to the project's private box of libraries. Your prompt shows (.venv) while it's on." } });
-        summaries.push("Switch on the project's virtual environment."); continue;
+        add("prog", { title: "Activate the virtual environment", body: "Switches this terminal to the project's private box of libraries. Your prompt shows (.venv) while it's on." });
+        said.push({ name: t, says: "Switch on the project's virtual environment", set: sets }); continue;
       }
-      parts.push({ t, cls: spec ? "prog" : "unk", tip: { title: t, body: spec ? spec.d : "A program or script. It isn't in the dictionary yet." } });
-      if (spec) summaries.push(spec.d.replace(/\.$/, ""));
-      idx = 0; continue;
+      add(spec ? "prog" : "unk", { title: t, body: spec ? spec.d : "A program or script. It isn't in the dictionary yet." });
+      said.push({ name: t, says: spec ? spec.d.replace(/\.$/, "") : `Runs ${t}`, set: sets }); continue;
     }
     idx++;
     if (afterM) {
-      afterM = false; module = low;
-      parts.push({ t, cls: "sub", tip: { title: `Module: ${t}`, body: MODULES[low] || "A Python module run as a program." } });
-      summaries[summaries.length - 1] = MODULES[low] ? MODULES[low].replace(/\.$/, "") : `Runs the Python module ${t}`; continue;
+      afterM = false; module = low; script = true;
+      add("sub", { title: `Module: ${t}`, body: MODULES[low] || "A Python module run as a program." });
+      say(MODULES[low] ? MODULES[low].replace(/\.$/, "") : `Runs the Python module ${t}`); continue;
     }
     if (/^-/.test(t)) {
       if ((prog === "python" || prog === "python3" || prog === "py") && t === "-m") afterM = true;
+      if (t === "-c" || t === "-e") script = true;
+      if (SHELLS.test(prog) && /^-[A-Za-z]*c[A-Za-z]*$/.test(t)) partly = true;
+      if (prog === "find" && /^-(exec|execdir|ok|okdir)$/.test(t)) partly = true;
       const fl = spec && spec.flags && (spec.flags[t] || spec.flags[low]);
-      parts.push({ t, cls: "flag", tip: { title: `Option ${t}`, body: fl || "An option that changes how the command behaves." } });
+      add("flag", { title: `Option ${t}`, body: fl || "An option that changes how the command behaves." });
       continue;
     }
     if (module === "trioditis" && TRIODITIS_SUB[low] && !sawSub) {
-      sawSub = true; parts.push({ t, cls: "sub", tip: { title: t, body: TRIODITIS_SUB[low] } }); summaries[summaries.length - 1] = TRIODITIS_SUB[low].replace(/\.$/, ""); continue;
+      sawSub = true; add("sub", { title: t, body: TRIODITIS_SUB[low] }); say(TRIODITIS_SUB[low].replace(/\.$/, "")); continue;
     }
     if (spec && spec.sub && spec.sub[low] && !sawSub) {
       const says = prog === "git" && low === "push" && forcePush(cmd) ? FORCE_PUSH : spec.sub[low];
-      sawSub = true; parts.push({ t, cls: "sub", tip: { title: `${prog} ${t}`, body: says } });
-      summaries[summaries.length - 1] = says.replace(/\.$/, ""); continue;
+      sawSub = true; add("sub", { title: `${prog} ${t}`, body: says }); say(says.replace(/\.$/, "")); continue;
     }
-    if (/^["']/.test(t)) { parts.push({ t, cls: "str", tip: { title: "Text in quotes", body: "Passed as one piece, spaces included. Often a message or a search phrase." } }); continue; }
-    if (/^https?:\/\//.test(t)) { parts.push({ t, cls: "path", tip: { title: "Web address", body: "Where the command connects to." } }); continue; }
-    if (t === "." ) { parts.push({ t, cls: "path", tip: { title: ".", body: "This folder (everything in it)." } }); continue; }
-    if (t === "..") { parts.push({ t, cls: "path", tip: { title: "..", body: "The folder one level up." } }); continue; }
-    if (t === "~" || t.startsWith("~/")) { parts.push({ t, cls: "path", tip: { title: t, body: "~ is your home folder." } }); continue; }
-    if (/^\$/.test(t)) { parts.push({ t, cls: "flag", tip: { title: t, body: "A variable: replaced by its value when the command runs." } }); continue; }
-    if (/[\\/.]/.test(t)) { parts.push({ t, cls: "path", tip: { title: t, body: "A file or folder." } }); continue; }
-    parts.push({ t, cls: "unk", tip: { title: t, body: "A value given to the command, like a name or a number." } });
+    /* The script an interpreter is given is named: "Runs Python" alone doesn't say which program. */
+    if (!script && SCRIPT_RUNNERS.test(prog) && !/^["'$]/.test(t)) { script = true; said[said.length - 1].file = t; }
+    if (/^["']/.test(t)) { add("str", { title: "Text in quotes", body: "Passed as one piece, spaces included. Often a message or a search phrase." }); continue; }
+    if (/^https?:\/\//.test(t)) { add("path", { title: "Web address", body: "Where the command connects to." }); continue; }
+    if (t === "." ) { add("path", { title: ".", body: "This folder (everything in it)." }); continue; }
+    if (t === "..") { add("path", { title: "..", body: "The folder one level up." }); continue; }
+    if (t === "~" || t.startsWith("~/")) { add("path", { title: t, body: "~ is your home folder." }); continue; }
+    if (/^\$/.test(t)) { add("flag", { title: t, body: "A variable: replaced by its value when the command runs." }); continue; }
+    if (/[\\/.]/.test(t)) { add("path", { title: t, body: "A file or folder." }); continue; }
+    add("unk", { title: t, body: "A value given to the command, like a name or a number." });
   }
-  const risks = risksOf(cmd);
-  const summary = summaries.length ? summaries.join(", then ") + "." : "A command.";
-  return { parts, summary: summary.charAt(0).toUpperCase() + summary.slice(1), risks };
+  end();
+  return { parts, said, inside, fed, unsure, partly };
 }
-function cmdLine(cmd, prompt = "$") {
+/* How many commands are described in full; the rest are counted and named. */
+const DESCRIBED = 5;
+function explainCommand(cmd) {
+  const { parts, said, inside, fed, unsure, partly } = readCommand(cmd);
+  const phrase = c => c.says.replace(/\.$/, "") + (c.file ? ` (${c.file})` : "") + (c.set && c.set.length ? `, with ${c.set.join(", ")} set for it` : "") + ".";
+  const shown = said.length > DESCRIBED ? said.slice(0, DESCRIBED - 1) : said;
+  let summary = !said.length ? "A command." : said.length === 1 ? capital(phrase(said[0]))
+    : `${said.length} commands. ` + shown.map((c, i) => `${i + 1}) ${capital(phrase(c))}`).join(" ");
+  if (shown.length < said.length) summary += ` And ${said.length - shown.length} more, not described here: ${[...new Set(said.slice(shown.length).map(c => c.name))].join(", ")}.`;
+  if (inside.length) summary += ` Contains a command inside $( ) or backticks, which runs too: ${[...new Set(inside)].join(", ")}.`;
+  if (fed) summary += " The lines after << are run as code and aren't described here.";
+  if (partly && !unsure) summary = `This card couldn't read all of it. Read the whole command shown here. ${summary}`;
+  if (unsure) summary =`This card can't tell for sure where the text after << ends, so it shows those lines as commands. Read the whole command. ${summary}`;
+  return { parts, summary, risks: risksOf(cmd) };
+}
+/* A card cut to a beginning and an end describes no command: what stands in the middle isn't there to be read. */
+const cardSummary = (ex, cut) => cut ? "This command is too long to describe here. Read both its beginning and its end before you answer." : ex.summary;
+/* A run of a right-to-left script (Hebrew, Arabic and others) reorders what is around it, so two names swap places on
+   screen. Each run is set apart, and words and paths stay in the order the shell takes them. */
+const RTL_RUN = /((?:[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}]\p{M}*)+)/u;
+const inOrder = text => String(text).split(RTL_RUN).map((part, i) => i % 2 ? h("bdi", {}, part) : part);
+/* The blanks before a word, as they are. A very long run would push what follows it out of sight, so it is counted instead. */
+const shownGap = gap => gap.length > 40 ? h("span", { class: "muted", text: ` (${gap.length} spaces or tabs) ` }) : gap;
+function cmdLine(cmd, prompt = "$", cut = false) {
   const ex = explainCommand(cmd);
-  const line = h("div", { class: "cmd" }, h("span", { class: "p", text: prompt }));
-  ex.parts.forEach((p, i) => { if (i) line.append(" "); line.append(h("span", { class: "tok " + p.cls, tabindex: "0", tip: { ...p.tip, where: ex.summary } }, p.t)); });
+  /* One row for each line of the command, so a wrapped row (indented) never looks like a new command. A long run of empty
+     rows is counted instead of shown: it could push the next command out of sight. */
+  const rows = [[]];
+  for (const p of ex.parts) if (p.nl) rows.push([]); else rows[rows.length - 1].push(p);
+  /* The whole command is one Tab stop, so one Tab leads on to the buttons; the arrow keys walk its words. */
+  const words = [];
+  const line = h("div", { class: "cmd",
+    onfocusin: e => { if (words.includes(e.target)) for (const w of words) w.setAttribute("tabindex", w === e.target ? "0" : "-1"); },
+    onkeydown: e => {
+      const i = words.indexOf(e.target), to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: words.length - 1 }[e.key];
+      if (i < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault(); words[Math.max(0, Math.min(words.length - 1, to))].focus();
+    } });
+  let empty = 0;
+  const flush = () => {
+    if (empty > 2) line.append(h("div", { class: "ln gone", text: `(${empty} empty lines)` }));
+    else for (; empty; empty--) line.append(h("div", { class: "ln" }, h("br")));
+    empty = 0;
+  };
+  rows.forEach((row, n) => {
+    if (n && !row.length) { empty++; return; }
+    flush();
+    const el = h("div", { class: rows.length > 1 ? "ln" : "ln one" }, n ? null : h("span", { class: "p", text: prompt }));
+    row.forEach((p, i) => {
+      if (i || n) el.append(shownGap(p.gap || ""));
+      const word = h("span", { class: "tok " + p.cls, tabindex: words.length ? "-1" : "0", tip: { ...p.tip, where: cardSummary(ex, cut) } }, ...inOrder(p.t));
+      words.push(word); el.append(word);
+    });
+    line.append(el);
+  });
+  flush();
   return { line, ex };
 }
 
@@ -345,6 +633,8 @@ function showTip(el) {
   if (t.why) tipEl.append(h("p", { class: "why", text: t.why }));
   if (t.warn) tipEl.append(h("p", { class: "warn", text: t.warn }));
   if (t.where) tipEl.append(h("div", { class: "where", text: t.where }));
+  if (el.matches(".tok:focus-visible") && el.closest(".cmd").querySelectorAll(".tok").length > 1)
+    tipEl.append(h("div", { class: "more", text: "Arrow keys move to the other words." }));
   if (el.classList.contains("pickable")) tipEl.append(h("div", { class: "more", text: touchy() ? "Tap again for every detail." : "Click for every detail." }));
   tipEl.classList.add("on"); tipFor = el;
   const r = el.getBoundingClientRect(), w = tipEl.offsetWidth, hgt = tipEl.offsetHeight;
@@ -421,7 +711,7 @@ function whoOf(ev) {
 const GATE_LINES = {
   request: "A risky command is waiting for you in Review", next: "A risky command is waiting for you in Review",
   allowed: "You allowed a risky command", denied: "You denied a risky command",
-  "no answer": "A risky command went unanswered", gone: "A waiting command was withdrawn",
+  "no answer": "A risky command went unanswered", gone: "A waiting command was withdrawn", "no page": "A risky command came while no page was open",
 };
 function eventView(ev) {
   const name = ev.path ? base(ev.path) : "";
@@ -488,7 +778,10 @@ function newWorld(snapshot) {
   for (const f of snapshot.files || []) files.set(f.path, { path: f.path, lines: f.lines, edits: 0, added: 0, removed: 0, created: false, gone: false, last: null });
   return { snapshot, files, ran: new Map(), stats: { edits: 0, created: 0, deleted: 0, commands: 0, commits: 0, ai: 0, local: 0, tokens: 0, cost: 0, costKnown: false, risky: 0, keptLocal: 0, secrets: 0, sub: 0 } };
 }
+/* The page also holds what earlier runs of Lunete saved, up to 7 days of it: then "this session" would not be true. */
+const span = src => src !== "replay" && mode !== "demo" && world?.earlier ? "in the last 7 days" : "this session";
 function applyEvent(w, ev) {
+  if (ev.ts < w.snapshot.ts - 1) w.earlier = true;
   const s = w.stats;
   if (ev.type.startsWith("file_")) {
     let f = w.files.get(ev.path);
@@ -565,7 +858,7 @@ function makeWorldView(slot, src, extras) {
     const s = w.stats, share = s.ai ? Math.round((s.local / s.ai) * 100) : 0;
     stats.replaceChildren(
       statBox("edits", s.edits, { title: "Edits", body: "Times an existing file changed." }),
-      statBox("new files", s.created, { title: "New files", body: "Files created this session." }),
+      statBox("new files", s.created, { title: "New files", body: `Files created ${span(src)}.` }),
       statBox("commands", s.commands, { title: "Commands", body: "Terminal commands run in this project.", warn: s.risky ? `${s.risky} needed extra care.` : null }),
       statBox("save points", s.commits, { title: "Save points", body: "Git commits. Each one is a state you can return to." }),
       statBox("AI steps", s.ai, { title: "AI steps", body: `${s.local} local (free, private), ${s.ai - s.local - s.sub} cloud (per token)${s.sub ? `, ${s.sub} on a subscription (Claude Code)` : ""}.` },
@@ -604,7 +897,7 @@ function makeWorldView(slot, src, extras) {
     const row = h("li", { class: `cfile k-${info.kind}${f.gone ? " gone" : ""}`, "aria-label": `${f.path}, ${state}`,
       tip: () => ({
         title: base(f.path), kind: KINDS[info.kind], body: [info.title + (info.what ? ": " + info.what : "")],
-        why: f.gone ? "Deleted this session." : `${f.created ? "Created" : "Changed"} this session${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
+        why: f.gone ? `Deleted ${span(src)}.` : `${f.created ? "Created" : "Changed"} ${span(src)}${f.edits > 1 ? `, ${f.edits}×` : ""}${f.added || f.removed ? `: +${f.added} −${f.removed} lines` : ""}${f.last ? `, last ${ago(f.last)}` : ""}.`,
         where: f.path,
       }) },
       h("span", { class: "g" }, info.icon ? icon(info.icon) : info.glyph),
@@ -726,7 +1019,7 @@ function makeWorldView(slot, src, extras) {
 }
 setInterval(() => document.querySelectorAll("time[data-ts]").forEach(t => t.textContent = ago(+t.dataset.ts)), 10000);
 
-function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), 3800); }
+function toast(text) { const t = h("div", { class: "toast", text }); $("#toasts").append(t); setTimeout(() => t.remove(), Math.max(3800, String(text).length * 60)); return t; }  // a longer one stays long enough to read
 TIPS.set($(".logo"), { title: "Lunete", body: "A live view of what you and your AI helper do in a project. It watches and never changes your project's files. Only when you switch them on, it can also start or stop a service on the Nodes tab and hold a risky Claude Code command for your Allow or Deny.", where: "Runs on your computer at http://127.0.0.1:8788" });
 
 /* The kind's one-line explanation; an AI step no model answered has none ("Trioditis picked this model" would be false). */
@@ -841,6 +1134,7 @@ function startWorld(snap, all) {
   sourceChips(snap); capNote(snap);
   events.forEach((ev, i) => { applyEvent(world, ev); if (i >= events.length - 300) worldView.add(ev); alertEvent(ev, false); });
   worldView.render(world);
+  if (currentTab === "alerts") renderAlerts();  // it held back its "nothing to look at" until something was read
 }
 function liveEvent(ev) {
   if (isGate(ev)) return gateEvent(ev);
@@ -850,13 +1144,29 @@ function liveEvent(ev) {
   if (currentTab === "details") detailsChanged();
 }
 const isLoopback = () => /^(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)$/i.test(location.hostname);
-/* A Lunete that is restarting answers within seconds: wait for it instead of showing the example session. */
+/* On this computer the page is yours, so it never shows the example session: it waits for Lunete, which answers within
+   seconds after a restart, and after 30 s says that it isn't answering. Elsewhere (a hosted demo) there is none to wait for.
+   An open page that loses the connection says the same after the same 30 s. */
+const AWAY_AFTER = 30000;
+function sayAway(away) {
+  $("#away")?.remove();
+  $("#world-title").textContent = away ? "Your project, not connected" : "Your project, live";
+  $("#world-slot").hidden = away && !world;  // nothing has come yet: no boxes with nothing in them
+  if (!away) return;
+  if (!world) $("#project").textContent = "not connected";
+  $("#world-slot").before(h("p", { id: "away", class: "risk caution", role: "status",
+    text: `Lunete isn't answering${isLoopback() ? " on this computer" : ""}. This page keeps trying.` + (world ? " What you see here may be old." : "") }));
+}
 async function fetchState() {
-  const deadline = Date.now() + 30000; let wait = 500;
+  const since = Date.now(); let wait = 500;
   for (;;) {
-    try { const r = await fetch("/api/state", { cache: "no-store" }); if (r.ok) return await r.json(); } catch {}
-    if (!isLoopback() || Date.now() > deadline) return null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (r.ok) { const state = await r.json(); sayAway(false); return state; }
+    } catch {}
+    if (!isLoopback()) return null;
     setMode("connecting");
+    if (Date.now() - since > AWAY_AFTER) sayAway(true);
     await new Promise(res => setTimeout(res, wait)); wait = Math.min(wait * 2, 8000);
   }
 }
@@ -974,8 +1284,11 @@ async function boot() {
     $("#world-eyebrow").textContent = "Activity";
     startWorld(state.snapshot, state.events);
     let last = state.events.length ? state.events[state.events.length - 1].id : 0;
+    let lost = 0;  // the timer that runs while the connection is away
+    const back = () => { clearTimeout(lost); lost = 0; if ($("#away")) sayAway(false); };
     const stop = followStream(() => last, (kind, data) => {
-      if (kind === "off") return setMode("off");
+      if (kind === "off") { lost ||= setTimeout(() => sayAway(true), AWAY_AFTER); return setMode("off"); }
+      back();
       let got = null; try { got = JSON.parse(data); } catch {}
       if (kind === "health") {  // a source that stopped answering gets a "stalled" pill
         if (!got) return;
@@ -1123,12 +1436,34 @@ function openDecoder(start = 'git commit -m "Add weather lookup"') {
 /* =========================================================== details */
 const detail = { item: null, filter: "", type: "" };
 const eventsOf = src => src === "replay" ? rp.events.slice(0, rp.idx) : liveEvents;
-const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", { text: note }) : null)]));
+const kv = rows => h("dl", { class: "kv" }, ...rows.filter(Boolean).flatMap(([k, v, note]) => [h("dt", { text: k }), h("dd", {}, v, note ? h("small", {}, note) : null)]));
 const when = ts => new Date(ts * 1000).toLocaleString();
 const panel = (eyebrow, title, ...kids) => h("section", { class: "panel dpanel" }, h("div", {}, h("div", { class: "eyebrow", text: eyebrow }), title ? h("h3", { text: title }) : null), ...kids);
 function openDetails(item) { detail.item = item; showTab("details"); }
 let detailsTimer = null;
-function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(renderDetails, 400); }  // batch bursts of live events
+function detailsChanged() { clearTimeout(detailsTimer); detailsTimer = setTimeout(() => renderDetails(true), 400); }  // batch bursts of live events
+/* Puts `nodes` in `box` in order without taking out the ones already there, so the keyboard stays on them. */
+function settle(box, nodes) {
+  [...box.children].forEach(el => { if (!nodes.includes(el)) el.remove(); });
+  nodes.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null); });
+}
+/* New panels in the place of old ones, under someone reading: one that looks the same is left alone, and a replaced one
+   keeps what was open and where the keyboard was. */
+function keepSwap(box, nodes) {
+  const stops = el => [...el.querySelectorAll("summary, button, input, select, [tabindex]")];
+  nodes = nodes.filter(Boolean);
+  nodes.forEach((next, i) => {
+    const old = box.children[i];
+    if (!old) return box.append(next);
+    const open = [...old.querySelectorAll("details")].map(d => d.open);
+    next.querySelectorAll("details").forEach((d, j) => { if (open[j]) d.open = true; });
+    if (old === next || old.outerHTML === next.outerHTML) return;
+    const at = document.activeElement, n = old.contains(at) ? stops(old).indexOf(at) : -1;
+    old.replaceWith(next);
+    if (n >= 0) { const now = stops(next); (now.find(el => el.textContent === at.textContent) || now[n])?.focus({ preventScroll: true }); }
+  });
+  while (box.children.length > nodes.length) box.lastChild.remove();
+}
 
 function aiSummary(evs) {
   const by = new Map(), routes = new Map();
@@ -1186,13 +1521,13 @@ function overviewPanels(src) {
   ];
 }
 function timelinePanel(src) {
-  const evs = eventsOf(src);
-  const list = h("div", { class: "timeline" });
+  const list = h("div", { class: "timeline" }), made = new Map();  // a row per event, kept while the panel is
+  const count = () => { const n = eventsOf(src).length; return `${n} event${n === 1 ? "" : "s"}`; };
   const q = h("input", { type: "search", placeholder: "Search titles, files, commands, models…", value: detail.filter, "aria-label": "Search events" });
   const types = h("select", { "aria-label": "Event type" }, h("option", { value: "", text: "All events" }),
     ...[["ai_call", "AI steps"], ["command", "Commands"], ["file_", "Files"], ["commit", "Save points"], ["branch", "Branches"]].map(([v, l]) => h("option", { value: v, text: l, selected: detail.type === v })));
   function fill() {
-    const needle = detail.filter.toLowerCase();
+    const needle = detail.filter.toLowerCase(), evs = eventsOf(src);
     const rows = [];
     for (let i = evs.length - 1; i >= Math.max(0, evs.length - 5000) && rows.length < 400; i--) {  // newest 5000 searched
       const ev = evs[i];
@@ -1200,19 +1535,31 @@ function timelinePanel(src) {
       const v = eventView(ev);
       if (needle && !`${v.title} ${v.sub} ${v.where} ${ev.cmd || ""} ${ev.model || ""}`.toLowerCase().includes(needle)) continue;
       const sel = detail.item && detail.item.kind === "event" && detail.item.ev === ev;
-      rows.push(h("button", { type: "button", class: "trow" + (sel ? " sel" : ""), style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
-        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: new Date(ev.ts * 1000).toLocaleTimeString() })));
+      if (!made.has(ev)) made.set(ev, h("button", { type: "button", class: "trow", style: `--c:${(EV[ev.type] || EV.command).c}`, onclick: () => { detail.item = { kind: "event", ev, src }; renderDetails(); } },
+        icon(EVENT_ICONS[ev.type] || "command"), h("span", { class: "tt2", text: v.title + (v.sub ? " · " + v.sub : "") }), h("time", { text: logWhen(ev.ts * 1000) })));
+      made.get(ev).classList.toggle("sel", !!sel);
+      rows.push(made.get(ev));
     }
-    list.replaceChildren(...(rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]));
+    settle(list, rows.length ? rows : [h("p", { class: "muted", text: evs.length ? "Nothing matches." : "No events yet." })]);
   }
   q.addEventListener("input", () => { detail.filter = q.value; fill(); });
   types.addEventListener("change", () => { detail.type = types.value; fill(); });
   fill();
-  return panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", `${evs.length} event${evs.length === 1 ? "" : "s"}`, h("div", { class: "filter" }, q, types), list);
+  const box = panel(src === "replay" ? "Replay timeline (up to the current position)" : "Timeline", count(), h("div", { class: "filter" }, q, types), list);
+  box.dataset.src = src;
+  box.refresh = () => {
+    // Scrolled into the list: the row at the top stays where it is while new ones arrive above it.
+    const edge = list.getBoundingClientRect().top, row = list.scrollTop ? [...list.children].find(el => el.getBoundingClientRect().top >= edge) : null;
+    const y = row?.getBoundingClientRect().top;
+    box.querySelector("h3").textContent = count();
+    fill();
+    if (row?.isConnected) list.scrollTop += row.getBoundingClientRect().top - y;
+  };
+  return box;
 }
 function eventPanel(ev, src) {
   const v = eventView(ev), c = EV[ev.type] || EV.command, rows = [], extra = [];
-  rows.push(["When", when(ev.ts), ago(ev.ts)]);
+  rows.push(["When", when(ev.ts), h("time", { "data-ts": ev.ts, text: ago(ev.ts) })]);
   const who = whoOf(ev);
   if (who) rows.push(["By", actorMark(who), who.kind === "ai" ? "Not typed by you." : ev.type === "command" ? "Typed in your shell." : null]);
   if (ev.path) { const info = fileInfo(ev.path); rows.push(["File", ev.path, `${info.title}${info.what ? ": " + info.what : ""}`]); }
@@ -1240,7 +1587,9 @@ function eventPanel(ev, src) {
       const what = { persistence: "If you didn't add this yourself, or you don't know the program, look at the file before your next login and remove what you don't recognise.",
         refused_access: "Nothing got through. If it repeats and isn't one of your own old browser tabs or links, something on this computer is probing Lunete or Trioditis.",
         system_log: "If you didn't run this or log in, change your password and check who has access.",
-        stalls: "The session does nothing until you act: after a usage limit, continue it once the limit resets; after an API error, check the connection and send your last message again.",
+        stalls: String(ev.data?.actor?.name || "").includes("(subagent)")
+          ? "Claude was told that its helper stopped. Look only if the session stops too."
+          : "The session does nothing until you act: after a usage limit, continue it once the limit resets; after an API error, check the connection and send your last message again.",
         ai_commands: "The AI ran this on its own. Check that it did what you asked; in Claude Code you can require approval for such commands." }[ev.source];
       rows.push(["Severity", SEV[ev.severity]?.label || ev.severity], ["Source", ALERT_SOURCES[ev.source]?.label || ev.source, ALERT_SOURCES[ev.source]?.tip],
         ev.expected && ["Expected", "yes", "Lunete made this change itself."], ev.data && ev.data.path && ["Where", ev.data.path], ev.data && ev.data.cwd && ["Folder", ev.data.cwd]);
@@ -1295,9 +1644,9 @@ function filePanel(path, src) {
   const lines = [...own].reverse().find(e => e.lines != null)?.lines ?? world?.files.get(path)?.lines;
   return h("section", { class: "panel dpanel k-" + info.kind },
     h("header", {}, h("div", { class: "ico" }, info.icon ? icon(info.icon) : info.glyph), h("div", { style: "min-width:0" }, h("div", { class: "eyebrow", text: KINDS[info.kind] }), h("h2", { text: base(path) }))),
-    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], ["This session", `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
+    kv([["Path", path], ["Folder", dirOf(path) ? dirOf(path) + "/" : "project root", folderHint(dirOf(path))], ["What it is", info.title, info.what], lines != null && ["Lines", lines], [span(src).replace(/^./, c => c.toUpperCase()), `${own.length} change${own.length === 1 ? "" : "s"}`, own.length ? `+${add} −${rem} lines in total` : "Not touched yet."],
       info.kind === "secret" && ["Careful", "Secret file", "Its contents are never read or shown. Keep it out of Git, chats and screenshots."]]),
-    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, "No changes this session."),
+    h("div", { class: "eyebrow", text: "History" }), relatedList(own, src, `No changes ${span(src)}.`),
     cmds.length ? h("div", { class: "eyebrow", text: "Commands that mention it" }) : null, cmds.length ? relatedList(cmds, src) : null);
 }
 function modelPanel(model, src) {
@@ -1311,15 +1660,24 @@ function modelPanel(model, src) {
       m.latN && ["Average time", (m.lat / m.latN / 1000).toFixed(2) + " s"]]),
     h("div", { class: "eyebrow", text: "Calls" }), relatedList(evs, src));
 }
-function renderDetails() {
+/* `live`: new events arrived under someone who may be typing, scrolled or reading, so only what changed is replaced. */
+function renderDetails(live) {
   const it = detail.item, src = (it && it.src) || "live";
   $("#details-eyebrow").textContent = src === "replay" ? "Details · replay" : mode === "demo" ? "Details · example session" : "Details · live";
   const main = !it || it.kind === "overview" ? panel("Nothing picked yet", touchy() ? "Tap anything twice to see it here" : "Click anything to see it here",
       h("p", { class: "muted", style: "margin:0", text: touchy() ? "In Activity or Replay, tap an activity entry, a changed file, the model ribbon or the stats: once for what it is, again for every detail." : "In Activity or Replay, click an activity entry, a changed file, the model ribbon or the stats. On a touch screen, tap twice." }))
     : it.kind === "event" ? eventPanel(it.ev, src) : it.kind === "file" ? filePanel(it.path, src)
     : modelPanel(it.model, src);
-  $("#details-main").replaceChildren(main, timelinePanel(src));
-  $("#details-side").replaceChildren(...overviewPanels(src), usagePanels());
+  const box = $("#details-main"), side = $("#details-side"), line = box.children[1];
+  if (live !== true || line?.dataset.src !== src || side.children.length < 3) {
+    box.replaceChildren(main, timelinePanel(src));
+    return side.replaceChildren(...overviewPanels(src), usagePanels());
+  }
+  // A picked event never changes; a file's and a model's history do.
+  keepSwap(box, [it?.kind === "event" ? box.children[0] : main, line]);
+  line.refresh();
+  keepSwap(side, [...overviewPanels(src), side.children[2]]);
+  usagePanels(side.children[2]);
 }
 
 /* =========================================================== cost & usage (Details side) */
@@ -1442,10 +1800,9 @@ function claudePanel(c) {
     long.length ? h("ul", { class: "dlist" }, h("li", { class: "warn" }, `${long.length} session${long.length === 1 ? "" : "s"} grew past ${fmt(limit)} tokens of context in one turn.`,
       h("small", { text: "Start a new session (or /clear) when you switch tasks: the next turn then reads a few thousand tokens instead of the whole history. Threshold: in Settings, under Watching." }))) : null);
 }
-function usagePanels() {
-  const slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"));
-  loadUsage().then(d => fill(slot, budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)))
-    .catch(() => fill(slot, panel("Cost and usage", "Couldn't load")));
+function usagePanels(slot = h("div", { class: "dcol" }, panel("Cost and usage", "Loading…"))) {
+  loadUsage().then(d => keepSwap(slot, [budgetPanel(d.budget), toolsPanel(d.budget), providersPanel(d.budget, d.accounts), planPanel(d.claude), claudePanel(d.claude), hardwarePanel(d.hardware)]))
+    .catch(() => keepSwap(slot, [panel("Cost and usage", "Couldn't load")]));
   return slot;
 }
 
@@ -1518,16 +1875,19 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   key: store.get("session", null),
   paired: false, expires: 0, passwordSet: false, totp: false, fresh: false, system: "",
   forget() { this.key = null; this.paired = false; this.expires = 0; this.fresh = false; store.set("session", null); },
+  /* The server refused `sent`. If another tab has paired since, its key is the one stored: take it, don't wipe it. */
+  refused(sent) { const kept = store.get("session", null); if (kept && kept !== sent) this.key = kept; else this.forget(); },
   accept(r) { this.key = r.token; this.paired = true; this.passwordSet = !!r.password_set; this.expires = Date.now() + (r.expires_in || 0) * 1000; store.set("session", r.token); },
   async login(password, code) { this.accept(await this.post("/api/pair", code ? { password, code } : { password })); if (code) this.fresh = true; },
   async logout() { try { await this.post("/api/logout"); } catch {} this.forget(); },
   async post(path, body) {
+    const sent = this.key;
     const r = await fetch(path, { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", ...(this.key ? { "X-Lunete-Key": this.key } : {}) },
       body: JSON.stringify(body || {}) });
     let data = {}; try { data = await r.json(); } catch {}
-    if (r.status === 401) this.forget();
-    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.status = r.status; throw err; }
+    if (r.status === 401) this.refused(sent);
+    if (!r.ok) { const err = new Error(data.error || `HTTP ${r.status}`); err.stepUp = !!data.step_up; err.needsCode = !!data.needs_code; err.totp = !!data.totp; err.status = r.status; throw err; }
     return data;
   },
   async init() {
@@ -1544,9 +1904,11 @@ const OWNER = {  // `key` is a session token: it ends after security.session_min
   },
 };
 
-/* Second factor: a code from the authenticator app, asked for when the server says so. */
+/* Second factor: a code from the authenticator app, asked for when the server says so. One dialog at a time: a slider
+   saves several times while it is dragged, and every save waits for the same answer. */
+let codeAsked = null;
 function askCode(why) {
-  return new Promise(res => {
+  return codeAsked || (codeAsked = new Promise(res => {
     let done = false;
     const inp = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code, or a recovery code", "aria-label": "Second-factor code" });
     const form = h("form", { class: "pwrow", onsubmit: async e => {
@@ -1558,7 +1920,7 @@ function askCode(why) {
       h("p", { class: "muted", style: "margin:0", text: why || "This needs a fresh code from your authenticator app." }), form), { onClose: () => { if (!done) res(false); } });
     const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
     inp.focus();
-  });
+  }).finally(() => { codeAsked = null; }));
 }
 async function withStepUp(fn) {  // retry once after a code when the server asks for one
   try { return await fn(); }
@@ -1633,7 +1995,13 @@ function termConnect(fresh) {
       termStatus("A root-capable shell needs a fresh code from your authenticator app.");
       askCode("Root is allowed in the terminal, so a fresh code is needed to open a shell.").then(ok => { if (ok) termConnect(true); });
     }
-    else if (e.code === 1008) { OWNER.forget(); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
+    else if (e.code === 1008 && e.reason === "session ended") {  // an open shell, ended with its session
+      OWNER.refused(key);
+      const why = "Your session ended, so this shell was closed.";
+      term.write(`\r\n\x1b[2m[${why}]\x1b[0m\r\n`);
+      termStatus(why + " " + (OWNER.key ? "Press New shell to start another." : PAIR_HINT));
+    }
+    else if (e.code === 1008) { OWNER.refused(key); termStatus("This browser isn't paired, or its session ended. " + PAIR_HINT); }
     else if (e.code === 1013) termStatus("Too many terminals open. Close another Lunete tab first.");
     else if (e.code === 1006) termStatus("Connection lost. If Lunete just restarted, press New shell.");
     else termStatus((e.reason ? `Disconnected: ${e.reason}. ` : "Disconnected. ") + "Press New shell to start another.");
@@ -1643,7 +2011,7 @@ function termConnect(fresh) {
 
 /* =========================================================== settings: defaults, look */
 // Same as settings.defaults() on the server; a test keeps the two identical.
-const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"codex":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
+const DEFAULT_PREFS = /*DEFAULTS*/{"setup_done":false,"profile":{"department":null},"look":{"mode":"system","brightness":50,"place":{"city":null,"lat":null,"lon":null},"contrast":false,"font_size":16,"density":"comfortable","animations":true},"layout":{"nav_position":"top","nav_labels":false,"single_keys":true,"views":["live","replay","details","terminal","alerts","nodes","log","dashboard"],"hidden":[],"default_view":"live"},"features":{"terminal":false,"terminal_root":false},"alerts":{"ai_commands":true,"stalls":true,"refused_access":true,"persistence":true,"system_log":true,"cost":true,"view":"grouped","toast_min":"high","notify":false,"sound":false},"sources":{"trioditis_log":null,"claude_code":true,"codex":true,"skip_dirs":[],"git_folder_only":false},"nodes":{"ninshubur_url":null},"runs":{"remote_repos":[]},"security":{"session_minutes":240},"approvals":{"wait_seconds":300,"other_gates":[]},"usage":{"fresh_threshold":150000,"week_anchor":null}}/*END*/;
 const clone = o => JSON.parse(JSON.stringify(o));
 function deepMerge(base, change) {
   const out = clone(base);
@@ -1819,7 +2187,7 @@ const VIEWS = {
   details: { label: "Details", tip: "Everything about whatever you clicked, plus where your tokens and money go." },
   terminal: { label: "Terminal", tip: "A real shell in the project folder (off unless you switch it on)." },
 };
-let currentTab = "live";
+let currentTab = "live", tabPicked = false;  // tabPicked: somebody opened a tab, so the start of the page leaves it open
 function visibleViews() {
   const L = (PREFS || DEFAULT_PREFS).layout;
   const order = L.views.filter(v => VIEWS[v] && !L.hidden.includes(v));
@@ -1830,10 +2198,11 @@ function applyLayout(layout) {
   for (const p of ["top", "bottom", "left", "right"]) root.classList.toggle("nav-" + p, layout.nav_position === p);
   root.classList.toggle("nav-labels", layout.nav_labels);
   (layout.nav_position === "top" ? $("#nav-top-slot") : document.body).append(nav);
-  nav.replaceChildren(...visibleViews().map(v => h("button", { role: "tab", type: "button", id: "tab-" + v, "aria-controls": "view-" + v,
+  // The tab list holds the views only: Settings and Help are buttons beside it, not tabs.
+  nav.replaceChildren(h("div", { role: "tablist", "aria-label": "Views" }, ...visibleViews().map(v => h("button", { role: "tab", type: "button", id: "tab-" + v, "aria-controls": "view-" + v,
       "aria-label": VIEWS[v].label, "aria-selected": String(v === currentTab), tabindex: v === currentTab ? "0" : "-1",
       tip: { title: VIEWS[v].label, body: VIEWS[v].tip }, onclick: () => showTab(v) },
-      icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null)),
+      icon(VIEW_ICONS[v]), h("span", { class: "lbl", text: VIEWS[v].label }), v === "alerts" ? h("span", { class: "badge-n", id: "alerts-n", hidden: true }) : null))),
     h("span", { class: "sep" }),
     h("button", { type: "button", id: "open-settings", "aria-label": "Settings", tip: { title: "Settings", body: "Appearance, what Lunete watches, pairing, sync and this computer." }, onclick: () => openSettings() },
       icon("settings"), h("span", { class: "lbl", text: "Settings" })),
@@ -1855,7 +2224,9 @@ function navKeys(e) {
   tabs[j].focus();
 }
 /* `move` false: the page opens on this tab, or something else is already moving it in. */
+/* `move` is true when somebody asked for the tab, by a click, a key, a link or an address; the page's own changes pass false. */
 function showTab(name, move = true) {
+  if (move) tabPicked = true;
   if (!VIEWS[name] || !visibleViews().includes(name)) name = visibleViews()[0];
   const from = currentTab, was = $("#tab-" + from)?.getBoundingClientRect();
   for (const v of Object.keys(VIEWS)) {
@@ -1871,7 +2242,8 @@ function showTab(name, move = true) {
 
 /* =========================================================== settings: load, save, apply */
 let PREFS = clone(DEFAULT_PREFS);
-function applyPrefs() { applyLook(PREFS); store.set("prefsCache", PREFS); }
+function applyKeys() { document.documentElement.toggleAttribute("data-keys-off", !PREFS.layout.single_keys); }  // the letters on Allow and Deny
+function applyPrefs() { applyLook(PREFS); applyKeys(); store.set("prefsCache", PREFS); }
 { const cached = store.get("prefsCache", null); if (cached) { try { PREFS = deepMerge(DEFAULT_PREFS, cached); } catch {} } }
 async function loadPrefs() {
   if (mode === "demo") PREFS = deepMerge(DEFAULT_PREFS, store.get("demoPrefs", {}));
@@ -1892,15 +2264,18 @@ async function savePrefs(change) {
 
 /* =========================================================== keyboard shortcuts */
 /* 1-9: the views in nav order; ?: this list; /: search alerts. Never while typing, in the terminal, with a
-   modifier key or with a dialog open. */
+   modifier key or with a dialog open, and not at all with layout.single_keys off. A and D act only on the
+   card that has focus, and the same switch turns them off. */
 /* Keys, then what they do. A key is its name, or the arrow drawn and named. */
-const SHORTCUTS = () => [[["1 – 9"], "Open the views, in the order of the navigation bar"],
+const SHORTCUTS = () => { const on = PREFS.layout.single_keys; return [...(on ? [[["1 – 9"], "Open the views, in the order of the navigation bar"]] : []),
   [[icon("back", "Left arrow"), icon("arrow", "Right arrow"), "Home", "End"], "Move between views while the view bar has focus"],
-  [["Enter", "Space"], "Open the details of a file, entry or chip"], [["/"], "Search the alerts"], [["A"], "Allow the command in the focused card under Waiting on you (Review)"],
-  [["D"], "Deny the command in the focused card under Waiting on you (Review)"], [["?"], "Show these shortcuts"], [["Esc"], "Close a dialog"]];
+  [["Enter", "Space"], "Open the details of a file, entry or chip"], ...(on ? [[["/"], "Search the alerts"],
+  [["A"], "Allow the command in the focused card under Waiting on you (Review)"], [["D"], "Deny the command in the focused card under Waiting on you (Review)"],
+  [["?"], "Show these shortcuts"]] : []), [["Esc"], "Close a dialog"]]; };
 function showShortcuts() {
   openModal("Keyboard shortcuts", h("div", { class: "tablewrap" }, h("table", { class: "dt" },
-    h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what })))))));
+    h("tbody", {}, ...SHORTCUTS().map(([keys, what]) => h("tr", {}, h("td", { class: "keys" }, ...keys.map(k => h("kbd", {}, k))), h("td", { text: what }))))),
+    PREFS.layout.single_keys ? null : h("p", { class: "muted", text: "Single-key shortcuts (the number keys, the question mark, the slash, and A and D on a waiting command) are off. Settings, Appearance turns them on." })));
 }
 document.addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
@@ -1908,6 +2283,7 @@ document.addEventListener("keydown", e => {
   if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || el.closest(".xterm"))) return;
   if (document.querySelector(".modal-back, .help-menu, .setup:not([hidden])")) return;
   const card = el && el.closest && el.closest(".gate-card[data-id]");  // A and D answer the card that has focus, never another
+  if (!PREFS.layout.single_keys) return;
   if (card && /^[ad]$/i.test(e.key) && !e.shiftKey) { e.preventDefault(); gateKey(card, e.key.toLowerCase() === "a" ? "allow" : "deny"); return; }
   if (/^[1-9]$/.test(e.key)) {
     const v = visibleViews()[Number(e.key) - 1];
@@ -1916,7 +2292,8 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); showShortcuts();
   } else if (e.key === "/" && visibleViews().includes("alerts")) {
     e.preventDefault(); showTab("alerts");
-    requestAnimationFrame(() => { const q = $('input[aria-label="Search alerts"]'); if (q) q.focus(); });
+    // the field sits in the list of all alerts, which starts folded: unfold it, or it can't take the focus
+    requestAnimationFrame(() => { const q = $('input[aria-label="Search alerts"]'); if (q) { q.closest("details").open = true; q.focus(); } });
   }
 });
 
@@ -1949,20 +2326,35 @@ function openModal(title, body, { onClose, wide } = {}) {
 /* =========================================================== controls (shared by setup and Settings) */
 const get = (o, path) => path.split(".").reduce((a, k) => a && a[k], o);
 const changeAt = (path, value) => path.split(".").reduceRight((acc, k) => ({ [k]: acc }), value);
+let fieldIds = 0;  // each label gets its own id, for its control to be called by
+// The one input or choice in `control` takes the label as its name. Several controls, or buttons, make a group of that
+// name; the list of views stays a list.
+function nameControl(control, id) {
+  const own = "input, select, textarea, [role=radiogroup]";
+  const inside = control.matches(own) ? [control] : [...control.querySelectorAll(own)];
+  if (control.tagName !== "UL" && inside.length === 1) return inside[0].setAttribute("aria-labelledby", id);
+  if (!inside.length && !control.querySelector("button")) return;
+  if (control.tagName !== "UL") control.setAttribute("role", "group");
+  control.setAttribute("aria-labelledby", id);
+}
 function field(label, hint, control) {
-  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { text: label }), hint ? h("small", {}, hint) : null), control);  // hint: text, or text and nodes
+  const id = "field-" + (++fieldIds);
+  if (control) nameControl(control, id);
+  return h("div", { class: "field" }, h("div", { class: "field-l" }, h("b", { id, text: label }), hint ? h("small", {}, hint) : null), control);  // hint: text, or text and nodes
 }
 function segCtl(opts, value, onPick) {
   const wrap = h("div", { class: "seg", role: "radiogroup" });
-  const paint = v => wrap.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === String(v))));
+  const paint = v => wrap.querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.v === String(v))));
   for (const [v, label] of opts) wrap.append(h("button", { type: "button", "data-v": String(v), role: "radio", onclick: () => { paint(v); onPick(v); } }, label));
   paint(value);
   return wrap;
 }
-function toggleCtl(value, onPick, label) {
-  const box = h("input", { type: "checkbox", checked: value, onchange: e => onPick(e.target.checked) });
+function toggleCtl(value, onPick, label, name) {  // name: for a box with no words and no field label of its own
+  const box = h("input", { type: "checkbox", checked: value, "aria-label": name, onchange: e => onPick(e.target.checked) });
   return h("label", { class: "toggle" }, box, h("span", { text: label || "" }));
 }
+/* A field's title is not tied to its box, so a box whose words are only "On" needs its own name. */
+function namedToggle(toggle, name) { toggle.querySelector("input").setAttribute("aria-label", name); return toggle; }
 function rangeCtl(min, max, step, value, fmtV, onPick) {
   const out = h("output", { text: fmtV(value) });
   const inp = h("input", { type: "range", min, max, step, value, "aria-valuetext": fmtV(value), oninput: e => {
@@ -2099,13 +2491,14 @@ function layoutSection(draft, set) {
     h("button", { type: "button", "aria-pressed": String(L.nav_position === p), "aria-label": "Navigation " + p, onclick: () => set("layout.nav_position", p) },
       h("span", { class: "mini mini-" + p }, h("i")), h("span", { text: p[0].toUpperCase() + p.slice(1) }))));
   const order = h("ul", { class: "order" }, ...L.views.filter(v => VIEWS[v]).map((v, i, arr) => h("li", {},
-    toggleCtl(!L.hidden.includes(v), on => set("layout.hidden", on ? L.hidden.filter(x => x !== v) : [...L.hidden, v]), ""),
+    toggleCtl(!L.hidden.includes(v), on => set("layout.hidden", on ? L.hidden.filter(x => x !== v) : [...L.hidden, v]), "", VIEWS[v].label),
     icon(VIEW_ICONS[v]), h("span", { text: VIEWS[v].label }),
     h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} up`, disabled: i === 0, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i - 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("up")),
     h("button", { type: "button", class: "btn small", "aria-label": `Move ${VIEWS[v].label} down`, disabled: i === arr.length - 1, onclick: () => { const n = [...L.views]; const a = n.indexOf(v), b = n.indexOf(arr[i + 1]); [n[a], n[b]] = [n[b], n[a]]; set("layout.views", n); } }, icon("down")))));
   return [
     field("Navigation position", null, pos),
     field("Labels", "Icons only, or icons with their names.", segCtl([[false, "Icons only"], [true, "Icons + names"]], L.nav_labels, v => set("layout.nav_labels", v === true || v === "true"))),
+    field("Single-key shortcuts", "The number keys, ? and / act from anywhere on the page, A and D allow or deny the waiting command that has the focus. Turn them off if typing or voice control sets them off by accident.", namedToggle(toggleCtl(L.single_keys, v => set("layout.single_keys", v), "On"), "On: single-key shortcuts")),
     field("Views", "Tick to show, arrows to reorder.", order),
     field("Open on", null, h("select", { onchange: e => set("layout.default_view", e.target.value) },
       ...L.views.filter(v => VIEWS[v]).map(v => h("option", { value: v, text: VIEWS[v].label, selected: L.default_view === v })))),
@@ -2480,11 +2873,11 @@ function openSettings(section = "appearance") {
       h("button", { type: "button", class: "btn small primary", onclick: restartNow }, "Restart now")) : "");
   }
   function render() {
-    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); } }, label)));
+    list.replaceChildren(...sections.map(([k, label]) => h("button", { type: "button", "aria-current": String(k === section), onclick: () => { section = k; render(); list.querySelector('[aria-current="true"]')?.focus(); } }, label)));  // the pressed button was redrawn
     const s = sections.find(x => x[0] === section);
     const pairNote = mode !== "demo" && !OWNER.key && s[2] ? h("p", { class: "risk caution", text: "This browser isn't paired, so changes can't be saved. " + PAIR_HINT }) : null;
     fill(pane, pairNote, h("div", { class: "fields" }, ...(s[2] ? s[2](PREFS, set) : section === "pairing" ? pairingPane(set, render) : section === "sync" ? syncPane(render) : section === "team" ? teamPane(render)
-      : [...setSub("Start at login", autostartPane()), ...setSub("Your settings", dataPane())])));
+      : [...(window.luneteApp ? setSub("Project", projectPane()) : []), ...setSub("Start at login", autostartPane()), ...setSub("Your settings", dataPane())])));
   }
   const body = h("div", { class: "settings" }, banner, h("div", { class: "set-grid" }, list, pane));
   openModal("Settings", body, { wide: true });
@@ -2496,6 +2889,12 @@ async function restartNow() {
 }
 // A short command, broken only between its words: "--dry-run" never splits at a hyphen. Copies as the same text.
 function cmdCode(text) { return h("code", {}, ...String(text || "").split(" ").flatMap((w, i) => i ? [" ", h("span", { class: "nobr", text: w })] : [h("span", { class: "nobr", text: w })])); }
+// Only in the Linux app's own window, which puts window.luneteApp there: the window takes this link and asks for the folder.
+function projectPane() {
+  const now = document.getElementById("project").textContent;
+  return [field("Project folder", `Lunete watches ${now}. Another folder starts Lunete again there; Replay keeps what it has recorded.`,
+    h("button", { type: "button", class: "btn", onclick: () => { location.href = window.luneteApp.pick; } }, "Pick another folder"))];
+}
 function autostartPane() {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
   if (mode === "demo") { box.replaceChildren(h("p", { class: "muted", text: "Shows what starts at login on your computer. Not available in the example." })); return [box]; }
@@ -2630,34 +3029,41 @@ function ssoManage(render) {
 }
 function setupTwoFactor(render) {
   const box = h("div", { class: "fields" });
-  const m = openModal("Set up two-factor authentication", box);
+  let m = openModal("Set up two-factor authentication", box);
   const closeFn = () => (m && m.close ? m.close() : document.querySelector(".modal-back")?.remove());
   const add = (tag, attrs) => new Promise((ok, fail) => { const el = h(tag, attrs); el.onload = ok; el.onerror = fail; document.head.append(el); });
+  const alreadyOn = err => { if (err.totp) { OWNER.totp = true; closeFn(); render(); } return err.totp; };  // draws "Turn off", which the message names
   (async () => {
     const d = await OWNER.post("/api/2fa/begin");
     if (!window.qrcode) await add("script", { src: "/static/vendor/qrcode.js" });
     const qr = window.qrcode(0, "M"); qr.addData(d.uri); qr.make();
     const pic = h("div", { class: "qr" }); pic.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
     const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "Code the app shows", "aria-label": "Code", class: "otp" });
+    let busy = false;  // while a code is on its way: a second press would be refused, and the refusal closes the window with the codes
     const form = h("form", { class: "pwrow", onsubmit: async e => {
       e.preventDefault();
+      if (busy) return;
+      busy = true;
       try {
         const r = await OWNER.post("/api/2fa/confirm", { code: code.value.trim() });
         OWNER.totp = true; OWNER.fresh = true;
         const text = r.recovery.join("\n");
+        if (!box.isConnected) m = openModal("Set up two-factor authentication", box);  // closed while the code was on its way: these show once
+        // The window is smaller with the codes in it, so a double click's second press lands beside it: that must not close it.
+        box.closest(".modal-back")?.addEventListener("mousedown", e => { if (e.target === e.currentTarget) e.stopImmediatePropagation(); }, true);
         fill(box, h("p", { text: "Two-factor authentication is on. These recovery codes each work once if the phone is lost. Save them now: they are not shown again." }),
           h("div", { class: "codes" }, ...r.recovery.map(c => h("span", { text: c }))),
           h("div", { class: "pwrow" },
             h("button", { type: "button", class: "btn", onclick: () => navigator.clipboard?.writeText(text).then(() => toast("Copied.")) }, "Copy"),
             h("a", { class: "btn", href: URL.createObjectURL(new Blob([text + "\n"], { type: "text/plain" })), download: "lunete-recovery-codes.txt" }, "Download"),
             h("button", { type: "button", class: "btn primary", onclick: () => { closeFn(); render(); } }, "Done")));
-      } catch (err) { toast("Not confirmed: " + err.message); code.value = ""; code.focus(); }
+      } catch (err) { busy = false; toast("Not confirmed: " + err.message); if (alreadyOn(err)) return; code.value = ""; code.focus(); }
     } }, code, h("button", { type: "submit", class: "btn primary" }, "Confirm"));
     fill(box, h("p", { class: "muted", style: "margin:0", text: "1. Scan this with your authenticator app, or enter the key by hand." }), pic,
       h("div", { class: "cmd", text: d.secret }),
       h("p", { class: "muted", style: "margin:0", text: "2. Enter the six-digit code the app shows." }), form);
     code.focus();
-  })().catch(err => { toast("Couldn't start: " + err.message); closeFn(); });
+  })().catch(err => { toast("Couldn't start: " + err.message); if (!alreadyOn(err)) closeFn(); });
 }
 function syncWhen(t) { return t ? new Date(t * 1000).toLocaleString() : "never"; }
 function syncPane(render) {
@@ -2675,7 +3081,7 @@ function syncPane(render) {
         st.last_error ? field("Problem", null, h("p", { class: "risk caution", text: st.last_error })) : null,
         field("Other computers", others.length ? null : "None yet: set up sync there with the same passphrase.",
           others.length ? h("ul", { class: "dlist" }, ...others.map(([n, d]) => h("li", {}, h("b", { text: n }),
-            h("small", { text: `last seen ${syncWhen(d.updated)}` }))) ) : null),
+            h("small", { text: `last sent something ${syncWhen(d.updated)}` }))) ) : null),
         field("Actions", "Sync runs by itself: pushes shortly after a change, pulls every five minutes.", h("div", { class: "pwrow" },
           h("button", { type: "button", class: "btn primary", onclick: async () => { try { await OWNER.post("/api/sync/now"); toast("Synced."); render(); } catch (e) { toast("Sync failed: " + e.message); } } }, "Sync now"),
           h("button", { type: "button", class: "btn", onclick: async () => { if (!confirm("Switch sync off on this computer? The copy stays where it is.")) return;
@@ -2717,7 +3123,7 @@ function clockNote(names) {  // teammates whose file is dated ahead of this comp
 }
 function behindNote(names) {  // their files look old here but keep changing: the computers are on, so a clock is wrong
   const one = names.length === 1;
-  return `${names.length} ${one ? "teammate is" : "teammates are"} left out: ${one ? "their file looks" : "their files look"} more than half an hour old but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. Set the date and time to automatic on this computer and on ${one ? "that one" : "those"}.`;
+  return `${names.length} ${one ? "teammate's file looks" : "teammates' files look"} about half an hour old or older but ${one ? "keeps" : "keep"} changing, so a clock is wrong: ${names.join(", ")}. They are still listed, with wrong times. Set the date and time to automatic on this computer and on theirs.`;
 }
 function teamPane(render) {
   const box = h("div", { class: "fields" }, h("p", { class: "muted", text: "Loading…" }));
@@ -2796,7 +3202,7 @@ function dataPane() {
       if (!confirm("Reset every setting to its default?")) return;
       try {
         if (mode === "demo") { store.set("demoPrefs", {}); PREFS = clone(DEFAULT_PREFS); applyPrefs(); }
-        else { const r = await OWNER.post("/api/settings", { reset: true }); PREFS = deepMerge(DEFAULT_PREFS, r.settings); applyPrefs(); }
+        else { const r = await withStepUp(() => OWNER.post("/api/settings", { reset: true })); PREFS = deepMerge(DEFAULT_PREFS, r.settings); applyPrefs(); }
         toast("Reset to defaults.");
       } catch (e) { toast("Couldn't reset: " + e.message); }
     } }, "Reset to defaults")),
@@ -2808,7 +3214,7 @@ const SEV = { critical: { n: 3, label: "Critical", icon: "danger" }, high: { n: 
   medium: { n: 1, label: "Medium", icon: "warn" }, info: { n: 0, label: "Info", icon: "info" } };
 const ALERT_SOURCES = {
   ai_commands: { label: "Commands the AI ran", tip: "Risky shell commands an AI agent (Claude Code) ran in this project." },
-  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped and waits for you: a usage limit, an API error it gave up on, or a permission prompt nobody answered." },
+  stalls: { label: "Stalled agents", tip: "An AI agent (Claude Code) stopped: a usage limit, an API error it gave up on, or a permission prompt nobody answered. A session waits for you; a stopped helper (subagent) reports to Claude, not to you." },
   refused_access: { label: "Refused access", tip: "Requests Lunete or Trioditis turned away: other websites, wrong keys, other host names." },
   persistence: { label: "Persistence changes", tip: "Something set itself up to run later: login items, scheduled jobs, shell startup files, SSH keys, Git hooks." },
   system_log: { label: "sudo and logins", tip: "Administrator commands and logins, from the system journal." },
@@ -2830,7 +3236,9 @@ function alertFromCommand(ev) {
 function addAlert(a, live) {
   if (!a || AL.list.has(a.uid)) return;
   AL.list.set(a.uid, a);  // kept even when its source is off, so switching it back on shows it
-  if (live && PREFS.alerts[a.source] !== false && !a.expected && SEV[a.severity].n >= SEV[PREFS.alerts.toast_min].n) notifyAlert(a);
+  const waits = a.source === "stalls" && GATE.state === "ready";  // told as a wait, once, by waitTell()
+  if (live && waits) loadGate();
+  if (live && !waits && PREFS.alerts[a.source] !== false && !a.expected && SEV[a.severity].n >= SEV[PREFS.alerts.toast_min].n) notifyAlert(a);
   paintAlertBadge();
   if (currentTab === "alerts") renderAlerts();
 }
@@ -2870,7 +3278,7 @@ function lookText(a) {
 function lookCard(a) {
   const t = lookText(a);
   const el = h("article", { class: `panel look sev-${a.severity}`, style: `--c: var(--sev-${a.severity})`, "data-uid": a.uid },
-    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", { text: gateShort(t.command, 160) }) : null),
+    h("div", { class: "grow" }, h("h3", { text: t.title }), t.body ? h("p", { text: t.body }) : null, t.command ? h("code", {}, ...inOrder(gateShort(t.command, 160))) : null),
     h("span", { class: "look-when" }, a.severity === "high" ? null : SEV[a.severity].label + " · ", h("time", { "data-ts": a.ts, text: ago(a.ts) })),
     h("button", { type: "button", class: "btn small", "aria-label": "Mark seen: " + t.title, onclick: e => { e.stopPropagation(); markSeen(a, e.currentTarget); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
@@ -2897,23 +3305,46 @@ function paintLook() {
 async function ackAlerts(uids) {
   uids.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") renderDetails();
   if (mode === "demo") return store.set("demoAcks", [...AL.acks]);
-  try { await OWNER.post("/api/alerts/ack", { ids: uids }); } catch (e) { toast("Not saved: " + e.message); }
+  try { await OWNER.post("/api/alerts/ack", { ids: uids }); store.set("seenAt", Date.now()); } catch (e) { toast("Not saved: " + e.message); }
 }
+/* What was marked seen elsewhere: another tab of this browser says so through storage, at once; another browser or
+   computer is asked when you come back to this page. */
+async function readAcks() {
+  if (mode === "demo" || mode === "connecting") return;
+  let acks; try { acks = (await (await fetch("/api/alerts", { cache: "no-store" })).json()).acks || []; } catch { return; }
+  if (acks.every(u => AL.acks.has(u))) return;
+  acks.forEach(u => AL.acks.add(u)); paintAlertBadge(); renderAlerts(); if (currentTab === "details") detailsChanged();
+}
+addEventListener("storage", e => { if (e.key === STORE + "seenAt") readAcks(); });
+addEventListener("focus", () => readAcks());
+/* A tab that is already open learns the single-key switch: a tab of this browser from the saved settings, another browser
+   or the app's window when it gets the focus. Only the switch is copied, so nothing else changes under the person. */
+const keysPref = s => { if (s && s.layout) { PREFS.layout.single_keys = s.layout.single_keys !== false; applyKeys(); } };
+addEventListener("storage", e => { if (e.key === STORE + "prefsCache" && e.newValue) try { keysPref(JSON.parse(e.newValue)); } catch {} });
+addEventListener("focus", async () => { if (mode !== "demo") try { keysPref((await (await fetch("/api/settings", { cache: "no-store" })).json()).settings); } catch {} });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) readAcks(); });
 let audioCtx = null;
 function notifyAlert(a) {
   toast(`${SEV[a.severity].label}: ${a.title}`);
+  popUp(`Lunete · ${SEV[a.severity].label}`, a.title, a.uid, a.severity);
+}
+/* The computer's own notification and the short sound, each only when its switch in Settings is on. Tabs that show the same
+   `tag` replace each other's, so there is one. */
+function popUp(title, body, tag, severity) {
+  let note = null;
   if (PREFS.alerts.notify && "Notification" in window && Notification.permission === "granted") {
-    try { new Notification(`Lunete · ${SEV[a.severity].label}`, { body: a.title, tag: a.uid }); } catch {}
+    try { note = new Notification(title, { body, tag }); } catch {}
   }
   if (PREFS.alerts.sound) {
     try {
       audioCtx = audioCtx || new AudioContext();
       const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.frequency.value = a.severity === "critical" ? 880 : a.severity === "high" ? 660 : 520;
+      o.frequency.value = severity === "critical" ? 880 : severity === "high" ? 660 : 520;
       g.gain.setValueAtTime(0.08, audioCtx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
       o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.36);
     } catch {}
   }
+  return note;
 }
 function alertCard(a, compact) {
   const seen = AL.acks.has(a.uid);
@@ -2932,6 +3363,22 @@ function alertCard(a, compact) {
     seen ? null : h("button", { type: "button", class: "btn small", onclick: e => { e.stopPropagation(); ackAlerts([a.uid]); } }, "Mark seen"));
   return pickable(el, () => ({ kind: "event", ev: a, src: "live" }));
 }
+/* The filter bar is built once and only the lists around it are refilled, so a pause in typing or an arriving alert
+   leaves the keyboard in the search box. */
+function alertsShell(slot) {
+  if (AL.shell && AL.shell.top.parentNode === slot) return AL.shell;
+  const f = AL.filter, box = () => h("div", { style: "display:contents" });
+  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
+  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
+    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
+  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
+    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
+  const s = AL.shell = { top: box(), title: h("summary"), sources: h("div", { class: "sources" }), views: box(), mark: box(), body: box() };
+  fill(slot, s.top, h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } }, s.title,
+    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
+    s.sources, h("div", { class: "filter alerts-bar" }, q, src, min, s.views, s.mark), s.body));
+  return s;
+}
 function renderAlerts() {
   const slot = $("#alerts-slot"); if (!slot) return;
   const P = PREFS.alerts, f = AL.filter;
@@ -2939,16 +3386,11 @@ function renderAlerts() {
   const shown = all.filter(a => (!f.source || a.source === f.source) && SEV[a.severity].n >= SEV[f.min].n
     && (!f.q || `${a.title} ${a.detail}`.toLowerCase().includes(f.q.toLowerCase())))
     .sort((x, y) => (SEV[y.severity].n - SEV[x.severity].n) * (P.view === "timeline" ? 0 : 1) || y.ts - x.ts);
-  const q = h("input", { type: "search", placeholder: "Search alerts…", value: f.q, "aria-label": "Search alerts", oninput: debounce(e => { f.q = e.target.value; renderAlerts(); }, 200) });
-  const src = h("select", { "aria-label": "Source", onchange: e => { f.source = e.target.value; renderAlerts(); } },
-    h("option", { value: "", text: "All sources" }), ...Object.entries(ALERT_SOURCES).map(([k, s]) => h("option", { value: k, text: s.label, selected: f.source === k })));
-  const min = h("select", { "aria-label": "Lowest severity", onchange: e => { f.min = e.target.value; renderAlerts(); } },
-    ...Object.keys(SEV).reverse().map(k => h("option", { value: k, text: k === "info" ? "Every severity" : `${SEV[k].label} and up`, selected: f.min === k })));
-  const views = segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)));
+  const at = alertsShell(slot);
+  if (at.views.dataset.on !== P.view) { at.views.dataset.on = P.view; keepSwap(at.views, [segCtl([["grouped", "Grouped"], ["timeline", "Timeline"], ["compact", "Compact"]], P.view, v => savePrefs({ alerts: { view: v } }).then(renderAlerts, e => toast(e.message)))]); }
   const unreadNow = shown.filter(a => !a.expected && !AL.acks.has(a.uid));
-  const bar = h("div", { class: "filter alerts-bar" }, q, src, min, views,
-    unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
-  const sources = h("div", { class: "sources" }, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
+  fill(at.mark, unreadNow.length ? h("button", { type: "button", class: "btn", onclick: () => ackAlerts(unreadNow.map(a => a.uid)) }, `Mark ${unreadNow.length} seen`) : null);
+  fill(at.sources, ...Object.entries(ALERT_SOURCES).map(([k, s]) => {
     const on = PREFS.alerts[k] !== false, sys = k === "system_log" && AL.syslog && !AL.syslog.available;
     return h("span", { class: "chip " + (on && !sys ? "ok" : "no"), tip: { title: s.label, body: s.tip, warn: sys ? "Unavailable here: " + AL.syslog.why : on ? null : "Off: switch it on in Settings, under Watching, then Alerts." } }, icon(on && !sys ? "ok" : "none"), s.label);
   }));
@@ -2957,7 +3399,7 @@ function renderAlerts() {
   const listed = GATE.state === "ready" && GATE.stalls.length > 0;
   const look = unread().filter(a => !(listed && a.source === "stalls")).sort(bySeverity);
   const rest = unread().length - look.length;
-  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
+  if (!shown.length) body = h("div", { class: "panel empty" }, all.length ? "Nothing matches these filters." : !world ? "Nothing has been read yet." : "Nothing to review. When something you didn't do happens (a new login item, a refused request, a risky command an AI ran) it shows up here.");
   else if (P.view === "grouped") body = h("div", { class: "alert-groups" }, ...Object.keys(SEV).map(k => {
     const items = shown.filter(a => a.severity === k); if (!items.length) return null;
     return h("section", { class: "alert-group" }, h("div", { class: "eyebrow", style: `color: var(--sev-${k})`, text: `${SEV[k].label} · ${items.length}` }), ...items.map(a => alertCard(a)));
@@ -2968,23 +3410,23 @@ function renderAlerts() {
       look.length > 1 ? h("button", { type: "button", class: "btn small", onclick: () => { ackAlerts(look.map(a => a.uid)); $("#gate-h")?.focus(); } }, `Mark all ${look.length} seen`) : null),
     ...(all10 ? look : look.slice(0, 10)).map(lookCard),
     look.length > 10 ? h("button", { type: "button", class: "btn small", "aria-expanded": String(!!AL.every), onclick: () => { AL.every = !AL.every; renderAlerts(); } }, AL.every ? "Show fewer" : `Show all ${look.length}`) : null]
-    : h("p", { class: "muted", text: "Nothing to look at." });
-  const fold = h("details", { class: "all-alerts", open: AL.open, ontoggle: e => { AL.open = e.target.open; } },
-    h("summary", { text: "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "") }),
-    h("p", { class: "muted", text: "New login items and scheduled jobs, changed shell startup files or SSH keys, requests Lunete or Trioditis refused, risky commands an AI agent ran, AI agents that stopped and wait for you, sudo and logins. Most severe first." }),
-    sources, bar, body);
-  fill(slot, top, fold);
+    : world ? h("p", { class: "muted", text: "Nothing to look at." }) : null;  // no all-clear before anything was read
+  at.title.textContent = "All alerts and filters" + (rest ? ` (${rest} more unseen)` : "");
+  fill(at.top, top);
+  fill(at.body, body);
 }
-VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); loadGate(); } };
+VIEWS.alerts = { label: "Review", tip: "What waits for a person: risky AI commands, refused requests, new login items, sudo and logins.", onShow: () => { renderAlerts(); gateHush(); loadGate(); } };
 
 /* =========================================================== waiting on you */
 /* A risky command (a rule at danger level: lunete/risks.py) is held by the Claude Code hook until a person answers here.
    The list comes from GET /api/gate when Review opens and is then kept by `gate` events; Allow and Deny go to
-   POST /api/gate/decide. No badge, no count in the tab title, no countdown: a request waits quietly, and the page says
-   what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
-const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null };
+   POST /api/gate/decide. Each wait speaks once (gateTell), and then: no badge, no count in the tab title, no countdown, no
+   reminder. The page says what happens if nobody answers. "Allow" only ever means "Lunete won't stop it": Claude Code's own checks still apply. */
+const GATE = { items: [], state: "idle", wait: 300, notes: [], busy: new Set(), reasons: new Map(), noted: new Set(), gone: new Set(), error: "", shell: null, groups: new Map(), questions: [], stalls: [], permissions: [], team: null, held: false, spots: new Map(), timer: 0,
+  told: new Map((() => { try { return JSON.parse(sessionStorage.getItem(STORE + "gateTold")) || []; } catch { return []; } })().map(id => [id, null])), line: null, again: false, waitLines: [], waitNotes: [] };
 const GATE_ASK_MODES = ["default", "acceptEdits", "plan"];  // where Claude Code can ask a person itself (lunete/gate.py ASK_MODES)
 const gateProject = cwd => String(cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "this folder";
+const gatePlace = it => (it.project || gateProject(it.cwd)) + (it.worktree ? ` (worktree ${gateShort(it.worktree, 40)})` : "");
 const gateShort = (s, n = 90) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 const sizeText = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB` : b < 1073741824 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1073741824).toFixed(1)} GB`;
 const gateFallbackLine = mode => GATE_ASK_MODES.includes(mode)
@@ -3020,16 +3462,61 @@ function gateEnded(item, action, message) {
     denied: `You denied ${what}. ${message || "Claude was told."}`,
     "no answer": `Nobody answered ${what} in time. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused."),
     gone: `${what} is no longer waiting: Claude Code stopped asking before you answered.`,
+    "no page": `No Lunete page was open to show ${what}. ` + (GATE_ASK_MODES.includes(item.mode) ? "Claude Code took over: it asks you in the terminal, or refused where it can't ask." : "It was refused; it can be run again now."),
   }[action] || `${what} is no longer waiting.`);
 }
+/* What starts to wait is told once: a line at the bottom of the page unless Review is already in front, and the computer's
+   notification and the sound when they are switched on. One command is told with its project's name, several read together as
+   one count, so that twenty don't cover the page. The tab remembers which it told (also after a reload), and the notification
+   goes away with the wait. It never carries the command: it can show on a lock screen. */
+function gateTell() {
+  gateHush();
+  const fresh = GATE.items.filter(it => !it.queued && !GATE.told.has(it.id));
+  if (!fresh.length) return;
+  for (const it of fresh) GATE.told.set(it.id, null);
+  try { sessionStorage.setItem(STORE + "gateTold", JSON.stringify([...GATE.told.keys()].slice(-50))); } catch {}
+  if (currentTab === "alerts") gateSay(fresh);  // no line at the bottom here, so a screen reader is told this way
+  if (currentTab === "alerts" && !document.hidden && document.hasFocus()) return;
+  if (currentTab !== "alerts") { GATE.line?.remove(); GATE.line = toast(gateLine()); }
+  const it = fresh[0], one = fresh.length === 1;
+  const note = popUp(one ? `Lunete · ${gatePlace(it)}` : "Lunete", one ? "A risky command waits for your Allow or Deny. " + ((it.rules[0] || {}).text || "")
+    : `${fresh.length} risky commands wait for your Allow or Deny.`, "gate-" + it.id, "high");
+  if (!note) return;
+  for (const x of fresh) GATE.told.set(x.id, note);
+  note.onclick = () => { focus(); showTab("alerts"); note.close(); $(`.gate-card[data-id="${(fresh.find(x => GATE.items.some(y => y.id === x.id)) || it).id}"]`)?.focus(); };
+}
+/* Read out by a screen reader, never shown: where the new request waits and how many sessions do. Never the command. A
+   text equal to the last one would not be read again, so it gets an invisible difference. */
+function gateSay(fresh) {
+  const line = $("#gate-say"), what = fresh.length === 1 ? `Claude Code waits in ${gatePlace(fresh[0])}.` : `${fresh.length} risky commands wait for you.`;
+  const text = `${what} ${$("#gate-h").textContent}.`;
+  line.textContent = line.textContent === text ? text + "\u00a0" : text;
+}
+/* The page's line counts everything that waits now, also what was told before. */
+function gateLine() {
+  const waits = GATE.items.filter(it => !it.queued);
+  return !waits.length ? "" : waits.length === 1 ? `${gatePlace(waits[0])}: a risky command waits for you in Review` : `${waits.length} risky commands wait for you in Review`;
+}
+/* Neither the line nor a notification outlasts what it tells of. */
+function gateHush() {
+  const open = new Set(GATE.items.map(it => GATE.told.get(it.id)));
+  for (const note of new Set(GATE.told.values())) if (note && !open.has(note)) note.close();
+  if (!GATE.items.length) $("#gate-say").textContent = "";
+  if (!GATE.line) return;
+  const text = currentTab === "alerts" ? "" : gateLine();
+  if (!text) { GATE.line.remove(); GATE.line = null; } else if (GATE.line.textContent !== text) GATE.line.textContent = text;
+}
 function gateRemove(id) {
-  const i = GATE.items.findIndex(x => x.id === id);
-  return i < 0 ? null : GATE.items.splice(i, 1)[0];
+  const i = GATE.items.findIndex(x => x.id === id), old = i < 0 ? null : GATE.items.splice(i, 1)[0];
+  gateHush();
+  return old;
 }
 /* The hook's request arrived, moved to the front of its session, or ended. */
 function gateEvent(ev) {
   const it = ev.item || {};
-  if (GATE.state !== "ready") { if (OWNER.key && GATE.state !== "loading") loadGate(); return; }
+  if (currentTab === "log") setTimeout(refreshLog, 300);  // an answer, or a command that ran or failed: a row of the Log
+  if (GATE.state === "loading") { GATE.again = true; return; }  // the list being fetched may be from before this
+  if (GATE.state !== "ready") { if (OWNER.key) loadGate(); return; }
   if (ev.action === "request" || ev.action === "next" || ev.action === "result") {
     loadGate();  // the event says only which request: the stream is readable unpaired, so what it holds comes from GET /api/gate
     return;
@@ -3049,7 +3536,8 @@ async function loadGate() {
     else if (!r.ok) throw new Error(`the server answered ${r.status}`);
     else { const j = await r.json(); GATE.items = (j.pending || []).filter(x => !GATE.gone.has(x.id)); GATE.wait = j.wait_seconds; GATE.questions = j.questions || []; GATE.stalls = j.stalls || []; GATE.permissions = j.permissions || []; GATE.team = j.team || null; GATE.state = "ready"; gateResults(j.results || []); }
   } catch (e) { GATE.state = "error"; GATE.error = e.message || String(e); }
-  paintGate();
+  paintGate(); gateTell(); if (GATE.state === "ready") waitTell();
+  if (GATE.again) { GATE.again = false; if (GATE.state === "ready") loadGate(); }
 }
 async function gateDecide(item, decision) {
   if (GATE.busy.has(item.id) || item.queued) return;
@@ -3070,31 +3558,46 @@ function gateKey(card, decision) {
   if (it && !it.queued) gateDecide(it, decision);
 }
 
+/* What a delete would take away, as measured by the server (gate_preview.py), or that this can't be told. */
+function gatePreview(it) {
+  const p = it.preview;
+  if (!p) return it.unmeasured ? h("div", { class: "gate-preview" }, h("b", { text: "Lunete can't tell what this would delete" }), ", if anything, without running it. Read the command before you allow it.") : null;
+  return h("div", { class: "gate-preview" },
+    p.names.length
+      ? [h("b", { text: "It would delete" }), ` (measured at ${logWhen(it.created * 1000)}, when it was asked; nothing was run): `,
+         h("span", { class: "gate-names" }, ...inOrder(p.names.join("   ")), p.more ? `   and ${p.more} more` : ""),
+         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
+      : h("span", {}, h("b", { text: "Nothing there to delete" }), ": ", ...inOrder(p.missing.join(", ")), ` ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`),
+    p.unseen ? h("div", {}, h("b", { text: "This command may delete more than is listed here" }), ": it has a part Lunete can't measure. Read it before you allow it.") : null);
+}
 function gateCard(it) {
-  const ex = explainCommand(it.command), { line } = cmdLine(it.command), id = it.id;
+  const ex = explainCommand(it.command), { line } = cmdLine(it.command, "$", it.truncated), id = it.id;
   const reason = h("input", { type: "text", class: "gate-reason", maxlength: "300", "data-role": "reason", placeholder: "Reason for Claude (optional)",
     "aria-label": "Why you are denying it (Claude reads this)", value: GATE.reasons.get(id) || "", oninput: e => GATE.reasons.set(id, e.target.value) });
-  const allow = h("button", { type: "button", class: "btn", "data-role": "allow", onclick: () => gateDecide(it, "allow"),
-    tip: { title: "Allow", body: "Lunete won't stop this command. Claude Code's own checks still apply, so it may still be refused.", where: "Key: A" } }, "Allow ", h("kbd", { text: "A" }));
-  const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny"),
-    tip: { title: "Deny", body: "Claude is told you refused, with your reason if you wrote one.", where: "Key: D" } }, "Deny ", h("kbd", { text: "D" }));
-  const p = it.preview;
-  const preview = !p ? null : h("div", { class: "gate-preview" },
-    p.names.length
-      ? [h("b", { text: "It would delete" }), " (measured now; nothing was run): ",
-         h("span", { class: "gate-names" }, p.names.join("   "), p.more ? `   and ${p.more} more` : ""),
-         h("div", { class: "muted", text: `${p.partial ? "At least " : ""}${p.items.toLocaleString()} item${p.items === 1 ? "" : "s"}, ${p.partial ? "at least " : ""}${sizeText(p.bytes)}${p.partial ? " (stopped counting early)" : ""}` })]
-      : h("span", {}, h("b", { text: "Nothing there to delete" }), `: ${p.missing.join(", ")} ${p.missing.length === 1 ? "doesn't exist" : "don't exist"} here.`));
-  return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Waiting on you: ${gateShort(it.command, 80)}` },
+  // No hint on these two: it would lie over the lines that say what this command does, or over the next card.
+  const allow = h("button", { type: "button", class: "btn", "data-role": "allow", onclick: () => gateDecide(it, "allow") }, "Allow ", h("kbd", { text: "A" }));
+  const deny = h("button", { type: "button", class: "btn", "data-role": "deny", onclick: () => gateDecide(it, "deny") }, "Deny ", h("kbd", { text: "D" }));
+  line.id = `gate-cmd-${id}`;
+  const cut = it.truncated ? h("p", { class: "gate-cut", id: `gate-cut-${id}`, text: "Only its beginning and its end are shown here. The line between them says how much is left out." }) : null;
+  const unseen = it.hidden ? h("p", { class: "gate-cut", id: `gate-unseen-${id}`, text: "It has characters you can't see, shown here as ⟨U+…⟩. They can make a command look different from what runs." }) : null;
+  const masked = it.masked ? h("p", { class: "gate-cut", id: `gate-masked-${id}`, text: "••• marks text Lunete hid because it looks like a password or a key. The command still has that text in it." }) : null;
+  const unread = it.unread && it.unread.length ? h("p", { class: "gate-cut", id: `gate-unread-${id}`, text: `Part of this call isn't shown: Lunete can't read its ${it.unread.map(p => `“${p}”`).join(" and ")}. It can change what runs.` }) : null;
+  // The name is short and holds no part of the command; the description is the warnings and then the whole command.
+  return h("article", { class: "gate-card", "data-id": id, tabindex: "0", "aria-label": `Command from Claude Code in ${gatePlace(it)}, session ${(it.session || "?").slice(0, 8)}`,
+    "aria-describedby": [cut, unread, masked, unseen, line].filter(Boolean).map(el => el.id).join(" ") },
     h("div", { class: "gate-top" }, actorMark({ kind: "ai", name: "Claude Code" }), h("b", { text: "wants to run this command" }),
-      h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, gateProject(it.cwd)),
+      h("span", { class: "chip", tip: { title: "Project", body: it.cwd || "unknown folder" } }, it.project || gateProject(it.cwd)),
+      it.worktree ? worktreeChip(it.worktree) : null,
       h("span", { class: "chip", tip: { title: "Session", body: `Claude Code session ${it.session || "(unnamed)"}` } }, "session " + (it.session || "?").slice(0, 8))),
     line,
-    it.truncated ? h("p", { class: "gate-cut" }, "Only the first ", it.command.length.toLocaleString(), " characters are shown here; the command goes on.") : null,
+    cut,
+    unread,
+    masked,
+    unseen,
     it.earlier ? h("p", { class: "gate-earlier", text: gateEarlier(it.earlier) }) : null,
-    h("p", { class: "gate-plain", text: ex.summary }),
+    h("p", { class: "gate-plain", text: cardSummary(ex, it.truncated) }),
     h("ul", { class: "gate-rules" }, ...it.rules.map(r => h("li", {}, h("span", { class: "chip " + (r.level === "danger" ? "bad" : "warn") }, r.level === "danger" ? "Careful" : "Heads-up"), " " + r.text))),
-    preview,
+    gatePreview(it),
     h("p", { class: "gate-state" }, "This session is paused until you answer."),
     h("p", { class: "gate-state muted", text: gateFallbackLine(it.mode) }),
     h("div", { class: "gate-actions" }, allow, deny, reason),
@@ -3103,7 +3606,7 @@ function gateCard(it) {
 function gateGroup(items) {
   const head = items.find(x => !x.queued) || null, behind = items.filter(x => x !== head);
   return h("div", { class: "gate-group" }, head ? gateCard(head) : null, ...behind.map(q => h("div", { class: "gate-queued", "data-id": q.id },
-    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", { text: gateShort(q.command, 160) }))));
+    h("span", { class: "muted", text: "Next in this session, waiting behind the one above: " }), h("code", {}, ...inOrder(gateShort(q.command, 160))))));
 }
 function gateShell() {
   if (GATE.shell) return GATE.shell;
@@ -3111,6 +3614,11 @@ function gateShell() {
     cards: h("div", { class: "gate-cards" }), notes: h("ul", { class: "gate-notes", "aria-live": "polite" }), questions: h("div", { class: "gate-questions" }),
     team: h("div", { class: "gate-questions gate-team" }) };
   fill($("#gate-slot"), h("div", { class: "gate-head" }, s.head), s.lead, s.cards, s.notes, s.questions, s.team);
+  s.cards.addEventListener("pointerleave", () => setTimeout(() => {
+    if (!GATE.held || gateHeld(s.cards)) return;
+    paintGate();
+    s.head.getBoundingClientRect();  // lays the shorter page out now: WebKit's sticky header else misses a press that follows at once
+  }));
   return s;
 }
 /* A session that waits, by the name you know it by: the one you gave it or the title Claude Code wrote (sources.session_title).
@@ -3133,22 +3641,86 @@ function sessionRow(x, kind, ...says) {
       kind === "gate-stall" ? teamNote(x) : null),
     reopen(x, name));
 }
+/* The waiting rows are redrawn one by one, and only when what one says has changed, so an opened "What Claude Code
+   wrote" and the keyboard's place outlast the look Review takes every 20 seconds. */
+function paintWaiting(box, entries) {
+  if (!entries.length) return fill(box);
+  const at = document.activeElement, row = box.contains(at) && at.closest("li[data-key]");
+  const was = row && { key: row.dataset.key, find: at.tagName === "SUMMARY" ? "summary" : at.dataset.teamKey ? `[data-team-key="${at.dataset.teamKey}"]` : "button" };
+  const old = new Map([...box.querySelectorAll("li[data-key]")].map(el => [el.dataset.key, el])), count = {};
+  const next = entries.map(([kind, x, build]) => {
+    const n = count[kind + x.session] = (count[kind + x.session] || 0) + 1, key = `${kind}-${x.session}-${n}`, t = x.team;
+    const sig = JSON.stringify([x, t && [t.from * 1000 <= Date.now(), GATE.busy.has(`know-${t.id}`)], world?.snapshot.project]);
+    const have = old.get(key);
+    if (have && have.sig === sig) return have;
+    const el = build(); el.sig = sig; el.dataset.key = key;
+    if (have?.querySelector("details")?.open) el.querySelector("details")?.setAttribute("open", "");
+    return el;
+  });
+  let list = box.querySelector("ul");
+  if (!list) fill(box, h("p", { class: "muted gate-where" }), list = h("ul", { class: "gate-qlist panel" }));
+  box.querySelector(".gate-where").textContent = next.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
+    : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them.";
+  settle(list, next);
+  if (was && !box.contains(document.activeElement)) next.find(el => el.dataset.key === was.key)?.querySelector(was.find)?.focus({ preventScroll: true });
+}
+/* A click must never answer another command than the one it was meant for. Two rules see to that:
+   - While a mouse rests on the cards, none of them moves: an ended one leaves a blank of its height, new ones join at the
+     bottom, and the list closes up when the pointer leaves.
+   - A card that came or moved takes no click for GATE_REST ms, for a pointer still on its way and for a touch, which has no
+     resting place. The keys A and D go to the card with the focus, so they need neither. */
+const GATE_REST = 700;
+const gateHeld = list => currentTab === "alerts" && matchMedia("(hover: hover)").matches && list.matches(":hover");
+const gateBlank = el => h("div", { class: "gate-ended muted", style: `height: ${el.offsetHeight}px` }, "This one is no longer waiting.");
+/* What the list shows while it is held: every group stays in its place, or leaves a blank there once its command ended. */
+function gateInPlace(now, next) {
+  const was = new Map([...GATE.groups].map(([sess, g]) => [g.el, [sess, g.headId]]));
+  const kept = now.map(el => {
+    const [sess, headId] = was.get(el) || [], g = next.get(sess);
+    return el.matches(".gate-ended") ? el : g && g.headId === headId ? g.el : gateBlank(el);
+  });
+  return [...kept, ...[...next.values()].filter(g => g.headId && !kept.includes(g.el)).map(g => g.el)];
+}
+function gateButtons() {
+  clearTimeout(GATE.timer);
+  const t = performance.now(), spots = new Map();
+  let wait = 0;
+  for (const el of GATE.shell.cards.querySelectorAll(".gate-card[data-id]")) {
+    const id = el.dataset.id, busy = GATE.busy.has(id), was = GATE.spots.get(id);
+    const top = el.querySelector("[data-role=allow]").getBoundingClientRect().top + scrollY;
+    const since = was && Math.abs(was.top - top) < 4 ? was.since : t;
+    // a button that is switched off loses the focus, so the one a person is on stays on; the card or a word of it loses nothing
+    const left = el.contains(document.activeElement) && document.activeElement.matches("button") ? 0 : since + GATE_REST - t;
+    spots.set(id, { top, since });
+    // a busy button is marked, not switched off: that would drop the focus, and gateDecide ignores a second press
+    el.querySelectorAll("button").forEach(b => { b.disabled = !busy && left > 0; b.setAttribute("aria-disabled", String(busy)); });
+    el.setAttribute("aria-busy", busy ? "true" : "false");
+    wait = Math.max(wait, left);
+  }
+  GATE.spots = spots;
+  if (wait > 0) GATE.timer = setTimeout(gateButtons, wait + 10);
+}
 function paintGate() {
   const slot = $("#gate-slot"); if (!slot) return;
-  const s = gateShell();
+  const s = gateShell(), held = GATE.held = gateHeld(s.cards);  // asked before anything changes
   slot.hidden = GATE.state === "off";
   const ready = GATE.state === "ready", n = GATE.items.length, others = ready ? GATE.questions.length + GATE.stalls.length + GATE.permissions.length : 0;
   const sessions = ready ? new Set([...GATE.items, ...GATE.questions, ...GATE.stalls, ...GATE.permissions].map(x => x.session)).size : 0;
   s.head.textContent = sessions ? `${many(sessions, "session")} ${sessions === 1 ? "waits" : "wait"} for you` : "Waiting on you";
-  s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
+  // While the list is held, a new line here keeps the old one's height, so nothing below it moves under the pointer.
+  const kept = held && ready && !n ? s.lead.getBoundingClientRect().height : 0;
+  s.lead.style.minHeight = kept ? `${kept}px` : "";
+  if (kept) s.lead.textContent = "No command is waiting now.";
+  else if (!held || n) s.lead.textContent = GATE.state === "unpaired" ? "Pair this browser to see and answer risky commands that wait here. " + PAIR_HINT
     : GATE.state === "error" ? `Couldn't read what is waiting: ${GATE.error}. Nothing was changed.`
     : GATE.state === "loading" ? "Reading what is waiting…"
     : ready && !n && others ? ""
     : ready && !n ? "Nothing is waiting for you. A risky command Claude Code is about to run stops here until you answer, once approvals are on (Settings, Approvals)."
     : ready ? "Claude Code stopped before these commands and is waiting for you." : "";
   s.lead.hidden = !s.lead.textContent;
-  s.cards.hidden = !n; s.notes.hidden = !GATE.notes.length;
-  // one group per session, oldest first; a group is redrawn only when its items change
+  s.notes.hidden = !GATE.notes.length;
+  // one group per session, oldest first; a group is redrawn only when its items change (while the list is held, and its
+  // command is the same, only the group under the pointer: another one that grew would push that one away)
   const bySession = new Map();
   for (const it of [...GATE.items].sort((a, b) => a.created - b.created)) bySession.set(it.session, [...(bySession.get(it.session) || []), it]);
   const had = slot.contains(document.activeElement) ? document.activeElement : null;
@@ -3158,33 +3730,29 @@ function paintGate() {
   const next = new Map();
   for (const [sess, items] of bySession) {
     const sig = JSON.stringify(items.map(x => [x.id, x.queued, x.preview]));
-    const old = GATE.groups.get(sess);
-    next.set(sess, old && old.sig === sig ? old : { sig, el: gateGroup(items), headId: (items.find(x => !x.queued) || {}).id });
+    const old = GATE.groups.get(sess), headId = (items.find(x => !x.queued) || {}).id;
+    const keep = old && (old.sig === sig || held && old.headId === headId && !old.el.matches(":hover"));
+    next.set(sess, keep ? old : { sig, el: gateGroup(items), headId });
   }
-  const shown = [...next.values()].map(g => g.el), now = [...s.cards.children];
-  if (shown.length !== now.length || shown.some((el, i) => el !== now[i])) s.cards.replaceChildren(...shown);  // untouched groups keep their focus
+  const now = [...s.cards.children], shown = held ? gateInPlace(now, next) : [...next.values()].map(g => g.el);
+  if (held) shown.forEach((el, i) => { if (!now[i]) s.cards.append(el); else if (now[i] !== el) now[i].replaceWith(el); });
+  else if (shown.length !== now.length || shown.some((el, i) => el !== now[i])) s.cards.replaceChildren(...shown);  // untouched groups keep their focus
+  s.cards.hidden = !shown.length;
   GATE.groups = next;
-  for (const [id, el] of [...slot.querySelectorAll(".gate-card[data-id]")].map(c => [c.dataset.id, c])) {
-    const busy = GATE.busy.has(id);
-    el.querySelectorAll("button").forEach(b => { b.disabled = busy; });
-    el.setAttribute("aria-busy", busy ? "true" : "false");
-  }
+  gateButtons();
   if (hadSession && !slot.contains(document.activeElement)) {
     // The card it was on was redrawn: keep the place. If the command was answered, go to the heading, never to the next card:
     // a second press of A would answer a command nobody has read.
     const same = next.get(hadSession[0]), keep = same && same.headId === hadId;
-    (keep && (same.el.querySelector(`[data-role="${hadRole}"]`) || same.el.querySelector(".gate-card")) || s.head).focus();
+    // preventScroll: a mouse click focuses the button too, and the page must not jump under the pointer
+    (keep && (same.el.querySelector(`[data-role="${hadRole}"]:enabled`) || same.el.querySelector(".gate-card")) || s.head).focus({ preventScroll: true });
   }
-  const rows = !ready ? [] : [
-    ...GATE.questions.map(q => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))),
-    ...GATE.permissions.map(x => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
-      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked " + ago(x.at)))),
-    ...GATE.stalls.map(x => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
-      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail }))))];
-  fill(s.questions, rows.length ? [
-    h("p", { class: "muted gate-where", text: rows.length === 1 ? "Answer it where the session runs, in VS Code or a terminal. Lunete can't answer or restart it."
-      : "Answer each one where its session runs, in VS Code or a terminal. Lunete can't answer or restart them." }),
-    h("ul", { class: "gate-qlist panel" }, ...rows)] : null);
+  paintWaiting(s.questions, !ready ? [] : [
+    ...GATE.questions.map(q => ["ask", q, () => sessionRow(q, "gate-ask", h("p", { class: "gate-qtext", text: q.question }))]),
+    ...GATE.permissions.map(x => ["perm", x, () => sessionRow(x, "gate-perm", h("p", { class: "gate-qtext", text: "Waiting on a permission answer: " + x.message }),
+      h("p", { class: "muted gate-fine", tip: { title: "Permission", body: "It stays here until the session moves on, so a long command you allowed is listed until it finishes." } }, "Asked ", h("time", { "data-ts": x.at, text: ago(x.at) })))]),
+    ...GATE.stalls.map(x => ["stall", x, () => sessionRow(x, "gate-stall", h("p", { class: "gate-qtext muted", text: "Stopped: " + x.reason + (x.resets ? ` · resets ${x.resets}` : "") }),
+      h("details", { class: "gate-fine" }, h("summary", { text: "What Claude Code wrote" }), h("p", { class: "muted", text: x.detail })))])]);
   const stallsListed = ready && GATE.stalls.length > 0;
   if (stallsListed !== GATE.stallsListed) { GATE.stallsListed = stallsListed; renderAlerts(); }
   const tm = ready ? GATE.team : null;
@@ -3230,7 +3798,7 @@ function teamNote(x) {
   const t = x.team; if (!t) return null;
   const key = `know-${t.id}`, busy = GATE.busy.has(key);
   const when = new Date(t.from * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const seen = t.shared ? "Your team sees this." : `Your team sees this from ${when} if it still waits.`;
+  const seen = t.shared ? "Your team sees this." : t.from * 1000 <= Date.now() ? "Your team may not see this: the team view isn't working. Settings, under Team, says why." : `Your team sees this from ${when} if it still waits.`;
   const help = t.helpers.length ? ` ${teamNames(t.helpers)} offered to help.` : "";
   return h("div", { class: "gate-teamnote" },
     h("p", { class: "muted gate-fine", text: seen + (t.known ? " You told them: I know, no help needed." : "") + help }),
@@ -3238,8 +3806,63 @@ function teamNote(x) {
       onclick: () => teamAct("/api/team/know", { stop: t.id, on: !t.known }, key) }, t.known ? "Take back “I know”" : "I know, no help needed")));
 }
 
-/* A question has no event to wait for, so while Review is open and the page is in view it is looked at again now and then. */
-setInterval(() => { if (currentTab === "alerts" && !document.hidden && GATE.state === "ready") loadGate(); }, 20000);
+/* A question has no event to wait for, and a wait is told from every tab, also one that isn't in front, so the list is
+   looked at again now and then. A server that didn't answer is tried again too, except under Review, which says so. */
+setInterval(() => { if (GATE.state === "ready" || (GATE.state === "error" && currentTab !== "alerts")) loadGate(); }, 20000);
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && GATE.state === "ready") loadGate(); });
+
+/* The other things that wait for a person (a question, a permission prompt, a stopped session) are told once too: after
+   the time it usually takes to answer anyway, by the session's name and a fixed reason, never the question or what Claude
+   Code wrote. The browser remembers what was told, also in another tab and after a reload. A session that already has a
+   told wait, or a held command, on the list isn't told a second time. A subagent's stop is never on the list. */
+const WAIT_AFTER_S = { question: 60, permission: 0, stall: 120 };
+const WAIT_SAYS = { question: () => "asked you a question", permission: () => "waits for your permission", stall: x => "stopped: " + x.reason };
+const waitName = x => x.title || `Claude Code session ${String(x.session).slice(0, 8)}`;
+function waitsNow() {  // one entry per session, with every wait the list has for it; a question names the reason first
+  const stops = PREFS.alerts.stalls !== false, sessions = new Map();
+  for (const [kind, list] of [["question", GATE.questions], ["permission", stops ? GATE.permissions : []], ["stall", stops ? GATE.stalls : []]])
+    for (const x of list) {
+      const s = sessions.get(x.session) || { kind, x, ids: [], due: false };
+      sessions.set(x.session, s);
+      s.ids.push(`${kind}:${x.session}:${x.at}`);
+      s.due = s.due || Date.now() / 1000 - x.at >= WAIT_AFTER_S[kind];
+    }
+  return [...sessions.values()];
+}
+function waitTell() {
+  const now = waitsNow(), listed = new Set(now.flatMap(s => s.ids));
+  waitHush(listed);
+  // a line in a tab nobody sees is gone before anyone looks: nothing is marked told until it can reach the person
+  if (document.hidden && !(PREFS.alerts.notify && "Notification" in window && Notification.permission === "granted")) return;
+  const told = new Set(store.get("waitsTold", [])), held = new Set(GATE.items.map(it => it.session)), fresh = [];
+  for (const s of now) {
+    if (held.has(s.x.session)) continue;  // told after the command is answered, if it still waits then
+    const known = s.ids.some(id => told.has(id));
+    if (!known && !s.due) continue;
+    if (!known) fresh.push(s);
+    s.ids.forEach(id => told.add(id));
+  }
+  store.set("waitsTold", [...told].slice(-200));
+  if (!fresh.length || (currentTab === "alerts" && !document.hidden && document.hasFocus())) return;
+  const { kind, x, ids } = fresh[0], one = fresh.length === 1, says = WAIT_SAYS[kind](x);
+  const names = fresh.slice(0, 3).map(s => waitName(s.x)).join(", ") + (fresh.length > 3 ? ` and ${fresh.length - 3} more` : "");
+  const all = fresh.flatMap(s => s.ids);
+  if (currentTab !== "alerts")
+    GATE.waitLines.push({ ids: all, el: toast(one ? `${waitName(x)}: ${says}` : `${fresh.length} sessions wait for you in Review`) });
+  const note = popUp(one ? `Lunete · ${waitName(x)}` : "Lunete", one ? says[0].toUpperCase() + says.slice(1) + "." : `${fresh.length} sessions wait for you: ${names}.`,
+    "wait-" + ids[0], "high");
+  if (!note) return;
+  GATE.waitNotes.push({ ids: all, el: note });
+  note.onclick = () => { focus(); showTab("alerts"); note.close(); };
+}
+/* Answered, or moved on by itself: the line and the notification go. */
+function waitHush(listed) {
+  const open = w => w.ids.some(id => listed.has(id));
+  GATE.waitNotes.filter(w => !open(w)).forEach(w => w.el.close());
+  GATE.waitLines.filter(w => !open(w)).forEach(w => w.el.remove());
+  GATE.waitNotes = GATE.waitNotes.filter(open); GATE.waitLines = GATE.waitLines.filter(open);
+}
 
 /* =========================================================== the change log */
 /* Who changed what, when and why: the graph store's change log, read only (GET /api/log, lunete/changes.py). Newest
@@ -3320,19 +3943,50 @@ function logWhen(ms) {
 const firstUp = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 /* An approval decided at the gate: who answered (or that nobody did), the command as masked at the time, the rule that held it
    and the reason typed on Deny, and the AI mark for the session that asked. */
-const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn" };
+const GATE_VERB = { allowed: "Allowed a command", denied: "Denied a command", "no answer": "A command went unanswered", gone: "A command was withdrawn",
+  "no page": "A command came while no page was open", stopped: "No answer was saved for a command" };
 function gateLogRow(c) {
   const rule = c.why || "", typed = c.reason || "";  // the reason is its own field: text inside it can't be mistaken for a separator
   return h("li", { class: "logrow gate-row", "data-gseq": c.seq },
     h("div", { class: "who-what" }, actorMark(c.who), h("span", { class: "t", text: GATE_VERB[c.outcome] || "A command was held" })),
     c.at != null ? h("time", { datetime: new Date(c.at).toISOString(), text: logWhen(c.at) }) : h("time", { text: "time unknown" }),
-    h("div", { class: "s" }, h("code", { class: "gate-cmd", text: c.what })),
+    h("div", { class: "s" }, h("code", { class: "gate-cmd" }, ...inOrder(c.what))),
     rule ? h("div", { class: "s" }, h("b", { text: "Held because: " }), rule) : null,
     typed ? h("div", { class: "s" }, h("b", { text: "Reason given: " }), typed) : null,
     c.result ? h("div", { class: "s gate-result" }, h("b", { text: "After your Allow: " }), gateResultText(c.result)) : null,
     c.outcome === "no answer" ? h("div", { class: "s", text: "Nobody answered in time, so Claude Code took over: it asked in the terminal, or refused where it can't ask." }) : null,
+    c.outcome === "no page" ? h("div", { class: "s", text: "Nobody could see it, so it didn't wait: Claude Code asked in the terminal, or refused where it can't ask. With a page open it can be run again." }) : null,
+    c.outcome === "stopped" ? h("div", { class: "s", text: "Lunete stopped before an answer, or couldn't write the Log (a full disk, say). So it can't tell whether you answered, or whether the command ran. The time is when the command was asked about." }) : null,
     c.session ? h("div", { class: "s asked" }, "Asked by ", actorMark({ kind: "ai", name: "Claude Code" })) : null);
 }
+/* What happened while the Log is open: the newest page is asked for again and its new rows are put in above, leaving
+   the rows you have where they are. Times are written again too: a bare 14:05 gets its day after midnight. */
+async function refreshLog() {
+  if (currentTab !== "log" || LOG.state !== "ready" || mode === "demo" || mode === "connecting") return;
+  const slot = $("#log-slot"), ask = LOG.ask;
+  slot.querySelectorAll("time[datetime]").forEach(t => { t.textContent = logWhen(Date.parse(t.getAttribute("datetime"))); });
+  let page;
+  try {
+    const r = await fetch("/api/log?" + new URLSearchParams({ limit: "50", ...(LOG.who ? { who: LOG.who } : {}) }), { cache: "no-store", headers: OWNER.key ? { "X-Lunete-Key": OWNER.key } : {} });
+    if (!r.ok) return;
+    page = await r.json();
+  } catch { return; }
+  if (ask !== LOG.ask || LOG.state !== "ready") return;
+  // A row already read can have changed too: a command you allowed has now run or failed.
+  const merged = (have, rows = []) => [...rows, ...have.filter(x => !rows.some(r => r.seq === x.seq))];
+  const was = new Map(LOG.rows.map(r => [logKey(r), JSON.stringify(r)]));
+  LOG.changes = merged(LOG.changes, page.changes); LOG.gate = merged(LOG.gate, page.gate); LOG.rows = logMerged();
+  if (LOG.rows.length === was.size && LOG.rows.every(r => was.get(logKey(r)) === JSON.stringify(r))) return;
+  const list = slot.querySelector(".log-list");
+  if (!list) return renderLog();
+  const key = el => el.dataset.gseq != null ? "g" + el.dataset.gseq : el.dataset.seq;
+  const kept = new Map([...list.children].map(el => [key(el), el]));
+  const top = list.getBoundingClientRect().top < 0 ? [...list.children].find(el => el.getBoundingClientRect().top >= 0) : null, y = top?.getBoundingClientRect().top;
+  settle(list, LOG.rows.map(r => (was.get(logKey(r)) === JSON.stringify(r) && kept.get(logKey(r))) || logRow(r)));
+  if (top?.isConnected) scrollBy(0, top.getBoundingClientRect().top - y);
+}
+addEventListener("focus", () => refreshLog());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLog(); });
 function logRow(c) {
   if (c.kind === "gate") return gateLogRow(c);
   return h("li", { class: "logrow" + (c.refused ? " refused" : ""), "data-seq": c.seq },
@@ -3391,8 +4045,8 @@ function alertsSection(draft, set) {
    read only) and shows the commands the person runs themselves. The wait is Lunete's own setting; the hook's time limit in
    Claude Code's settings is fixed when it is installed, so a changed wait needs `gate remove` and then `gate install`. */
 const GATE_COMMANDS = [
-  ["Switch it on", "python3 -m lunete gate install", "Shows the exact change to Claude Code's settings first, keeps a backup, writes one hook."],
-  ["Take it out", "python3 -m lunete gate remove", "Takes out only Lunete's hook; everything else in the file stays as you left it."],
+  ["Switch it on", "python3 -m lunete gate install", "Shows the exact change to Claude Code's settings first, keeps a backup, writes Lunete's hooks."],
+  ["Take it out", "python3 -m lunete gate remove", "Takes out only Lunete's hooks; everything else in the file stays as you left it."],
   ["See where it stands", "python3 -m lunete gate status", "Is the hook in, does Lunete answer, is the key there."],
 ];
 const waitText = v => v >= 120 ? `${+(v / 60).toFixed(1)} minutes` : `${v} seconds`;
@@ -3417,8 +4071,15 @@ function approvalsSection(draft, set) {
     checkLimit(draft.approvals.wait_seconds);
     fill(box,
       h("div", { class: "approvals-state" },
-        h("span", { class: "chip " + (st.hook === "installed" ? "ok" : "no"), "data-hook": st.hook }, st.hook === "installed" ? "Hook installed" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
+        h("span", { class: "chip " + (st.hook === "installed" && st.held === true ? "ok" : "no"), "data-hook": st.hook, "data-held": String(st.held) }, st.hook === "installed" ? "Hook installed, " + (st.held === true ? "commands held" : st.held === false ? "commands NOT held" : "can't tell if commands are held") : st.hook === "broken" ? "Hook broken" : st.hook === "unknown" ? "Hook: unknown" : "Hook not installed"),
         h("span", { class: "muted", text: ` ${st.hook === "unknown" ? "Couldn't read" : "in"} ${st.settings_file}` })),
+      h("div", { "data-held-lines": "" }, ...(st.held_lines || []).map(line => h("p", { class: line.includes("NOT held") || line.includes("can't tell") ? "risk caution" : "muted", text: line.replaceAll("`", "") }))),
+      st.hook === "broken" ? h("div", { "data-broken": "" },
+        !st.missing ? h("p", { class: "risk danger" }, st.never_run + (st.never_run.includes("Git Bash") ? "" : " It holds nothing until then: Claude Code runs risky commands as if approvals were off.") + (st.repair ? " Repair it in a terminal:" : "")) :
+        h("p", { class: "risk danger" }, "The program this hook starts is gone: ", h("code", { text: st.missing }), ". It holds nothing until it is repaired: Claude Code runs risky commands as if approvals were off. If the program is on a drive that isn't connected now, connecting it is enough. Otherwise repair it in a terminal:"),
+        st.repair ? h("div", { class: "approvals-cmd" }, h("code", { text: st.repair }), copyButton(st.repair)) : null) : null,
+      st.old ? h("p", { class: "risk caution", "data-old": "", text: st.old.replaceAll("`", "") }) : null,
+      st.missed ? h("p", { class: "risk caution", "data-missed": "", text: st.missed.replaceAll("`", "") }) : null,
       kv([["Lunete waits", waitText(st.wait_seconds), "Then Claude Code takes over (it asks in the terminal, or refuses where it can't ask)."],
           ["Key", st.key ? "present" : "missing", st.key ? null : "Made by gate install, or the next time Lunete starts."]]),
       st.timeout_short ? h("p", { class: "risk caution", text: `The hook's own time limit (${st.timeout} s) is not longer than Lunete's wait. A hook that times out lets the command through. Run gate remove, then gate install.` }) : null,
@@ -3459,7 +4120,7 @@ const startTab = startTabOf(location.hash);
 if (startTab && VIEW_HASH[startTab] && location.hash !== "#" + VIEW_HASH[startTab]) history.replaceState(null, "", "#" + VIEW_HASH[startTab]);
 boot().then(async () => {
   await loadPrefs(); await loadAlerts(); loadGate();
-  showTab(startTab || PREFS.layout.default_view, false);
+  showTab(tabPicked ? currentTab : startTab || PREFS.layout.default_view, false);  // drawn again either way: the settings are in now
   if (!PREFS.setup_done) openSetup();
   else if (typeof startTourOnce === "function") startTourOnce();
 });

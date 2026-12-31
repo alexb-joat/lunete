@@ -63,6 +63,19 @@ TIMED = """sel => new Promise(res => {
   document.addEventListener('click', () => { t0 = performance.now(); }, { capture: true, once: true });
   document.querySelector(sel).click();
 })"""
+# What one step asks for, whatever the computer is busy with: each pause (setTimeout) and each animation of the window's
+# own content, in ms, from the click to the window dropping aria-busy, plus the longest animation anywhere on the page.
+ASKED = """async sel => {
+  const s = SETUP.el, out = { pauses: [], window: [], longest: 0 }, later = window.setTimeout, play = Element.prototype.animate;
+  const all = o => typeof o === 'number' ? o : (o.duration || 0) + Math.max(0, o.delay || 0) + (o.endDelay || 0);
+  const done = new Promise(res => { const mo = new MutationObserver(() => { if (!s.hasAttribute('aria-busy')) { mo.disconnect(); res(); } });
+    mo.observe(s, { attributes: true, attributeFilter: ['aria-busy'] }); });
+  window.setTimeout = function (f, t, ...a) { out.pauses.push(t || 0); return later.call(window, f, t, ...a); };
+  Element.prototype.animate = function (kf, o) { const t = all(o); out.longest = Math.max(out.longest, t);
+    if (s.contains(this)) out.window.push(t); return play.call(this, kf, o); };
+  try { document.querySelector(sel).click(); await done; } finally { window.setTimeout = later; Element.prototype.animate = play; }
+  return out;
+}"""
 TOKENS = "['--t-hold', '--t-win-out', '--t-win'].map(v => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)))"
 
 
@@ -253,10 +266,15 @@ class FirstVisit:
         pg.evaluate("""() => { window.__kf = []; const play = Element.prototype.animate;
           Element.prototype.animate = function (kf, o) { window.__kf.push(JSON.stringify(kf)); return play.call(this, kf, o); }; }""")
         self.assertEqual(pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--travel').trim()"), "0px")
-        took = pg.evaluate(TIMED, '#setup .opt[data-v="design"]')
+        # Counted from what the step asks for, not with a clock: on a busy laptop frames came up to 420 ms apart, and a step
+        # that asks for 121 ms took 274 to 1,094 ms (25 Dec 2026).
+        asked = pg.evaluate(ASKED, '#setup .opt[data-v="design"]')
         s = self.quiet()
         self.assertEqual((s["step"], s["dept"]), (1, "design"))
-        self.assertLess(took, 400, "no hold and no long fade")
+        self.assertEqual([t for t in asked["pauses"] if t > 0], [], "no hold")
+        self.assertEqual(len(asked["window"]), 2, f"one fade out, one in: {asked}")
+        self.assertLess(sum(asked["window"]), 150, f"no long fade: {asked}")
+        self.assertLess(asked["longest"], 150, f"no long fade on the page behind: {asked}")
         moved = [k for k in pg.evaluate("window.__kf") if re.search(r"translate[XY]?\((?!0px)-?[\d.]+px", k)]
         self.assertEqual(moved, [], "nothing travels")
 

@@ -142,6 +142,7 @@ html.nav-top .nav { flex-wrap: wrap; justify-content: flex-end; }  /* with names
 html.nav-labels .nav .lbl { display: inline; }
 .nav .badge-n { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--danger); color: var(--surface); font: var(--w-strong) calc(var(--u) * 10)/17px var(--sans); text-align: center; }
 .nav .sep { flex: 1; }
+.nav [role="tablist"] { display: contents; }  /* holds the views only; its buttons lay out as the bar's own */
 html.nav-left .nav, html.nav-right .nav {
   position: fixed; top: 0; bottom: 0; z-index: 30; width: var(--rail); flex-direction: column; align-items: stretch;
   border-radius: 0; padding: calc(10px + env(safe-area-inset-top, 0px)) 8px calc(10px + env(safe-area-inset-bottom, 0px));
@@ -244,6 +245,9 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .entry time { font-size: calc(var(--u) * 11); color: var(--muted); font-variant-numeric: tabular-nums; }
 .cmd { font: calc(var(--um) * 13)/1.6 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 5px 8px; margin-top: 6px; overflow-x: auto; white-space: nowrap; }
 .cmd .p { color: var(--muted); margin-right: 6px; }
+.cmd .ln { white-space: pre; } .cmd .ln.gone, .tok.note { color: var(--muted); }
+.cmd .ln.one { display: contents; }  /* one line: what follows it (the risk chip) stays beside it */
+.gate-card .cmd .ln, .entry.line .cmd .ln { white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch; }
 .tok { border-radius: min(2px, var(--radius-s)); padding: 1px 2px; }
 .tok:hover, .tok:focus-visible { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .tok.prog { color: var(--info); font-weight: var(--w-mid); } .tok.sub { color: var(--ok); } .tok.flag { color: var(--warn); }
@@ -296,9 +300,9 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 #tip .danger { color: var(--danger); }
 #tip .where { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font: calc(var(--um) * 12)/1.4 var(--mono); color: var(--docs); overflow-wrap: anywhere; }
 
-/* ---------- toast */
-.toasts { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; z-index: 50; }
-.toast { background: var(--accent); color: var(--on-accent); font-weight: var(--w-strong); padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow); animation: slide var(--t-large) var(--ease); }
+/* ---------- toast: in front of a dialog (60), which is often what it speaks of; behind the tour (70). Clicks go through it. */
+.toasts { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; justify-items: end; gap: 8px; z-index: 65; pointer-events: none; }
+.toast { max-width: min(440px, calc(100vw - 32px)); overflow-wrap: anywhere; background: var(--accent); color: var(--on-accent); font-weight: var(--w-strong); padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow); animation: slide var(--t-large) var(--ease); }
 
 /* ---------- replay */
 .replay-bar { padding: calc(var(--sp) * 14); display: grid; gap: 12px; margin-bottom: 14px; }
@@ -306,7 +310,7 @@ h3 { font-family: var(--head); font-size: calc(var(--u) * 17); margin: 0; font-w
 .replay-row select { background: var(--well); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 8px 10px; max-width: 100%; min-width: 0; flex: 1 1 260px; }
 .seg { display: inline-flex; background: var(--well); border: 1px solid var(--control); border-radius: var(--radius-s); padding: 3px; }
 .seg button { border: 0; background: transparent; padding: 5px 10px; border-radius: max(0px, calc(var(--radius-s) - 3px)); cursor: pointer; font-weight: var(--w-mid); color: var(--muted); }
-.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.seg button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--accent); color: var(--on-accent); }
 /* Settings > Look's Light and dark: on a narrow screen its four choices sit two by two, rather than one left alone on a row. */
 @media (max-width: 40rem) { .seg.four { display: grid; grid-template-columns: 1fr 1fr; } .seg.four button { text-align: center; } }
 .track { position: relative; height: 34px; }
@@ -358,6 +362,7 @@ table.dt { width: 100%; border-collapse: collapse; font-size: calc(var(--u) * 13
 .dt th, .dt td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .dt th { color: var(--muted); font-weight: var(--w-strong); font-size: calc(var(--u) * 11); letter-spacing: .08em; text-transform: uppercase; }
 kbd { font-family: var(--mono); font-size: .9em; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: var(--radius-s); background: var(--well); white-space: nowrap; }
+[data-keys-off] .gate-card kbd { display: none; }
 td.keys { white-space: nowrap; } td.keys kbd + kbd { margin-left: 4px; } kbd .ic { width: 16px; height: 16px; vertical-align: -3px; }
 .dt .n { text-align: right; }
 .dt tr.pickable:hover td { background: var(--well); }
@@ -425,6 +430,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .gate-lead { margin: 0; }
 .gate-cards { display: grid; gap: 12px; }
 .gate-group { display: grid; gap: 6px; }
+.gate-ended { display: grid; place-content: center; border: 1px dashed var(--line); border-radius: var(--radius); }
 .gate-card { display: grid; gap: 8px; min-width: 0; padding: calc(var(--sp) * 12) calc(var(--sp) * 14); border-radius: var(--radius);
   background: color-mix(in srgb, var(--sev-high) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--sev-high) 40%, var(--line)); box-shadow: inset 4px 0 0 var(--sev-high); }
 .gate-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -439,7 +445,7 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .gate-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .gate-actions .btn { min-height: 40px; } .gate-actions .btn kbd { margin-left: 4px; }
 .gate-reason { flex: 1 1 220px; min-width: 0; min-height: 40px; background: var(--bg); border: 1px solid var(--control); border-radius: var(--radius); padding: 8px 10px; }
-.gate-queued { padding: 6px 10px; margin-left: 16px; border-radius: var(--radius-s); border: 1px dashed var(--line); opacity: .7; overflow-wrap: anywhere; }
+.gate-queued { padding: 6px 10px; margin-left: 16px; border-radius: var(--radius-s); border: 1px dashed var(--line); overflow-wrap: anywhere; }
 .gate-queued code { font-family: var(--mono); }
 .gate-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: calc(var(--u) * 13); } .gate-notes li:not(.gate-clear) { padding: 6px 10px; border-left: 3px solid var(--line); overflow-wrap: anywhere; }
 .gate-notes li.bad, .gate-earlier { border-left: 3px solid var(--sev-high); } .gate-earlier { margin: 0; padding: 2px 0 2px 10px; overflow-wrap: anywhere; } .gate-result { overflow-wrap: anywhere; }
@@ -500,7 +506,8 @@ details[open] > summary .ic { transform: rotate(180deg); }
 .field > .chip { justify-self: start; }
 .seg { flex-wrap: wrap; }
 .btn.small { padding: 4px 10px; font-size: calc(var(--u) * 12.5); }
-.btn:disabled { opacity: .4; cursor: default; }
+.btn:disabled, .gate-card .btn[aria-disabled="true"] { opacity: .4; cursor: default; }
+#gate-say { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
 .range { display: flex; align-items: center; gap: 10px; }
@@ -603,6 +610,14 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 @keyframes rise { 0% { opacity: 0; transform: translate(-50%, 6px); } 15% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -26px); } }
 @keyframes slide { from { opacity: 0; transform: translateY(calc(var(--travel) * -1)); } to { opacity: 1; transform: none; } }
 @keyframes beam { to { transform: translateX(100%); } }
+/* A low window (200% and 400% zoom): a header that stays put would cover what has the focus, so it scrolls away. */
+@media (max-height: 520px) { .hud { position: static; } }
+/* High-contrast (forced colours) mode drops the fills that mark the chosen view and option: a border in the system's
+   highlight colour marks them instead, and leaves the focus outline alone. */
+@media (forced-colors: active) {
+  .nav button[aria-selected="true"]::after, button[aria-pressed="true"]::after { content: ""; position: absolute; inset: 0; border: 3px solid Highlight; border-radius: inherit; pointer-events: none; }
+  button[aria-pressed="true"] { position: relative; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 640px) {
   #nav-top-slot { margin-left: 0; width: 100%; } html.nav-top .nav button { flex: 1 1 0; min-width: 0; padding: 8px 2px; }
@@ -634,6 +649,7 @@ code { font: calc(var(--um) * 12.5)/1.45 var(--mono); overflow-wrap: anywhere; }
 #view-nodes .nodes-sentences[hidden] { display: none; }
 #nodes-intro[hidden] { display: none; }  /* .intro's display:flex would otherwise win over the hidden attribute, and the map's heading would sit above Ninshubur's page */
 #view-nodes .nodes-stamp { font: calc(var(--um) * 12) var(--mono); }
+#view-nodes .nodes-stamp.warn { color: var(--warn); }
 #view-nodes .l-auto { stroke: var(--accent); }
 #view-nodes .l-hand, #view-nodes .l-both { stroke: var(--muted); }
 #view-nodes .fillit { stroke: none; }
@@ -882,14 +898,14 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
   </div>
 </header>
 <div class="sky" id="sky"><div class="sky-in"></div><div class="band"></div></div>
-<nav class="nav" id="nav" role="tablist" aria-label="Views"></nav>
+<nav class="nav" id="nav" aria-label="Views"></nav>
 
 <main class="wrap">
   <section class="view" id="view-live" role="tabpanel" aria-labelledby="tab-live">
     <div class="intro">
       <div class="title">
         <div class="eyebrow" id="world-eyebrow">Activity</div>
-        <h2 id="world-title">Your project, live</h2>
+        <h2 id="world-title">Your project</h2>
       </div>
       <button type="button" class="btn small" id="more-btn" aria-expanded="false" aria-controls="more-live">Sources, models and counts</button>
     </div>
@@ -1002,6 +1018,7 @@ html.no-anim .setup .done.arrive .dmark svg { animation: none; }
 
 <div id="tip" role="tooltip"></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<p id="gate-say" role="status"></p>
 
 <script src="/static/icons.js"></script>
 <script src="/static/app.js"></script>

@@ -8,6 +8,7 @@ only parsed here, never run; the folders are temporary.
 """
 from __future__ import annotations
 
+import glob
 import os
 import random
 import shutil
@@ -15,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import gate_preview as gp
 
@@ -96,6 +98,77 @@ class WhatTheShellPassesTest(Tree):
         self.assertEqual(gp.operands("rm -rf ~/x", str(self.cwd)), [os.path.join(home, "x")])
 
 
+class TheFolderIsNotSureTest(Tree):
+    """Bug hunt, 25 Dec 2026: the card named `sub/x` while the shell deleted `x`."""
+
+    def test_a_cd_that_may_not_have_run_names_no_folder_after_a_semicolon(self):
+        for command in ("test -d nothing && cd sub; rm -rf x", "false && cd sub ; rm -rf x", "test -d sub && cd sub && ls; rm -rf x",
+                        "cd sub && test -f nothing && cd deep; rm -rf f", "true && test -d a && cd sub; rm -rf *",
+                        "test -d a && command cd sub; rm -rf x", "sudo cd sub; rm -rf x", "command cd sub || rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
+    def test_what_runs_only_after_the_cd_is_still_named(self):
+        for command, want in (("test -d sub && cd sub && rm -rf x", ["sub/x"]), ("test -d sub && cd sub && ls && rm -rf x; ls", ["sub/x"]),
+                              ("cd sub && cd deep; rm -rf f", ["sub/deep/f"]), ("cd sub && ls; rm -rf x", ["sub/x"]),
+                              ("echo start && cd sub; rm -rf x", ["sub/x"]), ("true && cd sub; rm -rf x", ["sub/x"]),
+                              ("export A=1 && cd sub; rm -rf x", ["sub/x"]), ("test -d a; cd sub; rm -rf x", ["sub/x"]),
+                              ("command cd sub; rm -rf x", ["sub/x"])):
+            self.assertEqual(self.paths(command), want, command)
+
+    def test_an_absolute_name_needs_no_folder(self):
+        x, work = (self.root / "elsewhere" / "x").as_posix(), self.cwd.as_posix()
+        for command in (f"test -d a && cd sub; rm -rf {x}", f"source env.sh && rm -rf {x}", f"test -d a && cd sub; cd {work}; rm -rf {x}"):
+            self.assertEqual(gp.operands(command, str(self.cwd)), [os.path.normpath(x)], command)
+
+    def test_a_cd_after_the_delete_takes_no_name_away(self):
+        for command in ("rm -rf x; source env.sh && cd ..", "rm -rf x; test -d sub && cd sub; cd ..", "rm -rf x; ls && cd sub; cd deep && ls"):
+            self.assertEqual(self.paths(command), ["x"], command)
+        for command in ("rm -rf x; source env.sh && cd ..; rm -rf y", "test -d sub && cd sub; cd ..; rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
+    def test_eval_and_source_can_move_the_folder_so_no_name_in_it_is_shown(self):
+        for command in ("eval 'cd sub'; rm -rf x", "source env.sh && rm -rf x", ". ./env.sh; rm -rf x", "source env.sh; rm -rf ~/x",
+                        "source env.sh; rm -rf *", "source env.sh; cd sub; rm -rf x"):
+            self.assertIsNone(self.paths(command), command)
+
+    def test_a_home_the_command_changes_names_nothing_in_it(self):
+        for command in ("export HOME=$HOME/play/sub; rm -rf $HOME/data", "export HOME=/tmp; rm -rf ~/data", 'declare HOME=/tmp; rm -rf "${HOME}/data"',
+                        "unset HOME; rm -rf ~/data", "export HOME=/tmp; cd ~; rm -rf x", "read HOME; rm -rf ~", "HOME+=/x; rm -rf ~/data"):
+            self.assertIsNone(self.paths(command), command)
+        self.assertEqual(self.paths("export HOME=/tmp; rm -rf x"), ["x"])  # not in the home folder: still known
+        self.assertEqual(gp.operands("export HOMEBREW=1; rm -rf ~/x", str(self.cwd)), [os.path.join(os.path.expanduser("~"), "x")])
+
+
+class NotEverythingIsListedTest(Tree):
+    """Bug hunt, 25 Dec 2026: `rm -rf x && nice -n 5 rm -rf y` listed x alone, as if that were all."""
+
+    def unseen(self, command: str) -> bool:
+        out = gp.preview(command, str(self.cwd))
+        self.assertIsNotNone(out, command)
+        self.assertEqual(out["names"], ["x"], command)  # what can be measured is still measured
+        return out["unseen"]
+
+    def test_a_delete_the_card_does_not_list_is_said(self):
+        for other in ("nice -n 5 rm -rf y", "timeout 5 rm -rf y", "env -i rm -rf y", "sudo -n rm -rf y", "ls | xargs -I@ rm -rf @",
+                      "find . -name y -exec rm -rf {} +", "find . -name y -delete", "bash -c 'rm -rf y'", "sh -c \"cd sub; r''m -rf x\"",
+                      "eval 'rm -rf y'", "echo 'rm -rf y' | sh", "/usr/bin/env -i /bin/rm -rf y", "rmdir sub", "sudo unlink y", "git clean -fd",
+                      "git -C sub clean -fd", "git rm -rf y"):
+            self.assertTrue(self.unseen(f"rm -rf x && {other}"), other)
+
+    def test_a_complete_list_carries_no_warning(self):
+        for command in ("rm -rf x", "sudo rm -rf x", "rm -rf x; ls", "rm -rf x && make clean", "rm -rf x && echo 'rm is done'", "rm -rf x && grep -rn rm sub",
+                        "rm -rf x && git commit -m 'rm the old build'", "rm -rf x && docker run --rm image", "rm -rf x && cat rm.txt no-rm",
+                        "cd sub && cd .. && rm -rf x", "rm -rf x # then rm -rf y"):
+            self.assertFalse(self.unseen(command), command)
+
+    def test_a_delete_it_can_only_partly_read_names_nothing_when_nothing_was_read(self):
+        self.assertIsNone(gp.preview("nice -n 5 rm -rf y", str(self.cwd)))
+
+    def test_shopt_can_make_a_pattern_take_more(self):
+        self.assertIsNone(self.paths("shopt -s dotglob; rm -rf *"))
+        self.assertEqual(self.paths("shopt -s dotglob; rm -rf x"), ["x"])
+
+
 class GlobsTest(Tree):
     def test_a_pattern_is_expanded_in_the_folder_the_cd_led_to(self):
         self.assertEqual(self.paths("rm -rf *"), ["other", "sub", "x", "y"])
@@ -164,6 +237,27 @@ class MeasureTest(Tree):
             self.assertTrue(out is None or isinstance(out, dict))
 
 
+class LongFolderTest(Tree):
+    @unittest.skipIf(os.name == "nt", "a path this long needs a setting on Windows")
+    def test_a_working_folder_that_had_to_be_cut_is_not_measured(self):
+        """25 Dec 2026: Lunete keeps 500 characters of the folder. Cut at the end of a name, it can be another folder
+        that exists too, and the card measured the `build` in there."""
+        from lunete.gate import Request
+        base = self.root
+        while len(str(base)) < 380:
+            base = base / ("d" * 60)
+        short = base / ("e" * (499 - len(str(base))))
+        self.assertEqual(len(str(short)), 500)
+        real = Path(str(short) + "-real")
+        for folder, size in ((short, 99), (real, 1)):
+            (folder / "build").mkdir(parents=True)
+            (folder / "build" / "f").write_text("x" * size)
+        asked = Request({"command": "rm -rf build", "cwd": str(real)}, 60)
+        self.assertIsNone(asked.preview)
+        self.assertTrue(asked.unmeasured)  # the card says that it can't tell
+        self.assertEqual(Request({"command": "rm -rf build", "cwd": str(short)}, 60).preview["bytes"], 99)
+
+
 class NoiseTest(Tree):
     def test_seeded_noise_never_raises_and_never_runs_anything(self):
         rng = random.Random(1615)  # noqa: S311
@@ -177,6 +271,78 @@ class NoiseTest(Tree):
             except Exception as e:  # noqa: BLE001
                 self.fail(f"{command!r}: {type(e).__name__}: {e}")
         self.assertTrue((self.cwd / "x").exists())  # nothing was removed
+
+
+class PatternsTest(Tree):
+    """25 Dec 2026: patterns that the shell and Python's glob read differently."""
+    def test_brackets_in_the_working_folders_own_name_are_not_a_pattern(self):
+        """Folders called `[id]` are ordinary in web projects; the shell expands only the words of the command."""
+        for f in ("app/[id]/old/f", "app/[id]/page", "app/i/other", "app/d/other"):
+            (self.cwd / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.cwd / f).write_text("x")
+        p = gp.preview("rm -rf *", str(self.cwd / "app" / "[id]"))
+        self.assertEqual((p["names"], p["items"], p["missing"]), (["old/", "page"], 3, []))
+
+    def test_a_set_that_starts_with_a_caret_means_every_other_character(self):
+        self.assertEqual(self.paths("rm -rf [^x]"), ["y"])
+        self.assertEqual(self.paths("rm -rf [!x]"), ["y"])
+        self.assertEqual(self.paths("rm -rf [^x]*"), ["other", "sub", "y"])
+
+    def test_a_pattern_read_differently_here_or_by_another_shell_names_nothing(self):
+        for command in ("rm -rf [[:alpha:]]", "rm -rf [[.x.]]", "rm -rf **/x", "rm -rf sub/**", "rm -rf s*/../x"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+
+    def test_a_pattern_that_ends_in_a_slash_takes_only_folders(self):
+        self.assertEqual(self.paths("rm -rf */"), ["other", "sub"])
+
+    def test_a_count_cut_before_the_first_match_is_not_nothing_there(self):
+        """`*/` pays for every file it passes over. Stopped before it met a folder, it has seen nothing, which is not the
+        same as nothing being there, however many other names in the command are missing."""
+        many = self.cwd / "many"
+        (many / "folder").mkdir(parents=True)
+        for n in range(20):
+            (many / f"f{n}").write_text("x")
+        found = glob.iglob  # in the order that is worst here: "folder" last
+        with mock.patch.object(gp.glob, "iglob", lambda pattern: sorted(found(pattern), key=lambda m: m.endswith("folder"))):
+            for command in ("rm -rf dist */", "rm -rf */ dist"):
+                self.assertIsNone(gp.preview(command, str(many), entries=10), command)
+                self.assertEqual(gp.preview(command, str(many))["names"], ["folder/"], command)
+        self.assertEqual(gp.preview("rm -rf dist", str(many), entries=10)["missing"], ["dist"])
+
+    @unittest.skipIf(os.name == "nt", "links need a right on Windows")
+    def test_a_link_with_a_slash_after_it_names_nothing(self):
+        """What `link/` means to rm depends on the system: the link, the folder behind it, or an error."""
+        (self.cwd / "link").symlink_to(self.root / "elsewhere", target_is_directory=True)
+        for command in ("rm -rf link/", "rm -rf */"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+        self.assertEqual(self.paths("rm -rf link"), ["link"])
+
+
+@unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs a folder this account can't open")
+class LockedTest(Tree):
+    """With sudo a command can delete what Lunete, without it, can't look at. That is not the same as nothing being there."""
+    def lock(self, folder: Path) -> None:
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+
+    def test_a_path_that_cant_be_looked_at_is_not_called_missing(self):
+        self.lock(self.cwd / "sub")
+        self.assertIsNone(gp.preview("sudo rm -rf sub/deep", str(self.cwd)))
+        p = gp.preview("sudo rm -rf x sub/deep", str(self.cwd))
+        self.assertEqual((p["names"], p["missing"], p["unseen"]), (["x"], [], True))
+        self.assertEqual(gp.preview("sudo rm -rf nothing", str(self.cwd))["missing"], ["nothing"])
+
+    def test_a_missing_name_beside_one_that_cant_be_looked_at_is_not_nothing_there(self):
+        self.lock(self.cwd / "sub")
+        for command in ("sudo rm -rf nothing sub/deep", "sudo rm -rf sub/deep nothing"):
+            self.assertIsNone(gp.preview(command, str(self.cwd)), command)
+        p = gp.preview("sudo rm -rf x nothing sub/deep", str(self.cwd))
+        self.assertEqual((p["names"], p["missing"], p["unseen"]), (["x"], ["nothing"], True))
+
+    def test_a_folder_that_cant_be_opened_makes_the_count_at_least(self):
+        self.lock(self.cwd / "sub" / "deep")
+        p = gp.preview("sudo rm -rf sub other", str(self.cwd))
+        self.assertEqual((p["names"], p["items"], p["partial"]), (["sub/", "other/"], 5, True))
 
 
 if __name__ == "__main__":

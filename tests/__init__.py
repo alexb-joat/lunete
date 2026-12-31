@@ -16,6 +16,7 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
+import socketserver
 import tempfile
 import time
 from pathlib import Path
@@ -30,7 +31,8 @@ def _run_folder() -> str:
                 shutil.rmtree(old, ignore_errors=True)
         except OSError:
             pass
-    run = tempfile.mkdtemp(prefix=_PREFIX)
+    # Resolved, as Lunete prints it: macOS spells its temporary folder through a link, Windows sometimes in short form
+    run = os.path.realpath(tempfile.mkdtemp(prefix=_PREFIX))
     atexit.register(shutil.rmtree, run, True)
     tempfile.tempdir = run
     for name in ("TMPDIR", "TEMP", "TMP"):
@@ -41,3 +43,13 @@ def _run_folder() -> str:
 
 
 RUN_FOLDER = _run_folder()
+
+# serve_forever() looks for shutdown() every 0.5 s, so each test server took up to that long to stop. Tests only:
+# the product's own servers keep the standard library's default.
+_serve_forever = socketserver.BaseServer.serve_forever
+socketserver.BaseServer.serve_forever = lambda self, poll_interval=0.01: _serve_forever(self, poll_interval)
+
+# `gate install` asks the `claude` on the PATH for its version. A test run must neither depend on nor start it.
+from lunete import gate_install  # noqa: E402  (after the folders above are set)
+
+gate_install._claude_path = lambda: None

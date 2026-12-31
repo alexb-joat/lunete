@@ -14,7 +14,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 
 | View | What it does |
 |---|---|
-| **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
+| **Activity** | What needs you first: an unseen risky step on top with **Mark seen**, one sentence on what happened, the files changed this session, or in the last 7 days when Lunete has earlier history (newest first, with lines added and removed) and the commands and save points, with "Careful" on risky commands. **Show every step** adds AI steps and file edits; **Sources, models and counts** holds the sources, the last model and the counters |
 | **Replay** | Every session is saved on your computer (`~/.lunete/sessions`, the last 50; `--keep` to change); scrub through it step by step, or press **Recap** for all of it in ten seconds or less |
 | **Details** | Click anything for every detail: why a model was picked, tokens, cost, what each piece of a command does. Plus where your tokens and money go |
 | **Review** | What waits for a person, things you didn't do yourself (see [Review](#review)) |
@@ -23,7 +23,7 @@ The commands here start with `python3 -m lunete`. Installed with pipx, type `lun
 | **Log** | Every change to Lunete's items, newest first: who made it (you, an AI or a connector), what changed, why and when (see [Log](#log)) |
 | **Dashboard** | Everything your work leans on, one row each in four lanes (programs on this computer, agents' tools, outside services, your team): whether it is ok, slow or down, up to three numbers and the last hour as a line (see [Dashboard](#dashboard)) |
 
-Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. Open the page without a running Lunete (in a clone, open `lunete/static/index.html` in a browser) and it shows a demo session with example data, so you can try every view and the customization (kept in your browser).
+Hover over anything for an explanation; on a touch screen, tap it, and tap again for every detail. **Help** (the question mark next to Settings) has the tour again, the keyboard shortcuts, what each view does and the command decoder. The single-key shortcuts (1 to 9 open the views, ? lists the shortcuts, / searches the alerts, A and D allow or deny the approval card that has the focus) can be switched off in Settings, Appearance.
 
 Learn and Study have left Lunete. Study sessions logged with an earlier version stay in `~/.lunete/graph/personal.db`, untouched, and `python3 -m lunete graph check` still verifies that file (read-only).
 
@@ -41,7 +41,7 @@ Lunete reads Trioditis's files (`prices.json`, `budget.json`, `metrics.db`, `har
 
 For costs, save [`prices.example.json`](https://github.com/alexb-joat/lunete/blob/main/prices.example.json) as `prices.json` in that folder (`~/.trioditis/prices.json` on a new install) and fill in each cloud model's price per million tokens from the provider's pricing page, or let Trioditis 0.4+ write it from a sourced price list: `python -m trioditis prices import provider-facts.json`. A model whose price rises with the prompt size carries a `long_context` tier, and Lunete prices it the way Trioditis does: above the threshold, the tier's prices apply to the whole call. With `assume_unpriced_usd` set in `budget.json`, a cloud call without a price counts at that amount in today's and this month's spend, as it does against Trioditis's caps.
 
-If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Model and token counts only, never prompt or response text. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
+If you also use the [Claude Code](https://claude.com/claude-code) CLI in the same folder, its AI steps show up too — read-only, from its own session transcripts (`~/.claude/projects/...`), not from Trioditis. Never your prompts or Claude's answers. Lunete does show the commands Claude ran with its one-line description of each, the session's title, and a question it is waiting on. Since Claude Code runs on your subscription rather than per-token billing, those steps are labeled "subscription" instead of a dollar cost.
 
 If you use [Codex CLI](https://github.com/openai/codex) in the folder, its AI steps and the commands it ran show up as well, read-only, from its own session logs (`~/.codex/sessions`, or under `CODEX_HOME`): the model, the token counts and the command, masked like a typed one; never a prompt, an answer or a command's output. A risky command Codex ran raises the same alert in [Review](#review) as one Claude Code ran. The log gives no price, so the cost stays unknown. Not covered for Codex: *Waiting on you*, *Stalled agents*, approvals, the Dashboard and the usage table, which read Claude Code only. Codex doesn't document this format; Lunete's reader was checked against files from Codex 0.180.0. Switch it off in Settings → Watching → Sources.
 
@@ -62,7 +62,7 @@ Details also shows, read-only:
 
 ### Connect VS Code to Trioditis (Cline)
 
-[Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev) is a free, open-source AI coding helper for VS Code that asks before every edit and command. Point it at Trioditis (API Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`) and every step it takes shows up here: route, model, tokens, cost, and which models were skipped and why. The full recipe, including the local-model context setting that keeps a small model from "forgetting" the task, is in [Trioditis's README](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md).
+[Cline](https://marketplace.visualstudio.com/items?itemName=saoudrizwan.claude-dev) is a free, open-source AI coding helper for VS Code that asks before edits and commands by default. Point it at Trioditis (API Provider *OpenAI Compatible*, base URL `http://127.0.0.1:8787/v1`, model `route/code`) and every step it takes shows up here: route, model, tokens, cost, and which models were skipped and why. The full recipe, including the local-model context setting that keeps a small model from "forgetting" the task, is in [Trioditis's README](https://github.com/alexb-joat/trioditis/blob/main/docs/vscode-cline.md).
 
 ### The panel in the terminal
 
@@ -85,7 +85,7 @@ The **Review** view (flag icon, formerly Alerts) collects things you didn't do y
 | Source | What raises an alert |
 |---|---|
 | **Commands the AI ran** | A risky shell command an AI agent ran in this project on its own (from Claude Code's transcripts and Codex's session logs): `rm -rf`, `curl … \| sh`, `sudo`, `git push --force`, printing `.env`… The command shows up in the activity log either way, with the AI mark (see [Who did it](#who-did-it)). Lunete itself raises the alert (one per command), so it's kept with the others and `lunete status` counts it. |
-| **Stalled agents** | A Claude Code session (or one of its subagents) in this project stopped on its own and waits for you: a usage limit (with the reset time Claude Code gives), the API out of reach, its context refilling faster than it could compact, or another API error it gave up on. From Claude Code's transcripts, one alert per stop. Also a permission prompt nobody answered for about six seconds, once [`gate install`](approvals.md#switch-it-on-and-off) has added its hook, one alert per prompt. |
+| **Stalled agents** | A Claude Code session in this project stopped on its own and waits for you: a usage limit (with the reset time Claude Code gives), the API out of reach, its context refilling faster than it could compact, or another API error it gave up on. From Claude Code's transcripts, one alert per stop. A subagent's stop is listed here too and pops nothing up: Claude is told, not you, and the session goes on or stops on its own. Also a permission prompt nobody answered for about six seconds, once [`gate install`](approvals.md#switch-it-on-and-off) has added its hook, one alert per prompt. |
 | **Security** | Changes to what can run as root or how a browser pairs: root allowed or forbidden in the terminal, two-factor switched on or off, a root-capable shell opened. Always on. |
 | **Sync** | Settings that arrived from another computer, sync set up or switched off, a sync that stopped working; the team view switched on, left, or not working. Always on. |
 | **Refused access** | Requests Lunete turned away (another website, another host name, a wrong password or second-factor code, an ended session, a used pairing link) and requests Trioditis refused for a wrong or missing API key (from its `logs/security.jsonl`). |
@@ -93,7 +93,7 @@ The **Review** view (flag icon, formerly Alerts) collects things you didn't do y
 | **Spend and limits** | A spending cap (global or per provider) 75% used or reached, or a provider rate limit used up, from the same data Details shows. Once per period and cap (a changed cap alerts again when reached), restarts included. Also when `budget.json` or `prices.json` can't be used, so Trioditis holds cloud calls. |
 | **sudo and logins** | `sudo`, `su`, `pkexec` and `doas` use and failures, SSH logins and new login sessions, from the system journal (Linux, for members of the `adm` or `systemd-journal` group). |
 
-With [approvals](approvals.md) switched on, Review also has a **Waiting on you** section at the top: a risky command Claude Code is about to run waits there until you press Allow or Deny. It is off until you run `python3 -m lunete gate install`.
+With [approvals](approvals.md) switched on, Review also has a **Waiting on you** section at the top: a risky command Claude Code is about to run waits there for your Allow or Deny, 5 minutes by default. It is off until you run `python3 -m lunete gate install`.
 
 With the [team view](pairing-and-sync.md#team-view) set up (Settings → Team), Review also lists **Waiting on your team**: teammates' agents that have been stopped for ten minutes, each with *I'll help*, and a team note on each of your own stops with *I know, no help needed*.
 
@@ -112,7 +112,7 @@ The Nodes tab shows the programs that work with Lunete on this computer, and wha
 **How Lunete sees what is running.**
 - *Services (Linux):* it asks `systemctl --user show` (read only) about a short fixed list of units: the ones for Lunete, Trioditis, Ninshubur and Euboulia, and Ollama's system service. On Windows and macOS, or where there is no user systemd, the page says "can't see services on this system" and has no switches; nodes whose ports answer still appear.
 - *Ports:* it sends an HTTP request to `127.0.0.1` and counts the port as up only when the answer has data. A bare connection proves nothing, so it isn't used.
-- Each read has a one-second limit, is reused for a few seconds, and never holds up the page. Where a value can't be read, the card says so in words instead of showing a number.
+- Each page read has a one-second limit and each `systemctl` call ten; answers are reused for a few seconds, and no read holds up the page. Where a value can't be read, the card says so in words instead of showing a number.
 
 **Switches.** A switch starts or stops one service with `systemctl --user start` or `stop`. It always asks first: the question says what stops and what else it touches (from the lines above), and nothing happens until you press **Turn off** (or **Turn on**). **Keep on** (or **Keep off**), or Esc, closes the question and changes nothing. Afterwards Lunete reads the unit back and tells you what systemd says now, not what it hoped for.
 - A change needs a paired browser and a request from the page itself, like [restarting Lunete](#make-it-yours); if you set up an authenticator-app code, the confirming press asks for a fresh one.
@@ -131,7 +131,7 @@ The **Log** view (list icon) shows every change to Lunete's items, newest first.
 - **Refused changes stay in the log** with a red edge and the reason Lunete gave. The row says what was tried, never what the refused change contained. Today every change an AI tries on its own is refused, so AI rows are refused attempts.
 - **Changes by** filters the list: Everyone, People, AI or Connectors. **Show older changes** reads the next 50.
 
-Reading the log changes nothing: the view and its address (`GET /api/log`, open to this computer only, like the other read-only views) only read `~/.lunete/graph/personal.db`, and before anything was written there the view says nothing has changed yet.
+Reading the log changes nothing: the view and its address (`GET /api/log`, open to this computer only, like the other read-only views) only read `~/.lunete/graph/personal.db` and, for a paired browser, the approvals in `~/.lunete/gate.jsonl`. Before anything was written there the view says nothing has changed yet.
 
 ### Who did it
 
@@ -181,7 +181,7 @@ Each entry is checked on its own, and a bad one is dropped while the rest still 
 
 ## Your terminal commands
 
-A small hook records commands typed in the project, by you or by your AI helper in VS Code's terminal, into the activity log:
+A small hook records every command typed in that shell, in any folder, by you or by your AI helper in VS Code's terminal. The activity log shows the ones typed in the project you watch:
 
 ```bash
 python3 -m lunete hook bash >> ~/.bashrc          # macOS (zsh): hook zsh >> ~/.zshrc
@@ -194,7 +194,9 @@ if (!(Test-Path $PROFILE)) { New-Item -Force $PROFILE | Out-Null }
 py -3 -m lunete hook powershell | Add-Content $PROFILE
 ```
 
-Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). Secrets that slip into commands (`API_KEY=…`, tokens, passwords in URLs) are masked before they are shown or saved. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
+Open a new terminal afterwards. If Lunete is running, [Review](#review) shows an alert that your shell startup file changed: that is this line, added by you. Commands are written to `~/.lunete/commands.log` (readable only by you). **Start a command with a space** to keep it out (in bash, when `HISTCONTROL` has `ignorespace` or `ignoreboth`, as on Ubuntu; the zsh and PowerShell hooks always skip it). The file holds your commands as typed, secrets included. Lunete masks common forms of secrets (`API_KEY=…`, tokens, passwords in URLs) when it reads the file, before it shows them or saves them anywhere else. To remove the hook, delete the lines between `# --- Lunete` and `# --- end Lunete ---` in that file.
+
+**To stop recording,** delete those lines from the same startup file and open a new terminal. Uninstalling Lunete does not do it: the hook works without Lunete and goes on writing.
 
 ## Terminal in the page
 
@@ -206,7 +208,7 @@ python3 -m lunete watch ~/projects/my-app --terminal
 
 - Only Lunete's own page can connect. Other websites are refused by an Origin check, and other users or programs on the computer by the session token (see [Pairing](pairing-and-sync.md)).
 - At most four shells at a time; each one is closed when its tab disconnects.
-- **Root (sudo) is off by default, Linux only.** The shell gets the kernel's no-new-privileges flag, so sudo and other setuid programs can't elevate, however Lunete was started. Settings → Watching → "Root in the terminal" switches it on: it needs a pairing password, is refused while sudo works without a password on this computer, asks for a fresh two-factor code when one is set up, and raises an alert. The login service keeps its sandbox either way: when Lunete runs sandboxed, the shell is started through your user service manager (`systemd-run --user --pty`) instead of as a child of the service, which is the path the sandbox deliberately leaves open. sudo then asks for your password as usual, and each sudo use shows up in Alerts via the system log. On macOS the shell can always use sudo (the launch agent has no such flag); on Windows the option doesn't exist.
+- **Root (sudo) is off by default, Linux only.** The shell gets the kernel's no-new-privileges flag, so sudo and other setuid programs can't elevate, however Lunete was started. Settings → Watching → "Root in the terminal" switches it on: it needs a pairing password, is refused while sudo works without a password on this computer, asks for a fresh two-factor code when one is set up, and raises an alert. The login service keeps its sandbox either way: when Lunete runs sandboxed, the shell is started through your user service manager (`systemd-run --user --pty`) instead of as a child of the service, which is the path the sandbox deliberately leaves open. sudo then asks for your password as usual, and sudo use shows up in Review via the system log, if your user may read that log (the `adm` or `systemd-journal` group). On macOS the shell can always use sudo (the launch agent has no such flag); on Windows the option doesn't exist.
 
 The terminal display is [xterm.js](https://xtermjs.org/) (MIT), shipped unmodified in `lunete/static/vendor/` with its npm checksums. Linux and macOS use a pty. Windows 10 (1809) and later use ConPTY with PowerShell; that part is **experimental**: it's tested on Windows CI, not yet on a Windows desktop.
 
@@ -239,8 +241,8 @@ python3 -m lunete password                             # then pair any browser b
 **Autostart policy.** What it does, exactly:
 
 - Nothing starts at login unless you ran `autostart enable` yourself. Only that command line installs or removes the login item; the page can show it (Settings → This computer: the command, its safety settings, since when it runs, its recent log) but never changes it.
-- Linux: a systemd *user* unit, `~/.config/systemd/user/lunete.service`. No root. It runs as you with: files only you can read (`UMask=0077`), no privilege gain for it or anything it starts (`NoNewPrivileges`, so `sudo` doesn't work in the in-page terminal), a 2 GB memory cap, and a restart after crashes but not after you stop it. macOS: a launchd agent, `~/Library/LaunchAgents/io.github.lunete.watch.plist`. Windows: a hidden Scheduled Task named `Lunete` for your user, no admin rights.
+- Linux: a systemd *user* unit, `~/.config/systemd/user/lunete.service`. No root. It runs as you with: files only you can read (`UMask=0077`), no privilege gain for it or anything it starts (`NoNewPrivileges`, so `sudo` doesn't work in the in-page terminal unless you switch on "Root in the terminal"), a 2 GB memory cap, and a restart after crashes but not after you stop it. macOS: a launchd agent, `~/Library/LaunchAgents/io.github.lunete.watch.plist`. Windows: a hidden Scheduled Task named `Lunete` for your user, no admin rights.
 - It uses your system Python (Lunete needs nothing else), or the Linux app's own when you enabled it with that one, listens on `127.0.0.1` only, and starts with `--no-open`: no browser pops up at login.
 - The in-page terminal stays off at login unless you switched it on in Settings.
 - Logs: `journalctl --user -u lunete -f` (Linux), `~/.lunete/lunete.log` (macOS).
-- **A login item from Lunete 0.5** (`hlidskjalv.service`, `io.github.hlidskjalv.watch`, the `Hlidskjalv` scheduled task) keeps working. Settings → This computer and `autostart status` show it as it is, with the one command that moves it to the new name, keeping its folder and port: `python3 -m lunete autostart enable` (no folder needed; add `--dry-run` to see each step first). It writes the new item, stops the old one, which holds the port, but keeps it installed, starts the new one and waits until Lunete answers; only then does it remove the old one. If the new one doesn't come up, it is taken out again, the old one is started again, and the command says so. Run it in a terminal outside Lunete's page: the move restarts Lunete, which would end the in-page terminal, so it refuses there. Alerts file the change as Lunete's own. `autostart disable` removes both names.
+- **A login item from Lunete 0.5** (`hlidskjalv.service`, `io.github.hlidskjalv.watch`, the `Hlidskjalv` scheduled task) keeps working. Settings → This computer and `autostart status` show it as it is, with the one command that moves it to the new name, keeping its folder and port: `python3 -m lunete autostart enable` (no folder needed; add `--dry-run` to see each step first). It writes the new item, stops the old one, which holds the port, but keeps it installed, starts the new one and waits until Lunete answers; only then does it remove the old one. If the new one doesn't come up, it is taken out again, the old one is started again, and the command says so. Run it in a terminal outside Lunete's page: the move restarts Lunete, which would end the in-page terminal, so it refuses there. Review files the change as Lunete's own. `autostart disable` removes both names.

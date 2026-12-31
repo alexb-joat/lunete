@@ -24,6 +24,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -32,18 +33,20 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
-from .auth import Owner
+from . import me
+from .auth import Owner, from_another_user
 from .gate import REPLY_HEADER as GATE_REPLY_HEADER
 from .gate import Gate, GateError, read_token, sign_reply
 from .gate_hook import KEY_HEADER as GATE_KEY_HEADER
 from .nodes import NodeError, Nodes, origin_of
-from .settings import Settings, SettingsError
+from .settings import SECURITY_CHOICES, Settings, SettingsError
 from .sso import SsoError
 from .sync import SyncError
 from .terminal import Terminal, WebSocket, accept_key
 
 SESSION_NAME = re.compile(r"^\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}\.jsonl$")
 HEALTH_EVERY_S = 15.0  # source health on the event stream
+DAMAGE_LOG_EVERY_S = 600  # a damaged totp.json is named in the log this often at most: anyone on this computer can enter wrong codes
 BEAT_EVERY_S = 2  # how often an idle stream says it is alive; app.js takes over after three missed
 MAX_EVENTS = 20_000
 MAX_POST = 64 * 1024
@@ -130,7 +133,7 @@ def load_history(folder: Path, limit: int = HISTORY_EVENTS, days: int = HISTORY_
     for s in list_sessions(folder):
         if len(out) >= limit:
             break
-        evs = [e for e in (read_session(folder, s["id"]) or [])
+        evs = [e for e in (read_session(folder, s["id"], newest=True) or [])
                if e.get("type") != "snapshot"
                and isinstance(e.get("ts", 0), (int, float)) and e.get("ts", 0) >= oldest]
         out = evs[-(limit - len(out)):] + out if evs else out
@@ -144,12 +147,15 @@ class Hub:
     def __init__(self, project: str, snapshot: list[dict], session_path: Path | None, meta: dict,
                  history: list[dict] | None = None):
         self.cond = threading.Condition()
+        self.folder: Path | None = None  # the watched folder's full path (Settings asks what its settings files do)
         hist = [{**e, "id": i + 1} for i, e in enumerate((history or [])[-MAX_EVENTS:])]
         # A ring: the oldest events fall off; ids keep counting; the session file keeps everything.
         self.events: deque = deque(hist, maxlen=MAX_EVENTS)
         self.next_id = len(hist) + 1
         self.history_n = len(hist)
         self.boot = round(time.time(), 3)  # a restarted Lunete has a new stamp: the page reloads on it
+        self.pages = 0  # live event streams: the open pages, on this computer or a phone (tabs of one browser share one)
+        self.page_seen = time.monotonic()  # when the last of them went; at the start, now: a page may be on its way back
         self.health: Callable[[], dict] | None = None  # per-source poll health (poller.py), for /api/state and the stream
         self.snapshot = {"type": "snapshot", "ts": time.time(), "project": project,
                          "files": snapshot, "boot": self.boot, **meta}
@@ -165,6 +171,25 @@ class Hub:
             if self.out:
                 self.out.write(json.dumps(ev, ensure_ascii=False) + "\n")
             self.cond.notify_all()
+
+    @contextmanager
+    def page(self):
+        """Counts one open page for as long as its stream runs."""
+        with self.cond:
+            self.pages += 1
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.pages -= 1
+                self.page_seen = time.monotonic()
+
+    def page_away(self) -> float | None:
+        """Seconds since the last open page went (or since the start), None while one is open. For the approval gate.
+        Not 0 for an open one: on Windows before Python 3.13 the clock moves in steps of about 16 ms, so a page that
+        just went can be 0.0 s away."""
+        with self.cond:
+            return None if self.pages else time.monotonic() - self.page_seen
 
     def after(self, last_id: int, timeout: float) -> list[dict]:
         """Events newer than last_id. If those fell off the ring, everything held, the first marked
@@ -199,7 +224,13 @@ def list_sessions(folder: Path) -> list[dict]:
     return out
 
 
-def read_session(folder: Path, sid: str) -> list[dict] | None:
+# NaN from an older version becomes None: the page can't parse it. Made once: json.loads() would build one for every line.
+_SAVED = json.JSONDecoder(parse_constant=lambda _: None)
+
+
+def read_session(folder: Path, sid: str, newest: bool = False) -> list[dict] | None:
+    """A saved session's events from its start, or its last ones with `newest`, at most about MAX_EVENTS; None when there is no
+    such session or its file can't be read."""
     if not SESSION_NAME.match(sid):
         return None
     # The file is picked from the folder's own listing by exact name, never built from the request,
@@ -207,19 +238,22 @@ def read_session(folder: Path, sid: str) -> list[dict] | None:
     path = next((p for p in folder.iterdir() if p.name == sid and p.is_file()), None) if folder.is_dir() else None
     if path is None:
         return None
-    events = []
-    with path.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                ev = json.loads(line)
-            except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
-                continue
-            if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
-                continue
-            events.append(ev)
-            if len(events) > MAX_EVENTS:
-                break
-    return events
+    events: deque = deque(maxlen=MAX_EVENTS if newest else None)
+    try:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    ev = _SAVED.decode(line)
+                except (ValueError, RecursionError):  # half a line, or nested past what the parser can hold
+                    continue
+                if not isinstance(ev, dict):  # an event is an object; the replay on the page expects nothing else
+                    continue
+                events.append(ev)
+                if not newest and len(events) > MAX_EVENTS:
+                    break
+    except OSError:  # not ours to read, or gone since the listing: one bad file must not stop the start
+        return None
+    return list(events)
 
 
 class UsageContext:
@@ -250,6 +284,23 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
     def refused(severity: str, title: str, detail: str, fp: str):
         if alerts:
             alerts.alerter.raise_(severity, "refused_access", title, detail[:300], fingerprint=fp)
+
+    damage_lock, damage_due = threading.Lock(), 0.0  # when the log may name the damaged file again (monotonic)
+
+    stranger_due = 0.0  # when the terminal may say again why a pairing link was refused
+
+    def two_factor_hint() -> str:
+        """The end of every answer to a wrong code. The same words whether the file is damaged or not, because a stranger may
+        read them; what is wrong goes to the terminal Lunete runs in (or its journal)."""
+        nonlocal damage_due
+        if damage := owner.totp_damage():
+            with damage_lock:
+                now = time.monotonic()
+                if due := now >= damage_due:
+                    damage_due = now + DAMAGE_LOG_EVERY_S
+            if due:
+                print(f"lunete: two-factor is on, but {damage}", file=sys.stderr, flush=True)
+        return f". If this keeps happening, `{me()} 2fa status` in a terminal on this computer checks the two-factor file"
 
     def autostart_status():
         from .autostart import status
@@ -502,7 +553,8 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if not owner.check(session_key(self.headers)):
                 return self._json({"error": "this browser isn't paired, or its session ended"}, HTTPStatus.UNAUTHORIZED)
             from . import gate_install
-            self._json(gate_install.state(gate_install.default_settings_path(), gate.home, wait=gate.wait_s()))
+            self._json(gate_install.state(gate_install.default_settings_path(), gate.home, wait=gate.wait_s(),
+                                          folders=[hub.folder or Path.cwd()]))
 
         def _gate_decide(self, body, step_up_needed):
             """A paired person's Allow or Deny (every do_POST check and Owner.check already passed). Allow on a rule at
@@ -635,6 +687,10 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 pass
 
         def _stream(self, last: int):
+            with hub.page():
+                self._follow_events(last)
+
+        def _follow_events(self, last: int):
             self._headers(200, "text/event-stream")
             try:
                 self.wfile.write(f"event: hello\ndata: {json.dumps({'boot': hub.boot})}\n\n".encode())  # which process this is
@@ -655,6 +711,30 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 return
+
+        def _stranger(self) -> str | None:
+            """Why this connection may not spend a pairing code, or None when it may. A refusal is also said in the
+            terminal and in Alerts, because an honest browser can get it (Lunete run as root, WSL2's mirrored network)."""
+            nonlocal stranger_due
+            theirs = from_another_user(self.client_address, self.connection.getsockname())
+            try:
+                self.connection.getpeername()  # asked after the table: a reset caller has left both
+            except OSError:
+                theirs = True
+            if not theirs:
+                return None
+            why = ("The one-time link was refused: the browser runs as another user than Lunete, or Lunete can't tell whose "
+                   f"it is. Pair with a password instead: set one with `{me()} password` as the user that runs Lunete, "
+                   "then type it in Settings > Pairing.")
+            refused("high", "A one-time pairing link was refused",
+                    "Its code came from another user of this computer (they can read it in the list of running programs), "
+                    "or from a connection Lunete can't place. The code was not used up.", "pair-user")
+            with damage_lock:
+                if due := time.monotonic() >= stranger_due:
+                    stranger_due = time.monotonic() + DAMAGE_LOG_EVERY_S
+            if due:
+                print(f"  note: {why}", file=sys.stderr, flush=True)
+            return why
 
         def do_POST(self):
             if self._foreign_host():
@@ -690,15 +770,18 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                         return self._json({"error": "second-factor code needed", "needs_code": True}, HTTPStatus.FORBIDDEN)
                     token = owner.login(body.get("password"), body.get("code"))
                     if not token:
-                        wait = owner.password_lock_s()
-                        refused("medium", "A wrong password was entered",
+                        wait, codes = owner.password_lock_s(), owner.has_password() and owner.totp_enabled()
+                        refused("medium", "A wrong password or code was entered" if codes else "A wrong password was entered",
                                 "Pairing with a password needs the one set with `python3 -m lunete password`."
                                 if owner.has_password() else "No password is set: pair with the link once, then set one in Settings > Pairing.",
                                 "password")
                         return self._json({"error": ("no password is set" if not owner.has_password() else
-                                                     "wrong password or code" if owner.totp_enabled() else "wrong password")
-                                           + (f"; wait {wait} s" if wait else ""), "wait": wait}, HTTPStatus.FORBIDDEN)
+                                                     "wrong password or code" if codes else "wrong password")
+                                           + (f"; wait {wait} s" if wait else "") + (two_factor_hint() if codes else ""), "wait": wait},
+                                          HTTPStatus.FORBIDDEN)
                 else:
+                    if why := self._stranger():  # the code stays usable
+                        return self._json({"error": why}, HTTPStatus.FORBIDDEN)
                     token = owner.redeem(body.get("code"))
                     if not token:
                         refused("medium", "A pairing code was refused",
@@ -794,12 +877,24 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                 except SyncError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return self._json(st)
+            def already_on():  # another tab may have switched it on since this one was drawn
+                refused("medium", "Setting up two-factor was refused: it is already on",
+                        "A paired browser tried to set up an authenticator app. Nothing changed: replacing the one in use takes turning it off first.",
+                        "totp-already-on")
+                self._json({"error": "two-factor is already on, and nothing changed. To use another app, turn it off first: in Settings > Pairing with "
+                                     f"a code from the app or a recovery code, or with `{me()} 2fa off` in a terminal on this computer",
+                            "totp": True}, HTTPStatus.CONFLICT)
+
             if path == "/api/2fa/begin":
+                if owner.totp_enabled():
+                    return already_on()
                 import getpass
                 import socket as _socket
                 return self._json(owner.totp_begin(f"{getpass.getuser()}@{_socket.gethostname()}"))
             if path == "/api/2fa/confirm":
                 codes = owner.totp_confirm(body.get("code"))
+                if codes is None and owner.totp_enabled():
+                    return already_on()
                 if codes is None:
                     refused("medium", "A wrong second-factor code was entered", "While setting up the authenticator app.", "totp")
                     return self._json({"error": "that code didn't match; try the next one the app shows", "wait": owner.password_lock_s()},
@@ -811,9 +906,11 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                           fingerprint="totp-on", expected=True, data={"actor": YOU})
                 return self._json({"recovery": codes})
             if path == "/api/2fa/disable":
+                if not owner.totp_enabled():  # switched off elsewhere since this tab was drawn
+                    return self._json({"totp": False})
                 if not owner.totp_verify(body.get("code")):
                     refused("medium", "A wrong second-factor code was entered", "While switching two-factor authentication off.", "totp")
-                    return self._json({"error": "wrong code", "wait": owner.password_lock_s()}, HTTPStatus.FORBIDDEN)
+                    return self._json({"error": "wrong code" + two_factor_hint(), "wait": owner.password_lock_s()}, HTTPStatus.FORBIDDEN)
                 owner.totp_disable()
                 if alerts:
                     alerts.alerter.raise_("medium", "security", "Two-factor authentication switched off",
@@ -822,7 +919,7 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
             if path == "/api/2fa/verify":
                 if not owner.step_up(given, body.get("code")):
                     refused("medium", "A wrong second-factor code was entered", f"{path}", "totp")
-                    return self._json({"error": "wrong code", "wait": owner.password_lock_s()}, HTTPStatus.FORBIDDEN)
+                    return self._json({"error": "wrong code" + two_factor_hint(), "wait": owner.password_lock_s()}, HTTPStatus.FORBIDDEN)
                 return self._json({"fresh": True})
             if path == "/api/logout":
                 owner.end_session(given)
@@ -858,9 +955,15 @@ def make_handler(hub: Hub, sessions: Path, port: int, terminal: Terminal | None 
                                                         "would need no password at all; refused until sudo asks for one"},
                                               HTTPStatus.BAD_REQUEST)
                 try:
-                    if body.get("reset") is True:
-                        return self._json({"settings": settings.reset(), "restart": True})
-                    data, again = settings.update(change)
+                    # What is watched for, how long a browser stays paired and whether there is a shell: a fresh code too.
+                    reset = body.get("reset") is True
+                    with settings.lock:  # looked at and saved in one go: a change between the two would be undone without a code
+                        refuse = (settings.would_change(None if reset else change, SECURITY_CHOICES)
+                                  and not owner.fresh_factor(given))
+                        if not refuse:
+                            data, again = (settings.reset(), True) if reset else settings.update(change)
+                    if refuse:
+                        return self._json({"error": "second-factor code needed", "step_up": True}, HTTPStatus.FORBIDDEN)  # sent outside the lock
                 except SettingsError as e:
                     return self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 except OSError:

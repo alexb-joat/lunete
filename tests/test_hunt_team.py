@@ -6,6 +6,7 @@ teammates, stop this computer's own write, or put a value on the page that the p
 
 import base64
 import contextlib
+import errno
 import json
 import os
 import random
@@ -16,6 +17,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lunete import sync as S
 from lunete import team as T
@@ -297,6 +299,18 @@ class Folder(unittest.TestCase):
         self.folder.unlink()
         self.assertEqual(self.ama.team.view(NOW + 1) if False else None, None)  # view on a missing folder is the page's caller's job
 
+    def test_a_disk_too_full_to_note_the_error_does_not_end_the_worker(self):
+        """The team file can't be written and team.json can't either: tick() raising would end the worker's thread."""
+        self.ama.stalls[0]["at"] = NOW - 1400
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(T, "write_fresh", side_effect=full), mock.patch("lunete.sync.write_private", side_effect=full):
+            for i in range(3):
+                self.ama.team.tick(NOW + 31 * i)
+        self.assertEqual(len([a for a in self.alerts if a[2] == "Team view isn't working"]), 1)
+        self.assertIn("No space left on device", self.ama.team.status(NOW)["last_error"])
+        self.ama.team.tick(NOW + 200)
+        self.assertIsNone(self.ama.team.status(NOW + 200)["last_error"])
+
     def test_view_on_a_missing_folder_says_so_instead_of_a_traceback(self):
         import shutil
         shutil.rmtree(self.folder)
@@ -409,6 +423,62 @@ class NotAFile(unittest.TestCase):
         self.assertEqual(os.stat("/proc/kallsyms").st_size, 0)
         self.bad_file().symlink_to("/proc/kallsyms")
         self.assertTrue(T.Team._read(self.bad_file()) is None, "read past the limit")  # its text is 19 MB: don't print it
+
+
+class NotWritten(unittest.TestCase):
+    def test_a_stop_does_not_count_as_shared_while_this_computers_file_cannot_be_written(self):
+        a = Computer(Path(tempfile.mkdtemp()), "Ama", stalls=[stall("a1", at=NOW - 500)])
+
+        def shared(now):
+            return [m["shared"] for m in a.team.view(now)["mine"].values()]
+        with mock.patch.object(T, "write_fresh", side_effect=OSError(30, "Read-only file system")):
+            a.team.tick(NOW + 330)
+        self.assertEqual(shared(NOW + 330), [False])
+        a.team.tick(NOW + 360)
+        self.assertEqual(shared(NOW + 360), [True])
+
+
+class HelpAcrossSleep(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.sam = Computer(self.folder, "Sam", stalls=[stall("s1", at=NOW - 1500)])
+        self.mei, self.kim = Computer(self.folder, "Mei"), Computer(self.folder, "Kim")
+        self.sam.team.tick(NOW)
+        self.stop = self.mei.team.view(NOW)["stops"][0]
+        self.mei.team.help(self.stop["member"], self.stop["id"], True, now=NOW)
+
+    def helpers(self, now):
+        return [s["helpers"] for s in self.kim.team.view(now)["stops"]]
+
+    def awake(self, start, end, *computers):
+        for t in range(start, end, 300):
+            for c in computers:
+                c.team.tick(NOW + t)
+
+    def test_an_offer_is_still_there_when_the_teammates_computer_wakes_up(self):
+        self.awake(300, 2700, self.mei, self.kim)  # Sam's lid is closed for 45 minutes
+        self.assertEqual(self.helpers(NOW + 2400), [])
+        self.sam.team.tick(NOW + 2700)
+        self.awake(2700, 3000, self.mei)
+        self.assertEqual(self.helpers(NOW + 2700), [["Mei"]])
+        self.assertEqual([m["helpers"] for m in self.sam.team.view(NOW + 2700)["mine"].values()], [["Mei"]])
+
+    def test_the_day_counts_from_the_last_word_and_not_from_the_offer(self):
+        self.awake(300, 93600, self.sam, self.mei)  # the stop lasts 26 hours, then Sam's lid is closed for 45 minutes
+        self.awake(93600, 96300, self.mei)
+        self.sam.team.tick(NOW + 96300)
+        self.awake(96300, 96600, self.mei)
+        self.assertEqual(self.helpers(NOW + 96300), [["Mei"]])
+
+    def test_an_offer_goes_when_the_stop_is_over_or_its_owner_is_away_for_a_day(self):
+        self.awake(300, 90000, self.mei)
+        self.assertEqual(self.mei.team.cfg["helping"], {})
+        self.sam.team.tick(NOW + 90000)
+        self.mei.team.help(self.stop["member"], self.stop["id"], True, now=NOW + 90000)
+        self.sam.stalls.clear()
+        self.sam.team.tick(NOW + 90030)
+        self.mei.team.tick(NOW + 90030)
+        self.assertEqual(self.mei.team.cfg["helping"], {})
 
 
 if __name__ == "__main__":

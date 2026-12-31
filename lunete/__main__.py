@@ -18,7 +18,7 @@ if __name__ == "__main__" and sys.argv[1:3] == ["gate", "check"]:
         _code = _gate_check(sys.argv[3:])
     except Exception:
         # One literal, matching gate_hook.LAST_RESORT: tests/test_gate_fixes.py looks for the whole text in this file.
-        print('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}}')  # noqa: E501
+        print('{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}, "decision": "block", "reason": "The approval check in Lunete failed, so nobody could approve this; start Lunete or run it yourself."}')  # noqa: E501
         _code = 0
     sys.exit(_code)
 
@@ -276,6 +276,7 @@ def watch(args, argv: list[str]) -> None:
     session_path = sessions / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.jsonl"
     # The live view continues from recent sessions.
     hub = Hub(root.name, snapshot, session_path, meta, history=load_history(sessions))
+    hub.folder = root
 
     # Alerts: things you didn't do yourself (see alerts.py). Each source can be switched off in Settings.
     alerter = Alerter(hub.publish, settings, home / "alerts.jsonl")
@@ -313,7 +314,7 @@ def watch(args, argv: list[str]) -> None:
     start_worker(syncer)
     from . import team as team_view
     team = team_view.Team(home, stalls=claude_code.waiting_stalls if claude_code else None,
-                          permissions=claude_code.waiting_permissions if claude_code else None, alerter=alerter)
+                          permissions=claude_code.waiting_permissions if claude_code else None, alerter=alerter, folder=root)
     team_view.start_worker(team)  # your stopped agents shared with your team through a folder (opt-in)
     sso = Sso(home, alerter)  # sign in with GitHub or Google to pair (opt-in)
     from . import personal
@@ -322,6 +323,8 @@ def watch(args, argv: list[str]) -> None:
                 questions=claude_code.waiting_questions if claude_code else None,
                 stalls=claude_code.waiting_stalls if claude_code else None,
                 permissions=claude_code.waiting_permissions if claude_code else None,
+                page_away=hub.page_away, page_url=f"http://127.0.0.1:{args.port}/",
+                warn=lambda sev, title, detail, fp: alerter.raise_(sev, "security", title, detail, fingerprint=fp),
                 transcripts=claude_code.dir.parent if claude_code else None)  # a risky command waits for a person; then, how it ended
     from . import usage as usage_mod
     from .board import AgentTools, Board, Outside, TeamLane
@@ -343,6 +346,7 @@ def watch(args, argv: list[str]) -> None:
     board.start()
     httpd = serve(hub, sessions, args.port, shell, owner, settings, restart, alerts_ctx, usage_ctx, syncer, sso,
                   nodes=nodes, changes=personal.path(home), gate=gate, team=team, board=board)
+    gate.settle()  # after serve(): with the port taken this start ends there, and the Lunete that has it may be holding commands
     write_private(home / "server.json", json.dumps({
         "port": args.port, "pid": os.getpid(), "folder": str(root), "version": __version__,
         "started": time.time()}))
@@ -355,11 +359,22 @@ def watch(args, argv: list[str]) -> None:
     else:
         print("  to pair a browser (needed for settings and the terminal): your password in Settings > Pairing,"
               f" or: {me()} pair")
+    if damage := owner.totp_damage():
+        print(f"  note: two-factor is on, but {damage}")
     if shell:
         print("  terminal: ON (a real shell in this folder, in the Terminal tab)"
               + (" · root allowed" if prefs["features"]["terminal_root"] else " · no root") * (platform.system() == "Linux"))
     elif args.terminal or prefs["features"]["terminal"]:
         print("  note: the in-browser terminal needs Linux, macOS or Windows 10 (1809+); it stays off on this system")
+    from . import gate_install
+    # beside the page, never before it: a project's file, which may be a stranger's, can take long to check
+    threading.Thread(target=gate_install.warn_old_hook, args=(gate_install.default_settings_path(), home, alerter),
+                     kwargs={"out": lambda line: print(line, flush=True), "folder": root}, daemon=True).start()
+    if settings.trouble:  # said here too: without sync nothing else did
+        kept = "Defaults stand in for what can't be used, and a save from the page first keeps a copy of the file."
+        print(f"  note: {settings.trouble}. {kept}")
+        alerter.raise_("medium", "security", "Some of your settings can't be read", f"{settings.trouble}. {kept}",
+                       fingerprint="settings-unreadable")
     if files.truncated:
         print(f"  note: {files.total:,} files; showing the first {len(snapshot):,}. Leave folders out in Settings > Watching > Skip folders")
     if not meta["commands_hook"]:
@@ -477,13 +492,18 @@ def two_factor(args) -> None:
     """Authenticator-app codes for pairing: setup, status, or the emergency off switch."""
     owner = Owner(data_home())
     if args.action == "status":
-        print("two-factor: " + ("ON (authenticator app)" if owner.totp_enabled() else "off"))
+        damage = owner.totp_damage()
+        print("two-factor: " + (f"ON, but {damage}." if damage else "ON (authenticator app)" if owner.totp_enabled() else "off"))
     elif args.action == "off":
         owner.totp_disable()
+        if owner.totp_enabled():
+            sys.exit(f"Two-factor is still on: {owner.totp_file} can't be removed. Remove it by hand.")
         print("Two-factor authentication is off. Pairing with the password alone works again.")
     else:
         import getpass
         import socket
+        if damage := owner.totp_damage():
+            sys.exit(f"Two-factor is on, but {damage}.")
         if owner.totp_enabled():
             sys.exit(f"Already set up. Run `{me()} 2fa off` first to start over.")
         d = owner.totp_begin(f"{getpass.getuser()}@{socket.gethostname()}")
@@ -547,7 +567,7 @@ def sync_cmd(args) -> None:
     print(f"sync: {st['where']} as '{st['device']}'")
     print(f"  last push {when(st['last_push'])}, last pull {when(st['last_pull'])}" + (f", error: {st['last_error']}" if st["last_error"] else ""))
     for name, d in st["devices"].items():
-        print(f"  other computer '{name}': last synced {when(d['updated'])}")
+        print(f"  other computer '{name}': last sent something {when(d['updated'])}")
 
 
 def _answers(port: int) -> bool:
@@ -705,14 +725,14 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("sessions", help="list saved sessions")
 
     gt = sub.add_parser("gate", help="ask Lunete before Claude Code runs a risky command: install | remove | status",
-                        description="install: add Lunete's two Claude Code hooks, one before Bash commands and one for "
+                        description="install: add Lunete's two Claude Code hooks, one before shell commands and one for "
                                     "permission prompts (shows the change first, keeps a backup). "
                                     "remove: take out only those hooks. status: are they installed, does Lunete answer. "
                                     "check, notify: the hooks themselves, run by Claude Code with JSON on stdin; not for typing.")
     gt.add_argument("action", choices=["install", "remove", "status", "check", "notify"])
     gt.add_argument("--settings", default=None, metavar="FILE",
                     help="Claude Code's settings file (default: settings.json in $CLAUDE_CONFIG_DIR or ~/.claude)")
-    gt.add_argument("--home", default=None, metavar="DIR", help="check, notify: Lunete's data folder (install writes it when $LUNETE_HOME is set)")
+    gt.add_argument("--home", default=None, metavar="DIR", help="Lunete's data folder, as $LUNETE_HOME (install writes it into the hooks)")
     gt.add_argument("--limit", type=float, default=None, metavar="SECONDS", help="check: the longest the hook waits (install writes it)")
     gt.add_argument("--yes", action="store_true", help="install: write after showing the change, without asking")
     gt.add_argument("--dry-run", action="store_true", help="install, remove: show the change; write nothing")
@@ -787,6 +807,8 @@ def main(argv: list[str] | None = None) -> None:
             permission_prompts.record(Path(args.home).expanduser() if args.home else data_home(), raw)
         else:
             from . import gate_install as gi
+            if args.home:
+                os.environ["LUNETE_HOME"] = str(Path(args.home).expanduser().resolve())
             target = Path(args.settings).expanduser() if args.settings else gi.default_settings_path()
             home = data_home()
             if args.action == "install":

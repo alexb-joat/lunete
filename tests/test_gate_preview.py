@@ -2,8 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a destructive rm would delete, measured without running anything (lunete/gate_preview.py)."""
 
+import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -100,6 +103,59 @@ class PreviewTest(unittest.TestCase):
             self.assertIsNone(gate.Request({"command": "rm -rf build", "cwd": str(self.cwd), "session_id": "s"}, 5).view(True)["preview"])
 
 
+NODE = shutil.which("node")
+
+
+@unittest.skipIf(not NODE and not os.environ.get("CI"), "Node is not installed here, so the page's card can't run (CI has it)")
+class CardWordsTest(unittest.TestCase):
+    """`gatePreview` in app.js, cut out of the file and run in Node with a stand-in that keeps only the text."""
+
+    def said(self, view: dict) -> str:
+        app = (Path(gate.__file__).parent / "static" / "app.js").read_text(encoding="utf-8")
+        found = re.search(r"^function gatePreview\(.*?^}$", app, re.M | re.S)
+        self.assertIsNotNone(found, "gatePreview is in app.js")
+        order = re.findall(r"^const (?:RTL_RUN|inOrder) = .*$", app, re.M)
+        self.assertEqual(len(order), 2, "the two lines that keep names in order are in app.js")
+        script = ("const h = (t, a, ...kids) => [(a || {}).text || '', ...kids.flat(9)].filter(Boolean).join('');"
+                  "const sizeText = n => n + ' B'; const logWhen = at => 'clock ' + at;\n"
+                  + "\n".join([*order, found.group(0)]) + f"\nprocess.stdout.write([gatePreview({json.dumps(view)})].flat(9).filter(Boolean).join(' '));")
+        out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def card(self, command: str) -> str:
+        folder = Path(tempfile.mkdtemp(prefix="lunete-preview-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "build").mkdir()
+        (folder / "keep").mkdir()
+        return self.said(gate.Request({"command": command, "cwd": str(folder), "session_id": "s"}, 5).view(True))
+
+    def test_a_delete_that_cant_be_measured_says_so(self):
+        for command in ("rm -rf $TARGET", "test -d nothing && cd build; rm -rf keep", "source env.sh; rm -rf build"):
+            self.assertIn("Lunete can't tell what this would delete", self.card(command), command)
+
+    def test_a_command_of_another_rule_says_nothing_about_deleting(self):
+        self.assertEqual(self.card("sudo ls build"), "")
+
+    def test_a_list_that_may_be_incomplete_says_so(self):
+        warning = "This command may delete more than is listed here"
+        for command in ("rm -rf build && nice -n 5 rm -rf keep", "rm -rf nothing-here; bash -c 'rm -rf keep'"):
+            self.assertIn(warning, self.card(command), command)
+        self.assertNotIn(warning, self.card("rm -rf build keep"))
+
+    def test_it_says_when_it_was_measured(self):
+        view = {"created": 1000.5, "preview": {"names": ["build/"], "more": 0, "items": 1, "bytes": 0, "partial": False, "missing": []}}
+        said = self.said(view)
+        self.assertIn("measured at clock 1000500, when it was asked", said)  # the card can wait for half an hour
+        self.assertNotIn("now", said)
+
+    def test_a_measured_one_names_it(self):
+        said = self.card("rm -rf build")
+        self.assertIn("It would delete", said)
+        self.assertIn("build/", said)
+        self.assertNotIn("can't", said)
+
+
 class ShellMeaningTest(unittest.TestCase):
     """Finding 5: the preview names what the shell would pass to rm, or nothing. Never a guess."""
 
@@ -126,6 +182,12 @@ class ShellMeaningTest(unittest.TestCase):
         self.assertEqual(self.names("rm -rf build"), ["build/"])  # the plain command still previews
         for cmd in ("rm -rf build 2>/dev/null", "rm -rf build > /dev/null", "rm -rf build >> log.txt", "rm -rf build &> out",
                     "rm -rf build 2>&1", "rm -rf build < input", "rm -rf build <<EOF", "rm -rf build 1>/dev/null 2>&1"):
+            self.assertIsNone(self.names(cmd), cmd)
+
+    def test_a_setting_that_changes_where_cd_goes_or_what_a_pattern_means_gives_no_preview(self):
+        self.assertEqual(self.names("set -e; rm -rf build"), ["build/"])
+        for cmd in (f"export CDPATH={self.dir}; cd other && rm -rf x", f"CDPATH={self.dir}; cd other && rm -rf x",
+                    f"CDPATH={self.dir} cd other && rm -rf x", "set -f; rm -rf *", "set -ef; rm -rf *", "set -o noglob; rm -rf *"):
             self.assertIsNone(self.names(cmd), cmd)
 
     def test_a_newline_gives_no_preview_because_the_shell_runs_each_line_in_turn(self):

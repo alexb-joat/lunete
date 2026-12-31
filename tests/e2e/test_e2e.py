@@ -390,8 +390,8 @@ class Dashboard:
                     self.open_look()
                 self.mode_button(mode).click()
                 self.wears(theme_id)
-                self.assertEqual(self.mode_button(mode).get_attribute("aria-pressed"), "true")
-                self.assertEqual(self.page.locator(".field", has_text="Light and dark").locator('[aria-pressed="true"]').count(), 1)
+                self.assertEqual(self.mode_button(mode).get_attribute("aria-checked"), "true")
+                self.assertEqual(self.page.locator(".field", has_text="Light and dark").locator('[aria-checked="true"]').count(), 1)
                 self.wait_saved(mode=mode)
                 # The first frame after a reload already wears it (first-paint.js), and the settings agree once loaded.
                 self.assertEqual(self.reload_and_first_frame(), first_frame(theme_id), theme_id)
@@ -420,7 +420,7 @@ class Dashboard:
             self.wears("dawn")
             self.page.emulate_media(color_scheme="dark")
             self.wears("dusk")
-            self.assertEqual(self.mode_button("system").get_attribute("aria-pressed"), "true")
+            self.assertEqual(self.mode_button("system").get_attribute("aria-checked"), "true")
             self.wait_saved(mode="system")
             self.assertEqual(self.reload_and_first_frame(), first_frame("dusk"))
             self.page.emulate_media(color_scheme="light")
@@ -429,7 +429,7 @@ class Dashboard:
             self.open_look()
             self.mode_button("dark").click()
             self.wears("dusk")
-            self.assertEqual(self.mode_button("system").get_attribute("aria-pressed"), "false")
+            self.assertEqual(self.mode_button("system").get_attribute("aria-checked"), "false")
             self.wait_saved(mode="dark")
         finally:
             self.restore_look()

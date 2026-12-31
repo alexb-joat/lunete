@@ -17,7 +17,9 @@ gets by pairing and keeps until the session runs out:
   launch, or from `python -m lunete pair`, which writes one to
   ~/.lunete/pair (owner-only), so only your own user can pair a browser.
   Launch links are visible to other users in /proc/<pid>/cmdline, which is
-  why they must stop working once used.
+  why they must stop working once used. On Linux the server also asks whose
+  connection brought a code, and another user's is refused without using the
+  code up (from_another_user). Elsewhere only single use and expiry protect it.
 - The owner key in ~/.lunete/owner.key never leaves the machine's files:
   sessions are bound to it, so `pair --rotate` ends every session at once,
   without a restart.
@@ -32,12 +34,15 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import struct
 import tempfile
 import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
+
+from . import me
 
 PAIR_TTL_S = 600
 SESSION_TTL_S = 4 * 3600  # default; Settings (security.session_minutes) override it
@@ -104,6 +109,8 @@ def check_password_hash(stored: str, password: str) -> bool:
 def totp_code(secret_b32: str, counter: int) -> str:
     """RFC 6238 / 4226: HMAC-SHA1 of the step counter, dynamically truncated to six digits."""
     key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8), casefold=True)
+    if not any(key):  # empty, or zeros, which HMAC reads as empty: anyone can compute its codes, so none may count
+        raise ValueError("the secret is empty")
     mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     off = mac[-1] & 0x0F
     return f"{(int.from_bytes(mac[off:off + 4], 'big') & 0x7FFFFFFF) % 10 ** TOTP_DIGITS:0{TOTP_DIGITS}d}"
@@ -148,6 +155,7 @@ class Owner:
         self._sessions: dict[str, dict] = {}
         self._sessions_key = ""  # digest of the key the sessions belong to
         self._saved = 0.0
+        self._sessions_stamp: tuple | None = None  # the file as last read or written here
         self._fails: list[float] = []
         if len(self.key) < 40:
             write_private(self.key_file, new_token())
@@ -177,7 +185,15 @@ class Owner:
         except Exception:
             return SESSION_TTL_S
 
+    def _file_stamp(self) -> tuple | None:
+        try:
+            st = self.sessions_file.stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_ino, st.st_size  # as for the key: mtime alone is too coarse on Windows
+
     def _load_sessions(self) -> None:
+        self._sessions_stamp = self._file_stamp()
         try:
             data = json.loads(self.sessions_file.read_text(encoding="utf-8"))
             self._sessions = {k: v for k, v in data.get("sessions", {}).items()
@@ -190,12 +206,16 @@ class Owner:
     def _save_sessions(self) -> None:
         try:
             write_private(self.sessions_file, json.dumps({"key": self._sessions_key, "sessions": self._sessions}))
+            self._sessions_stamp = self._file_stamp()
         except OSError:
             pass
         self._saved = time.time()
 
     def _prune(self, now: float) -> None:
-        """Drop expired sessions, and every session if the key was rotated (by any process)."""
+        """Drop expired sessions, and every session if the key was rotated (by any process). A second Lunete on this
+        computer keeps its sessions in the same file: read it again when that one paired or signed out a browser."""
+        if self._file_stamp() != self._sessions_stamp:
+            self._load_sessions()
         current = _digest(self.key)[:16]
         if current != self._sessions_key:
             self._sessions, self._sessions_key = {}, current
@@ -237,8 +257,9 @@ class Owner:
         self.mark_fresh(given)
         return True
 
-    def check(self, given) -> bool:
-        """True for a live session token; using it keeps the session alive."""
+    def check(self, given, use: bool = True) -> bool:
+        """True for a live session token; using it keeps the session alive. With use=False it is only looked at,
+        so that an open shell can ask whether its session stands without holding it open for ever."""
         if not isinstance(given, str) or not 20 <= len(given) <= 100:
             return False
         now = time.time()
@@ -247,6 +268,8 @@ class Owner:
             s = self._sessions.get(_digest(given))
             if s is None:
                 return False
+            if not use:
+                return True
             s["seen"] = now
             if now - self._saved > 30:  # the file only needs to be roughly right
                 self._save_sessions()
@@ -262,6 +285,7 @@ class Owner:
         if not isinstance(given, str):
             return
         with self._lock:
+            self._prune(time.time())
             if self._sessions.pop(_digest(given), None) is not None:
                 self._save_sessions()
 
@@ -364,6 +388,19 @@ class Owner:
             return {}
         return d if isinstance(d, dict) and isinstance(d.get("secret"), str) else {}
 
+    def totp_damage(self) -> str | None:
+        """What is wrong with totp.json and the way out, or None. For the terminal and the log of this computer only: a page
+        that isn't paired must not learn it, nor whether a password was right (see totp_verify)."""
+        d = self._totp_load()
+        if d is None:
+            return None
+        try:
+            totp_code(d["secret"], 0)
+            return None
+        except (KeyError, ValueError):
+            return (f"{self.totp_file} is damaged or can't be read, so no code from the app matches. "
+                    f"`{me()} 2fa off` switches two-factor off; then set it up again")
+
     def _totp_save(self, d: dict) -> None:
         write_private(self.totp_file, json.dumps(d))
 
@@ -413,7 +450,10 @@ class Owner:
         """A code from the app (each step counts once) or an unused recovery code (used up by this)."""
         with self._lock:  # read, compare and use up in one go: a code sent twice at the same moment counts once
             d = self._totp_load()
-            if not d or self.password_lock_s():
+            if d is None or self.password_lock_s():
+                return False
+            if not d:  # damaged: counts as a wrong code, or only a wrong password would ever lock, which tells a right one
+                self._fails.append(time.time())
                 return False
             last = d.get("last_counter")
             counter = self._code_matches(d["secret"], code, last if isinstance(last, int) else -1)
@@ -437,6 +477,42 @@ class Owner:
             self.totp_file.unlink()
         except OSError:
             pass
+
+
+TCP_TABLES = ("/proc/net/tcp", "/proc/net/tcp6")  # Linux's list of connections, with each socket's user
+
+
+def _table_address(address: tuple, mapped: bool = False) -> str:
+    """127.0.0.1:80 the way the table writes it; `mapped` for a program that reached IPv4 through an IPv6 socket."""
+    raw = (b"\0" * 10 + b"\xff\xff" if mapped else b"") + socket.inet_aton(address[0])
+    return "".join(f"{word:08X}" for word in struct.unpack(f"={len(raw) // 4}I", raw)) + f":{address[1]:04X}"
+
+
+def from_another_user(peer: tuple, server: tuple) -> bool:
+    """Whether the connection from `peer` to this server is another user's (root aside: it can read the code's file).
+
+    False where nothing can tell (no such table: macOS, Windows), so pairing still works there."""
+    try:
+        theirs = {(_table_address(peer, m), _table_address(server, m)) for m in (False, True)}
+    except OSError:  # not an IPv4 address
+        return False
+    ours = {(there, here) for here, there in theirs}
+    saw_our_end = False
+    for _ in range(3):  # a busy table can skip a line in one reading
+        for table in TCP_TABLES:
+            try:
+                with open(table, encoding="ascii") as f:
+                    for line in f:
+                        row = line.split()
+                        if len(row) < 10:
+                            continue
+                        ends = (row[1], row[2])
+                        if ends in theirs:  # inode 0: already closed, and then the table says user 0 for anyone
+                            return row[9] == "0" or int(row[7]) not in (0, os.geteuid())
+                        saw_our_end = saw_our_end or ends in ours
+            except (OSError, ValueError):
+                continue
+    return saw_our_end  # our end is listed and the caller's is not: the caller has gone
 
 
 def issue_pair_code(home: Path) -> str:

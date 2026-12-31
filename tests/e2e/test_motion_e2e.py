@@ -116,6 +116,8 @@ class TabsAndPanels(Moves):
         self.assertLess(float(pg.evaluate("getComputedStyle(document.getElementById('view-replay')).opacity")), 1, "still coming in")
         self.click_now('#rp-speed [data-s="3"]')
         self.assertEqual(pg.get_attribute('#rp-speed [data-s="3"]', "aria-pressed"), "true")
+        ink = """s => getComputedStyle(document.querySelector('#rp-speed [data-s="' + s + '"]')).color"""
+        self.assertNotEqual(pg.evaluate(ink, "3"), pg.evaluate(ink, "1"), "the chosen speed looks chosen")
         self.click_now("#tab-details")  # and another tab, before the first has settled
         self.assertTrue(pg.is_visible("#view-details"))
         self.assertFalse(pg.is_visible("#view-replay"))

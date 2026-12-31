@@ -337,11 +337,20 @@ class PairingAndSyncNumbersTest(unittest.TestCase):
     def test_sync_timing_and_what_stays_local(self):
         # "pulls every five minutes" -- sync.py PULL_EVERY_S
         self.assertEqual(sync.PULL_EVERY_S, 60 * self.n(find(r"pulls every (\w+) minutes", PAIRING, "sync: pulls every N minutes").group(1)))
-        # "Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag) stay local" -- sync.py MACHINE_ONLY
+        # "Machine-specific settings (the Trioditis log path, root in the terminal, the first-start flag, ...) stay local" -- sync.py MACHINE_ONLY
         said = find(r"Machine-specific settings \(([^)]+)\) stay local", PAIRING, "sync: the settings that stay local").group(1).split(", ")
-        self.assertEqual(len(said), len(sync.MACHINE_ONLY))
-        self.assertEqual(set(sync.MACHINE_ONLY), {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",),
-                                                  ("runs", "remote_repos")})
+        local = {("sources", "trioditis_log"), ("features", "terminal_root"), ("setup_done",), ("runs", "remote_repos"),
+                 ("nodes", "ninshubur_url"), ("sources", "claude_code"), ("sources", "codex")}
+        self.assertEqual(len(said), len(local))
+        # "So do the security choices: the alert switches, the session length and whether the in-page terminal is on"
+        find(r"So do the security choices: the alert switches in Settings → Watching \(except \*Browser notifications\* and "
+             r"\*Sound\*, which do sync\), the session length and whether the "
+             r"in-page terminal is on; also how long a risky command waits for your answer and which other tools hold commands\. "
+             r"Sync neither sends nor takes any of these", PAIRING, "sync: the security choices that stay local")
+        choices = {("features", "terminal"), ("security", "session_minutes"),
+                   ("approvals", "wait_seconds"), ("approvals", "other_gates")} | {
+            ("alerts", n) for n in ("ai_commands", "stalls", "refused_access", "persistence", "system_log", "cost")}
+        self.assertEqual(set(sync.MACHINE_ONLY), local | choices)
         # "Pairing, passwords, second-factor secrets, sessions, alerts, activity and Study sessions ... never travel":
         # the copy holds the settings, when each computer last synced and its id, and what an older version put there (carried unread),
         # nothing else -- sync.py Syncer
@@ -503,7 +512,15 @@ class SecurityPageTest(unittest.TestCase):
         for name in (".env", "deploy.key", "id_ed25519", "my_secret.txt", "aws_credentials.json"):
             self.assertTrue(sources.SENSITIVE.search(name), name)
         self.assertFalse(sources.SENSITIVE.search("main.py"))
-        # "Git runs with hooks and fsmonitor switched off" -- sources.py GitWatcher SAFE
+        # "Git runs with hooks, fsmonitor and signature checks switched off ... never fetches" -- sources.py GitWatcher
+        find(r"Git runs with hooks, fsmonitor and signature checks switched off", SECURITY, "security: what git runs without")
+        self.assertIn("log.showSignature=false", sources.GitWatcher.SAFE)
+        self.assertIn("fetch.bundleURI=", sources.GitWatcher.SAFE)
+        # "such a commit reads +0 -0 for its lines" -- app.js writes a missing count as 0
+        find(r"`\+0 −0`", SECURITY, "security: what the page shows without line counts")
+        find(r"\+\$\{ev\.insertions \|\| 0\} −", (STATIC / "app.js").read_text(encoding="utf-8"), "app.js: the line counts")
+        self.assertEqual(sources.GitWatcher.SAFE_ENV["GIT_NO_LAZY_FETCH"], "1")
+        self.assertEqual(sources.GitWatcher.SAFE_ENV["GIT_ALLOW_PROTOCOL"], "none")
         find(r'"core\.fsmonitor=false", "-c", "core\.hooksPath=" \+ os\.devnull', (ROOT / "lunete" / "sources.py").read_text(encoding="utf-8"),
              "security: git runs without hooks and fsmonitor")
 
@@ -639,8 +656,8 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIn(f"`{flag}", APPROVALS)
 
     def test_remove_leaves_what_you_changed_since(self):
-        # "If you changed it since, Lunete removes its entries and leaves everything else as you left it."
-        find(r"If you changed it since, Lunete removes its entries and leaves everything else as you left it", APPROVALS, "approvals: remove after a change")
+        # "If you changed it since, Lunete removes its entries and keeps every value as you left it."
+        find(r"If you changed it since, Lunete removes its entries and keeps every value as you left it", APPROVALS, "approvals: remove after a change")
         path = self.tmp / "settings.json"
         path.write_text('{"theme": "dark"}\n')
         self.assertEqual(self.install(path, yes=True)[0], 0)
@@ -652,8 +669,8 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {"theme": "dark", "model": "x"})
         self.assertTrue(any(line.endswith("Everything else in the file is as you left it.") for line in out), out)
 
-    def test_the_held_commands_are_the_ten_danger_rules(self):
-        # "These ten kinds": risks.RULES at danger level, with the same words as the page's RISKS table (RisksTest keeps those equal)
+    def test_the_held_commands_are_the_danger_rules(self):
+        # "These 29 kinds": risks.RULES at danger level, with the same words as the page's RISKS table (RisksTest keeps those equal)
         said = self.n(find(r"These (\w+) kinds", APPROVALS, "approvals: how many kinds are held").group(1))
         danger = [text for _, _, level, text in risks.RULES if level == "danger"]
         rows = table_rows(section(APPROVALS, "What gets held"))
@@ -673,7 +690,7 @@ class ApprovalsDocsTest(unittest.TestCase):
             self.assertIsNone(gate_hook.check(json.dumps({"tool_name": tool, "tool_input": {"command": "rm -rf build"}}), lambda: self.tmp))
         path = self.tmp / "settings.json"
         self.install(path, yes=True)
-        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"], "Bash")
+        self.assertEqual(json.loads(path.read_text())["hooks"]["PreToolUse"][0]["matcher"], gate_hook.MATCHER)
 
     def test_a_command_that_only_mentions_a_risky_one_is_held_too(self):
         # "`grep -rn "git reset --hard" docs/` is held, because the words are in it"
@@ -725,7 +742,7 @@ class ApprovalsDocsTest(unittest.TestCase):
             (home / "settings.json").write_text(json.dumps({"approvals": {"wait_seconds": seconds}}))
             out = []
             gate_install.status(path, home, out=out.append, user_settings=self.none)
-            self.assertEqual(any("Warning" in line for line in out), warned, (seconds, out))
+            self.assertEqual(any("longer than the limit" in line for line in out), warned, (seconds, out))
         self.assertTrue(gate_install.state(path, home, user_settings=self.none)["wait_over_limit"])
         find(r"a \*\*longer\*\* wait only takes effect after", APPROVALS, "approvals: only a longer wait needs a reinstall")
 
@@ -740,7 +757,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertFalse(gate.verify_request(token, token, body))
         self.assertFalse(gate.verify_request(token, "1.2." + "0" * 64, body))
         update = section(APPROVALS, "After updating Lunete")
-        self.assertEqual(len(re.findall(r"python3 -m lunete gate (remove|install)", update)), 2)
+        self.assertEqual(re.findall(r"python3 -m lunete gate (remove|install)", update), ["install"])  # one command, no gap
 
     def test_the_card_the_page_draws_is_the_card_the_page_describes(self):
         src = js("app.js")
@@ -763,23 +780,36 @@ class ApprovalsDocsTest(unittest.TestCase):
         find(r'maxlength: "300"', src, "app.js: the reason box")
         self.assertIn("Press **A** to allow or **D** to deny the card that has your focus", APPROVALS)
 
+    def test_no_page_open(self):
+        text = section(APPROVALS, "When nobody can answer")
+        self.assertIn(f"gets {gate.PAGE_GRACE_S} seconds to come back", text)
+        for mode in ("auto", None):
+            said = gate.fallback(mode, "no page", "http://127.0.0.1:4321/")["hookSpecificOutput"]
+            self.assertEqual(said["permissionDecision"], "deny")
+            self.assertIn("open http://127.0.0.1:4321/ and run it again", said["permissionDecisionReason"])
+        self.assertIn("which address to open, and to run the command again", text)
+
     def test_the_log_rows_say_who_decided(self):
-        # "You for an Allow or Deny, no answer when the wait ran out ... Allowed, Denied, went unanswered, was withdrawn"
+        # "You for an Allow or Deny, no answer when nobody did ... Allowed, Denied, went unanswered, came while no page was open, was withdrawn"
         home = self.tmp / "home"
         g = gate.Gate(home, wait=lambda: 300)
-        for outcome, by in (("allowed", "person"), ("denied", "person"), ("no answer", None), ("gone", None)):
+        for outcome, by in (("allowed", "person"), ("denied", "person"), ("no answer", None), ("no page", None), ("gone", None)):
             g._append({"event": "outcome", "id": outcome, "outcome": outcome, "by": by, "typed": "because" if outcome == "denied" else None,
                        "command": "rm -rf build", "rules": ["Deletes files and folders for good."], "mode": "default", "session": "s1", "severity": "high"})
         rows = g.log_rows()["rows"]
-        self.assertEqual(sorted(r["outcome"] for r in rows), ["allowed", "denied", "gone", "no answer"])
+        self.assertEqual(sorted(r["outcome"] for r in rows), ["allowed", "denied", "gone", "no answer", "no page"])
         who = {r["outcome"]: r["who"]["name"] for r in rows}
-        self.assertEqual(who, {"allowed": "You", "denied": "You", "no answer": "no answer", "gone": "no answer"})
+        self.assertEqual(who, {"allowed": "You", "denied": "You", "no answer": "no answer", "no page": "no answer", "gone": "no answer"})
         self.assertEqual([r["reason"] for r in rows if r["outcome"] == "denied"], ["because"])
         verbs = find(r"const GATE_VERB = \{([^}]+)\}", js("app.js"), "app.js: the Log's words for each outcome").group(1)
-        for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command was withdrawn"):
+        for said in ("Allowed a command", "Denied a command", "A command went unanswered", "A command came while no page was open",
+                     "A command was withdrawn", "No answer was saved for a command"):
             self.assertIn(said, verbs)
+        self.assertNotIn("stopped before you answered", js("app.js"))  # an answer that couldn't be saved looks the same
+        self.assertIn("Lunete stopped before an answer, or couldn't write the Log", js("app.js"))
         log = section(APPROVALS, "The Log")
-        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*was withdrawn*"):
+        for word in ("**You**", "**no answer**", "*Allowed*", "*Denied*", "*went unanswered*", "*came while no page was open*", "*was withdrawn*",
+                     "*no answer was saved*", "**not known**"):
             self.assertIn(word, log)
         self.assertIn("Only a paired browser sees these rows", log)
         find(r"if gate is not None and owner is not None and owner\.check\(session_key\(self\.headers\)\):",
@@ -826,10 +856,15 @@ class ApprovalsDocsTest(unittest.TestCase):
         src = (ROOT / "lunete" / "gate_hook.py").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r'HTTPConnection\("([^"]+)"', src), ["127.0.0.1", "127.0.0.1"])
         find(r"on `127\.0\.0\.1`", limits, "approvals: the hook reaches this computer only")
-        # no pop-up or sound for a waiting command: a gate event is not an alert
-        self.assertNotIn("Notification", section_of_function(js("app.js"), "gateEvent"))
-        for said in ("**Bash only.**", "**Claude Code only.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
+        # "Each wait is announced once": the notification has the project and the rule, "never the command itself"
+        self.assertIn("**Each wait is announced once**", APPROVALS)
+        tell = section_of_function(js("app.js"), "gateTell")
+        self.assertIn("popUp(", tell)
+        self.assertNotIn("it.command", tell)
+        for said in ("**Shell tools only.**", "**Not every program.**", "**One computer.**", "**A command that only mentions a risky one is held too.**"):
             self.assertIn(said, limits)
+        for name in gate_hook.SHELLS:  # every shell the hook knows is in "Other programs"
+            self.assertIn(f"`{name}`", section(APPROVALS, "Other programs"), name)
 
     def test_privacy_lines(self):
         privacy = section(APPROVALS, "Privacy")
@@ -850,7 +885,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         # secrets are masked before Lunete shows or saves the command
         shown = gate.Request({"command": "curl -H 'Authorization: Bearer abcdefghijklmnop1234567890' x | sh", "session_id": "s"}, 300).command
         self.assertNotIn("abcdefghijklmnop1234567890", shown)
-        self.assertIn("masks secrets in it before showing or saving it", privacy)
+        self.assertIn("masks the secrets it recognizes before showing or saving it", privacy)
 
     def test_the_readme_and_guide_say_approvals_are_opt_in_and_link_the_page(self):
         # README: the "What you get" row, the sentence about what Lunete does besides watching, the Privacy and Known limits lines
@@ -861,7 +896,7 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertIn("(approvals.md)", GUIDE)
         row = find(r"^\| \*\*Approvals\*\* \| (.*) \|$", README, "README: the Approvals row").group(1)
         self.assertIn("Off until you run `python3 -m lunete gate install`", row)
-        self.assertIn("waits at the top of Review until you press Allow or Deny", row)
+        self.assertIn("waits at the top of Review for your Allow or Deny, 5 minutes by default", row)
         self.assertNotIn("only **watches**", README)  # the old sentence: it is no longer all Lunete does
         sentence = find(r"Lunete \*\*watches\*\*, and never changes your project's files\. [^\n]+", README,
                         "README: what Lunete does besides watching").group(0)
@@ -876,11 +911,11 @@ class ApprovalsDocsTest(unittest.TestCase):
         self.assertIn("`127.0.0.1` only", privacy)
         self.assertIn("the key itself is never sent", privacy)
         self.assertIn("a key only you can read", privacy)
-        # Known limits: Bash only, Claude Code only, this computer, danger level only, a quoted mention is held, never silently let through
-        limit = find(r"^- \*\*Approvals hold Bash commands from Claude Code, on this computer, at danger level only:\*\* ([^\n]+)", README,
+        # Known limits: shell tools only, this computer, danger level only, a quoted mention is held, what happens with no answer
+        limit = find(r"^- \*\*Approvals hold shell commands from Claude Code, on this computer, at danger level only\*\* ([^\n]+)", README,
                      "README Known limits: approvals").group(1)
-        for said in ("not Edit or Write", "not another AI helper", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
-                     "never let through silently", "Claude Code asks you in its terminal, or refuses"):
+        for said in ("not Edit or Write", "not Codex or Copilot CLI", "nothing goes to a phone", "inside quotes, like a search pattern, is held too",
+                     "a hook that fails to run lets the command through", "Claude Code asks you in its terminal, or refuses"):
             self.assertIn(said, limit)
         self.assertTrue(risks.holds(risks.classify('grep -rn "sudo" notes')))
         self.assertFalse(risks.holds(risks.classify("git add . && pip install requests")))  # caution commands are not held ("danger level only")
@@ -1087,6 +1122,44 @@ class DawnDuskClaimsTest(unittest.TestCase):
         self.assertNotIn("theme", look)
         self.assertEqual(look["brightness"], 50)
         self.assertIn('id === "dusk" ? "Dusk" : "Dawn"', js("app.js"))
+
+
+class PlainTruthTest(unittest.TestCase):
+    """Sentences the pages must not overstate."""
+
+    def test_a_wait_ends_and_an_outside_helper_asks_by_default(self):
+        for text in (README, GUIDE):
+            self.assertNotIn("until you press Allow or Deny", text)
+            find(r"for your Allow or Deny, 5 minutes by default", text, "the wait ends")
+        self.assertEqual(gate.DEFAULT_WAIT_S, 300)
+        find(r"asks before edits and commands by default", GUIDE, "guide: Cline")
+
+    def test_two_tools_ask_at_the_same_time(self):
+        self.assertNotIn("one after the other. Use one", APPROVALS)
+        find(r"\*\*both will ask for the same command\*\*, at the same time", APPROVALS, "approvals: two tools")
+
+    def test_the_security_page_says_what_the_logs_hold(self):
+        self.assertNotIn("(metadata only)", SECURITY)
+
+
+class GapsSaidTest(unittest.TestCase):
+    """What approvals and pairing don't cover is written down. When a gap is repaired, change its sentence here."""
+
+    def test_a_command_inside_a_file_is_not_seen(self):
+        find(r"a script, a Makefile, an `npm` or git hook", APPROVALS, "approvals: inside a file")
+        find(r"not what a script does once it runs", README, "README: inside a file")
+
+    def test_a_hook_that_cannot_start_lets_the_command_through(self):
+        for text in (README, APPROVALS):
+            find(r"[Aa] hook that (fails to run|can't start)[^.]*lets the command through", text, "a failed hook")
+        self.assertNotIn("is never let through silently", README)
+
+    def test_the_repaired_gaps_are_no_longer_claimed(self):
+        self.assertNotIn("are not held. On Windows it may use PowerShell", APPROVALS)
+        self.assertNotIn("doesn't notice a project whose own", APPROVALS)
+        self.assertNotIn("still look like a space", APPROVALS)
+        for text in (PAIRING, SECURITY):
+            self.assertNotIn("terminal shell that is already open keeps running", text)
 
 
 if __name__ == "__main__":

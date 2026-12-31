@@ -46,7 +46,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .nodes import ATTENTION, ON, STOPPED, Nodes, fmt
-from .programs import which
+from .programs import SYSTEM_PATH, which
 from .redact import redact
 from .sources import Tail, _epoch
 
@@ -147,6 +147,7 @@ class AgentTools:
         self._transcripts, self._clock = transcripts, clock
         self._tails: dict[Path, Tail] = {}
         self._pending: dict[str, tuple[str, str, float]] = {}  # tool_use id -> (row, tool, started)
+        self._answered: dict[tuple[str, float], float] = {}  # (tool_use id, started) -> answered: a copy isn't a second call
         self._done: list[tuple[float, str, bool, float]] = []  # (finished, row, failed, waited), sorted at each rows()
 
     @staticmethod
@@ -182,7 +183,7 @@ class AgentTools:
             return
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return
         if not isinstance(r, dict) or r.get("type") not in ("assistant", "user"):  # api-request copies repeat both
             return
@@ -198,11 +199,15 @@ class AgentTools:
                 continue
             if r["type"] == "assistant" and b.get("type") == "tool_use":
                 tid, name = b.get("id"), b.get("name")
-                if isinstance(tid, str) and isinstance(name, str) and name and name not in PERSON_TOOLS:
+                # a resumed or forked session's transcript holds copies of earlier lines: one id at one time is one
+                # call. Not the id alone: nothing promises that it is never used again
+                if (isinstance(tid, str) and (tid, at) not in self._answered and isinstance(name, str) and name
+                        and name not in PERSON_TOOLS):
                     self._pending[tid] = (self.row_of(name), name[:80], at)
             elif r["type"] == "user" and b.get("type") == "tool_result" and isinstance(b.get("tool_use_id"), str):
                 started = self._pending.pop(b["tool_use_id"], None)
                 if started:
+                    self._answered[b["tool_use_id"], started[2]] = at
                     self._done.append((at, started[0], b.get("is_error") is True, max(0.0, at - started[2])))
 
     def rows(self, now: float) -> list[dict]:
@@ -211,6 +216,8 @@ class AgentTools:
         since = now - HOUR
         # calls come in file by file, not in time order: one recent call must not keep the old ones behind it
         self._done = sorted(c for c in self._done if c[0] >= since)
+        for call in [k for k, t in self._answered.items() if t < since]:
+            del self._answered[call]
         for tid in [k for k, v in self._pending.items() if v[2] < since]:
             del self._pending[tid]  # a call with no answer for an hour: its session ended without one
         done: dict[str, list[tuple[float, bool, float]]] = {}
@@ -309,9 +316,11 @@ PLAN_EVERY_S = 60.0  # the account-wide window read parses every project's trans
 
 def real_gh(exe: str, folder: Path) -> tuple[int, str, str]:
     """`gh run list` in `folder`: (return code, stdout, stderr). Only this read-only command is ever run."""
+    # gh starts git in the folder: it gets no GIT_ variable from outside and finds git where Lunete itself does.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_") and k.upper() != "PATH"}
     r = subprocess.run([exe, "run", "list", "--json", GH_FIELDS, "--limit", str(GH_LIMIT)], cwd=folder,  # noqa: S603
                        capture_output=True, text=True, timeout=GH_TIMEOUT_S, check=False, stdin=subprocess.DEVNULL,
-                       env={**os.environ, **GH_ENV})
+                       env={**env, "PATH": SYSTEM_PATH, **GH_ENV})
     return r.returncode, r.stdout, r.stderr
 
 
@@ -414,7 +423,9 @@ class Outside:
         if session.get("active") and resets is not None:
             numbers.append(_number("resets in", max(0, round((resets - now) / 60)), "min"))
         numbers.append(_number("turns, this week", int(_num(week.get("turns"), 0)) if week.get("active") else 0))
-        stalls = [x for x in self._stalls() or [] if isinstance(x, dict)]
+        # turns in a window that opened after a stop show the plan works again: a session left stopped isn't the plan's state
+        opened = _num(session.get("started_at")) if session.get("active") else None
+        stalls = [x for x in self._stalls() or [] if isinstance(x, dict) and (opened is None or _num(x.get("at"), opened) >= opened)]
         limited = [x for x in stalls if x.get("kind") == "usage_limit_reached"]
         cut_off = [x for x in stalls if x.get("kind") == "connection_failed"]
         if limited:
@@ -507,7 +518,7 @@ class Outside:
             return {"note": "gh run list printed something that isn't a JSON list"}
         # only the text fields the row reads, and only as text: a run with a number where its conclusion should be is
         # still a run, and its word is just unknown
-        keep = ("workflowName", "status", "conclusion", "headBranch", "createdAt", "updatedAt")
+        keep = ("workflowName", "status", "conclusion", "headBranch", "event", "createdAt", "updatedAt")
         return {"runs": [{k: x[k] for k in keep if isinstance(x.get(k), str)} for x in items[:GH_LIMIT] if isinstance(x, dict)]}
 
     def _ci_row(self, rid: str, name: str, folder: str, got, err: str) -> dict:
@@ -522,24 +533,32 @@ class Outside:
             return row
         runs = got["runs"]
         word = lambda x: x.get("conclusion") if x.get("status") == "completed" else x.get("status")  # noqa: E731
-        main = [x for x in runs if x.get("headBranch") in MAIN_BRANCHES and x.get("status") == "completed"]
+        # a pull request from a fork names the fork's branch, which is often main too: it says nothing about this main
+        main = [x for x in runs if x.get("headBranch") in MAIN_BRANCHES and x.get("status") == "completed"
+                and not x.get("event", "").startswith("pull_request")]
         failed = sum(1 for x in runs if word(x) in CI_FAILED)
         running = sum(1 for x in runs if word(x) in CI_RUNNING)
         numbers = [_number("failed, last 5 runs", failed), _number("running now", running)]
         newest = main[0] if main else None
+        # one push starts every workflow: each one's newest run counts, and the worst of them is the row's state
+        latest: dict[str, dict] = {}
+        for x in main:
+            latest.setdefault(x.get("workflowName", ""), x)
+        bad = next((x for words in (CI_FAILED, CI_SLOW) for x in latest.values() if x.get("conclusion") in words), None)
         if newest:
             start, end = _epoch(newest.get("createdAt")), _epoch(newest.get("updatedAt"))
             if start is not None and end is not None and end >= start:
                 numbers.append(_number("last run on main took", round((end - start) / 60), "min"))
-        passed = next((x for x in main if x.get("conclusion") == "success"), None)
+        passed = next((x for x in main if x.get("conclusion") == "success"
+                       and (bad is None or x.get("workflowName") == bad.get("workflowName"))), None)
         row["last_ok"] = _epoch(passed.get("updatedAt")) if passed else None
-        workflow = redact(newest.get("workflowName") or "", 60) if newest else ""
+        workflow = redact(bad.get("workflowName") or "", 60) if bad else ""
         if newest is None:
             state, reason = "nodata", "no finished run on main among the last 5"
-        elif newest.get("conclusion") in CI_FAILED:
+        elif bad and bad["conclusion"] in CI_FAILED:
             state, reason = "down", "the last run on main failed" + (f" ({workflow})" if workflow else "")
-        elif newest.get("conclusion") in CI_SLOW:
-            state, reason = "slow", f"the last run on main was {newest['conclusion'].replace('_', ' ')}" + (f" ({workflow})" if workflow else "")
+        elif bad:
+            state, reason = "slow", f"the last run on main was {bad['conclusion'].replace('_', ' ')}" + (f" ({workflow})" if workflow else "")
         else:
             state, reason = "ok", ""
         row.update(state=state, word=WORDS[state], reason=reason, numbers=numbers)

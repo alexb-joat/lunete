@@ -11,10 +11,14 @@ refused with a message saying which one and why, nothing is half-applied.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import math
 import re
+import shutil
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -62,6 +66,7 @@ SCHEMA: dict = {
     "layout": {
         "nav_position": ("enum", "top", ["top", "bottom", "left", "right"]),
         "nav_labels": ("bool", False),
+        "single_keys": ("bool", True),  # 1-9, ? and / act from anywhere on the page, A and D on a focused card (WCAG 2.1.4 needs a way off)
         "views": ("views", list(VIEWS)),
         "hidden": ("viewset", []),
         "default_view": ("enum", "live", VIEWS),
@@ -220,6 +225,14 @@ def upgrade_layout(lay) -> None:
         lay.pop("default_view")  # it opens where this version opens
 
 
+# What this computer watches for, how long it trusts a paired browser, whether it offers a shell and how it holds risky
+# commands: each computer's own.
+# Sync neither sends nor takes these (sync.MACHINE_ONLY), and with two-factor on a change asks for a fresh code.
+SECURITY_CHOICES = (("features", "terminal"), ("security", "session_minutes"),
+                    ("approvals", "wait_seconds"), ("approvals", "other_gates"),
+                    *(("alerts", name) for name, spec in SCHEMA["alerts"].items() if spec[0] == "bool" and name not in ("notify", "sound")))
+
+
 def merge(current: dict, change: dict, schema: dict = SCHEMA, where: str = "") -> dict:
     """current + change, validated. Raises SettingsError on the first problem."""
     if not isinstance(change, dict):
@@ -241,18 +254,24 @@ def _restart_needed(before: dict, after: dict) -> bool:
 class Settings:
     def __init__(self, path: Path):
         self.path = path
-        self.data = self._load()
+        self.lock = threading.RLock()
+        self.trouble: str | None = None  # what in the file can't be used, in words; sync sends nothing while it stands
+        self.data = self._load(defaults())
 
-    def _load(self, unreadable: dict | None = None) -> dict:
-        """Saved settings over defaults. Anything invalid in the file falls back to its default; a file that can't be
-        read at all gives `unreadable` (defaults if not given)."""
-        base = defaults()
+    def _load(self, held: dict) -> dict:
+        """Saved settings over defaults. What can't be used stays as in `held`: one value, or everything when the file
+        can't be read at all. `trouble` says so."""
+        self.trouble = None
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return base if unreadable is None else unreadable
-        if not isinstance(raw, dict):
-            return base if unreadable is None else unreadable
+            if not isinstance(raw, dict):
+                raise ValueError("it isn't a JSON object")
+        except FileNotFoundError:  # nothing saved yet
+            return held
+        except (OSError, ValueError, RecursionError) as e:
+            why = "it isn't UTF-8 text" if isinstance(e, UnicodeDecodeError) else getattr(e, "strerror", None) or str(e)
+            self.trouble = f"settings.json can't be read ({why})"
+            return held
         version = raw.pop("version", 1)
         if not (isinstance(version, int) and version >= 2) and isinstance(raw.get("look"), dict):
             raw["look"].pop("brightness", None)  # before 2 it meant -40..40, not the Dawn-Dusk slider
@@ -260,33 +279,79 @@ class Settings:
         if isinstance(src, dict) and "switchboard_log" in src and "trioditis_log" not in src:
             src["trioditis_log"] = src.pop("switchboard_log")  # renamed in 0.3
         upgrade_layout(raw.get("layout"))
+        unusable = []
 
-        def keep(cur, change, schema):
+        def keep(cur, change, schema, last, where=""):
             for k, v in change.items():
                 if k not in schema:
                     continue
                 if isinstance(schema[k], dict):
                     if isinstance(v, dict):
-                        keep(cur[k], v, schema[k])
+                        keep(cur[k], v, schema[k], last[k], f"{where}{k}.")
+                    else:
+                        cur[k] = copy.deepcopy(last[k])
+                        unusable.append(where + k)
                     continue
                 try:
                     cur[k] = _leaf(schema[k], v, k)
                 except SettingsError:
-                    pass
-        keep(base, raw, SCHEMA)
+                    cur[k] = copy.deepcopy(last[k])
+                    unusable.append(where + k)
+        base = defaults()
+        keep(base, raw, SCHEMA, held)
+        if unusable:
+            self.trouble = f"settings.json holds a value that can't be used: {', '.join(unusable)}"
         return base
+
+    def stand_in(self, last: dict) -> bool:
+        """At the start, when the file can't be used or is gone: `last` (the settings as last synced) instead of the defaults.
+        False when `last` can't be used either: it is from another version, which knew other settings."""
+        with self.lock:
+            try:
+                self.data = self._load(merge(defaults(), last))
+            except SettingsError:
+                return False
+            if not self.path.exists():
+                with contextlib.suppress(OSError):  # a full disk: they stand in until the next start
+                    self.update({})
+        return True
+
+    def _keep_unusable(self) -> None:
+        """What can't be used is about to be written over: keep the file as the person left it. A copy that can't be made
+        fails the save, so nothing is lost."""
+        if self.trouble and self.path.exists():
+            shutil.copy2(self.path, self.path.with_name(f"{self.path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"))
 
     def update(self, change: dict) -> tuple[dict, bool]:
         """Apply and save a change. Returns (settings, whether a restart is needed).
         The file is read again first, so a key someone edited by hand while Lunete ran (approvals.other_gates has no
         switch on the page) survives a save from the page. If the file can't be read, the copy in memory is used."""
-        after = merge(self._load(unreadable=self.data), change)
-        restart = _restart_needed(self.data, after)
-        write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
-        self.data = after
+        with self.lock:
+            after = merge(self._load(self.data), change)
+            restart = _restart_needed(self.data, after)
+            self._keep_unusable()
+            write_private(self.path, json.dumps({"version": VERSION, **after}, indent=2))
+            self.data, self.trouble = after, None
         return after, restart
 
+    def would_change(self, change: dict | None, paths) -> bool:
+        """Whether saving `change` (None: a reset) would alter any of these settings. Raises SettingsError as update does."""
+        with self.lock:
+            before = self._load(self.data)
+            after = defaults() if change is None else merge(before, change)
+        return any(before[a][b] != after[a][b] for a, b in paths)
+
+    def refresh(self) -> bool:
+        """Take up what another process saved (a second Lunete, `sync now`). True when something changed."""
+        with self.lock:
+            before, self.data = self.data, self._load(self.data)
+            return self.data != before
+
     def reset(self) -> dict:
-        self.data = defaults()
-        write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
+        with self.lock:
+            self._load(self.data)  # says whether the file there now can be used
+            self._keep_unusable()
+            self.data = defaults()
+            write_private(self.path, json.dumps({"version": VERSION, **self.data}, indent=2))
+            self.trouble = None
         return self.data

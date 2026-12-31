@@ -11,6 +11,7 @@ import random
 import threading
 import time
 import unittest
+from unittest import mock
 
 from lunete import gate
 from tests.test_gate import ask_body, temp_home
@@ -231,6 +232,19 @@ class AnswersTest(unittest.TestCase):
         outcomes = [r["id"] for r in rows if r["event"] == "outcome"]
         self.assertEqual(len(outcomes), len(set(outcomes)))  # no request has two outcome rows
 
+    def test_an_answer_that_lost_to_another_one_is_told_so(self):
+        """25 Dec 2026: an Allow first looks at the transcripts. A Deny from another device, or the end of the wait, could
+        land in that moment; the page then said "Lunete won't stop this command", although Claude had been told no."""
+        for how in ("denied", "no answer"):
+            req = self.submit(session=how)
+
+            def look(_, req=req, how=how):
+                self.gate._finish(req, how, None, None)
+            with mock.patch.object(self.gate, "_followable", look), self.assertRaises(gate.GateError) as caught:
+                self.gate.decide(req.id, "allow")
+            self.assertEqual(caught.exception.status, 404)
+            self.assertNotEqual(req.result["decision"], "allow")
+
     def test_a_queued_request_cannot_be_answered_before_the_one_ahead(self):
         first, second = self.submit("rm -rf a"), self.submit("rm -rf b")
         with self.assertRaises(gate.GateError) as caught:
@@ -282,7 +296,7 @@ class StoreSurvivesOddTextTest(unittest.TestCase):
         self.assertEqual(self.gate.pending(), [])
 
     def test_the_whole_command_is_judged_even_when_only_the_start_is_shown(self):
-        req = self.gate.submit(ask_body("echo " + "a" * 6000 + "\nsudo ls"))
+        req = self.gate.submit(ask_body("echo " + "a " * 3000 + "\nsudo ls"))
         self.assertTrue(req.truncated)
         self.assertTrue(any("administrator" in text for _, text in req.rules))
 
@@ -290,6 +304,82 @@ class StoreSurvivesOddTextTest(unittest.TestCase):
         self.gate.log_path.mkdir()  # a folder where the file should be
         req = self.gate.submit(ask_body("rm -rf x"))
         self.assertEqual(self.gate.decide(req.id, "deny")["decision"], "deny")
+
+
+class LogHasEveryCommandTest(unittest.TestCase):
+    """Bug hunt, 25 Dec 2026: a command that was held when Lunete stopped never showed in the Log."""
+
+    def setUp(self):
+        self.home = temp_home(self)
+
+    def rows(self, g: gate.Gate) -> list[tuple[str, str]]:
+        return [(r["what"], r["outcome"]) for r in g.log_rows()["rows"]]
+
+    def test_a_command_held_when_lunete_stopped_is_a_row_after_the_next_start(self):
+        first = gate.Gate(self.home, wait=lambda: 300)
+        first.decide(first.submit(ask_body("rm -rf a", session="a")).id, "deny")
+        asked = time.time()
+        first.submit(ask_body("rm -rf b", session="b"))
+        first.close()
+        again = gate.Gate(self.home, wait=lambda: 300)
+        again.settle()
+        self.assertEqual(self.rows(again), [("rm -rf b", "stopped"), ("rm -rf a", "denied")])
+        row = again.log_rows()["rows"][0]
+        self.assertEqual((row["who"]["name"], row["session"]), ("not known", "b"))
+        self.assertAlmostEqual(row["at"] / 1000, asked, delta=5)  # when it was asked: when Lunete stopped isn't known
+        third = gate.Gate(self.home, wait=lambda: 300)
+        third.settle()
+        self.assertEqual(len(self.rows(third)), 2)  # said once, not at every start
+
+    def test_an_allow_that_could_not_be_saved_is_not_called_unanswered(self):
+        """The disk fills up after the question was saved: the next start can't tell this from a stop, and must not guess."""
+        first = gate.Gate(self.home, wait=lambda: 300)
+        req = first.submit(ask_body("rm -rf a"))
+        with mock.patch.object(gate.os, "open", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(first.decide(req.id, "allow")["decision"], "allow")
+        first.close()
+        again = gate.Gate(self.home, wait=lambda: 300)
+        again.settle()
+        [row] = again.log_rows()["rows"]
+        self.assertEqual((row["outcome"], row["who"]["name"]), ("stopped", "not known"))
+
+    def test_a_second_lunete_on_the_same_data_does_not_end_a_command_the_first_still_holds(self):
+        first = gate.Gate(self.home, wait=lambda: 300)
+        req = first.submit(ask_body("rm -rf a"))
+        gate.Gate(self.home, wait=lambda: 300).settle()
+        first.decide(req.id, "allow")
+        self.assertEqual(self.rows(first), [("rm -rf a", "allowed")])  # the person's answer, once
+
+    def test_a_log_that_cannot_be_saved_is_said_once_until_it_works_again(self):
+        said = []
+        g = gate.Gate(self.home, wait=lambda: 300, warn=lambda *a: said.append(a))
+        g.log_path.mkdir()  # a folder where the file should be
+        for _ in range(2):
+            self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "allow")["decision"], "allow")
+        self.assertEqual(len(said), 1, said)
+        severity, title, detail, _ = said[0]
+        self.assertEqual((severity, title), ("medium", "The Log can't save what you allow or deny"))
+        self.assertIn("gate.jsonl", detail)
+        g.log_path.rmdir()
+        g.submit(ask_body("rm -rf b", session="b"))  # saved again
+        g.log_path.unlink()
+        g.log_path.mkdir()
+        g.submit(ask_body("rm -rf c", session="c"))
+        self.assertEqual(len(said), 2)
+
+    def test_a_warning_that_fails_does_not_stop_the_answer(self):
+        def broken(*_):
+            raise RuntimeError("bug")
+        g = gate.Gate(self.home, wait=lambda: 300, warn=broken)
+        g.log_path.mkdir()
+        self.assertEqual(g.decide(g.submit(ask_body("rm -rf a")).id, "deny")["decision"], "deny")
+
+    def test_a_damaged_log_does_not_stop_the_start(self):
+        g = gate.Gate(self.home, wait=lambda: 300)
+        g.log_path.write_text('{"event": "request"}\n{"event": "request", "id": ["x"]}\nnot json\n'
+                              '{"event": "request", "id": "x", "ts": "soon", "rules": 5}\n', encoding="utf-8")
+        g.settle()
+        self.assertEqual([o for _, o in self.rows(g)], ["stopped"])
 
 
 if __name__ == "__main__":

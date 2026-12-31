@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A stand-in for `python -m lunete` in the app's tests: the same commands, record file and Server header, and nothing else.
 
-STAND_IN=refuse stops at once with Lunete's own message; STAND_IN=mute starts and never answers.
+STAND_IN=refuse, or a folder named "refused", stops at once with Lunete's own message; STAND_IN=mute starts and never answers.
 tests/test_app_contract.py checks that the real Lunete keeps what this one imitates.
 """
 import json
@@ -43,7 +43,7 @@ else:
     folder, port = rest[0], int(rest[rest.index("--port") + 1])
     (home / "pid").write_text(str(os.getpid()))
     mode = os.environ.get("STAND_IN")
-    if mode == "refuse":
+    if mode == "refuse" or Path(folder).name == "refused":
         sys.exit(f"Pick a project folder (not your whole home folder or drive): {folder}")
     if mode == "mute":
         time.sleep(60)
